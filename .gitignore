@@ -1,0 +1,8 @@
+node_modules
+.claude-plugin/types/
+*.actual.png
+*.actual.txt
+.ci/
+.gcx.yaml
+.DS_Store
+CLAUDE.local.md

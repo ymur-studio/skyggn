@@ -1,0 +1,159 @@
+{
+  "name": "skyggn",
+  "version": "0.16.0",
+  "description": "A layered, holographic view of running agents and workflows: a glance above the prompt, detail on demand",
+  "author": {
+    "name": "ymur-dev",
+    "url": "https://github.com/ymur-dev"
+  },
+  "homepage": "https://github.com/ymur-studio/skyggn",
+  "repository": "https://github.com/ymur-studio/skyggn",
+  "types": "./types/index.d.ts",
+  "license": "Apache-2.0",
+  "userConfig": {
+    "hideAfterMinutes": {
+      "type": "number",
+      "title": "Hide the band's figures after (minutes)",
+      "description": "How long the band's figures stay up once every agent and task has ended; then only its open button stays, unless the open button is off. 0 keeps them up always, even before the first agent.",
+      "required": false,
+      "default": 10
+    },
+    "openButton": {
+      "type": "boolean",
+      "title": "Open button while nothing is at work",
+      "description": "While the band has nothing to show, keep ◈ skyggn and its open button above the prompt. Off, nothing is drawn above the prompt once the band has hidden; with a hide time of 0 the band never hides, so this changes nothing. /skyggn opens the pane, where the look fold turns it on again. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": true
+    },
+    "quietMinutes": {
+      "type": "number",
+      "title": "Quiet warning after (minutes)",
+      "description": "How long a running agent can stay silent before it is flagged quiet. A running tool does not count as silence.",
+      "required": false,
+      "default": 3
+    },
+    "staleMinutes": {
+      "type": "number",
+      "title": "Presume gone after (minutes)",
+      "description": "How long an agent outside the session list can stay silent before it shows as stopped. 0 never presumes.",
+      "required": false,
+      "default": 15
+    },
+    "refreshSeconds": {
+      "type": "number",
+      "title": "Refresh every (seconds)",
+      "description": "How often the times in the rows update while nothing else changes. Events show at once; the pictures change only when what they show does.",
+      "required": false,
+      "default": 5
+    },
+    "bandPicture": {
+      "type": "boolean",
+      "title": "Prompt picture",
+      "description": "Show a small picture of your agents above the prompt (not in a terminal). A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": false
+    },
+    "panePicture": {
+      "type": "boolean",
+      "title": "Pane picture",
+      "description": "Show the picture of your agents in the pane (not in a terminal, which draws a line of bars). Off, the pane shows its rows under a line of bars. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": true
+    },
+    "otlpEndpoint": {
+      "type": "string",
+      "title": "Send to Grafana (OTLP address)",
+      "description": "Where skyggn sends its own records, as OTLP over HTTP: for example http://127.0.0.1:4318. An https address may name any host; an http one only a host that a URL parser reads as 127.0.0.1, localhost or [::1]. Empty sends nothing. An address holding a \\, or an @ in its path, sends nothing: write / \\ @ in a name or password as %2F %5C %40.",
+      "required": false,
+      "default": ""
+    },
+    "otlpReports": {
+      "type": "boolean",
+      "title": "Send reports to Grafana",
+      "description": "With an OTLP address set, also send what each agent found: its final report, up to 2,000 characters. Off, skyggn sends none of an agent's words.",
+      "required": false,
+      "default": false
+    },
+    "grafanaUrl": {
+      "type": "string",
+      "title": "Grafana's address",
+      "description": "Where Grafana answers, for the link /skyggn-grafana gives: for example http://127.0.0.1:3000. Empty gives no link, as does an address holding a \\, or an @ in its path: write / \\ @ in a name or password as %2F %5C %40.",
+      "required": false,
+      "default": ""
+    },
+    "usage": {
+      "type": "boolean",
+      "title": "Context and usage",
+      "description": "Show this session's context and your account's usage windows at the pane's foot and above the prompt. Off, they are never asked for.",
+      "required": false,
+      "default": true
+    },
+    "palette": {
+      "type": "string",
+      "title": "Pane colors",
+      "description": "The colors of the pane's pictures and text, and of the band's while the look fold's prompt colors is as pane, and the hues of the backdrop with Backdrop colors at palette. grid is skyggn's own. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "grid",
+      "options": [
+        "grid",
+        "paper",
+        "warm",
+        "lit",
+        "hologram",
+        "ember",
+        "mono"
+      ]
+    },
+    "backdrop": {
+      "type": "string",
+      "title": "Backdrop",
+      "description": "A picture behind the conversation, drawn from this session's context and your week's usage (Desktop, Claude Code 2.1.330 or later). off draws none. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "off",
+      "options": [
+        "off",
+        "rivers",
+        "aurora",
+        "plumb",
+        "eitr"
+      ]
+    },
+    "backdropLabels": {
+      "type": "string",
+      "title": "Backdrop labels",
+      "description": "Where the backdrop writes its figures. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "in the picture",
+      "options": [
+        "in the picture",
+        "by the prompt",
+        "at the top",
+        "top and prompt"
+      ]
+    },
+    "backdropCopies": {
+      "type": "string",
+      "title": "Backdrop text copies",
+      "description": "How many copies of each figure the backdrop draws. auto is the picture's own count, or three at a shared place. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "auto",
+      "options": [
+        "auto",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    "backdropColors": {
+      "type": "string",
+      "title": "Backdrop colors",
+      "description": "own: the idea's own colors; palette: in the pane's palette's hues, at the stronger of its colors and the idea's own (the look fold says as pane). The look fold also picks a palette by name, or custom hues. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "own",
+      "options": [
+        "own",
+        "palette"
+      ]
+    }
+  }
+}

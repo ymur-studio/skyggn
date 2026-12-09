@@ -1,0 +1,56 @@
+apiVersion: 1
+
+# Fixed uids: the dashboards name these. A doubled $ is kept from Grafana's own expansion.
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: skyggn-prometheus
+    access: proxy
+    url: http://${SKYGGN_GRAFANA_PROMETHEUS_HOST}:${SKYGGN_GRAFANA_PROMETHEUS_PORT}
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+
+  - name: Loki
+    type: loki
+    uid: skyggn-loki
+    access: proxy
+    url: http://${SKYGGN_GRAFANA_LOKI_HOST}:${SKYGGN_GRAFANA_LOKI_PORT}
+    editable: false
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        # a record that carries a trace id keeps it as structured metadata trace_id
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: skyggn-tempo
+          url: '$${__value.raw}'
+          urlDisplayLabel: Trace
+
+  - name: Tempo
+    type: tempo
+    uid: skyggn-tempo
+    access: proxy
+    url: http://${SKYGGN_GRAFANA_TEMPO_HOST}:${SKYGGN_GRAFANA_TEMPO_PORT}
+    editable: false
+    jsonData:
+      streamingEnabled:
+        search: true
+        metrics: true
+      tracesToLogsV2:
+        datasourceUid: skyggn-loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: true
+        query: '{service_name="$${__span.tags["service.name"]}"} | trace_id="$${__span.traceId}"'
+      tracesToMetrics:
+        datasourceUid: skyggn-prometheus
+      lokiSearch:
+        datasourceUid: skyggn-loki
+      nodeGraph:
+        enabled: true

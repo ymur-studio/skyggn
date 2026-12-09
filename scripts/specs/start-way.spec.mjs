@@ -1,0 +1,557 @@
+// start remembers the way it ran the stack (`way` in the config file, natively or under Docker), and
+// a bare start brings back that same stack and its data: the way given, then the way remembered,
+// then where the data is, then Docker when it answers, then the native stack; with no way
+// remembered and no native data, a docker command that does not answer stops it, naming --native.
+// Each run here is the command itself, on a clean environment, with a made-up docker and a cache of
+// programs that serve in the stack's place.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { release, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { ALLOY, DATA_MARK, DOWNLOAD, VERSIONS, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, mb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
+import { cleanEnv, cli, endAll, fakeCache, freeOffset, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
+
+const lines = text => text.trim().split('\n')
+const savedOf = env => (existsSync(env.SKYGGN_GRAFANA_CONFIG) ? JSON.parse(readFileSync(env.SKYGGN_GRAFANA_CONFIG, 'utf8')) : {})
+
+// A scratch folder with a docker of the given kind, a cache of serving programs, free ports and a
+// settings file; `arm64` runs the command as if on another machine, where the native stack cannot:
+// Linux arm64, outside WSL (`wsl` runs it as in WSL); `ubuntu` as on Linux x86_64 outside WSL;
+// `cache: false` leaves the cache empty, so a native start would begin with its download.
+async function wayCase(docker, { arm64 = false, wsl = false, ubuntu = false, cache = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-start-way-spec-'))
+  const env = cleanEnv(dir, { SKYGGN_GRAFANA_OFFSET: await freeOffset() })
+  const stub = stubDocker(dir, docker, env.PATH)
+  if (cache) fakeCache(dir)
+  const served = servedStack(dir)
+  const arch = join(dir, 'arm64.mjs')
+  writeFileSync(arch, `import os from 'node:os'
+import { syncBuiltinESMExports } from 'node:module'
+${arm64 ? "Object.defineProperty(process, 'arch', { value: 'arm64' })" : ''}
+os.release = () => ${JSON.stringify(wsl ? '5.15.0-made-up-microsoft-standard-WSL2' : '6.8.0-made-up-generic')}
+syncBuiltinESMExports()
+`)
+  const node = arm64 || ubuntu ? ['--import', pathToFileURL(arch).href] : []
+  const settings = join(dir, 's.json')
+  return {
+    dir, env, docker: stub, settings,
+    start: (...flags) => served.run(['start', '--yes', ...flags, '--settings', settings], env, node),
+    run: args => served.run(args, env, node),
+    remember: saved => writeFileSync(env.SKYGGN_GRAFANA_CONFIG, JSON.stringify(saved)),
+    done: () => {
+      stub.stop()
+      endAll(stackPids(env.SKYGGN_GRAFANA_DATA))
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+const upUnderDocker = log => /\bup -d\b/.test(log)
+
+// --- the way, judged: one row per input ---
+
+const OK = { ok: true }
+const DOWN = { ok: false }
+const ABSENT = { ok: false, kind: 'absent' }
+const REFUSED = { ok: false, kind: 'refused' }
+const NOCOMPOSE = { ok: false, kind: 'nocompose' }
+// a docker command that is a link to a path that is not there
+const STOPPED = { ok: false, kind: 'stopped' }
+// Where start stops with no way remembered and no native data: a docker command that does not answer
+const DOWN_STOP = { way: null, by: 'docker down', stop: 'docker' }
+// A verdict that must not be read: Docker is not asked where the answer does not turn on it.
+const UNASKED = { get ok() { throw new Error('Docker was asked') } }
+const WAYS = [
+  // [what, facts, { way, by, stop? }]
+  ['--native where it runs', { native: true, nativeHere: true, saved: 'docker', verdict: UNASKED }, { way: 'native', by: 'flag' }],
+  ['--native where it cannot run', { native: true, nativeHere: false, verdict: UNASKED }, { way: 'native', by: 'flag', stop: 'native-only' }],
+  ['--docker, Docker answering', { docker: true, nativeHere: true, saved: 'native', nativeData: true, verdict: OK }, { way: 'docker', by: 'flag' }],
+  ['--docker, Docker not answering', { docker: true, nativeHere: true, verdict: DOWN }, { way: 'docker', by: 'flag', stop: 'docker' }],
+  ['a native stack partly up, docker remembered', { ours: 2, saved: 'docker', nativeHere: true, verdict: UNASKED }, { way: 'native', by: 'partly up' }],
+  ['docker remembered, Docker answering', { saved: 'docker', nativeHere: true, nativeData: true, verdict: OK }, { way: 'docker', by: 'saved' }],
+  ['docker remembered, Docker not answering', { saved: 'docker', nativeHere: true, verdict: DOWN }, { way: 'docker', by: 'saved', stop: 'docker' }],
+  ['native remembered where it runs', { saved: 'native', nativeHere: true, volumes: true, verdict: UNASKED }, { way: 'native', by: 'saved' }],
+  ['native remembered where it cannot run, Docker answering', { saved: 'native', nativeHere: false, verdict: OK }, { way: 'docker', by: 'docker answers' }],
+  ['native remembered where it cannot run, no Docker', { saved: 'native', nativeHere: false, verdict: DOWN }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  ['none remembered: native data and this command\'s volumes', { nativeHere: true, nativeData: true, volumes: true, verdict: OK }, { way: null, by: 'data', stop: 'both' }],
+  ['none remembered: native data, Docker answering', { nativeHere: true, nativeData: true, volumes: false, verdict: OK }, { way: 'native', by: 'data' }],
+  ['none remembered: native data, Docker not answering', { nativeHere: true, nativeData: true, verdict: DOWN }, { way: 'native', by: 'data' }],
+  ['none remembered: native data where it cannot run', { nativeHere: false, nativeData: true, verdict: OK }, { way: 'docker', by: 'docker answers' }],
+  ['none remembered: this command\'s volumes, Docker answering', { nativeHere: true, volumes: true, verdict: OK }, { way: 'docker', by: 'data' }],
+  // with no way remembered and no native data, a docker command that does not answer stops start,
+  // whatever else the data folder holds: a cache alone, a config file, the export keys, pid files
+  // beside empty stores, the graphics card's pid file, a store's data without the mark, the mark
+  // alone, Alloy's config
+  ['none remembered, no native data: its daemon does not answer', { nativeHere: true, verdict: DOWN }, DOWN_STOP],
+  ['none remembered, no native data: Docker refuses this shell', { nativeHere: true, verdict: REFUSED }, DOWN_STOP],
+  ['none remembered, no native data: docker compose does not answer', { nativeHere: true, verdict: NOCOMPOSE }, DOWN_STOP],
+  ['none remembered, no native data: this command\'s volumes, which Docker cannot be asked for', { nativeHere: true, verdict: DOWN }, DOWN_STOP],
+  // a docker command that is a link to a path that is not there is a docker command that does not answer
+  ['none remembered, no native data: the docker command a link to a path that is not there', { nativeHere: true, verdict: STOPPED }, DOWN_STOP],
+  ['none remembered: native data, the docker command a link to a path that is not there', { nativeHere: true, nativeData: true, verdict: STOPPED }, { way: 'native', by: 'data' }],
+  ['docker remembered, the docker command a link to a path that is not there', { saved: 'docker', nativeHere: true, verdict: STOPPED }, { way: 'docker', by: 'saved', stop: 'docker' }],
+  ['no native stack here, the docker command a link to a path that is not there', { nativeHere: false, verdict: STOPPED }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  // no docker command at all: the native stack, whatever the data folder holds
+  ['none remembered, no docker command', { nativeHere: true, verdict: ABSENT }, { way: 'native', by: 'no docker' }],
+  ['none remembered, no docker command, no native stack', { nativeHere: false, verdict: ABSENT }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  ['a fresh machine, or a store\'s data without the mark, Docker answering', { nativeHere: true, verdict: OK }, { way: 'docker', by: 'docker answers' }],
+  // where the native stack cannot run, no Docker stops start on its own kind, naming what gets Docker answering
+  ['no native stack here, Docker not answering (macOS, or Linux on arm64)', { nativeHere: false, verdict: DOWN }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  ['no native stack here, Docker refusing this shell', { nativeHere: false, verdict: REFUSED }, { way: 'docker', by: 'no docker', stop: 'none' }],
+]
+test('the way start takes: a flag, a native stack partly up, the way remembered, where the data is, a docker command that does not answer stopping it, then Docker when it answers', () => {
+  for (const [what, f, want] of WAYS) assert.deepEqual(startWay({ ours: 0, ...f }), want, what)
+})
+
+// A kernel release a spec or a test gives (the WSL one names microsoft) is a made-up one, marked so,
+// never one copied from a machine.
+const RELEASE = /\b\d+\.\d+\.\d+(?:\.\d+)?-[\w.+-]*(?:microsoft|generic)[\w.+-]*/gi
+const releasesUnmarked = text => (text.match(RELEASE) ?? []).filter(r => !/made-up/.test(r))
+test('every kernel release in the specs and tests is visibly made up', () => {
+  const root = join(dirname(new URL(import.meta.url).pathname), '..', '..')
+  const walk = d => readdirSync(join(root, d), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
+  const files = [...walk('scripts/specs'), ...walk('tests')].filter(f => /\.(mjs|ts|tsx|json)$/.test(f))
+  assert.deepEqual(files.flatMap(f => releasesUnmarked(readFileSync(join(root, f), 'utf8')).map(r => `${f}: ${r}`)), [])
+  // in-test plants: a WSL release and a plain one as a machine gives them; the valid forms
+  // (each split in two here, so this file holds none whole)
+  const [wsl, capital, plain] = ['9.9.9.9-' + 'microsoft-standard-WSL2', '9.9.9-' + 'Microsoft-standard-WSL2', '9.9.9-31-' + 'generic']
+  assert.deepEqual(releasesUnmarked(`os.release = () => '${wsl}'`), [wsl])
+  assert.deepEqual(releasesUnmarked(`{ release: '${capital}' }`), [capital])
+  assert.deepEqual(releasesUnmarked(`'${plain}'`), [plain])
+  assert.deepEqual(releasesUnmarked("'5.15.0-made-up-microsoft-standard-WSL2' '6.8.0-made-up-generic' /microsoft/i"), [])
+})
+
+test('the volumes are worth asking for only beside native data, with Docker answering and nothing before deciding', () => {
+  const base = { nativeHere: true, nativeData: true, verdict: OK, ours: 0 }
+  assert.equal(wayNeedsVolumes(base), true)
+  for (const [what, f] of [['no native data', { nativeData: false }], ['Docker not answering', { verdict: DOWN }], ['a way remembered', { saved: 'native' }],
+    ['a flag', { docker: true }], ['a stack partly up', { ours: 1 }], ['no native stack here', { nativeHere: false }]]) {
+    assert.equal(wayNeedsVolumes({ ...base, ...f }), false, what)
+  }
+})
+
+test('native data is a store folder that holds something', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-start-way-spec-'))
+  try {
+    assert.equal(nativeDataIn(join(dir, 'none')), false)
+    for (const s of ['prometheus', 'loki', 'tempo', 'run', 'grafana']) mkdirSync(join(dir, s))
+    writeFileSync(join(dir, 'run', 'loki.pid'), '1')
+    writeFileSync(join(dir, 'grafana', 'grafana.db'), '')
+    assert.equal(nativeDataIn(dir), false)
+    writeFileSync(join(dir, 'tempo', 'made-up-block'), '')
+    // without the mark the folder is not this stack's
+    assert.equal(nativeDataIn(dir), false)
+    writeFileSync(join(dir, DATA_MARK), '')
+    assert.equal(nativeDataIn(dir), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// --- the way, as start takes it ---
+
+// What a data folder may hold with no native data in it, each one of the made-up worlds the stop
+// below was judged on: what a first start that failed at its download leaves (the cache, a config
+// file), the export keys, what the native stack leaves with its stores empty, the graphics card's
+// pid file, a store's data without the stack's mark (a stranger's), the mark alone, Alloy's config,
+// and this command's volumes, which a Docker that does not answer cannot be asked for.
+const SVC = ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana']
+const put = (c, path, text = '') => {
+  mkdirSync(dirname(join(c.env.SKYGGN_GRAFANA_DATA, path)), { recursive: true })
+  writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, path), text)
+}
+const TRACES = [
+  ['a cache alone', () => {}],
+  ['a config file', c => c.remember({ keepDays: 30 })],
+  ['the export keys', async c => assert.equal((await c.run(['on', '--settings', c.settings])).code, 0)],
+  ['the native services\' pid files, the stores empty', c => {
+    put(c, DATA_MARK, 'skyggn grafana stack data\n')
+    for (const s of ['prometheus', 'loki', 'tempo']) mkdirSync(join(c.env.SKYGGN_GRAFANA_DATA, s), { recursive: true })
+    for (const s of SVC) put(c, `run/${s}.pid`, '999999999\n')
+  }],
+  ['the graphics card\'s pid file', c => put(c, 'run/gpu.pid', '999999999\n')],
+  ['a store\'s data without the mark', c => put(c, 'loki/made-up-chunk', 'x')],
+  ['the mark alone', c => put(c, DATA_MARK, 'skyggn grafana stack data\n')],
+  ['the mark and Alloy\'s config', c => { put(c, DATA_MARK, 'skyggn grafana stack data\n'); put(c, 'conf-alloy/config.alloy') }],
+  ['this command\'s volumes', c => writeFileSync(join(c.dir, 'docker.pids.volumes'), 'skyggn-grafana_loki\n')],
+]
+const KINDS = { nodaemon: ['nodaemon', 'Docker\'s daemon does not answer'], refuse: ['refused', 'Docker refuses this shell'], nocompose: ['nocompose', 'no docker compose here'] }
+
+test('nothing remembered, no native data, and a docker command that does not answer: start stops, naming what gets Docker answering and start --native, whatever else the data folder holds', { timeout: 180_000 }, async () => {
+  const cases = [
+    ...TRACES.map(([what, make]) => ['nodaemon', {}, what, make]),
+    ['refuse', {}, ...TRACES[0]], ['nocompose', {}, ...TRACES[5]],
+    // on Linux x86_64 outside WSL, the fix is Docker's own service
+    ['nodaemon', { ubuntu: true }, ...TRACES[3]],
+  ]
+  for (const [mode, system, what, make] of cases) {
+    const c = await wayCase(mode, system)
+    try {
+      await make(c)
+      const saved = savedOf(c.env)
+      const r = await c.start()
+      const [kind, why] = KINDS[mode]
+      const fix = dockerFix(kind, { platform: 'linux', wsl: !system.ubuntu && (/microsoft/i.test(release()) || Boolean(c.env.WSL_DISTRO_NAME)) })
+      assert.equal(r.code, 1, `${mode} ${what}: ${r.out}`)
+      assert.equal(r.err.trim(), `${why}: ${fix} and run this again, or start --native to run the stack natively (which is then remembered)`, `${mode} ${what}`)
+      assert.doesNotMatch(r.out, /starting the stack/, `${mode} ${what}`)
+      assert.equal(upUnderDocker(c.docker.log()), false, `${mode} ${what}`)
+      assert.deepEqual(savedOf(c.env), saved, `${mode} ${what}`)
+    } finally {
+      c.done()
+    }
+  }
+  // the line's other way: start --native starts the stack natively and remembers it
+  const n = await wayCase('nodaemon')
+  try {
+    const r = await n.start('--native')
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(lines(r.out)[0], 'starting the stack natively')
+    assert.equal(savedOf(n.env).way, 'native')
+    const again = await n.run(['down'])
+    assert.equal(again.code, 0)
+    assert.equal(lines((await n.start()).out)[0], 'starting the stack natively')
+  } finally {
+    n.done()
+  }
+})
+
+test('a docker on the PATH that is a link to a path that is not there is a docker command that does not answer, by the system\'s words; a link that resolves is run, and no docker at all is none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-start-way-spec-'))
+  try {
+    const [gone, plain, link, none] = ['gone', 'plain', 'link', 'none'].map(d => join(dir, d))
+    for (const d of [gone, plain, link, none]) mkdirSync(d)
+    symlinkSync(join(dir, 'made-up-docker-desktop', 'docker'), join(gone, 'docker'))
+    writeFileSync(join(plain, 'docker'), '')
+    symlinkSync(join(plain, 'docker'), join(link, 'docker'))
+    assert.deepEqual(dockerLink([none, gone].join(':')), { path: join(gone, 'docker') })
+    // the first docker on the PATH is the one judged: a plain file, or a link that resolves, ends the search
+    assert.equal(dockerLink([plain, gone].join(':')), null)
+    assert.equal(dockerLink([link, gone].join(':')), null)
+    assert.equal(dockerLink(none), null)
+    assert.equal(dockerLink(undefined), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const enoent = { error: Object.assign(new Error('spawnSync docker ENOENT'), { code: 'ENOENT' }) }
+  const link = { path: '/made-up/bin/docker' }
+  const wsl = dockerVerdict(enoent, undefined, { link, platform: 'linux', wsl: true })
+  assert.deepEqual(wsl, { kind: 'stopped', why: 'Docker Desktop is not running (the docker command is a link to a path that is not there)', line: 'Docker Desktop is not running (the docker command is a link to a path that is not there): start Docker Desktop, then run this again' })
+  assert.equal(dockerVerdict(enoent, undefined, { link, platform: 'darwin' }).why, dockerStopped({ platform: 'darwin' }))
+  // on macOS and on Linux outside Windows the link itself is what is seen, and the step is to repair
+  // or reinstall Docker: only in Windows' Linux side is it Docker Desktop not running
+  assert.deepEqual(dockerVerdict(enoent, undefined, { link, platform: 'darwin', wsl: false }), { kind: 'stopped', why: 'the docker command is a link to a path that is not there', line: 'the docker command is a link to a path that is not there: repair or reinstall Docker Desktop, then run this again' })
+  assert.equal(dockerVerdict(enoent, undefined, { link, platform: 'linux', wsl: false }).line, 'the docker command is a link to a path that is not there: repair or reinstall Docker, then run this again')
+  assert.equal(dockerVerdict(enoent, undefined, { link: null, platform: 'linux', wsl: true }).kind, 'absent')
+  assert.equal(dockerVerdict(enoent).kind, 'absent')
+  for (const [system, why, fix] of [
+    [{ platform: 'linux', wsl: true }, 'Docker Desktop is not running (the docker command is a link to a path that is not there)', 'start Docker Desktop'],
+    [{ platform: 'darwin', wsl: false }, 'the docker command is a link to a path that is not there', 'repair or reinstall Docker Desktop'],
+    [{ platform: 'darwin', wsl: true }, 'the docker command is a link to a path that is not there', 'repair or reinstall Docker Desktop'],
+    [{ platform: 'win32' }, 'the docker command is a link to a path that is not there', 'repair or reinstall Docker Desktop'],
+    [{ platform: 'linux', wsl: false }, 'the docker command is a link to a path that is not there', 'repair or reinstall Docker'],
+    [{ platform: 'linux' }, 'the docker command is a link to a path that is not there', 'repair or reinstall Docker'],
+  ]) {
+    assert.deepEqual([dockerStopped(system), dockerFix('stopped', system)], [why, fix], JSON.stringify(system))
+    if (!system.wsl || system.platform !== 'linux') assert.doesNotMatch(`${dockerStopped(system)}: ${dockerFix('stopped', system)}`, /not running|start Docker/, JSON.stringify(system))
+  }
+})
+
+test('nothing remembered, no native data, and a docker that is a link to a path that is not there: start stops, downloads nothing and keeps no way; a link that resolves to a docker whose daemon does not answer stops it as before', { timeout: 120_000 }, async () => {
+  const system = { platform: 'linux', wsl: /microsoft/i.test(release()) }
+  const files = d => { try { return readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)])) } catch { return [] } }
+  for (const [what, make] of [TRACES[0], TRACES[1]]) {
+    const c = await wayCase('dangling', { cache: false })
+    try {
+      await make(c)
+      const saved = savedOf(c.env)
+      const r = await c.start()
+      assert.equal(r.code, 1, `${what}: ${r.out}${r.err}`)
+      assert.equal(r.err.trim(), `${dockerStopped(system)}: ${dockerFix('stopped', system)} and run this again, or start --native to run the stack natively (which is then remembered)`, what)
+      assert.doesNotMatch(r.out, /starting the stack|fetching/, what)
+      assert.deepEqual(files(c.env.SKYGGN_GRAFANA_CACHE), [], what)
+      assert.equal(nativeDataIn(c.env.SKYGGN_GRAFANA_DATA), false, what)
+      assert.deepEqual(savedOf(c.env), saved, what)
+      assert.equal(savedOf(c.env).way, undefined, what)
+      // --docker stops in the same words
+      const d = await c.start('--docker')
+      assert.equal(d.err.trim(), `${dockerStopped(system)}: ${dockerFix('stopped', system)}, then run this again`, what)
+    } finally {
+      c.done()
+    }
+  }
+  const l = await wayCase('linked-nodaemon')
+  try {
+    const r = await l.start()
+    assert.equal(r.code, 1, r.out + r.err)
+    assert.equal(r.err.trim(), `Docker's daemon does not answer: ${dockerFix('nodaemon', system)} and run this again, or start --native to run the stack natively (which is then remembered)`)
+    assert.match(l.docker.log(), /^compose version$/m)
+    assert.equal(savedOf(l.env).way, undefined)
+  } finally {
+    l.done()
+  }
+})
+
+test('nothing remembered and no docker command at all: start takes the native stack, whatever the data folder holds', { timeout: 120_000 }, async () => {
+  for (const [what, make] of [TRACES[0], TRACES[1], TRACES[2], TRACES[3], TRACES[4], TRACES[5]]) {
+    const c = await wayCase('absent')
+    try {
+      await make(c)
+      const r = await c.start()
+      assert.equal(lines(r.out)[0], 'starting the stack natively (no Docker here)', `${what}: ${r.err}${r.out}`)
+      assert.doesNotMatch(r.out + r.err, /ran under Docker|start --native/, what)
+      // a data folder that holds something without the stack's mark is not taken: the native up refuses
+      // it, in its own words
+      if (/graphics card|without the mark/.test(what)) assert.match(r.err, /does not look like this stack's data: nothing written$/m)
+      else assert.deepEqual([r.code, savedOf(c.env).way], [0, 'native'], `${what}: ${r.err}`)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('nothing remembered and the native stores holding data: start starts natively though Docker answers; with this command\'s volumes too, it stops, naming both flags', { timeout: 90_000 }, async () => {
+  const c = await wayCase('ok')
+  try {
+    mkdirSync(join(c.env.SKYGGN_GRAFANA_DATA, 'loki'), { recursive: true })
+    writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, 'loki', 'made-up-chunk'), 'x')
+    writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, DATA_MARK), 'skyggn grafana stack data\n')
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(lines(r.out)[0], `starting the stack natively (its data is in ${c.env.SKYGGN_GRAFANA_DATA})`)
+    assert.equal(upUnderDocker(c.docker.log()), false, c.docker.log())
+    assert.equal(savedOf(c.env).way, 'native')
+  } finally {
+    c.done()
+  }
+  const d = await wayCase('ok')
+  try {
+    mkdirSync(join(d.env.SKYGGN_GRAFANA_DATA, 'loki'), { recursive: true })
+    writeFileSync(join(d.env.SKYGGN_GRAFANA_DATA, 'loki', 'made-up-chunk'), 'x')
+    writeFileSync(join(d.env.SKYGGN_GRAFANA_DATA, DATA_MARK), 'skyggn grafana stack data\n')
+    writeFileSync(join(d.dir, 'docker.pids.volumes'), 'skyggn-grafana_loki\n')
+    const r = await d.start()
+    assert.equal(r.code, 1, r.out)
+    assert.equal(r.err.trim(), `the stack's data is both in ${d.env.SKYGGN_GRAFANA_DATA} (natively) and in Docker's volumes (compose project skyggn-grafana): start --native or start --docker says which to start`)
+    assert.equal(upUnderDocker(d.docker.log()), false)
+    assert.equal(savedOf(d.env).way, undefined)
+    // a flag says which
+    const n = await d.start('--docker')
+    assert.equal(n.code, 0, n.err + n.out)
+    assert.equal(savedOf(d.env).way, 'docker')
+  } finally {
+    d.done()
+  }
+})
+
+test('a native start remembers native, and a bare start after a stop starts natively again', { timeout: 60_000 }, async () => {
+  const c = await wayCase('absent')
+  try {
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(lines(r.out)[0], 'starting the stack natively (no Docker here)')
+    assert.equal(savedOf(c.env).way, 'native')
+    assert.equal((await c.run(['down'])).code, 0)
+    const again = await c.start()
+    assert.equal(again.code, 0, again.err + again.out)
+    assert.equal(lines(again.out)[0], 'starting the stack natively')
+    assert.equal(savedOf(c.env).way, 'native')
+  } finally {
+    c.done()
+  }
+})
+
+test('a start under Docker remembers docker', { timeout: 60_000 }, async () => {
+  const c = await wayCase('ok')
+  try {
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+    assert.equal(savedOf(c.env).way, 'docker')
+    // and its other keys are as they were: the way is one more key, nothing taken
+    assert.deepEqual(Object.keys(readSaved(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8'), 'f')), ['way'])
+  } finally {
+    c.done()
+  }
+})
+
+test('with native remembered, a bare start starts natively though Docker answers', { timeout: 60_000 }, async () => {
+  const c = await wayCase('ok')
+  try {
+    c.remember({ keepDays: 30, way: 'native' })
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(lines(r.out)[0], 'starting the stack natively')
+    assert.equal(upUnderDocker(c.docker.log()), false, c.docker.log())
+    assert.deepEqual(savedOf(c.env), { keepDays: 30, way: 'native' })
+  } finally {
+    c.done()
+  }
+})
+
+test('with docker remembered, a bare start runs Docker; one that does not answer stops it, naming --native', { timeout: 60_000 }, async () => {
+  const c = await wayCase('ok')
+  try {
+    c.remember({ way: 'docker' })
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+  } finally {
+    c.done()
+  }
+  for (const [mode, why] of [['absent', 'no Docker here'], ['nodaemon', 'Docker\'s daemon does not answer'], ['refuse', 'Docker refuses this shell']]) {
+    const d = await wayCase(mode)
+    try {
+      d.remember({ way: 'docker' })
+      const r = await d.start()
+      assert.equal(r.code, 1, mode)
+      assert.equal(r.err.trim(), `${why}, and the stack last ran under Docker: once Docker answers, run this again; start --native runs the native stack, with its own data`)
+      assert.equal(existsSync(d.env.SKYGGN_GRAFANA_DATA), false, mode)
+      assert.equal(savedOf(d.env).way, 'docker')
+    } finally {
+      d.done()
+    }
+  }
+})
+
+test('--docker and --native win over the way remembered, and are remembered', { timeout: 90_000 }, async () => {
+  const c = await wayCase('ok')
+  try {
+    c.remember({ way: 'native' })
+    const r = await c.start('--docker')
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+    assert.equal(savedOf(c.env).way, 'docker')
+    assert.equal((await c.run(['stop', '--settings', c.settings])).code, 0)
+    const n = await c.start('--native')
+    assert.equal(n.code, 0, n.err + n.out)
+    assert.equal(lines(n.out)[0], 'starting the stack natively')
+    assert.equal(savedOf(c.env).way, 'native')
+  } finally {
+    c.done()
+  }
+})
+
+test('with nothing remembered, start runs Docker when it answers and the native stack where there is no docker command', { timeout: 60_000 }, async () => {
+  for (const [mode, first, way] of [['ok', /^starting the stack with Docker/, 'docker'], ['absent', /^starting the stack natively \(no Docker here\)$/, 'native']]) {
+    const c = await wayCase(mode)
+    try {
+      const r = await c.start()
+      assert.equal(r.code, 0, r.err + r.out)
+      assert.match(lines(r.out)[0], first)
+      assert.equal(savedOf(c.env).way, way)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('native remembered where the native stack cannot run: the rule with nothing remembered', { timeout: 60_000 }, async () => {
+  const c = await wayCase('ok', { arm64: true })
+  try {
+    c.remember({ way: 'native' })
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+    assert.equal(savedOf(c.env).way, 'docker')
+  } finally {
+    c.done()
+  }
+  const d = await wayCase('absent', { arm64: true })
+  try {
+    d.remember({ way: 'native' })
+    const r = await d.start()
+    assert.equal(r.code, 1)
+    assert.equal(r.err.trim(), 'no Docker here, and the native stack runs on linux x86_64 only: install Docker, then run this again')
+  } finally {
+    d.done()
+  }
+})
+
+test('where no stack can run, start\'s fix follows what Docker said and the system: install, start its service, or Docker Desktop on Windows\' Linux side', { timeout: 60_000 }, async () => {
+  for (const [docker, wsl, fix] of [
+    ['nodaemon', false, 'Docker\'s daemon does not answer, and the native stack runs on linux x86_64 only: start Docker (its service), then run this again'],
+    ['nocompose', false, 'no docker compose here, and the native stack runs on linux x86_64 only: install Docker\'s compose plugin, then run this again'],
+    ['refuse', false, 'Docker refuses this shell, and the native stack runs on linux x86_64 only: log in again after joining the docker group, then run this again'],
+    ['absent', true, 'no Docker here, and the native stack runs on linux x86_64 only: install Docker Desktop, then run this again'],
+    ['nodaemon', true, 'Docker\'s daemon does not answer, and the native stack runs on linux x86_64 only: start Docker Desktop, then run this again'],
+  ]) {
+    const c = await wayCase(docker, { arm64: true, wsl })
+    try {
+      const r = await c.start()
+      assert.equal(r.code, 1, `${docker} ${wsl}: ${r.out}`)
+      assert.equal(r.err.trim(), fix, `${docker} ${wsl}`)
+      assert.doesNotMatch(c.docker.log(), /\bup -d\b/)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('a way that is neither is refused in the config file\'s own words, by start and by status', { timeout: 30_000 }, async () => {
+  const c = await wayCase('absent')
+  try {
+    for (const bad of ['podman', 'Native', '', 1, null]) {
+      c.remember({ way: bad })
+      const line = `${c.env.SKYGGN_GRAFANA_CONFIG}: way must be "native" or "docker" or left out, not ${JSON.stringify(bad)}`
+      for (const args of [['start', '--yes', '--settings', c.settings], ['status']]) {
+        const r = await c.run(args)
+        assert.deepEqual([r.code, r.err.trim()], [1, line], `${args[0]} ${JSON.stringify(bad)}`)
+      }
+      assert.equal(existsSync(c.env.SKYGGN_GRAFANA_DATA), false)
+    }
+    // both ways, and none, are read
+    for (const way of ['native', 'docker', undefined]) assert.deepEqual(readSaved(JSON.stringify({ way }), 'f'), way ? { way } : {})
+  } finally {
+    c.done()
+  }
+})
+
+test('up remembers native; a start beside a stack this command did not start remembers nothing', { timeout: 60_000 }, async () => {
+  const c = await wayCase('absent')
+  try {
+    c.remember({ way: 'docker' })
+    const r = await c.run(['up'])
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(savedOf(c.env).way, 'native')
+  } finally {
+    c.done()
+  }
+  const d = await wayCase('absent')
+  const close = await strangerStack(d.env.SKYGGN_GRAFANA_OFFSET)
+  try {
+    const r = await d.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(lines(r.out)[0], 'stack already up, not started by this command')
+    assert.equal(savedOf(d.env).way, undefined)
+  } finally {
+    close()
+    d.done()
+  }
+})
+
+test('what a first start downloads comes from the pinned builds: about 768 MB natively, Alloy 181 MB more; under Docker images that take about 3.0 GB on disk, Alloy\'s 1.0 GB more', { timeout: 60_000 }, async () => {
+  assert.equal(DOWNLOAD.native, VERSIONS.reduce((n, v) => n + v.size, 0))
+  assert.equal(DOWNLOAD.alloy, ALLOY.size)
+  // the images' sizes as Docker 29.9.3 gave them: prometheus, loki, tempo, the collector, grafana; Alloy's
+  assert.equal(DOWNLOAD.images, 389354260 + 219859336 + 178103877 + 228771710 + 2017257317)
+  assert.equal(DOWNLOAD.alloyImage, 956889160)
+  assert.deepEqual([mb(DOWNLOAD.native), mb(DOWNLOAD.alloy), gb(DOWNLOAD.images), gb(DOWNLOAD.alloyImage)], [768, 181, '3.0', '1.0'])
+  // and start says the images' figure from it, with Alloy's where Alloy is the collector
+  const c = await wayCase('ok')
+  try {
+    const r = await c.start('--docker')
+    assert.equal(lines(r.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+  } finally {
+    c.done()
+  }
+  const a = await wayCase('ok')
+  try {
+    const r = await a.start('--docker', '--alloy')
+    assert.equal(lines(r.out)[0], 'starting the stack with Docker (the first time pulls its images, about 4.0 GB on disk)', r.out + r.err)
+  } finally {
+    a.done()
+  }
+})

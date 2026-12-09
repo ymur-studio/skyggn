@@ -1,0 +1,15 @@
+apiVersion: 1
+
+providers:
+  - name: skyggn
+    orgId: 1
+    folder: skyggn
+    folderUid: skyggn
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    # an edited dashboard file shows within seconds, with no restart
+    updateIntervalSeconds: 10
+    options:
+      path: ${SKYGGN_GRAFANA_DASHBOARDS}
+      foldersFromFilesStructure: false

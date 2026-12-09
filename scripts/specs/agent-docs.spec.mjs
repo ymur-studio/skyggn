@@ -1,0 +1,229 @@
+// The shape of what agents read: CLAUDE.md is a short core with a map, and the rest is in topic
+// files under docs/agents that nothing loads unasked. Pure: it reads files and runs nothing.
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { codeOf } from '../lib/code.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const read = rel => readFileSync(join(ROOT, rel), 'utf8')
+const CORE = 'CLAUDE.md'
+const TOPICS = 'docs/agents'
+const MAX_LINES = 200 // CLAUDE.md stays under this many lines
+const MAX_LINE = 400 // and no line of it longer than a few sentences
+const LIMIT = 1200 // no file under hooks/ longer than this, unless CLAUDE.md lists it as an exception
+const EXCEPTIONS = '## Over the line limit'
+const MAP = '## The map'
+const LIST = '## Topic files'
+
+const filesIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true })
+  .flatMap(e => (e.isDirectory() ? filesIn(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
+// Under hooks/, a dotfile (an editor's swap file, a .DS_Store) is no part of the mod, unless it
+// ends as a source file does.
+const shown = name => !name.startsWith('.') || /\.[cm]?[jt]sx?$/.test(name)
+const hooksIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).filter(e => shown(e.name))
+  .flatMap(e => (e.isDirectory() ? hooksIn(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
+const lineCount = rel => read(rel).split('\n').length - (read(rel).endsWith('\n') ? 1 : 0)
+const core = () => read(CORE)
+const topics = () => filesIn(TOPICS)
+// The text of one section of CLAUDE.md, from its heading to the next.
+const section = heading => {
+  const text = core()
+  const at = text.indexOf(`\n${heading}\n`)
+  assert.ok(at >= 0, `CLAUDE.md has no "${heading}" section`)
+  return text.slice(at + heading.length + 2).split(/\n## /)[0]
+}
+// A section's list items, each with the indented lines that carry it on.
+const items = text => text.split('\n').reduce((all, line) => {
+  if (line.startsWith('- ')) all.push(line.slice(2))
+  else if (/^\s+\S/.test(line) && all.length && !/^\s+- /.test(line)) all[all.length - 1] += ` ${line.trim()}`
+  return all
+}, [])
+
+test('CLAUDE.md is under 200 lines, none of them longer than a few sentences', () => {
+  const lines = core().replace(/\n$/, '').split('\n')
+  assert.ok(lines.length < MAX_LINES, `CLAUDE.md has ${lines.length} lines`)
+  const long = lines.map((l, i) => [i + 1, [...l].length]).filter(([, n]) => n > MAX_LINE)
+  assert.deepEqual(long, [], 'lines of CLAUDE.md over 400 characters (line, length)')
+})
+
+test('every topic file CLAUDE.md names exists, and every file under docs/agents is named in it', () => {
+  // A path counts only where it starts: old/docs/agents/x.md names no topic file.
+  const named = [...new Set(core().match(/(?<![\w./-])docs\/agents\/[\w./-]*[\w/]/g) ?? [])]
+  assert.ok(named.length > 0, 'CLAUDE.md names no topic file')
+  for (const f of named) assert.ok(existsSync(join(ROOT, f)), `CLAUDE.md names ${f}, which is not there`)
+  // Each topic file has its own line in the list at the end, which says what it holds.
+  const listed = items(section(LIST)).map(item => item.match(/^`(docs\/agents\/[^`]+)`: \S/)?.[1] ?? item)
+  for (const f of listed) assert.ok(f.startsWith(`${TOPICS}/`) && f.endsWith('.md') && existsSync(join(ROOT, f)), `"${LIST}" lists ${f}, which is not a topic file there`)
+  for (const f of topics()) assert.ok(listed.includes(f), `${f} is not listed under "${LIST}" in CLAUDE.md`)
+})
+
+test('no topic file is called CLAUDE.md, so nothing loads one unasked, and each opens with a line on what it is', () => {
+  for (const f of topics()) {
+    assert.ok(f.endsWith('.md'), `${f} is not a .md file`)
+    assert.notEqual(f.split('/').pop().toLowerCase(), 'claude.md', `${f} would be loaded unasked`)
+    const [first, ...rest] = read(f).split('\n')
+    assert.ok(first.trim().length > 20 && !first.startsWith('#'), `${f} does not open with a line on what it is and when to read it`)
+    assert.ok(rest.some(l => l.startsWith('#')) && rest.some(l => l.trim() && !l.startsWith('#')), `${f} holds nothing past its opening line`)
+  }
+})
+
+test('the map names every file under hooks/, a folder by its name with its files in a topic file', () => {
+  // Only the map counts: a file named in a working rule or an exception is not mapped.
+  const text = section(MAP)
+  const docs = topics().map(read).join('\n')
+  for (const e of readdirSync(join(ROOT, 'hooks'), { withFileTypes: true }).filter(e => shown(e.name))) {
+    if (e.isFile()) assert.ok(text.includes(`\`hooks/${e.name}\``), `the map in CLAUDE.md does not name hooks/${e.name}`)
+    else {
+      assert.ok(text.includes(`\`hooks/${e.name}/\``), `the map in CLAUDE.md does not name the folder hooks/${e.name}/`)
+      for (const f of hooksIn(`hooks/${e.name}`)) assert.ok(docs.includes(`\`${f}\``), `no topic file names ${f}`)
+    }
+  }
+})
+
+test('each area of the map names its topic file, and every test or spec it names is there', () => {
+  const lines = section(MAP).split('\n')
+  const areas = lines.filter(l => l.startsWith('- **'))
+  assert.ok(areas.length >= 10, `the map has ${areas.length} areas`)
+  for (const a of areas) assert.match(a, /`docs\/agents\/[\w./-]+\.md`/, `this area of the map names no topic file: ${a.slice(0, 80)}`)
+  // In a Tests line a name is a file of tests/ until the word spec, and a spec of scripts/specs after it.
+  const named = lines.map(l => l.match(/^\s*- (Tests|Specs?):(.*)$/)).filter(Boolean).flatMap(([, head, rest]) => rest.split(';').flatMap(part => {
+    let kind = head === 'Tests' ? 'test' : 'spec'
+    return [...part.matchAll(/\bspecs?\b|`([^`]+)`/gi)].flatMap(([word, name]) => {
+      if (!name) { kind = 'spec'; return [] }
+      return [name.includes('/') ? name : kind === 'test' ? `tests/${name}.test.tsx` : `scripts/specs/${name}.spec.mjs`]
+    })
+  }))
+  assert.ok(named.length >= 30, `the map names ${named.length} tests and specs`)
+  for (const f of named) assert.ok(existsSync(join(ROOT, f)), `the map names ${f}, which is not there`)
+})
+
+test('every file under hooks/ that CLAUDE.md or a topic file names exists', () => {
+  for (const f of [CORE, ...topics()]) {
+    for (const [, path] of read(f).matchAll(/`(hooks\/[\w./-]*)`/g)) {
+      assert.ok(existsSync(join(ROOT, path)), `${f} names ${path}, which is not there`)
+      if (path.endsWith('/')) assert.ok(statSync(join(ROOT, path)).isDirectory(), `${f} names ${path} as a folder`)
+    }
+  }
+})
+
+test('no file under hooks/ is over 1,200 lines unless CLAUDE.md lists it as an exception with its reason', () => {
+  // An exception's reason may go on over the indented lines below it.
+  const entries = items(section(EXCEPTIONS)).map(item => item.match(/^`(hooks\/[^`]+)`:? *(.*)$/) ?? [item, item, ''])
+  const listed = new Map(entries.map(([, path, why]) => [path, why]))
+  for (const f of hooksIn('hooks')) {
+    const n = lineCount(f)
+    if (n <= LIMIT) continue
+    assert.ok(listed.has(f), `${f} has ${n} lines and is not listed under "${EXCEPTIONS}"`)
+    assert.ok(listed.get(f).length >= 60, `${f} is listed under "${EXCEPTIONS}" with no reason`)
+  }
+  // And nothing is listed that is not over the limit: a file that was cut down, or is gone.
+  for (const [f] of listed) assert.ok(existsSync(join(ROOT, f)) && statSync(join(ROOT, f)).isFile() && lineCount(f) > LIMIT, `${f} is listed under "${EXCEPTIONS}" but is not a file over ${LIMIT} lines`)
+})
+
+// --- every code name the agents' docs give is in the tree ---
+
+// Where a code name has to be found: the folders that hold the code, its types, tests and stack.
+const CODE_DIRS = ['hooks', 'types', 'scripts', 'tests', 'internal', 'cmd', 'grafana']
+// The names the docs give that are not skyggn's own text, each with where it lives.
+export const OUTSIDE_NAMES = {
+  'run/identity': "a file in the stack's data folder, written at run time; the code joins it from `run` and `identity`",
+  'run/otelcol.kind': "a file in the stack's data folder, written at run time; the code joins it from `run` and `otelcol.kind`",
+  '.ci/look/': "the CI stage's output folder for the look's pictures, ignored by git",
+  isPromptCovered: "Claude Code's own API, in its types, which the mod's build reads from outside the repo",
+  SvgProps: "Claude Code's own type, in its types, which the mod's build reads from outside the repo",
+  extractV2Inputs: "a function of Grafana's own code (13.3.1), which the docs name for how an import reads a v2 file",
+  TimelineChart: "a panel of Grafana's own code (13.3.1), which the docs name for how a state timeline draws",
+  nullInsertThreshold: "an option of Grafana's own code (13.3.1), which the docs name for how a state timeline draws",
+  toMatchSnapshot: "a test API of other runners that the mod's sandbox does not have",
+  xAll: 'a made-up session id the doc gives to show what the inner label_replace reads as x, not a name of the code',
+}
+const EXT = 'md|mjs|cjs|js|ts|tsx|json|go|sh|ya?ml|txt|png|alloy|ini|toml|py|mod|sum'
+const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// The code names in a text's backticks, each with its line and shape: a path (a/b, a/b/), a file
+// (name.ext), camelCase or PascalCase, SCREAMING_CASE. A trailing () is not part of the name.
+export function codeNames(text) {
+  return text.split('\n').flatMap((line, i) => [...line.matchAll(/`([^`\n]+)`/g)].flatMap(([, raw]) => {
+    const name = raw.replace(/\(\)$/, '')
+    const kind = /^[\w.-]+(\/[\w.*-]+)+\/?$/.test(name) ? 'path'
+      : new RegExp(`^\\.?[\\w-]+(\\.[\\w-]+)*\\.(${EXT})$`).test(name) ? 'file'
+        : /^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(name) || /^[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*$/.test(name) ? 'camel'
+          : /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(name) || /^[A-Z]{3,}$/.test(name) ? 'scream'
+            : null
+    return kind ? [{ line: i + 1, name, kind }] : []
+  }))
+}
+
+// Whether a name is in the tree, given its paths (files and folders) and the code's text (codeText:
+// the specs and tests without their strings, so a name a spec quotes, as a plant or a pin, is not
+// found there): a path or a file by a path that ends with it (a * standing for any part of a name),
+// or by the code that gives it; a camel or screaming name as a whole word of the code.
+export function found({ name, kind }, { paths, code }) {
+  if (kind === 'path' || kind === 'file') {
+    const tail = new RegExp(`(^|/)${escape(name.replace(/\/$/, '')).replace(/\\\*/g, '[^/]*')}$`)
+    return paths.some(p => tail.test(p)) || code.includes(name)
+  }
+  return new RegExp(String.raw`(?<![\w$])${escape(name)}(?![\w$])`).test(code)
+}
+
+// The names the docs give that are not found, as file:line: name, and the allow list's own faults:
+// an entry the tree has after all, one no doc gives, or one with no reason.
+export function namesWrong(docs, tree, allowed = OUTSIDE_NAMES) {
+  const given = Object.entries(docs).flatMap(([f, text]) => codeNames(text).map(n => ({ ...n, f })))
+  const missing = given.filter(n => !found(n, tree) && !(n.name in allowed)).map(n => `${n.f}:${n.line}: ${n.name}`)
+  const stale = Object.entries(allowed).flatMap(([name, why]) => [
+    ...(given.some(n => n.name === name) ? [] : [`${name}: allowed, and no doc gives it`]),
+    ...(given.some(n => n.name === name && found(n, tree)) ? [`${name}: allowed, and the tree has it`] : []),
+    ...(why.length >= 20 ? [] : [`${name}: allowed with no reason`]),
+  ])
+  return [...missing, ...stale]
+}
+
+// The text of a file of the code as found reads it: a spec's or a test's script without its strings,
+// comments and regular expressions, and every other file whole.
+const codeText = (f, text) => (/^(scripts\/specs|tests)\/.*\.(mjs|js|ts|tsx)$/.test(f) ? codeOf(text, true) : text)
+// The tree as namesWrong reads it: every file and folder's path, and the text of the code (this
+// spec left out, since its allow list names every outside name).
+function theTree() {
+  const walk = dir => readdirSync(join(ROOT, dir), { withFileTypes: true })
+    .flatMap(e => (e.name === 'node_modules' ? [] : e.isDirectory() ? [`${dir}/${e.name}/`, ...walk(`${dir}/${e.name}`)] : [`${dir}/${e.name}`]))
+  const inDirs = CODE_DIRS.filter(d => existsSync(join(ROOT, d))).flatMap(d => [`${d}/`, ...walk(d)])
+  const paths = [...inDirs, ...walk('docs'), ...readdirSync(ROOT, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)].map(p => p.replace(/\/$/, ''))
+  const self = 'scripts/specs/agent-docs.spec.mjs'
+  const code = inDirs.filter(f => !f.endsWith('/') && f !== self && !/\.png$/.test(f)).map(f => codeText(f, readFileSync(join(ROOT, f), 'utf8'))).join('\n')
+  return { paths, code }
+}
+
+test('every code name in backticks in CLAUDE.md and docs/agents is in the tree, or on the short list of outside names with its reason', () => {
+  const docs = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
+  assert.ok(codeNames(Object.values(docs).join('\n')).length > 300, 'the docs give a few hundred code names')
+  assert.deepEqual(namesWrong(docs, theTree()), [])
+})
+
+test('a code name the tree does not have fails, as do a stale or bare allow-list entry; the names the tree has pass', () => {
+  const tree = { paths: ['hooks/register.tsx', 'hooks/look', 'scripts/lib/doctor.mjs', 'docs/agents/stack.md'], code: 'export const LINES = []\nexport function judgeLine(x) {}\nconst o = { $judge: 1 }\n' }
+  // valid: each shape found, a trailing () and a folder's slash taken off, a * for a part of a name
+  const valid = '`hooks/register.tsx`, `register.tsx`, `hooks/look/`, `scripts/lib/*.mjs`, `doctor.mjs`, `judgeLine()`, `LINES`, `docs/agents/stack.md`, `not code`, `--yes`'
+  assert.deepEqual(namesWrong({ 'docs/agents/a.md': valid }, tree, {}), [])
+  // planted: a name the code no longer has, a file name misspelled, a part of a word, and one the allow list gives as outside
+  assert.deepEqual(namesWrong({ 'docs/agents/a.md': 'x\n`hasMoreAtTop` and `hooks/registr.tsx`, `judge`, `LINE_S`, `SvgProps`' }, tree, {}),
+    ['docs/agents/a.md:2: hasMoreAtTop', 'docs/agents/a.md:2: hooks/registr.tsx', 'docs/agents/a.md:2: LINE_S', 'docs/agents/a.md:2: SvgProps'])
+  assert.deepEqual(namesWrong({ 'CLAUDE.md': '`SvgProps`' }, tree, { SvgProps: "Claude Code's own type, outside the repo" }), [])
+  // planted: an entry for a name the tree has, one no doc gives, one with no reason
+  assert.deepEqual(namesWrong({ 'CLAUDE.md': '`judgeLine` `SvgProps`' }, tree, { judgeLine: 'a name of the code, listed by mistake', ifVersion: "Claude Code's own API, outside the repo", SvgProps: 'theirs' }),
+    ['judgeLine: allowed, and the tree has it', 'ifVersion: allowed, and no doc gives it', 'SvgProps: allowed with no reason'])
+})
+
+test('a name that only a spec or a test quotes is not found: a path, a file, a camel and a screaming name, each a plant; one a spec defines is', () => {
+  const spec = "const PLANT = 'scripts/lib/grafana-share.mjs grafana-share.mjs madeUpGone MADE_UP_GONE'\nassert.match(x, /madeUpRegex/)\n// madeUpComment\nexport function madeUpHelper() {}\nconst MADE_UP_KEPT = 1\n"
+  const test = "it('names madeUpTitle', () => {})\n"
+  const tree = { paths: ['scripts/lib/grafana.mjs', 'scripts/specs/fakes.mjs'], code: [codeText('scripts/specs/x.spec.mjs', spec), codeText('tests/x.test.ts', test), codeText('scripts/lib/a.mjs', "const s = 'madeUpInLib'")].join('\n') }
+  const docs = { 'docs/agents/a.md': '`scripts/lib/grafana-share.mjs` `grafana-share.mjs` `madeUpGone` `MADE_UP_GONE` `madeUpRegex` `madeUpComment` `madeUpTitle`' }
+  assert.deepEqual(namesWrong(docs, tree, {}), ['scripts/lib/grafana-share.mjs', 'grafana-share.mjs', 'madeUpGone', 'MADE_UP_GONE', 'madeUpRegex', 'madeUpComment', 'madeUpTitle'].map(n => `docs/agents/a.md:1: ${n}`))
+  // valid: a name a spec defines, a file that is there, and a name in a string of the code outside the specs and tests
+  assert.deepEqual(namesWrong({ 'docs/agents/a.md': '`madeUpHelper` `MADE_UP_KEPT` `fakes.mjs` `scripts/specs/fakes.mjs` `madeUpInLib`' }, tree, {}), [])
+})

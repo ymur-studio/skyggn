@@ -1,0 +1,6 @@
+{
+  "name": "backdrop-probe",
+  "version": "0.0.1",
+  "description": "A fixture of scripts/backdrop-check.mjs, never loaded with the mod: says whether a theme stands, by the reason a clear answers.",
+  "license": "Apache-2.0"
+}

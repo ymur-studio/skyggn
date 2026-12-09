@@ -1,0 +1,15 @@
+skyggn
+Copyright 2026 The skyggn Authors
+
+skyggn is independent: it is not affiliated with, sponsored by or endorsed by
+Anthropic or Grafana Labs. Claude and Claude Code are trademarks of Anthropic,
+and Grafana, Loki, Tempo and Alloy are trademarks of Grafana Labs; these and
+every other product named here are named only to say what skyggn works with.
+
+skyggn includes no other project's code. The packages its checks and its
+dashboards' Go use (TypeScript, resvg-js, pngjs and Grafana's Foundation SDK)
+are fetched by npm and Go, not included. Its optional stack downloads Grafana,
+Loki, Tempo, Prometheus and the OpenTelemetry Collector (and Alloy when asked)
+from their own releases, or pulls their Docker images; each runs as its own
+program under its own license: Grafana, Loki and Tempo under AGPL-3.0, the
+others under Apache-2.0.

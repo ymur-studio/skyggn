@@ -1,0 +1,44 @@
+# The machine's own figures, merged into otelcol.yaml as a second config while they are on (the
+# default; node scripts/grafana.mjs start --machine off leaves this file out). Every 30 s: memory
+# in all and available, swap used and free, the load averages and the time the CPUs spent in each
+# state, summed over the CPUs. Nothing per process, and no host name or machine id: there is no
+# resource detection. They are given service.name machine, then pass the door's identity step on
+# their way to Prometheus like every other record.
+# Read from /proc. In a container, as under Docker, /proc/meminfo, /proc/swaps, /proc/loadavg and
+# /proc/stat are the kernel's own, so the figures are the machine's (in WSL every distro shares one
+# machine); a container's /proc lists only its own processes, and none are asked for.
+receivers:
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      memory:
+        metrics:
+          # its used state leaves out what the kernel can reclaim; free(1)'s used is total less available
+          system.memory.usage: {enabled: false}
+          system.memory.limit: {enabled: true}
+          system.linux.memory.available: {enabled: true}
+      paging:
+        metrics:
+          system.paging.faults: {enabled: false}
+          system.paging.operations: {enabled: false}
+      load:
+      cpu:
+
+processors:
+  resource/machine:
+    attributes:
+      - {key: service.name, value: machine, action: upsert}
+  transform/machine:
+    error_mode: propagate
+    metric_statements:
+      - context: metric
+        statements:
+          # the whole machine, not each logical CPU
+          - aggregate_on_attributes("sum", ["state"]) where metric.name == "system.cpu.time"
+
+service:
+  pipelines:
+    metrics/machine:
+      receivers: [hostmetrics]
+      processors: [resource/machine, transform/machine, transform/identity]
+      exporters: [otlp_http/prometheus]

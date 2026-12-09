@@ -1,0 +1,53 @@
+# Grafana Alloy in the collector's place, under Docker. Handed to compose as a second file, after
+# docker-compose.yml, only when Alloy is the collector (node scripts/grafana.mjs start --alloy):
+#   docker compose -f grafana/docker-compose.yml -f grafana/docker-compose.alloy.yml up -d
+# Compose merges it into the service otelcol: the image and the command replace the plain
+# collector's; the mounts, the ports and the environment are added to its own; its label, its
+# depends_on and its restart stay. The plain collector's config stays mounted and is not read.
+# The same flags as natively: no usage report to Grafana Labs; the queue on disk is public
+# preview; a stop takes about 5 s whatever the remote does. Its HTTP server (UI, /metrics, ready)
+# is published on 127.0.0.1 only, SKYGGN_GRAFANA_ALLOY_PORT, 12345 unless set. What runs: the one
+# file in the folder SKYGGN_GRAFANA_ALLOY_CONF_DIR (the command's <data>/conf-alloy, ./alloy unless
+# set), named by SKYGGN_GRAFANA_ALLOY_CONFIG, local.alloy unless set. The command renders that file
+# before compose runs: local.alloy when a remote is sent nothing, else forward.alloy, the remote's
+# branch rendered from the contract for the saved list of groups. The folder is mounted, never one
+# file: a single-file mount keeps the file it was given, and the command writes the rendered file
+# by a rename. The command's sum of the rendered text is in the collector's label, so a change of
+# list recreates the collector alone. Forwarding reads the address
+# and the user from SKYGGN_GRAFANA_FORWARD_URL and
+# SKYGGN_GRAFANA_FORWARD_USER, and the token from the file SKYGGN_GRAFANA_FORWARD_TOKEN_FILE
+# names on this machine, mounted read-only: the token itself is never in a variable. The image
+# runs as root, so a file only its owner can read is read. The token file is mounted alone, never
+# its folder; a file renamed over it is not seen until the container is made again, which start does
+# when it sees the token file is another file. The queue is in the volume alloy (compose names it
+# <project>_alloy), one folder per remote and list: SKYGGN_GRAFANA_FORWARD_QUEUE names its folder,
+# queue unless set. down keeps the volume, down -v deletes it. This machine's label, the person's
+# own name for it, is SKYGGN_GRAFANA_FORWARD_LABEL: set as service.instance.id on what the remote is
+# sent alone, nothing when empty (the command always hands it, empty when no label is set or
+# nothing is sent).
+services:
+  otelcol:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - --stability.level=public-preview
+      - --feature.component-shutdown-deadline=5s
+      - /etc/alloy/${SKYGGN_GRAFANA_ALLOY_CONFIG:-local.alloy}
+    environment:
+      SKYGGN_GRAFANA_FORWARD_URL: ${SKYGGN_GRAFANA_FORWARD_URL:-}
+      SKYGGN_GRAFANA_FORWARD_USER: ${SKYGGN_GRAFANA_FORWARD_USER:-}
+      SKYGGN_GRAFANA_FORWARD_TOKEN_FILE: /run/skyggn/remote.token
+      SKYGGN_GRAFANA_FORWARD_QUEUE_DIR: /var/lib/alloy/data/${SKYGGN_GRAFANA_FORWARD_QUEUE:-queue}
+      SKYGGN_GRAFANA_FORWARD_LABEL: ${SKYGGN_GRAFANA_FORWARD_LABEL:-}
+    volumes:
+      - ${SKYGGN_GRAFANA_ALLOY_CONF_DIR:-./alloy}:/etc/alloy:ro
+      - ${SKYGGN_GRAFANA_FORWARD_TOKEN_FILE:-/dev/null}:/run/skyggn/remote.token:ro
+      - alloy:/var/lib/alloy/data
+    ports:
+      - "127.0.0.1:${SKYGGN_GRAFANA_ALLOY_PORT:-12345}:12345"
+
+volumes:
+  alloy:

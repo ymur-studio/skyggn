@@ -1,0 +1,153 @@
+# The same stack under Docker, for those who have it: the same configs and the same ports, each
+# published on 127.0.0.1 only. The data lives in named volumes.
+#   docker compose -f grafana/docker-compose.yml up -d
+#   docker compose -f grafana/docker-compose.yml down        (the data stays; -v deletes it)
+# Beside it, node scripts/grafana.mjs status, sample, on and off work as with the native stack;
+# its up, down and reset are the native stack's own, and start and stop handle both.
+# Honored from the environment, as by the command: one variable per published port
+# (SKYGGN_GRAFANA_PORT, SKYGGN_GRAFANA_OTLP_HTTP_PORT, SKYGGN_GRAFANA_OTLP_GRPC_PORT,
+# SKYGGN_GRAFANA_PROMETHEUS_PORT, SKYGGN_GRAFANA_LOKI_PORT, SKYGGN_GRAFANA_TEMPO_PORT: set the
+# same ones for the command, so it finds the stack). How long the stores keep data: 7 days
+# unless SKYGGN_GRAFANA_RETENTION_DAYS (Prometheus and Loki) and SKYGGN_GRAFANA_RETENTION_HOURS
+# (Tempo, which reads no days: 24 times as many) say otherwise; node scripts/grafana.mjs start
+# --keep <days> hands compose both. Grafana's visitor with no login is an Editor unless
+# SKYGGN_GRAFANA_ANONYMOUS_ROLE says Admin, who can add datasources and users, or Viewer. No
+# role can add a plugin (plugin_admin_enabled is off in grafana.ini). Each service's label skyggn.conf carries
+# a sum of the configs it reads, handed over by node scripts/grafana.mjs start as
+# SKYGGN_GRAFANA_CONF_<SERVICE>: the configs are mounted, so a changed one changes no service by
+# itself, and start runs compose again when a sum differs. The collector holds identity back
+# (user.*, organization.*, identity.*) before any store sees it, unless SKYGGN_GRAFANA_IDENTITY
+# says keep. It also reads the machine's own memory, swap, load and CPU use every 30 s unless
+# SKYGGN_GRAFANA_MACHINE says off and SKYGGN_GRAFANA_MACHINE_CONFIG names the first config again
+# (node scripts/grafana.mjs start --machine off hands compose both).
+# Not honored: SKYGGN_GRAFANA_OFFSET (compose cannot add).
+# Inside the compose network every server binds 0.0.0.0 and reaches the others by name.
+name: skyggn-grafana
+
+x-env: &env
+  SKYGGN_GRAFANA_BIND: 0.0.0.0
+  SKYGGN_GRAFANA_PROMETHEUS_HOST: prometheus
+  SKYGGN_GRAFANA_LOKI_HOST: loki
+  SKYGGN_GRAFANA_TEMPO_HOST: tempo
+  SKYGGN_GRAFANA_PROMETHEUS_PORT: "9090"
+  SKYGGN_GRAFANA_LOKI_PORT: "3100"
+  SKYGGN_GRAFANA_LOKI_GRPC_PORT: "9096"
+  SKYGGN_GRAFANA_TEMPO_PORT: "3200"
+  SKYGGN_GRAFANA_TEMPO_GRPC_PORT: "9097"
+  SKYGGN_GRAFANA_TEMPO_OTLP_PORT: "4417"
+  SKYGGN_GRAFANA_TEMPO_MEMBERLIST_PORT: "7946"
+  SKYGGN_GRAFANA_OTLP_GRPC_PORT: "4317"
+  SKYGGN_GRAFANA_OTLP_HTTP_PORT: "4318"
+  SKYGGN_GRAFANA_DASHBOARDS: /var/lib/grafana-dashboards
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    labels:
+      skyggn.conf: "${SKYGGN_GRAFANA_CONF_PROMETHEUS:-}"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=0.0.0.0:9090
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${SKYGGN_GRAFANA_RETENTION_DAYS:-7}d
+      - --web.enable-otlp-receiver
+      - --enable-feature=created-timestamp-zero-ingestion
+      # a web page gets no Access-Control-Allow-Origin: the flag is a whole-text match, and no browser
+      # sends this origin; Grafana asks from its own server
+      - --web.cors.origin=skyggn-local-only
+    volumes:
+      - ./conf/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:${SKYGGN_GRAFANA_PROMETHEUS_PORT:-9090}:9090"]
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.10
+    labels:
+      skyggn.conf: "${SKYGGN_GRAFANA_CONF_LOKI:-}"
+    command: ["-config.file=/etc/loki/loki.yaml", "-config.expand-env=true"]
+    environment:
+      <<: *env
+      # the image's own writable folder (uid 10001)
+      SKYGGN_GRAFANA_DATA: /loki
+      # Loki reads days too
+      SKYGGN_GRAFANA_RETENTION: ${SKYGGN_GRAFANA_RETENTION_DAYS:-7}d
+    volumes:
+      - ./conf/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki:/loki
+    ports: ["127.0.0.1:${SKYGGN_GRAFANA_LOKI_PORT:-3100}:3100"]
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    labels:
+      skyggn.conf: "${SKYGGN_GRAFANA_CONF_TEMPO:-}"
+    command: ["-config.file=/etc/tempo/tempo.yaml", "-config.expand-env=true"]
+    environment:
+      <<: *env
+      # the image's own writable folder (uid 10001)
+      SKYGGN_GRAFANA_DATA: /var/tempo
+      # Tempo reads hours, not days. Set on the stores alone, so a change recreates only them.
+      SKYGGN_GRAFANA_RETENTION: ${SKYGGN_GRAFANA_RETENTION_HOURS:-168}h
+    volumes:
+      - ./conf/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo:/var/tempo
+    ports: ["127.0.0.1:${SKYGGN_GRAFANA_TEMPO_PORT:-3200}:3200"]
+    restart: unless-stopped
+
+  otelcol:
+    image: otel/opentelemetry-collector:0.165.0
+    labels:
+      skyggn.conf: "${SKYGGN_GRAFANA_CONF_OTELCOL:-}"
+      # what the stores get of identity, so start can tell a collector from before it was held back
+      skyggn.identity: "${SKYGGN_GRAFANA_IDENTITY:-drop}"
+    # the second config adds the machine's own figures (memory, swap, load, CPU use); with
+    # --machine off the command hands the first file again in its place, which adds nothing
+    command: ["--config=file:/etc/otelcol/otelcol.yaml", "--config=${SKYGGN_GRAFANA_MACHINE_CONFIG:-file:/etc/otelcol/otelcol-machine.yaml}"]
+    environment:
+      <<: *env
+      # identity (user.*, organization.*, identity.*) is held back before any store sees it,
+      # unless this says keep (node scripts/grafana.mjs start --identity keep)
+      SKYGGN_GRAFANA_IDENTITY: ${SKYGGN_GRAFANA_IDENTITY:-drop}
+      # Alloy's unix exporter reads this; the plain collector follows its second config
+      SKYGGN_GRAFANA_MACHINE: ${SKYGGN_GRAFANA_MACHINE:-on}
+    # Nothing more is mounted for the machine's figures: they are read from the container's own
+    # /proc, whose memory, swap, load and CPU files are the kernel's, so the machine's.
+    volumes:
+      - ./conf/otelcol.yaml:/etc/otelcol/otelcol.yaml:ro
+      - ./conf/otelcol-machine.yaml:/etc/otelcol/otelcol-machine.yaml:ro
+    ports:
+      - "127.0.0.1:${SKYGGN_GRAFANA_OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${SKYGGN_GRAFANA_OTLP_HTTP_PORT:-4318}:4318"
+    depends_on: [prometheus, loki, tempo]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    labels:
+      skyggn.conf: "${SKYGGN_GRAFANA_CONF_GRAFANA:-}"
+    environment:
+      <<: *env
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_SERVER_HTTP_PORT: "3000"
+      # the name and port a person opens; any other name is redirected here
+      GF_SERVER_ROOT_URL: "http://127.0.0.1:${SKYGGN_GRAFANA_PORT:-3000}/"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana-dashboards/overview.json
+      # the role of a visitor with no login, as grafana.ini names it
+      SKYGGN_GRAFANA_ANONYMOUS_ROLE: ${SKYGGN_GRAFANA_ANONYMOUS_ROLE:-Editor}
+      GF_AUTH_ANONYMOUS_ORG_ROLE: ${SKYGGN_GRAFANA_ANONYMOUS_ROLE:-Editor}
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - ./conf/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./conf/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana-dashboards:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:${SKYGGN_GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus, loki, tempo]
+    restart: unless-stopped
+
+volumes:
+  prometheus:
+  loki:
+  tempo:
+  grafana:

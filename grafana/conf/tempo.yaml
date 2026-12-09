@@ -1,0 +1,69 @@
+# Tempo as one process on the local disk. Every path is set: Tempo 3 puts several under
+# /var/tempo by default, and then never becomes ready.
+stream_over_http_enabled: true
+
+server:
+  http_listen_address: ${SKYGGN_GRAFANA_BIND}
+  http_listen_port: ${SKYGGN_GRAFANA_TEMPO_PORT}
+  grpc_listen_address: ${SKYGGN_GRAFANA_BIND}
+  grpc_listen_port: ${SKYGGN_GRAFANA_TEMPO_GRPC_PORT}
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${SKYGGN_GRAFANA_BIND}:${SKYGGN_GRAFANA_TEMPO_OTLP_PORT}
+
+memberlist:
+  bind_addr: [127.0.0.1]
+  bind_port: ${SKYGGN_GRAFANA_TEMPO_MEMBERLIST_PORT}
+
+# A span that arrives late (a session's batch, the sample's past) is filed under its own time, not
+# its arrival, when it is no older than this; past it, search would not find its trace.
+# Tempo's own default is 2 minutes.
+storage:
+  trace:
+    backend: local
+    # how soon a finished block is searched; 5 minutes by default, and the disk is local
+    blocklist_poll: 30s
+    wal:
+      path: ${SKYGGN_GRAFANA_DATA}/tempo/wal
+      ingestion_time_range_slack: 35m
+    local:
+      path: ${SKYGGN_GRAFANA_DATA}/tempo/blocks
+
+live_store:
+  shutdown_marker_dir: ${SKYGGN_GRAFANA_DATA}/tempo/shutdown-marker
+  wal:
+    path: ${SKYGGN_GRAFANA_DATA}/tempo/live-store-wal
+    ingestion_time_range_slack: 35m
+
+block_builder:
+  wal:
+    path: ${SKYGGN_GRAFANA_DATA}/tempo/block-builder-wal
+    ingestion_time_range_slack: 35m
+
+# Tempo 3 has no compactor block: retention lives with the backend scheduler and worker
+backend_scheduler:
+  local_work_path: ${SKYGGN_GRAFANA_DATA}/tempo/scheduler
+  provider:
+    compaction:
+      compaction:
+        block_retention: ${SKYGGN_GRAFANA_RETENTION}
+
+backend_worker:
+  # by then the traces are on disk; else a stop waits 30 s on a job that never comes, and
+  # `down` kills it at 15 s, which loses the newest traces
+  finish_on_shutdown_timeout: 2s
+  compaction:
+    block_retention: ${SKYGGN_GRAFANA_RETENTION}
+
+# a search may span all that is kept; Tempo's own limit is 7 days
+query_frontend:
+  search:
+    max_duration: 0
+
+usage_report:
+  reporting_enabled: false

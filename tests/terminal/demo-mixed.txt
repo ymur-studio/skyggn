@@ -1,0 +1,19 @@
+[pane]
+                                     ✕
+DEMO · fake agents  [ end demo ]
+◈ skyggn DEMO  ▃▃▃▃▄▂█▅▃▂  max 443k
+show: all ▾  sort: started ▾
+● ▸ ⟁ nightly-audit 2/4 ✕1 140k  7m
+✕   ▸ Audit billing         34k  3m
+✕ ▸ Run test suite          72k  4m
+◌ ▸ Draft release notes     11k  9m
+● ▸ Plan the migration     443k  6m
+● └ ▸ Check schema drift   133k  4m
+✓   └ ▸ Scan indexes        21k  1m
+  ▸ finished (1)  clear
+▸ look
+[ what do these mean? ]  skyggn 0.16.0
+[ tour ]
+demo: everything ▾  [ next demo ]
+[band]
+◈ DEMO 5 agents live · 3 done · ⟁ 2/4  [ ✕ 2 failed ]  [ open ]   [-]

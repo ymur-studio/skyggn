@@ -1,0 +1,82 @@
+# The one OTLP door: Claude Code and skyggn send here, and each signal goes on to its store.
+# OpenTelemetry's standard otelcol build. Batching and retry come from each exporter's queue.
+# Identity is held back here, before any store sees it: every attribute whose key starts user.,
+# organization., identity. or enduser. in any case (Claude Code's user.email, user.account_uuid,
+# user.account_id, user.id and organization.id), or is a bare or underscore name such as user,
+# user_email or organization_id, wherever it sits. SKYGGN_GRAFANA_IDENTITY=keep lets it through
+# (node scripts/grafana.mjs start --identity keep); anything else, or nothing, holds it back.
+# A span link's attributes cannot be cleaned, so a span with a link is not stored while identity is
+# held back. An exemplar's are not cleaned either: Prometheus, as the stack runs it, keeps no
+# exemplar. Claude Code sends neither.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:SKYGGN_GRAFANA_BIND}:${env:SKYGGN_GRAFANA_OTLP_GRPC_PORT}
+      http:
+        endpoint: ${env:SKYGGN_GRAFANA_BIND}:${env:SKYGGN_GRAFANA_OTLP_HTTP_PORT}
+
+processors:
+  transform/identity:
+    # a statement that fails drops the batch, so nothing passes uncleaned
+    error_mode: propagate
+    metric_statements:
+      - context: resource
+        statements: &identity
+          - delete_matching_keys(attributes, "(?i)^((user|organization|identity|enduser)\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)") where "${env:SKYGGN_GRAFANA_IDENTITY}" != "keep"
+      - {context: scope, statements: *identity}
+      - {context: datapoint, statements: *identity}
+      # Two counters of one sender that differ only by an identity key are one counter once that
+      # key is gone, and Prometheus keeps the first point of the two and drops the other. Claude
+      # Code makes such a pair when OTEL_METRICS_INCLUDE_ACCOUNT_UUID changes under a running
+      # session: the counter with the account id stands still and a new one without it counts on.
+      # Added together they are the one counter again, and it goes on rising. A gauge's readings are
+      # one reading: the largest is kept.
+      - context: metric
+        statements:
+          - aggregate_on_attributes("sum") where type == METRIC_DATA_TYPE_SUM and "${env:SKYGGN_GRAFANA_IDENTITY}" != "keep"
+          - aggregate_on_attributes("max") where type == METRIC_DATA_TYPE_GAUGE and "${env:SKYGGN_GRAFANA_IDENTITY}" != "keep"
+    log_statements:
+      - {context: resource, statements: *identity}
+      - {context: scope, statements: *identity}
+      - {context: log, statements: *identity}
+    trace_statements:
+      - {context: resource, statements: *identity}
+      - {context: scope, statements: *identity}
+      - {context: span, statements: *identity}
+      - {context: spanevent, statements: *identity}
+  filter/identity:
+    error_mode: propagate
+    traces:
+      span:
+        - Len(links) > 0 and "${env:SKYGGN_GRAFANA_IDENTITY}" != "keep"
+
+exporters:
+  # Prometheus's own OTLP receiver; the exporter appends /v1/metrics
+  otlp_http/prometheus:
+    endpoint: http://${env:SKYGGN_GRAFANA_PROMETHEUS_HOST}:${env:SKYGGN_GRAFANA_PROMETHEUS_PORT}/api/v1/otlp
+    sending_queue:
+      batch:
+        flush_timeout: 2s
+  # Loki's native OTLP ingest; the exporter appends /v1/logs
+  otlp_http/loki:
+    endpoint: http://${env:SKYGGN_GRAFANA_LOKI_HOST}:${env:SKYGGN_GRAFANA_LOKI_PORT}/otlp
+    sending_queue:
+      batch:
+        flush_timeout: 2s
+  otlp_grpc/tempo:
+    endpoint: ${env:SKYGGN_GRAFANA_TEMPO_HOST}:${env:SKYGGN_GRAFANA_TEMPO_OTLP_PORT}
+    tls:
+      insecure: true
+    sending_queue:
+      batch:
+        flush_timeout: 2s
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics: {receivers: [otlp], processors: [transform/identity], exporters: [otlp_http/prometheus]}
+    logs: {receivers: [otlp], processors: [transform/identity], exporters: [otlp_http/loki]}
+    traces: {receivers: [otlp], processors: [transform/identity, filter/identity], exporters: [otlp_grpc/tempo]}

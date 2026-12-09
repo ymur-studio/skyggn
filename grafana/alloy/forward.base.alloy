@@ -1,0 +1,288 @@
+// skyggn's OTLP door under Alloy with a copy forwarded: the plain collector's cleaning step and fan-out
+// (grafana/conf/otelcol.yaml), the stores, and a copy to a remote OTLP/HTTP endpoint (such as Grafana Cloud's OTLP
+// gateway), identity held back from it always. The remote's branch goes between the two lines below that mark it:
+// rendered at start from the contract for the saved list of groups (forwardText() in scripts/lib/grafana.mjs).
+// - The remote's path goes through a batch processor, so a full remote queue never fails the sender: the sender gets
+//   its 200 once the local exporters have the data, and what the remote's queue refuses is counted in
+//   otelcol_exporter_enqueue_failed_* and logged ("Exporting failed. Rejecting data.").
+// - The queue is on disk (otelcol.storage.file, public preview: run with --stability.level=public-preview),
+//   32 MiB of OTLP per signal, retried for ever; a 400/401/403/404/413 from the remote drops what was sent at once.
+// - Run with --feature.component-shutdown-deadline=5s: a stop then takes about 5 s whatever the remote does (gone,
+//   failing, or holding the connection), and what is in flight to the remote stays on disk for the next start.
+// - The token is read from a file (a line break at its end is trimmed), never written here, shown as (secret).
+// Every address comes from the environment. The receiver's own defaults are 0.0.0.0:4317/4318: always name the bind.
+otelcol.receiver.otlp "door" {
+  grpc {
+    endpoint = sys.env("SKYGGN_GRAFANA_BIND") + ":" + sys.env("SKYGGN_GRAFANA_OTLP_GRPC_PORT")
+  }
+  http {
+    endpoint = sys.env("SKYGGN_GRAFANA_BIND") + ":" + sys.env("SKYGGN_GRAFANA_OTLP_HTTP_PORT")
+  }
+  output {
+    metrics = [otelcol.processor.transform.identity.input]
+    logs    = [otelcol.processor.transform.identity.input]
+    traces  = [otelcol.processor.transform.identity.input]
+  }
+}
+
+// The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off (node scripts/grafana.mjs
+// start --machine off): memory in all and available, swap in all and free, the load averages and the time the
+// CPUs spent in each mode, summed over the CPUs. Alloy has no hostmetrics receiver; its unix exporter (generally
+// available in 1.22.0, as is every component here) reads /proc, and its figures keep the node exporter's names.
+// Nothing per process, and no host name: job and instance both say machine, so service.name is machine and
+// nothing names the host. They then pass the door's identity step like every other record.
+prometheus.exporter.unix "machine" {
+  set_collectors           = ["meminfo", "loadavg", "cpu"]
+  include_exporter_metrics = false
+}
+
+discovery.relabel "machine" {
+  targets = prometheus.exporter.unix.machine.targets
+
+  // off: no target, so nothing is read
+  rule {
+    target_label = "__machine"
+    replacement  = sys.env("SKYGGN_GRAFANA_MACHINE")
+  }
+  rule {
+    source_labels = ["__machine"]
+    regex         = "off"
+    action        = "drop"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "machine"
+  }
+  rule {
+    target_label = "instance"
+    replacement  = "machine"
+  }
+}
+
+prometheus.scrape "machine" {
+  targets         = discovery.relabel.machine.output
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.machine.receiver]
+}
+
+// the figures the overview reads, nothing else (not the scrape's own up and scrape_* series)
+prometheus.relabel "machine" {
+  forward_to = [otelcol.receiver.prometheus.machine.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    regex         = "node_memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|node_load(1|5|15)|node_cpu_seconds_total"
+    action        = "keep"
+  }
+}
+
+otelcol.receiver.prometheus "machine" {
+  output {
+    metrics = [otelcol.processor.transform.machine.input]
+  }
+}
+
+otelcol.processor.transform "machine" {
+  error_mode = "propagate"
+
+  // the scrape's own words for where it read (server, net.host, the instance, the scheme) are not
+  // kept: service.name machine alone, as the plain collector's
+  metric_statements {
+    context    = "resource"
+    statements = ["keep_keys(attributes, [\"service.name\"])"]
+  }
+  // the whole machine, not each logical CPU
+  metric_statements {
+    context    = "metric"
+    statements = ["aggregate_on_attributes(\"sum\", [\"mode\"]) where metric.name == \"node_cpu_seconds_total\""]
+  }
+
+  output {
+    metrics = [otelcol.processor.transform.identity.input]
+  }
+}
+
+// The door's cleaning step, before any store sees a record: identity, every attribute whose key starts
+// user., organization., identity. or enduser. in any case (Claude Code's user.email, user.account_uuid,
+// user.account_id, user.id and organization.id), or is a bare or underscore name such as user, user_email
+// or organization_id, is held back unless SKYGGN_GRAFANA_IDENTITY says keep
+// (node scripts/grafana.mjs start --identity keep). A span link's attributes cannot be cleaned: the filter
+// after this step stores no span with a link while identity is held back. An exemplar's are not cleaned
+// either: Prometheus, as the stack runs it, keeps no exemplar. Claude Code sends neither.
+otelcol.processor.transform "identity" {
+  // a statement that fails drops the batch, so nothing passes uncleaned
+  error_mode = "propagate"
+
+  metric_statements {
+    context    = "resource"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  metric_statements {
+    context    = "scope"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  metric_statements {
+    context    = "datapoint"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  // Counters that only an identity key kept apart are one counter once it is gone, and a store keeps
+  // the first point of the two and drops the other: so they are added together (a gauge's readings are
+  // one reading: the largest is kept). Claude Code makes such a pair when OTEL_METRICS_INCLUDE_ACCOUNT_UUID
+  // changes under a running session: the counter with the account id stands still and a new one without
+  // it counts on. Added together they are the one counter again, and it goes on rising.
+  metric_statements {
+    context    = "metric"
+    statements = [
+      "aggregate_on_attributes(\"sum\") where type == METRIC_DATA_TYPE_SUM and \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\"",
+      "aggregate_on_attributes(\"max\") where type == METRIC_DATA_TYPE_GAUGE and \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\"",
+    ]
+  }
+  log_statements {
+    context    = "resource"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  log_statements {
+    context    = "scope"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  log_statements {
+    context    = "log"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  trace_statements {
+    context    = "resource"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  trace_statements {
+    context    = "scope"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  trace_statements {
+    context    = "span"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+  trace_statements {
+    context    = "spanevent"
+    statements = ["delete_matching_keys(attributes, \"(?i)^((user|organization|identity|enduser)\\\\.|(user|organization|enduser|user_id|user_email|user_name|user_uuid|user_account_uuid|user_account_id|organization_id|organization_uuid|organization_name|enduser_id)$)\") where \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+
+  output {
+    metrics = [otelcol.processor.filter.identity.input]
+    logs    = [otelcol.processor.filter.identity.input]
+    traces  = [otelcol.processor.filter.identity.input]
+  }
+}
+
+// Stores no span with a link while identity is held back (its attributes cannot be cleaned).
+otelcol.processor.filter "identity" {
+  // a condition that fails drops the batch, so nothing passes unfiltered
+  error_mode = "propagate"
+
+  traces {
+    span = ["Len(links) > 0 and \"" + sys.env("SKYGGN_GRAFANA_IDENTITY") + "\" != \"keep\""]
+  }
+
+  output {
+    metrics = [otelcol.exporter.otlphttp.prometheus.input, otelcol.processor.transform.remote_identity.input]
+    logs    = [otelcol.exporter.otlphttp.loki.input, otelcol.processor.transform.remote_identity.input]
+    traces  = [otelcol.exporter.otlp.tempo.input, otelcol.processor.transform.remote_identity.input]
+  }
+}
+
+// Prometheus's own OTLP receiver; the exporter appends /v1/metrics
+otelcol.exporter.otlphttp "prometheus" {
+  client {
+    endpoint = "http://" + sys.env("SKYGGN_GRAFANA_PROMETHEUS_HOST") + ":" + sys.env("SKYGGN_GRAFANA_PROMETHEUS_PORT") + "/api/v1/otlp"
+  }
+  sending_queue {
+    batch {
+      flush_timeout = "2s"
+    }
+  }
+}
+
+// Loki's native OTLP ingest; the exporter appends /v1/logs
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://" + sys.env("SKYGGN_GRAFANA_LOKI_HOST") + ":" + sys.env("SKYGGN_GRAFANA_LOKI_PORT") + "/otlp"
+  }
+  sending_queue {
+    batch {
+      flush_timeout = "2s"
+    }
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = sys.env("SKYGGN_GRAFANA_TEMPO_HOST") + ":" + sys.env("SKYGGN_GRAFANA_TEMPO_OTLP_PORT")
+    tls {
+      insecure = true
+    }
+  }
+  sending_queue {
+    batch {
+      flush_timeout = "2s"
+    }
+  }
+}
+
+// --- the copy to the remote: what its list lets go ---
+// --- the remote's branch ends here ---
+
+// Takes the remote's error for itself: the receiver's call returns once the batch is taken, so the remote's
+// "sending queue is full" can never reach the sender as a 503.
+otelcol.processor.batch "forward" {
+  timeout = "2s"
+  output {
+    metrics = [otelcol.exporter.otlphttp.forward.input]
+    logs    = [otelcol.exporter.otlphttp.forward.input]
+    traces  = [otelcol.exporter.otlphttp.forward.input]
+  }
+}
+
+// The token, from a file only this user can read; watched, so a new token needs no restart.
+local.file "forward_token" {
+  filename  = sys.env("SKYGGN_GRAFANA_FORWARD_TOKEN_FILE")
+  is_secret = true
+}
+
+// In 1.22.0 the documented client_auth block fails to build ("no credential source provided"): the top-level
+// arguments work. The secret's value is trimmed (a file saved by an editor ends with a line break) and handed
+// straight back to a secret argument. The Alloy check finds it in no printed line, not in the config file or
+// a file under the data folder (the stores' and the queue's aside), and not in Alloy's arguments or environment.
+otelcol.auth.basic "forward" {
+  username = sys.env("SKYGGN_GRAFANA_FORWARD_USER")
+  password = string.trim_space(convert.nonsensitive(local.file.forward_token.content))
+}
+
+// The queue on disk: one bbolt file per signal in this folder. Compaction gives the space back at each start and,
+// online, once a file has grown past 32 MiB and its queue has drained below 4 MiB.
+otelcol.storage.file "forward" {
+  directory = sys.env("SKYGGN_GRAFANA_FORWARD_QUEUE_DIR")
+  compaction {
+    on_start                      = true
+    on_rebound                    = true
+    rebound_needed_threshold_mib  = 32
+    rebound_trigger_threshold_mib = 4
+    directory                     = sys.env("SKYGGN_GRAFANA_FORWARD_QUEUE_DIR")
+  }
+}
+
+otelcol.exporter.otlphttp "forward" {
+  client {
+    // the exporter appends /v1/logs, /v1/metrics and /v1/traces
+    endpoint = sys.env("SKYGGN_GRAFANA_FORWARD_URL")
+    auth     = otelcol.auth.basic.forward.handler
+    // the default; a stop is bounded by --feature.component-shutdown-deadline, not by this
+    timeout  = "30s"
+  }
+  sending_queue {
+    storage    = otelcol.storage.file.forward.handler
+    sizer      = "bytes"
+    queue_size = 33554432
+  }
+  retry_on_failure {
+    max_elapsed_time = "0s"
+  }
+}

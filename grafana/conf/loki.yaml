@@ -1,0 +1,105 @@
+# Loki as one process on the local disk.
+auth_enabled: false
+
+server:
+  http_listen_address: ${SKYGGN_GRAFANA_BIND}
+  http_listen_port: ${SKYGGN_GRAFANA_LOKI_PORT}
+  grpc_listen_address: ${SKYGGN_GRAFANA_BIND}
+  grpc_listen_port: ${SKYGGN_GRAFANA_LOKI_GRPC_PORT}
+  log_level: warn
+  # a query's answer passes between Loki's own parts over gRPC; 5,000 of skyggn's records are
+  # more than gRPC's default 4 MB, and the panel would fail
+  grpc_server_max_recv_msg_size: 67108864
+  grpc_server_max_send_msg_size: 67108864
+
+frontend_worker:
+  grpc_client_config:
+    max_recv_msg_size: 67108864
+    max_send_msg_size: 67108864
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: ${SKYGGN_GRAFANA_DATA}/loki
+  storage:
+    filesystem:
+      chunks_directory: ${SKYGGN_GRAFANA_DATA}/loki/chunks
+      rules_directory: ${SKYGGN_GRAFANA_DATA}/loki/rules
+  replication_factor: 1
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 50
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: ${SKYGGN_GRAFANA_RETENTION}
+  # a query may span all that is kept; Loki's own limit is 30 days
+  max_query_length: 0
+  # the overview's Agents at work and Agent tokens take each agent apart before they sum by
+  # project, and Loki counts against this every agent with a record in what one bar looks at (the
+  # last half hour; the bar and the day before it): its default of 500 fails them at any range
+  # once more than about 500 agents have records there
+  max_query_series: 20000
+  allow_structured_metadata: true
+  volume_enabled: true
+  # service.name is an index label by default and every other attribute structured metadata.
+  # event.name has few values, so it is indexed too: {event_name="..."} and its label values work.
+  otlp_config:
+    log_attributes:
+      - action: index_label
+        attributes: [event.name]
+  # a session's records can arrive late, in a batch
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  # every live tail is refused: Loki takes one from a web page of any Origin, and Grafana's data
+  # source proxy passes one on, while no dashboard or command of skyggn's needs one
+  max_concurrent_tail_requests: 0
+
+compactor:
+  working_directory: ${SKYGGN_GRAFANA_DATA}/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+ingester:
+  lifecycler:
+    # else /ready waits 15 s more
+    min_ready_duration: 0s
+    final_sleep: 0s
+  # skyggn's records that waited while sending failed come late, into streams every session shares;
+  # Loki refuses an entry more than half of this behind its stream's newest (1 h by default), after
+  # the collector has said yes. 48h takes one up to 24 h behind; at skyggn's few streams the cost
+  # is a chunk kept open in memory and the WAL for up to two days, a few MB.
+  max_chunk_age: 48h
+
+querier:
+  # a late record shows in queries as soon as it is taken, whatever its age: the ingesters are asked
+  # for every range, not only the last 3 h. Cheap with one ingester on this machine.
+  query_ingesters_within: 0
+
+pattern_ingester:
+  enabled: false
+
+ruler:
+  enable_api: false
+
+frontend:
+  encoding: protobuf
+
+analytics:
+  reporting_enabled: false

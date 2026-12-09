@@ -1,0 +1,4882 @@
+{
+  "apiVersion": "dashboard.grafana.app/v2",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "skyggn-usage",
+    "annotations": {
+      "grafana.app/folder": "skyggn"
+    }
+  },
+  "spec": {
+    "annotations": [
+      {
+        "kind": "AnnotationQuery",
+        "spec": {
+          "query": {
+            "kind": "DataQuery",
+            "group": "grafana",
+            "version": "v0",
+            "datasource": {
+              "name": "-- Grafana --"
+            },
+            "spec": {
+              "limit": 100,
+              "matchAny": false,
+              "tags": [
+                "skyggn"
+              ],
+              "type": "tags"
+            }
+          },
+          "enable": true,
+          "hide": false,
+          "iconColor": "orange",
+          "name": "Changes",
+          "builtIn": false
+        }
+      }
+    ],
+    "cursorSync": "Crosshair",
+    "editable": false,
+    "elements": {
+      "panel-1": {
+        "kind": "Panel",
+        "spec": {
+          "id": 1,
+          "title": "Cache reads",
+          "description": "Share of the token counter's tokens read from the cache. Red under 90%. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheRead\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "value",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "red"
+                      },
+                      {
+                        "value": 0.9,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-10": {
+        "kind": "Panel",
+        "spec": {
+          "id": 10,
+          "title": "Spend so far",
+          "description": "Each api_request record's cost_usd by who asked (main, subagent, other), added up a step at a time from the range's start, so it can also hold the step just before the range. Claude Code's estimate at API prices. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep who, cost_usd | unwrap cost_usd | __error__=\"\" [$__interval]))",
+                        "legendFormat": "{{who}}",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "labelsToFields",
+                  "spec": {
+                    "options": {
+                      "mode": "columns"
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "options": {
+                      "mode": "cumulativeFunctions",
+                      "cumulative": {
+                        "reducer": "sum"
+                      },
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {},
+                      "includeByName": {
+                        "Time": true,
+                        "cumulative sum": true,
+                        "who": true
+                      },
+                      "indexByName": {},
+                      "renameByName": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "partitionByValues",
+                  "spec": {
+                    "options": {
+                      "fields": [
+                        "who"
+                      ],
+                      "keepFields": false,
+                      "naming": {
+                        "asLabels": true
+                      }
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "1m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "displayName": "${__field.labels.who}",
+                  "unit": "currencyUSD",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "line",
+                    "lineWidth": 1,
+                    "lineInterpolation": "stepAfter",
+                    "fillOpacity": 0,
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "none",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": false
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-11": {
+        "kind": "Panel",
+        "spec": {
+          "id": 11,
+          "title": "Cost by model",
+          "description": "Each api_request record's cost_usd by model; the bars add up to Cost at API prices. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sort_desc(sum by (model) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep model, cost_usd | unwrap cost_usd | __error__=\"\" [$__range])))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Value #A",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {},
+                      "indexByName": {
+                        "model": 0
+                      },
+                      "renameByName": {}
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "valueMode": "text",
+                "namePlacement": "left",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizWidth": 0,
+                "minVizHeight": 10,
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false,
+                  "calcs": []
+                },
+                "reduceOptions": {
+                  "values": true,
+                  "calcs": [],
+                  "fields": "/^Value/"
+                },
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 14
+                },
+                "maxVizHeight": 300,
+                "orientation": "horizontal"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-12": {
+        "kind": "Panel",
+        "spec": {
+          "id": 12,
+          "title": "Workflows",
+          "description": "By workflow, each agent's newest of skyggn's agent records, from the newest 5000 records. Tokens: an agent's whole run, not the range's. Red: a cache read under 90%; shows the id where the name was not sent. Needs: agents.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "{service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"agent\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format workflow=`{{if .workflow_name}}{{.workflow_name}}{{else if .workflow_run_id}}{{substr 0 8 .workflow_run_id}}{{else}}no workflow{{end}}`",
+                        "maxLines": 5000,
+                        "queryType": "range",
+                        "direction": "backward"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "absent_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "Z",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "extractFields",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "source": "labels",
+                      "format": "json",
+                      "replace": true,
+                      "keepTime": true
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Time",
+                          "desc": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "groupBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "fields": {
+                        "agent_id": {
+                          "operation": "groupby",
+                          "aggregations": []
+                        },
+                        "cache_read_tokens": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "duration_ms": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "steps": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "tokens": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "workflow": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "convertFieldType",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "conversions": [
+                        {
+                          "targetField": "tokens (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "cache_read_tokens (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "steps (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "duration_ms (last)",
+                          "destinationType": "number"
+                        }
+                      ],
+                      "fields": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "groupBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "fields": {
+                        "agent_id": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "count"
+                          ]
+                        },
+                        "cache_read_tokens (last)": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "sum"
+                          ]
+                        },
+                        "duration_ms (last)": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "sum"
+                          ]
+                        },
+                        "steps (last)": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "sum"
+                          ]
+                        },
+                        "tokens (last)": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "sum"
+                          ]
+                        },
+                        "workflow (last)": {
+                          "operation": "groupby",
+                          "aggregations": []
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "convertFieldType",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "conversions": [],
+                      "fields": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "mode": "binary",
+                      "binary": {
+                        "left": "cache_read_tokens (last) (sum)",
+                        "operator": "/",
+                        "right": "tokens (last) (sum)"
+                      },
+                      "alias": "read share",
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "mode": "binary",
+                      "binary": {
+                        "left": "tokens (last) (sum)",
+                        "operator": "/",
+                        "right": "steps (last) (sum)"
+                      },
+                      "alias": "per step",
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "excludeByName": {
+                        "cache_read_tokens (last) (sum)": true
+                      },
+                      "indexByName": {
+                        "agent_id (count)": 1,
+                        "duration_ms (last) (sum)": 6,
+                        "per step": 5,
+                        "read share": 3,
+                        "steps (last) (sum)": 4,
+                        "tokens (last) (sum)": 2,
+                        "workflow (last)": 0
+                      },
+                      "renameByName": {
+                        "agent_id (count)": "Agents",
+                        "duration_ms (last) (sum)": "Agent time",
+                        "per step": "A step",
+                        "read share": "Cache read",
+                        "steps (last) (sum)": "Steps",
+                        "tokens (last) (sum)": "Tokens",
+                        "workflow (last)": "Workflow"
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "Z"
+                    },
+                    "options": {
+                      "includeByName": {
+                        "Value #Z": true
+                      },
+                      "renameByName": {
+                        "Value #Z": " "
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "options": {}
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "frameIndex": 0,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "displayName": "Tokens",
+                    "desc": true
+                  }
+                ],
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ]
+                },
+                "cellHeight": "sm"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No agents",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Tokens"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cache read"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percentunit"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 0
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red"
+                            },
+                            {
+                              "color": "text",
+                              "value": 0.9
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "special",
+                            "options": {
+                              "match": "null+nan",
+                              "result": {
+                                "text": " ",
+                                "index": 0
+                              }
+                            }
+                          },
+                          {
+                            "options": {
+                              "from": 1000000000000000,
+                              "result": {
+                                "index": 1,
+                                "text": " "
+                              }
+                            },
+                            "type": "range"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "A step"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "special",
+                            "options": {
+                              "match": "null+nan",
+                              "result": {
+                                "text": " ",
+                                "index": 0
+                              }
+                            }
+                          },
+                          {
+                            "options": {
+                              "from": 1000000000000000,
+                              "result": {
+                                "index": 1,
+                                "text": " "
+                              }
+                            },
+                            "type": "range"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Agent time"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "ms"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Workflow"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 220
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": ".*"
+                    },
+                    "properties": [
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "Z"
+                    },
+                    "properties": [
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "1": {
+                                "text": "No skyggn records",
+                                "index": 0
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "center"
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "auto"
+                        }
+                      },
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-13": {
+        "kind": "Panel",
+        "spec": {
+          "id": 13,
+          "title": "Agents",
+          "description": "Each agent's newest of skyggn's agent records with the cost_usd of its api_request records, from the newest 5000 records. Tokens: an agent's whole run, not the range's. Red: a cache read under 90%; shows the id where the name was not sent. Needs: agents. More with requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "{service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"agent\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format agent_name=`{{if .agent_name}}{{.agent_name}}{{else}}{{substr 0 8 .agent_id}}{{end}}`, workflow_name=`{{if .workflow_name}}{{.workflow_name}}{{else}}{{substr 0 8 .workflow_run_id}}{{end}}`",
+                        "maxLines": 5000,
+                        "queryType": "range",
+                        "direction": "backward"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (agent_id) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | agent_id!=\"\" | unwrap cost_usd | __error__=\"\" [$__range])) and on(agent_id) sum by (agent_id) (count_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"agent\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range]))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "absent_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "Z",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "extractFields",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "source": "labels",
+                      "format": "json",
+                      "replace": true,
+                      "keepTime": true
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Time",
+                          "desc": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "groupBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "fields": {
+                        "agent_id": {
+                          "operation": "groupby",
+                          "aggregations": []
+                        },
+                        "agent_name": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "cache_read_tokens": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "duration_ms": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "steps": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "tokens": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "workflow_name": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "convertFieldType",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "conversions": [
+                        {
+                          "targetField": "tokens (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "cache_read_tokens (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "steps (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "duration_ms (last)",
+                          "destinationType": "number"
+                        }
+                      ],
+                      "fields": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "labelsToFields",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "B"
+                    },
+                    "options": {
+                      "mode": "columns"
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "B"
+                    },
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "joinByField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "byField": "agent_id",
+                      "mode": "outer"
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "filterByValue",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "type": "exclude",
+                      "match": "any",
+                      "filters": [
+                        {
+                          "fieldName": "agent_name (last)",
+                          "config": {
+                            "id": "isNull",
+                            "options": {}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "mode": "binary",
+                      "binary": {
+                        "left": "cache_read_tokens (last)",
+                        "operator": "/",
+                        "right": "tokens (last)"
+                      },
+                      "alias": "read share",
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "mode": "binary",
+                      "binary": {
+                        "left": "tokens (last)",
+                        "operator": "/",
+                        "right": "steps (last)"
+                      },
+                      "alias": "per step",
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "excludeByName": {
+                        "agent_id": true,
+                        "cache_read_tokens (last)": true
+                      },
+                      "indexByName": {
+                        "Value #B": 2,
+                        "agent_name (last)": 0,
+                        "duration_ms (last)": 7,
+                        "per step": 6,
+                        "read share": 4,
+                        "steps (last)": 5,
+                        "tokens (last)": 3,
+                        "workflow_name (last)": 1
+                      },
+                      "renameByName": {
+                        "Value #B": "Cost",
+                        "agent_name (last)": "Agent",
+                        "duration_ms (last)": "Time",
+                        "per step": "A step",
+                        "read share": "Cache read",
+                        "steps (last)": "Steps",
+                        "tokens (last)": "Tokens",
+                        "workflow_name (last)": "Workflow"
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "Z"
+                    },
+                    "options": {
+                      "includeByName": {
+                        "Value #Z": true
+                      },
+                      "renameByName": {
+                        "Value #Z": " "
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "options": {}
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "frameIndex": 0,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "displayName": "Cost",
+                    "desc": true
+                  }
+                ],
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ]
+                },
+                "cellHeight": "sm"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No agents",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cost"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Tokens"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cache read"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percentunit"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 0
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red"
+                            },
+                            {
+                              "color": "text",
+                              "value": 0.9
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "special",
+                            "options": {
+                              "match": "null+nan",
+                              "result": {
+                                "text": " ",
+                                "index": 0
+                              }
+                            }
+                          },
+                          {
+                            "options": {
+                              "from": 1000000000000000,
+                              "result": {
+                                "index": 1,
+                                "text": " "
+                              }
+                            },
+                            "type": "range"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "A step"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "special",
+                            "options": {
+                              "match": "null+nan",
+                              "result": {
+                                "text": " ",
+                                "index": 0
+                              }
+                            }
+                          },
+                          {
+                            "options": {
+                              "from": 1000000000000000,
+                              "result": {
+                                "index": 1,
+                                "text": " "
+                              }
+                            },
+                            "type": "range"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Time"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "ms"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Agent"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 260
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Workflow"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 220
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": ".*"
+                    },
+                    "properties": [
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "Z"
+                    },
+                    "properties": [
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "1": {
+                                "text": "No skyggn records",
+                                "index": 0
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "center"
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "auto"
+                        }
+                      },
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-14": {
+        "kind": "Panel",
+        "spec": {
+          "id": 14,
+          "title": "Main context",
+          "description": "The whole prompt (input, cache reads, cache writes) of each main-thread api_request record, the largest in each interval, a line a thread; dashed at 200,000 and 1,000,000 tokens, two window sizes: the records do not say which a thread had. Needs: sessions and requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "max by (session) (max_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | query_source=~\"sdk|repl_main_thread.*\" | label_format session=`{{substr 0 8 .session_id}}`, context=`{{add .input_tokens .cache_read_tokens .cache_creation_tokens}}` | keep session, context | unwrap context | __error__=\"\" [$__interval]))",
+                        "legendFormat": "{{session}}",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "1m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "transparent"
+                      },
+                      {
+                        "value": 200000,
+                        "color": "orange"
+                      },
+                      {
+                        "value": 1000000,
+                        "color": "red"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "line",
+                    "thresholdsStyle": {
+                      "mode": "dashed"
+                    },
+                    "lineWidth": 1,
+                    "fillOpacity": 0,
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "none",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": true
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-15": {
+        "kind": "Panel",
+        "spec": {
+          "id": 15,
+          "title": "In the figures",
+          "description": "Sessions and machines whose api_request records are in the figures, after the Machine and Session pickers; a machine with no label counts as one. Needs: requests. More with sessions.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "count(sum by (session_id) (count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])))",
+                        "legendFormat": "sessions",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "count(sum by (service_instance_id) (count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])))",
+                        "legendFormat": "machines",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value_and_name",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "none",
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-16": {
+        "kind": "Panel",
+        "spec": {
+          "id": 16,
+          "title": "Per M tokens",
+          "description": "Cost (cost_usd) a million tokens of the four kinds, from the api_request records: the blended price. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "1000000 * sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cost_usd | unwrap cost_usd | __error__=\"\" [$__range])) / (((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep input_tokens | unwrap input_tokens | __error__=\"\" [$__range])) or vector(0)) + (sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep output_tokens | unwrap output_tokens | __error__=\"\" [$__range])) or vector(0)) + (sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cache_read_tokens | unwrap cache_read_tokens | __error__=\"\" [$__range])) or vector(0)) + (sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cache_creation_tokens | unwrap cache_creation_tokens | __error__=\"\" [$__range])) or vector(0))) > 0)",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-18": {
+        "kind": "Panel",
+        "spec": {
+          "id": 18,
+          "title": "Per M output",
+          "description": "Cost (cost_usd) a million output tokens, from the api_request records. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "1000000 * sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cost_usd | unwrap cost_usd | __error__=\"\" [$__range])) / ((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep output_tokens | unwrap output_tokens | __error__=\"\" [$__range])) or vector(0)) > 0)",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-19": {
+        "kind": "Panel",
+        "spec": {
+          "id": 19,
+          "title": "Read per written",
+          "description": "Tokens the model read (input, cache reads, cache writes) for each token it wrote, from the api_request records. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep input_tokens | unwrap input_tokens | __error__=\"\" [$__range])) or vector(0)) + (sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cache_read_tokens | unwrap cache_read_tokens | __error__=\"\" [$__range])) or vector(0)) + (sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cache_creation_tokens | unwrap cache_creation_tokens | __error__=\"\" [$__range])) or vector(0))) / ((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep output_tokens | unwrap output_tokens | __error__=\"\" [$__range])) or vector(0)) > 0)",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "none",
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-2": {
+        "kind": "Panel",
+        "spec": {
+          "id": 2,
+          "title": "Cache writes",
+          "description": "Share of the token counter's tokens written to the cache. Orange from 5%, red from 10%. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "value",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "green"
+                      },
+                      {
+                        "value": 0.05,
+                        "color": "orange"
+                      },
+                      {
+                        "value": 0.1,
+                        "color": "red"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-20": {
+        "kind": "Panel",
+        "spec": {
+          "id": 20,
+          "title": "Spend an hour",
+          "description": "The api_request records' cost_usd in the hour before each point, by who asked (main, subagent, other). Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep who, cost_usd | unwrap cost_usd | __error__=\"\" [1h]))",
+                        "legendFormat": "{{who}}",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "5m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "line",
+                    "lineWidth": 1,
+                    "fillOpacity": 0,
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "none",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": false
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-21": {
+        "kind": "Panel",
+        "spec": {
+          "id": 21,
+          "title": "Model and effort",
+          "description": "Cost (cost_usd) and requests by model, effort and who asked, from the api_request records. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (model, effort, who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep model, effort, who, cost_usd | unwrap cost_usd | __error__=\"\" [$__range]))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (model, effort, who) (count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep model, effort, who [$__range]))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Value #A",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {
+                        "Time": true
+                      },
+                      "indexByName": {
+                        "Value #A": 3,
+                        "Value #B": 4,
+                        "effort": 1,
+                        "model": 0,
+                        "who": 2
+                      },
+                      "renameByName": {
+                        "Value #A": "Cost",
+                        "Value #B": "Requests",
+                        "effort": "Effort",
+                        "model": "Model",
+                        "who": "Who"
+                      }
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "frameIndex": 0,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "displayName": "Cost",
+                    "desc": true
+                  }
+                ],
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ]
+                },
+                "cellHeight": "sm"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No engine export",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cost"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Requests"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": ".*"
+                    },
+                    "properties": [
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-22": {
+        "kind": "Panel",
+        "spec": {
+          "id": 22,
+          "title": "Cost by source",
+          "description": "The api_request records' cost_usd by their query_source as sent (sdk, agent:…, prompt_suggestion and others). Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sort_desc(sum by (query_source) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep query_source, cost_usd | unwrap cost_usd | __error__=\"\" [$__range])))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Value #A",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {},
+                      "indexByName": {
+                        "query_source": 0
+                      },
+                      "renameByName": {}
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "valueMode": "text",
+                "namePlacement": "left",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizWidth": 0,
+                "minVizHeight": 10,
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false,
+                  "calcs": []
+                },
+                "reduceOptions": {
+                  "values": true,
+                  "calcs": [],
+                  "fields": "/^Value/"
+                },
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 14
+                },
+                "maxVizHeight": 300,
+                "orientation": "horizontal"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-23": {
+        "kind": "Panel",
+        "spec": {
+          "id": 23,
+          "title": "Avoidable spend",
+          "description": "api_request records' cost_usd by cause, each request under one, with skyggn's agent records: main requests that wrote the context again (a session's first counts too), agents whose newest record says failed or stopped, prompt suggestions. Needs: requests. More with agents.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "label_replace((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | query_source=~\"sdk|repl_main_thread.*\" | agent_id=\"\" | cache_creation_tokens >= 100000 | label_format cold=`{{if lt (add .cache_read_tokens 0) (add .cache_creation_tokens 0)}}yes{{end}}` | cold=\"yes\" | keep cost_usd | unwrap cost_usd | __error__=\"\" [$__range]))) or (0 * sum(count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range]))), \"cause\", \"context written again\", \"\", \"\") or label_replace((sum(sum by (agent_id) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | agent_id!=\"\" | query_source!=\"prompt_suggestion\" | keep agent_id, cost_usd | unwrap cost_usd | __error__=\"\" [$__range])) and on(agent_id) (max by (agent_id) (max_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"agent\" | session_id=~\"$session\" | session_id!~\"$sample\" | state=~\"failed|stopped\" | unwrap observed_timestamp | __error__=\"\" [$__range])) >= max by (agent_id) (max_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"agent\" | session_id=~\"$session\" | session_id!~\"$sample\" | unwrap observed_timestamp | __error__=\"\" [$__range]))))) or (0 * sum(count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range]))), \"cause\", \"agents failed or stopped\", \"\", \"\") or label_replace((sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | query_source=\"prompt_suggestion\" | keep cost_usd | unwrap cost_usd | __error__=\"\" [$__range]))) or (0 * sum(count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range]))), \"cause\", \"prompt suggestions\", \"\", \"\")",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Value #A",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {},
+                      "indexByName": {
+                        "cause": 0
+                      },
+                      "renameByName": {}
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "valueMode": "text",
+                "namePlacement": "left",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizWidth": 0,
+                "minVizHeight": 10,
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false,
+                  "calcs": []
+                },
+                "reduceOptions": {
+                  "values": true,
+                  "calcs": [],
+                  "fields": "/^Value/"
+                },
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 14
+                },
+                "maxVizHeight": 300,
+                "orientation": "horizontal"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-24": {
+        "kind": "Panel",
+        "spec": {
+          "id": 24,
+          "title": "Big cache writes",
+          "description": "Each api_request record that wrote 100,000 tokens or more to the cache, from the newest 1000 records: when, the thread (session, who, agent by their first eight), tokens written and read, its cost_usd. Needs: requests. More with sessions and agents.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "{service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | cache_creation_tokens >= 100000 | __error__=\"\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | label_format session=`{{substr 0 8 .session_id}}`, agent=`{{substr 0 8 .agent_id}}`",
+                        "maxLines": 1000,
+                        "queryType": "range",
+                        "direction": "backward"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "extractFields",
+                  "spec": {
+                    "options": {
+                      "source": "labels",
+                      "format": "json",
+                      "replace": true,
+                      "keepTime": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "convertFieldType",
+                  "spec": {
+                    "options": {
+                      "conversions": [
+                        {
+                          "targetField": "event_timestamp",
+                          "destinationType": "time"
+                        },
+                        {
+                          "targetField": "cache_creation_tokens",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "cache_read_tokens",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "cost_usd",
+                          "destinationType": "number"
+                        }
+                      ],
+                      "fields": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "cache_creation_tokens",
+                          "desc": true
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {},
+                      "includeByName": {
+                        "agent": true,
+                        "cache_creation_tokens": true,
+                        "cache_read_tokens": true,
+                        "cost_usd": true,
+                        "event_timestamp": true,
+                        "session": true,
+                        "who": true
+                      },
+                      "indexByName": {
+                        "agent": 3,
+                        "cache_creation_tokens": 4,
+                        "cache_read_tokens": 5,
+                        "cost_usd": 6,
+                        "event_timestamp": 0,
+                        "session": 1,
+                        "who": 2
+                      },
+                      "renameByName": {
+                        "agent": "Agent",
+                        "cache_creation_tokens": "Written",
+                        "cache_read_tokens": "Read",
+                        "cost_usd": "Cost",
+                        "event_timestamp": "Time",
+                        "session": "Session",
+                        "who": "Who"
+                      }
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "frameIndex": 0,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "displayName": "Written",
+                    "desc": true
+                  }
+                ],
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ]
+                },
+                "cellHeight": "sm"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No engine export",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Time"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "time:MMM D, HH:mm"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Written"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Read"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cost"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": ".*"
+                    },
+                    "properties": [
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-25": {
+        "kind": "Panel",
+        "spec": {
+          "id": 25,
+          "title": "Big writes",
+          "description": "The api_request records that wrote 100,000 tokens or more to the cache. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum(count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | cache_creation_tokens >= 100000 | __error__=\"\" [$__range])) or (0 * sum(count_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-26": {
+        "kind": "Panel",
+        "spec": {
+          "id": 26,
+          "title": "Workflow runs",
+          "description": "Each workflow run's newest of skyggn's workflow records, from the newest 5000 records, with the cost_usd of the api_request records carrying its workflow_run_id; An agent: that over its agents; shows the id where the name was not sent. Needs: agents. More with requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "{service_name=\"skyggn\", service_instance_id=~\"$machine\"} | event_name=\"workflow\" | session_id=~\"$session\" | session_id!~\"$sample\" | label_format workflow_name=`{{if .workflow_name}}{{.workflow_name}}{{else}}{{substr 0 8 .workflow_run_id}}{{end}}`",
+                        "maxLines": 5000,
+                        "queryType": "range",
+                        "direction": "backward"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (workflow_run_id) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | workflow_run_id!=\"\" | keep workflow_run_id, cost_usd | unwrap cost_usd | __error__=\"\" [$__range]))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "absent_over_time({service_name=\"skyggn\", service_instance_id=~\"$machine\"} | session_id=~\"$session\" | session_id!~\"$sample\" [$__range])",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "Z",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "Transformation",
+                  "group": "extractFields",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "source": "labels",
+                      "format": "json",
+                      "replace": true,
+                      "keepTime": true
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "sortBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "field": "Time",
+                          "desc": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "groupBy",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "fields": {
+                        "agents": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "duration_ms": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "started_at": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "state": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "tokens": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "workflow_name": {
+                          "operation": "aggregate",
+                          "aggregations": [
+                            "last"
+                          ]
+                        },
+                        "workflow_run_id": {
+                          "operation": "groupby",
+                          "aggregations": []
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "convertFieldType",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "A"
+                    },
+                    "options": {
+                      "conversions": [
+                        {
+                          "targetField": "agents (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "tokens (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "duration_ms (last)",
+                          "destinationType": "number"
+                        },
+                        {
+                          "targetField": "started_at (last)",
+                          "destinationType": "number"
+                        }
+                      ],
+                      "fields": {}
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "labelsToFields",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "B"
+                    },
+                    "options": {
+                      "mode": "columns"
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "B"
+                    },
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "joinByField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "byField": "workflow_run_id",
+                      "mode": "outer"
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "filterByValue",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "type": "exclude",
+                      "match": "any",
+                      "filters": [
+                        {
+                          "fieldName": "workflow_name (last)",
+                          "config": {
+                            "id": "isNull",
+                            "options": {}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "calculateField",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "mode": "binary",
+                      "binary": {
+                        "left": "Value #B",
+                        "operator": "/",
+                        "right": "agents (last)"
+                      },
+                      "alias": "per agent",
+                      "replaceFields": false
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "/^(?!Z$)/"
+                    },
+                    "options": {
+                      "excludeByName": {
+                        "started_at (last)": true,
+                        "workflow_run_id": true
+                      },
+                      "indexByName": {
+                        "Value #B": 3,
+                        "agents (last)": 2,
+                        "duration_ms (last)": 6,
+                        "per agent": 4,
+                        "state (last)": 1,
+                        "tokens (last)": 5,
+                        "workflow_name (last)": 0
+                      },
+                      "renameByName": {
+                        "Value #B": "Cost",
+                        "agents (last)": "Agents",
+                        "duration_ms (last)": "Time",
+                        "per agent": "An agent",
+                        "state (last)": "State",
+                        "tokens (last)": "Tokens",
+                        "workflow_name (last)": "Name"
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "organize",
+                  "spec": {
+                    "filter": {
+                      "id": "byRefId",
+                      "options": "Z"
+                    },
+                    "options": {
+                      "includeByName": {
+                        "Value #Z": true
+                      },
+                      "renameByName": {
+                        "Value #Z": " "
+                      }
+                    }
+                  }
+                },
+                {
+                  "kind": "Transformation",
+                  "group": "merge",
+                  "spec": {
+                    "options": {}
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "table",
+            "version": "",
+            "spec": {
+              "options": {
+                "frameIndex": 0,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "displayName": "Cost",
+                    "desc": true
+                  }
+                ],
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ]
+                },
+                "cellHeight": "sm"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "No workflow runs",
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "inspect": false
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cost"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "An agent"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Tokens"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "short"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Time"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "ms"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Name"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 220
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": ".*"
+                    },
+                    "properties": [
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "Z"
+                    },
+                    "properties": [
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "1": {
+                                "text": "No skyggn records",
+                                "index": 0
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "center"
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "auto"
+                        }
+                      },
+                      {
+                        "id": "noValue",
+                        "value": " "
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "panel-3": {
+        "kind": "Panel",
+        "spec": {
+          "id": 3,
+          "title": "Tokens by kind",
+          "description": "Tokens in each interval by kind, from the token counter. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheRead\", session_id!~\"$sample\"}[$__interval] anchored))",
+                        "instant": false,
+                        "legendFormat": "cache reads",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__interval] anchored))",
+                        "instant": false,
+                        "legendFormat": "cache writes",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"output\", session_id!~\"$sample\"}[$__interval] anchored))",
+                        "instant": false,
+                        "legendFormat": "output",
+                        "range": true
+                      }
+                    },
+                    "refId": "C",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"input\", session_id!~\"$sample\"}[$__interval] anchored))",
+                        "instant": false,
+                        "legendFormat": "input",
+                        "range": true
+                      }
+                    },
+                    "refId": "D",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "1m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "bars",
+                    "lineWidth": 1,
+                    "fillOpacity": 80,
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "normal",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": false
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-4": {
+        "kind": "Panel",
+        "spec": {
+          "id": 4,
+          "title": "Token share",
+          "description": "Each kind's share of the token counter's tokens. The records carry one cost_usd a request, not one a kind, so no share of cost is drawn. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheRead\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "legendFormat": "cache reads",
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "legendFormat": "cache writes",
+                        "range": false
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"output\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "legendFormat": "output",
+                        "range": false
+                      }
+                    },
+                    "refId": "C",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"input\", session_id!~\"$sample\"}[$__range] anchored)) / (sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)",
+                        "format": "time_series",
+                        "instant": true,
+                        "legendFormat": "input",
+                        "range": false
+                      }
+                    },
+                    "refId": "D",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "valueMode": "text",
+                "namePlacement": "left",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizWidth": 0,
+                "minVizHeight": 10,
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false,
+                  "calcs": []
+                },
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 14
+                },
+                "maxVizHeight": 300,
+                "orientation": "horizontal"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "min": 0,
+                  "max": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-5": {
+        "kind": "Panel",
+        "spec": {
+          "id": 5,
+          "title": "All tokens",
+          "description": "Tokens of the four kinds (input, output, cache reads, cache writes), from the token counter over the range. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum(increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored))",
+                        "format": "time_series",
+                        "instant": true,
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-6": {
+        "kind": "Panel",
+        "spec": {
+          "id": 6,
+          "title": "Cost at API prices",
+          "description": "Each api_request record's cost_usd, summed. Cost is Claude Code's estimate at API prices, not what a plan bills. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum(sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | keep cost_usd | unwrap cost_usd | __error__=\"\" [$__range]))",
+                        "queryType": "instant"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "graphMode": "none",
+                "colorMode": "none",
+                "justifyMode": "center",
+                "textMode": "value",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "percentChangeColorMode": "standard",
+                "orientation": "auto"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "currencyUSD",
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "text"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "text"
+                  },
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-7": {
+        "kind": "Panel",
+        "spec": {
+          "id": 7,
+          "title": "Cache writes by who",
+          "description": "Tokens written to the cache, from the token counter, by its query_source (main, subagent, auxiliary). Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sum by (query_source) (increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__interval] anchored))",
+                        "instant": false,
+                        "legendFormat": "{{query_source}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "10m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "line",
+                    "lineWidth": 1,
+                    "fillOpacity": 10,
+                    "showPoints": "always",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "none",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": false
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-8": {
+        "kind": "Panel",
+        "spec": {
+          "id": 8,
+          "title": "Writes by session",
+          "description": "Cache writes as a share of the token counter's tokens, by session: project | first eight; shows the id where the name was not sent. Click a bar to open the session. Needs: usage.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Metrics"
+                      },
+                      "datasource": {
+                        "name": "${metrics}"
+                      },
+                      "spec": {
+                        "expr": "sort_desc(label_replace(label_join(label_replace((sum by (session_id) (increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__range] anchored)) / (sum by (session_id) (increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0) * on(session_id) group_left(project) topk by (session_id) (1, group by (session_id, project) (max_over_time(skyggn_session_info{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range])))) or on(session_id) (sum by (session_id) (increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", type=\"cacheCreation\", session_id!~\"$sample\"}[$__range] anchored)) / (sum by (session_id) (increase(claude_code_token_usage_tokens_total{instance=~\"$machine\", session_id=~\"$session\", session_id!~\"$sample\"}[$__range] anchored)) > 0)), \"short\", \"$1\", \"session_id\", \"(.{8}).*\"), \"session\", \" | \", \"project\", \"short\"), \"session\", \"$1\", \"session\", \" \\\\| (.*)\"))",
+                        "format": "time_series",
+                        "instant": true,
+                        "legendFormat": "{{session}}",
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "valueMode": "text",
+                "namePlacement": "left",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizWidth": 0,
+                "minVizHeight": 10,
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false,
+                  "calcs": []
+                },
+                "reduceOptions": {
+                  "values": false,
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": ""
+                },
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 14
+                },
+                "maxVizHeight": 300,
+                "orientation": "horizontal"
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "min": 0,
+                  "max": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
+                  },
+                  "links": [
+                    {
+                      "title": "Open session",
+                      "url": "/d/skyggn-session?var-session=${__field.labels.session_id}&var-sample=${sample}&var-machine=${machine}&var-metrics=${metrics}&var-logs=${logs}&var-traces=${traces}&${__url_time_range}"
+                    }
+                  ],
+                  "noValue": "No engine export"
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-9": {
+        "kind": "Panel",
+        "spec": {
+          "id": 9,
+          "title": "Written: 5 min, 1 h",
+          "description": "Tokens written to the cache by how long they are kept, from the api_request records; a kind with no tokens draws no series. No split: a request that did not say. Needs: requests.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | cache_creation_5m_tokens!=\"\" | cache_creation_5m_tokens!=\"0\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep who, cache_creation_5m_tokens | unwrap cache_creation_5m_tokens | __error__=\"\" [$__interval]))",
+                        "legendFormat": "{{who}}, 5 min",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | cache_creation_1h_tokens!=\"\" | cache_creation_1h_tokens!=\"0\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep who, cache_creation_1h_tokens | unwrap cache_creation_1h_tokens | __error__=\"\" [$__interval]))",
+                        "legendFormat": "{{who}}, 1 h",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "loki",
+                      "version": "v0",
+                      "labels": {
+                        "grafana.app/export-label": "Logs"
+                      },
+                      "datasource": {
+                        "name": "${logs}"
+                      },
+                      "spec": {
+                        "expr": "sum by (who) (sum_over_time({service_name=~\"claude-code.*\", service_instance_id=~\"$machine\"} | event_name=\"api_request\" | session_id=~\"$session\" | session_id!~\"$sample\" | cache_creation_5m_tokens=\"\" | cache_creation_1h_tokens=\"\" | label_format who=`{{if hasPrefix \"agent:\" .query_source}}subagent{{else if or (eq .query_source \"sdk\") (hasPrefix \"repl_main_thread\" .query_source)}}main{{else}}other{{end}}` | keep who, cache_creation_tokens | unwrap cache_creation_tokens | __error__=\"\" [$__interval]))",
+                        "legendFormat": "{{who}}, no split",
+                        "queryType": "range"
+                      }
+                    },
+                    "refId": "C",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 1440,
+                "interval": "1m"
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true,
+                  "calcs": []
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "noValue": "No engine export",
+                  "custom": {
+                    "drawStyle": "bars",
+                    "lineWidth": 1,
+                    "fillOpacity": 80,
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "axisSoftMin": 0,
+                    "barAlignment": 0,
+                    "stacking": {
+                      "mode": "normal",
+                      "group": "A"
+                    },
+                    "insertNulls": false,
+                    "spanNulls": false
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "layout": {
+      "kind": "GridLayout",
+      "spec": {
+        "items": [
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-6"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-5"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-1"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 12,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-2"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 16,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-15"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 20,
+              "y": 0,
+              "width": 4,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-25"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 4,
+              "width": 8,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-16"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 8,
+              "y": 4,
+              "width": 8,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-18"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 16,
+              "y": 4,
+              "width": 8,
+              "height": 4,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-19"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 8,
+              "width": 16,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-3"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 16,
+              "y": 8,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-4"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 16,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-7"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 8,
+              "y": 16,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-8"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 16,
+              "y": 16,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-9"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 24,
+              "width": 12,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-10"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 12,
+              "y": 24,
+              "width": 12,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-20"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 32,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-11"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 8,
+              "y": 32,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-22"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 16,
+              "y": 32,
+              "width": 8,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-23"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 40,
+              "width": 12,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-21"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 12,
+              "y": 40,
+              "width": 12,
+              "height": 8,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-24"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 48,
+              "width": 24,
+              "height": 6,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-12"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 54,
+              "width": 24,
+              "height": 6,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-26"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 60,
+              "width": 24,
+              "height": 12,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-13"
+              }
+            }
+          },
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "x": 0,
+              "y": 72,
+              "width": 24,
+              "height": 9,
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-14"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "links": [
+      {
+        "title": "Overview",
+        "type": "link",
+        "icon": "dashboard",
+        "tooltip": "",
+        "url": "/d/skyggn-overview",
+        "tags": [],
+        "asDropdown": false,
+        "targetBlank": false,
+        "includeVars": true,
+        "keepTime": true
+      },
+      {
+        "title": "Session",
+        "type": "link",
+        "icon": "dashboard",
+        "tooltip": "",
+        "url": "/d/skyggn-session?var-machine=${machine}&var-sample=${sample}&var-metrics=${metrics}&var-logs=${logs}&var-traces=${traces}",
+        "tags": [],
+        "asDropdown": false,
+        "targetBlank": false,
+        "includeVars": false,
+        "keepTime": true
+      },
+      {
+        "title": "Start here",
+        "type": "link",
+        "icon": "doc",
+        "tooltip": "",
+        "url": "/d/skyggn-start",
+        "tags": [],
+        "asDropdown": false,
+        "targetBlank": false,
+        "includeVars": true,
+        "keepTime": true
+      }
+    ],
+    "preload": false,
+    "tags": [
+      "skyggn"
+    ],
+    "timeSettings": {
+      "timezone": "browser",
+      "from": "now-6h",
+      "to": "now",
+      "autoRefresh": "30s",
+      "autoRefreshIntervals": [
+        "5s",
+        "10s",
+        "30s",
+        "1m",
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "1d"
+      ],
+      "hideTimepicker": false,
+      "fiscalYearStartMonth": 0
+    },
+    "title": "skyggn usage",
+    "variables": [
+      {
+        "kind": "DatasourceVariable",
+        "spec": {
+          "name": "metrics",
+          "pluginId": "prometheus",
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "options": [],
+          "multi": false,
+          "includeAll": false,
+          "label": "Metrics",
+          "hide": "dontHide",
+          "skipUrlSync": false,
+          "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "DatasourceVariable",
+        "spec": {
+          "name": "logs",
+          "pluginId": "loki",
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "options": [],
+          "multi": false,
+          "includeAll": false,
+          "label": "Logs",
+          "hide": "dontHide",
+          "skipUrlSync": false,
+          "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "DatasourceVariable",
+        "spec": {
+          "name": "traces",
+          "pluginId": "tempo",
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "options": [],
+          "multi": false,
+          "includeAll": false,
+          "label": "Traces",
+          "hide": "dontHide",
+          "skipUrlSync": false,
+          "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "name": "machine",
+          "current": {
+            "text": "All",
+            "value": "$__all"
+          },
+          "label": "Machine",
+          "hide": "dontHide",
+          "refresh": "onTimeRangeChanged",
+          "skipUrlSync": false,
+          "description": "Each forwarding machine's label, from the token counter's instance label; a machine that forwards with no label is not listed and All takes it in. Needs: usage.",
+          "query": {
+            "kind": "DataQuery",
+            "group": "prometheus",
+            "version": "v0",
+            "labels": {
+              "grafana.app/export-label": "Metrics"
+            },
+            "datasource": {
+              "name": "${metrics}"
+            },
+            "spec": {
+              "qryType": 1,
+              "query": "label_values(claude_code_token_usage_tokens_total{session_id!~\"$sample\"}, instance)",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            }
+          },
+          "regex": "",
+          "regexApplyTo": "value",
+          "sort": "alphabeticalAsc",
+          "definition": "label_values(claude_code_token_usage_tokens_total{session_id!~\"$sample\"}, instance)",
+          "options": [],
+          "multi": false,
+          "includeAll": true,
+          "allValue": ".*",
+          "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "name": "session",
+          "current": {
+            "text": "All",
+            "value": "$__all"
+          },
+          "label": "Session",
+          "hide": "dontHide",
+          "refresh": "onTimeRangeChanged",
+          "skipUrlSync": false,
+          "description": "Sessions with skyggn's once-a-minute point (skyggn_session_info) in this range, the one at work most recently first; open others from the Overview's Sessions table. Needs: sessions.",
+          "query": {
+            "kind": "DataQuery",
+            "group": "prometheus",
+            "version": "v0",
+            "labels": {
+              "grafana.app/export-label": "Metrics"
+            },
+            "datasource": {
+              "name": "${metrics}"
+            },
+            "spec": {
+              "qryType": 3,
+              "query": "query_result(sort_desc(topk by (session_id) (1, max by (session_id, pick) (label_replace(label_replace((timestamp(skyggn_session_info{instance=~\"$machine\", session_id!~\"$sample\"}) or max_over_time(timestamp(skyggn_session_info{instance=~\"$machine\", session_id!~\"$sample\"})[$__range:1m])) >= time() - $__range_s, \"pick\", \"$1\", \"session_id\", \"(.+)\"), \"pick\", \"$1\", \"session_pick\", \"(.+)\")))))",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            }
+          },
+          "regex": "/^(?=.*(?:\\{|\",)session_id=\"(?<value>[^\"]+)\")(?=.*(?:\\{|\",)pick=\"(?<text>(?:.* \\| )?(?=\\k<value>\")(?:sample-)?[^\"]{1,8}))/",
+          "regexApplyTo": "value",
+          "sort": "disabled",
+          "definition": "query_result(sort_desc(topk by (session_id) (1, max by (session_id, pick) (label_replace(label_replace((timestamp(skyggn_session_info{instance=~\"$machine\", session_id!~\"$sample\"}) or max_over_time(timestamp(skyggn_session_info{instance=~\"$machine\", session_id!~\"$sample\"})[$__range:1m])) >= time() - $__range_s, \"pick\", \"$1\", \"session_id\", \"(.+)\"), \"pick\", \"$1\", \"session_pick\", \"(.+)\")))))",
+          "options": [],
+          "multi": false,
+          "includeAll": true,
+          "allValue": ".*",
+          "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "CustomVariable",
+        "spec": {
+          "name": "sample",
+          "query": "hidden : sample-.*, shown : ^$",
+          "current": {
+            "text": "hidden",
+            "value": "sample-.*"
+          },
+          "options": [
+            {
+              "selected": true,
+              "text": "hidden",
+              "value": "sample-.*"
+            },
+            {
+              "selected": false,
+              "text": "shown",
+              "value": "^$"
+            }
+          ],
+          "multi": false,
+          "includeAll": false,
+          "label": "Sample",
+          "hide": "dontHide",
+          "skipUrlSync": false,
+          "allowCustomValue": true
+        }
+      }
+    ]
+  }
+}

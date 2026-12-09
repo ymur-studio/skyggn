@@ -1,0 +1,20 @@
+# Prometheus stores what the collector pushes over OTLP; it scrapes nothing.
+# Address, data folder, retention and the OTLP receiver are set by flags.
+global:
+  evaluation_interval: 1m
+
+otlp:
+  # put these on every series as labels, not only on target_info
+  promote_resource_attributes:
+    - service.name
+    - service.version
+    - session.id
+  # claude_code.token.usage lands as claude_code_token_usage_tokens_total
+  translation_strategy: UnderscoreEscapingWithSuffixes
+
+storage:
+  tsdb:
+    # sessions export on their own clocks
+    out_of_order_time_window: 30m
+
+scrape_configs: []

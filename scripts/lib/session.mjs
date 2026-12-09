@@ -1,0 +1,155 @@
+// A real claude in tmux, kept away from the person's own setup: a throwaway config folder, a
+// fake key, and a local server as the API address, so no paid call can happen.
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+const FAKE_KEY = 'sk-ant-skyggn-ci-fake-key-0000000000000000'
+const WIDTH = 110
+export const HEIGHT = 44
+// Which Claude Code to drive. SKYGGN_CLAUDE names another build, such as the Desktop app's own.
+export const CLAUDE = process.env.SKYGGN_CLAUDE || 'claude'
+
+export const wait = ms => new Promise(done => setTimeout(done, ms))
+
+// Whether a process of that id is still there. No id, no process.
+function isRunning(pid) {
+  if (!(pid > 0)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function toolsMissing() {
+  if (spawnSync('tmux', ['-V']).status !== 0) return 'tmux is not installed'
+  if (spawnSync(CLAUDE, ['--version']).status !== 0) return `${CLAUDE} did not run`
+  return ''
+}
+
+// `answer(req, body, res)` stands in for the API. `flags` go to claude. `promptMs` is how long
+// claude gets to show its prompt. `account` is put in the throwaway config as the signed-in account
+// Claude Code would keep there (made-up values only), so its export names it as it names a real one;
+// `oauthToken`, a made-up one, signs in by it instead of the fake key. Only ever run with no
+// network but loopback (scripts/probes/wire-capture.mjs runs itself so), since a sign-in may be checked.
+// The command line tmux starts claude with: the throwaway config, the fake key (or `oauthToken`),
+// the local server as the API's address, telemetry and other outside traffic off, then the session's
+// own variables (`env`, { NAME: value }), then the build with the mod and `flags`. A name is one
+// of SESSION_VARIABLES, so none can point the engine, its export or its traffic anywhere but the
+// local stand-in (a provider's switch, a proxy, an API's or an exporter's address); a value letters,
+// digits and . _ : / -: anything else throws, so nothing in one is split or read by the shell. Pure.
+export const SESSION_VARIABLES = ['CLAUDE_CODE_ENTRYPOINT']
+export function sessionCommand({ config, port, oauthToken, root, flags = [], env = {} }) {
+  const own = Object.entries(env).map(([name, value]) => {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error(`a session's variable is named in capitals, digits and _: not ${JSON.stringify(name)}`)
+    if (!SESSION_VARIABLES.includes(name)) throw new Error(`a session's variable is one of ${SESSION_VARIABLES.join(', ')}: not ${name}`)
+    if (typeof value !== 'string' || !/^[A-Za-z0-9._:/-]+$/.test(value)) throw new Error(`the session's variable ${name} holds letters, digits and . _ : / - alone: not ${JSON.stringify(value)}`)
+    return ` ${name}=${value}`
+  }).join('')
+  return `env CLAUDE_CONFIG_DIR=${config} ${oauthToken ? `CLAUDE_CODE_OAUTH_TOKEN=${oauthToken}` : `ANTHROPIC_API_KEY=${FAKE_KEY}`} ANTHROPIC_BASE_URL=http://127.0.0.1:${port} DISABLE_TELEMETRY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1${own} ${CLAUDE} --plugin-dir ${root} ${flags.join(' ')}`
+}
+
+// The folders a session's throwaway config trusts: `root`, `cwd` and every folder above each.
+// Engine 2.1.334 warns under the prompt, in three lines, of workflows it did not load from an
+// untrusted folder above the session's (seen when a folder above the check's copy held a saved
+// workflow): in a short terminal those lines take the rows the band draws on. Pure.
+export function trustedFolders(root, cwd = root) {
+  const above = p => { const out = []; for (let at = p; ; at = dirname(at)) { out.push(at); if (dirname(at) === at) return out } }
+  return [...new Set([root, cwd].flatMap(above))]
+}
+
+// `cwd` opens the session in another folder than `root` (trusted too); the mod is still `root`'s.
+// `env` sets variables of the session's own on its command line (sessionCommand), such as the entry
+// point a build names its export by; the CLAUDE* variables of the shell the check runs in stay out.
+// The session hands back its throwaway `config` folder, so a check can read what the engine kept there
+// (a mod's store under `plugins/store/`) before `close` removes it.
+export async function startSession(root, answer, flags = [], settings = {}, { promptMs = 30000, account, oauthToken, cwd = root, env: own = {} } = {}) {
+  // a variable it refuses is refused before anything is made
+  sessionCommand({ config: '', port: 0, root, flags, env: own })
+  const socket = `skyggn-ci-${process.pid}`
+  const config = mkdtempSync(join(tmpdir(), 'skyggn-ci-'))
+  writeFileSync(join(config, '.claude.json'), JSON.stringify({
+    hasCompletedOnboarding: true,
+    theme: 'dark',
+    customApiKeyResponses: { approved: [FAKE_KEY.slice(-20)], rejected: [] },
+    projects: Object.fromEntries(trustedFolders(root, cwd).map(p => [p, { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }])),
+    ...(account ? { oauthAccount: account } : {}),
+  }))
+  writeFileSync(join(config, 'settings.json'), JSON.stringify(settings))
+  // A check started from inside Claude Code must not look like a child session.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|TMUX)/.test(k)))
+  const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8', env })
+
+  const requests = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      requests.push(`${req.method} ${req.url}`)
+      answer(req, body, res)
+    })
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  const { port } = server.address()
+
+  tmux('start-server', ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session', '-d', '-s', 'ci', '-x', String(WIDTH), '-y', String(HEIGHT), '-c', cwd,
+    sessionCommand({ config, port, oauthToken, root, flags, env: own }))
+
+  const capture = () => tmux('capture-pane', '-p', '-t', 'ci')
+  const until = async (test, ms, what) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const screen = capture()
+      if (test(screen)) return screen
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}. Last screen:\n${screen}`)
+      await wait(300)
+    }
+  }
+  const type = async line => {
+    tmux('send-keys', '-t', 'ci', '-l', line)
+    await wait(500)
+    tmux('send-keys', '-t', 'ci', 'Enter')
+  }
+  // A left click at a screen cell, as a terminal reports one. Both are counted from 1.
+  const click = async (column, row) => {
+    for (const end of ['M', 'm']) {
+      tmux('send-keys', '-t', 'ci', '-l', `\u001b[<0;${column};${row}${end}`)
+      await wait(60)
+    }
+  }
+  // Clicks the first place the words show in the pane, right of the bar.
+  const clickText = async words => {
+    const rows = capture().split('\n')
+    const at = rows.map(line => line.indexOf(words, line.indexOf('│') + 1))
+    const row = at.findIndex(column => column >= 0)
+    if (row < 0) throw new Error(`nothing in the pane says ${words}. Screen:\n${rows.join('\n')}`)
+    await click([...rows[row].slice(0, at[row])].length + 2, row + 1)
+  }
+  const keys = (...names) => tmux('send-keys', '-t', 'ci', ...names)
+  // The terminal at another size. Under 110 columns a pane leaves the dock for a box above the prompt.
+  const resize = (width, height) => tmux('resize-window', '-t', 'ci', '-x', String(width), '-y', String(height))
+  // claude goes on writing its config for a moment after it is told to go. The folder is
+  // removed once claude has gone: removed sooner, it comes back, or its removal fails half way.
+  // tmux is reached with the env it was started with, so its socket is looked for where it is.
+  const close = () => {
+    const pid = Number(spawnSync('tmux', ['-L', socket, 'display-message', '-p', '-t', 'ci', '#{pane_pid}'], { encoding: 'utf8', env }).stdout)
+    spawnSync('tmux', ['-L', socket, 'kill-server'], { env })
+    server.close()
+    for (let tries = 0; tries < 50 && isRunning(pid); tries++) spawnSync('sleep', ['0.1'])
+    rmSync(config, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  }
+  // A session that never shows its prompt is handed to no caller, so none can close it: what
+  // was started is tidied up here, and the caller hears why.
+  try {
+    await until(s => /❯|>\s/.test(s), promptMs, 'the prompt')
+  } catch (err) {
+    close()
+    throw err
+  }
+  await wait(1500)
+  return { capture, until, type, click, clickText, keys, resize, close, requests, config }
+}

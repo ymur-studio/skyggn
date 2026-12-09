@@ -1,0 +1,21 @@
+{
+  "name": "skyggn",
+  "version": "0.16.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ymur-studio/skyggn.git"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "skyggn": "scripts/grafana.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "pngjs": "^7.0.0",
+    "typescript": "^7.0.2"
+  }
+}

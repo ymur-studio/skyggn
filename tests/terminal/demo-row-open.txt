@@ -1,0 +1,26 @@
+[pane]
+                                     ✕
+DEMO · fake agents  [ end demo ]
+◈ skyggn DEMO  █▅▃  max 443k
+show: all ▾  sort: started ▾
+● ▾ Plan the migration   443k tok  6m
+    asked  Plan the move to Postgres 1…
+    said  Two ALTER TABLE steps lock
+    orders. Waiting on the drift check
+    ▸ 1 more
+    Plan · background · 14 steps
+    running
+    [ transcript ] [ message ] [ stop ]
+    ▸ last  Agent  Check schema drift
+    context 53k · out 9.1k
+    cache hit 94%
+    spawned 2 · with them 598k tok
+● └ ▸ Check schema drift 133k tok  4m
+✓   └ ▸ Scan indexes      21k tok  1m
+  clear finished
+▸ look
+[ what do these mean? ]  skyggn 0.16.0
+[ tour ]
+demo: nested agents ▾  [ next demo ]
+[band]
+◈ DEMO 2 agents live · 1 done · 598k tok  [ open ]  [ clear ]     [-]

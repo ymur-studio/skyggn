@@ -1,0 +1,38 @@
+[pane]
+                                     ✕
+DEMO · fake agents  [ end demo ]
+◈ skyggn DEMO  ▃▃▃▃▄▂█▅▃▂  max 443k
+show: all ▾  sort: started ▾
+● ▸ ⟁ nightly-audit 2/4 ✕1 140k  7m
+✕   ▸ Audit billing         34k  3m
+✕ ▸ Run test suite          72k  4m
+◌ ▸ Draft release notes     11k  9m
+● ▸ Plan the migration     443k  6m
+● └ ▸ Check schema drift   133k  4m
+✓   └ ▸ Scan indexes        21k  1m
+  ▸ finished (1)  clear
+▾ look
+  pictures are drawn outside a terminal
+  above the prompt
+    open button     on · off
+     while nothing is at work, here and
+     in new threads
+    prompt colors: as pane ▾
+  the pane
+    pane colors: grid (its own) ▾
+    token scale     on · off
+     the tallest bar's figure at the
+     line's end
+    tokens counted
+      all · without cache reads
+     the bars and their figure; the
+     rows still count all
+  turn off here
+  /skyggn on brings skyggn back; this
+  hides it in this thread
+  more settings are in /config
+[ what do these mean? ]  skyggn 0.16.0
+[ tour ]
+demo: everything ▾  [ next demo ]
+[band]
+◈ DEMO 5 agents live · 3 done · ⟁ 2/4  [ ✕ 2 failed ]  [ open ]   [-]

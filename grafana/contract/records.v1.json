@@ -1,0 +1,3638 @@
+{
+  "contract": "skyggn records",
+  "version": 1,
+  "about": "What skyggn's stack takes in, record by record, and what a remote may be sent of it. Each record is in one group, and each attribute, span event and record field has a class and a place: record (it goes with its record), a group (that group is on too), two groups joined by + (both on), always (the sender's name and version), words, never, or label. Every group is off until it is chosen: a remote is sent only what this file lists for the groups chosen, and a record, an attribute, a span event or a field it does not list does not go. Identity and words never go. Ids go as they are: they are random, and with identity gone they name no one. Points of one resource and scope that only a key left out (or an identity key) kept apart reach a remote as one point: a counter's added together, a gauge's largest kept, so what a remote is handed adds up to what was counted. The label and the mark (below) are the two keys a remote's copy carries that the collector never puts in the stores: the person's own name for this machine, set only when they chose one, and the groups this machine sends. Keys marked \"seen\": \"stores\" were read in a store, where a dot reads as an underscore, not off the wire. A model's value that begins arn: (a cloud provider's resource name, which holds the account's number) goes to a remote as what follows its last slash, in every list: its entry is masked model-arn. A tool's name masked builtin-tools goes as itself when it is a built-in tool, else as mcp or other, unless names is on.",
+  "groups": [
+    {
+      "name": "usage",
+      "line": "running totals of tokens and cost by model, effort and what asked for them, so how much went to agents",
+      "drawn": true
+    },
+    {
+      "name": "sessions",
+      "line": "each session's id, start and skyggn's version, and a point a minute while it is at work: spend per session, the session picker, and the join back to this machine's transcripts",
+      "drawn": true
+    },
+    {
+      "name": "requests",
+      "line": "each model request: its cost (the dashboards' cost), tokens, model, effort, time, errors and retries, and what asked for it: the main thread, a subagent or a built-in agent's type",
+      "drawn": true
+    },
+    {
+      "name": "agents",
+      "line": "skyggn's agents, workflows and tasks, Claude Code's subagents as they end, and which agent each request, tool call and event came from",
+      "drawn": true
+    },
+    {
+      "name": "tools",
+      "line": "each tool call: which tool (others shown as mcp or other), success, time",
+      "drawn": true
+    },
+    {
+      "name": "prompts",
+      "line": "when you typed and how much, each reply's length, model and what asked for it, each permission answer and mode, the results of the tools that ask you, and the trace of each prompt; never the text",
+      "drawn": true
+    },
+    {
+      "name": "productivity",
+      "line": "active time, lines of code and the model that wrote them, edits accepted or rejected by tool, and sessions started",
+      "drawn": false
+    },
+    {
+      "name": "detail",
+      "line": "Claude Code's own events (hooks, plugins, MCP servers, skills, settings, compaction, cleanup, the survey) and commits; on other records error and shell command kinds, sizes, speeds, event order, exact cost",
+      "drawn": false
+    },
+    {
+      "name": "machine",
+      "line": "the machine: memory, CPU, GPU, OS, terminal, plan, how Claude Code was started and reaches the API, and where plugins and managed settings come from",
+      "drawn": true
+    },
+    {
+      "name": "names",
+      "line": "adds the real names to what other groups send: each tool's own name, MCP servers and tools, skills, plugins and their marketplaces, agent types, languages",
+      "drawn": true
+    }
+  ],
+  "needs": {
+    "usage": [
+      "sessions"
+    ],
+    "productivity": [
+      "sessions"
+    ]
+  },
+  "alone": [
+    "names"
+  ],
+  "classes": {
+    "number": "a count, a size, tokens, cost, a duration",
+    "state": "a fixed word from a short list, or true or false",
+    "time": "a point in time",
+    "id": "a random id that joins records, or one Anthropic's API issued",
+    "name": "a name: a model, a tool, an agent type, a skill, a plugin, an MCP server, a language",
+    "words": "what a person or an agent wrote: prompts, replies, descriptions, labels, error texts, folder names",
+    "machine": "what the machine, its terminal, its plan or its settings are",
+    "identity": "who the person is: never forwarded, and held back from the stores unless start --identity keep",
+    "label": "a short name the person chose for this machine, so a remote can tell their machines apart: never a host name, a user name or an address, and only on the copy to a remote"
+  },
+  "label": {
+    "key": "service.instance.id",
+    "type": "string",
+    "class": "label",
+    "place": "label",
+    "env": "SKYGGN_GRAFANA_FORWARD_LABEL",
+    "meaning": "the label this machine was given (start --label <name>, or label <name>): set on the resource of every record a remote is sent, whatever the groups, only when one is chosen; never guessed, never in the stores"
+  },
+  "mark": {
+    "key": "skyggn.share",
+    "type": "string",
+    "class": "state",
+    "place": "always",
+    "meaning": "the groups this machine sends, in the contract's order, joined by commas: set on every resource of the remote's copy, last; the collector never sets it in the stores",
+    "reason": "read by the overview's Groups sent"
+  },
+  "fields": {
+    "resource": [
+      {
+        "field": "dropped_attributes_count",
+        "place": "never",
+        "meaning": "how many of the resource's attributes the sender dropped, a count: the rebuilt resource leaves it behind"
+      },
+      {
+        "field": "schema_url",
+        "place": "never",
+        "meaning": "the sender's schema address: cleared"
+      },
+      {
+        "field": "entity_refs",
+        "place": "never",
+        "meaning": "the resource's references to entities (a type and ids a sender may add beside its attributes): no statement can reach them, so each resource is rebuilt from its attributes alone, which leaves them behind"
+      }
+    ],
+    "scope": [
+      {
+        "field": "name",
+        "place": "never",
+        "meaning": "the instrumentation scope's name, the sender's own text: cleared"
+      },
+      {
+        "field": "version",
+        "place": "never",
+        "meaning": "the scope's version: cleared"
+      },
+      {
+        "field": "attributes",
+        "place": "never",
+        "meaning": "the scope's attributes: every one cleared"
+      },
+      {
+        "field": "schema_url",
+        "place": "never",
+        "meaning": "the scope's schema address: cleared"
+      },
+      {
+        "field": "dropped_attributes_count",
+        "place": "record",
+        "meaning": "how many of the scope's attributes the sender dropped: a count"
+      }
+    ],
+    "logs": [
+      {
+        "field": "timestamp",
+        "place": "record",
+        "meaning": "when it happened"
+      },
+      {
+        "field": "observed_timestamp",
+        "place": "record",
+        "meaning": "when the sender saw it"
+      },
+      {
+        "field": "severity_number",
+        "place": "record",
+        "meaning": "the severity, a number"
+      },
+      {
+        "field": "severity_text",
+        "place": "record",
+        "meaning": "the severity, a fixed word"
+      },
+      {
+        "field": "flags",
+        "place": "record",
+        "meaning": "the trace flags, a number"
+      },
+      {
+        "field": "dropped_attributes_count",
+        "place": "record",
+        "meaning": "how many attributes the sender dropped: a count"
+      },
+      {
+        "field": "body",
+        "place": "record",
+        "meaning": "set to the record's fixed name (its body below): nothing the sender wrote"
+      },
+      {
+        "field": "trace_id",
+        "place": "prompts",
+        "meaning": "the trace of the prompt it belongs to: cleared on every log unless prompts is on"
+      },
+      {
+        "field": "span_id",
+        "place": "prompts",
+        "meaning": "the span it belongs to: cleared on every log unless prompts is on"
+      },
+      {
+        "field": "event_name",
+        "place": "never",
+        "meaning": "the record's own event name field (the attribute event.name says it): cleared"
+      }
+    ],
+    "traces": [
+      {
+        "field": "start_time",
+        "place": "record",
+        "meaning": "when it began"
+      },
+      {
+        "field": "end_time",
+        "place": "record",
+        "meaning": "when it ended"
+      },
+      {
+        "field": "kind",
+        "place": "record",
+        "meaning": "the span's kind, a fixed word"
+      },
+      {
+        "field": "status_code",
+        "place": "record",
+        "meaning": "unset, ok or error"
+      },
+      {
+        "field": "flags",
+        "place": "record",
+        "meaning": "the trace flags, a number"
+      },
+      {
+        "field": "dropped_attributes_count",
+        "place": "record",
+        "meaning": "how many attributes the sender dropped: a count"
+      },
+      {
+        "field": "dropped_events_count",
+        "place": "record",
+        "meaning": "how many span events the sender dropped: a count"
+      },
+      {
+        "field": "dropped_links_count",
+        "place": "record",
+        "meaning": "how many links the sender dropped: a count"
+      },
+      {
+        "field": "trace_id",
+        "place": "prompts",
+        "meaning": "the trace: Claude Code starts one for each prompt, so it names the prompt; a span goes only with prompts"
+      },
+      {
+        "field": "span_id",
+        "place": "prompts",
+        "meaning": "the span's own id"
+      },
+      {
+        "field": "parent_span_id",
+        "place": "prompts",
+        "meaning": "the span it is under"
+      },
+      {
+        "field": "trace_state",
+        "place": "never",
+        "meaning": "the sender's own trace state text: cleared"
+      },
+      {
+        "field": "links",
+        "place": "never",
+        "meaning": "links to other spans: their attributes cannot be cleaned, so a span with one does not go"
+      }
+    ],
+    "metrics": [
+      {
+        "field": "time",
+        "place": "record",
+        "meaning": "when the point was read"
+      },
+      {
+        "field": "start_time",
+        "place": "record",
+        "meaning": "when a counter began"
+      },
+      {
+        "field": "unit",
+        "place": "record",
+        "meaning": "the unit (Prometheus makes it part of the name)"
+      },
+      {
+        "field": "value",
+        "place": "record",
+        "meaning": "the point's number (a counter's double below 1,048,576 to the nearest 2^-30), or a histogram's count, sum, buckets, bounds, min and max"
+      },
+      {
+        "field": "flags",
+        "place": "record",
+        "meaning": "the point's flags, a number"
+      },
+      {
+        "field": "description",
+        "place": "never",
+        "meaning": "the sender's description of the metric: cleared"
+      },
+      {
+        "field": "exemplars",
+        "place": "never",
+        "meaning": "a sample of the points behind it: their attributes cannot be cleaned, so a point with one does not go"
+      },
+      {
+        "field": "metadata",
+        "place": "never",
+        "meaning": "the sender's own key and value notes on a metric: cleared"
+      }
+    ]
+  },
+  "builtinTools": [
+    "Agent",
+    "AskUserQuestion",
+    "Bash",
+    "BashOutput",
+    "Edit",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "KillShell",
+    "LS",
+    "Monitor",
+    "MultiEdit",
+    "NotebookEdit",
+    "NotebookRead",
+    "Read",
+    "Skill",
+    "SlashCommand",
+    "Task",
+    "TaskOutput",
+    "TaskStop",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write"
+  ],
+  "services": {
+    "claude-code": {
+      "meaning": "Claude Code's own export (scopes com.anthropic.claude_code, .events and .tracing)",
+      "family": {
+        "prefix": "claude-code-",
+        "meaning": "a build may name its export claude-code or a name that begins claude-code-; a remote is sent it as claude-code",
+        "seen": "claude-code-desktop: 2.1.334 started by the Desktop app, or with CLAUDE_CODE_ENTRYPOINT=claude-desktop; 2.1.318 says claude-code either way"
+      },
+      "resource": [
+        {
+          "key": "service.name",
+          "type": "string",
+          "class": "state",
+          "place": "always",
+          "reason": "the sender's name: every query selects records by it",
+          "meaning": "claude-code"
+        },
+        {
+          "key": "service.version",
+          "type": "string",
+          "class": "state",
+          "place": "always",
+          "reason": "the engine's or skyggn's build: tells two builds apart; no panel draws it",
+          "meaning": "the engine's build"
+        },
+        {
+          "key": "host.arch",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "the CPU architecture: no panel draws it",
+          "meaning": "the CPU architecture"
+        },
+        {
+          "key": "os.type",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "the operating system: no panel draws it",
+          "meaning": "the operating system"
+        },
+        {
+          "key": "os.version",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "the kernel build: no panel draws it",
+          "meaning": "the kernel build"
+        },
+        {
+          "key": "wsl.version",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "the WSL version: no panel draws it",
+          "meaning": "the WSL version"
+        }
+      ],
+      "shared": {
+        "metrics": [
+          {
+            "key": "session.id",
+            "type": "string",
+            "class": "id",
+            "place": "sessions",
+            "meaning": "the session's random id: joins every record, point and span of a session"
+          },
+          {
+            "key": "anthropic.custom_base_url",
+            "type": "bool",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "whether the engine talks to another API address"
+          },
+          {
+            "key": "anthropic.provider",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "how the engine reaches the API (firstParty, a cloud provider)"
+          },
+          {
+            "key": "anthropic.plan",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the subscription tier: no panel draws it",
+            "meaning": "the subscription tier",
+            "seen": "stores"
+          },
+          {
+            "key": "app.entrypoint",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the surface the engine runs in: no panel draws it",
+            "meaning": "the surface the engine runs in (cli, claude-desktop)"
+          },
+          {
+            "key": "terminal.type",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the terminal: no panel draws it",
+            "meaning": "the terminal (under WSL, the distribution and its release)"
+          },
+          {
+            "key": "user.email",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the signed-in account's email address"
+          },
+          {
+            "key": "user.account_uuid",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's uuid (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.account_id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's id (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "an id that stays the same for the installation"
+          },
+          {
+            "key": "organization.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the organization's uuid"
+          }
+        ],
+        "logs": [
+          {
+            "key": "event.name",
+            "type": "string",
+            "class": "state",
+            "place": "record",
+            "meaning": "the event's fixed name"
+          },
+          {
+            "key": "event.sequence",
+            "type": "int",
+            "class": "number",
+            "place": "detail",
+            "reason": "an event's place in its session: no panel reads it",
+            "meaning": "the event's place in the session"
+          },
+          {
+            "key": "event.timestamp",
+            "type": "string",
+            "class": "time",
+            "place": "record",
+            "meaning": "when it happened, as text"
+          },
+          {
+            "key": "session.id",
+            "type": "string",
+            "class": "id",
+            "place": "sessions",
+            "meaning": "the session's random id: joins every record, point and span of a session"
+          },
+          {
+            "key": "prompt.id",
+            "type": "string",
+            "class": "id",
+            "place": "prompts",
+            "reason": "joins a prompt's records to each other: no panel reads it",
+            "meaning": "the engine's random id of the prompt it answers"
+          },
+          {
+            "key": "agent_id",
+            "type": "string",
+            "class": "id",
+            "place": "agents",
+            "meaning": "the agent the event happened in (absent in the main loop)"
+          },
+          {
+            "key": "parent_agent_id",
+            "type": "string",
+            "class": "id",
+            "place": "agents",
+            "reason": "the agent that spawned an agent: no panel draws the tree",
+            "meaning": "the agent that spawned that agent",
+            "seen": "stores"
+          },
+          {
+            "key": "workflow.run_id",
+            "type": "string",
+            "class": "id",
+            "place": "agents",
+            "meaning": "the workflow run the event happened in"
+          },
+          {
+            "key": "workflow.name",
+            "type": "string",
+            "class": "words",
+            "place": "words",
+            "meaning": "the workflow's name (\"custom\" unless OTEL_LOG_TOOL_DETAILS)"
+          },
+          {
+            "key": "anthropic.custom_base_url",
+            "type": "bool",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "whether the engine talks to another API address"
+          },
+          {
+            "key": "anthropic.provider",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "how the engine reaches the API (firstParty, a cloud provider)"
+          },
+          {
+            "key": "anthropic.plan",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the subscription tier: no panel draws it",
+            "meaning": "the subscription tier",
+            "seen": "stores"
+          },
+          {
+            "key": "app.entrypoint",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the surface the engine runs in: no panel draws it",
+            "meaning": "the surface the engine runs in (cli, claude-desktop)"
+          },
+          {
+            "key": "terminal.type",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the terminal: no panel draws it",
+            "meaning": "the terminal (under WSL, the distribution and its release)"
+          },
+          {
+            "key": "user.email",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the signed-in account's email address"
+          },
+          {
+            "key": "user.account_uuid",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's uuid (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.account_id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's id (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "an id that stays the same for the installation"
+          },
+          {
+            "key": "organization.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the organization's uuid"
+          }
+        ],
+        "traces": [
+          {
+            "key": "session.id",
+            "type": "string",
+            "class": "id",
+            "place": "sessions",
+            "meaning": "the session's random id: joins every record, point and span of a session"
+          },
+          {
+            "key": "gen_ai.conversation.id",
+            "type": "string",
+            "class": "id",
+            "place": "sessions+agents",
+            "reason": "a session's or an agent's id on a span: the panels read session.id",
+            "meaning": "the session's id, or a subagent's agent id"
+          },
+          {
+            "key": "gen_ai.provider.name",
+            "type": "string",
+            "class": "state",
+            "place": "record",
+            "reason": "anthropic on every span: no panel reads it",
+            "meaning": "anthropic"
+          },
+          {
+            "key": "span.type",
+            "type": "string",
+            "class": "state",
+            "place": "record",
+            "reason": "a span's kind: the panels select spans by name",
+            "meaning": "the span's kind"
+          },
+          {
+            "key": "duration_ms",
+            "type": "int",
+            "class": "number",
+            "place": "record",
+            "reason": "a span's length as a key: the panels read the span's own duration",
+            "meaning": "how long it took"
+          },
+          {
+            "key": "anthropic.custom_base_url",
+            "type": "bool",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "whether the engine talks to another API address"
+          },
+          {
+            "key": "anthropic.provider",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "a machine fact: no panel draws it",
+            "meaning": "how the engine reaches the API (firstParty, a cloud provider)"
+          },
+          {
+            "key": "anthropic.plan",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the subscription tier: no panel draws it",
+            "meaning": "the subscription tier",
+            "seen": "stores"
+          },
+          {
+            "key": "app.entrypoint",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the surface the engine runs in: no panel draws it",
+            "meaning": "the surface the engine runs in (cli, claude-desktop)"
+          },
+          {
+            "key": "terminal.type",
+            "type": "string",
+            "class": "machine",
+            "place": "machine",
+            "reason": "the terminal: no panel draws it",
+            "meaning": "the terminal (under WSL, the distribution and its release)"
+          },
+          {
+            "key": "user.email",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the signed-in account's email address"
+          },
+          {
+            "key": "user.account_uuid",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's uuid (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.account_id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the Anthropic account's id (off at the source with OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false)"
+          },
+          {
+            "key": "user.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "an id that stays the same for the installation"
+          },
+          {
+            "key": "organization.id",
+            "type": "string",
+            "class": "identity",
+            "place": "never",
+            "meaning": "the organization's uuid"
+          }
+        ]
+      }
+    },
+    "skyggn": {
+      "meaning": "skyggn's own records (scope skyggn), sent as OTLP/HTTP JSON",
+      "resource": [
+        {
+          "key": "service.name",
+          "type": "string",
+          "class": "state",
+          "place": "always",
+          "reason": "the sender's name: every query selects records by it",
+          "meaning": "skyggn"
+        },
+        {
+          "key": "service.version",
+          "type": "string",
+          "class": "state",
+          "place": "always",
+          "reason": "the engine's or skyggn's build: tells two builds apart; no panel draws it",
+          "meaning": "skyggn's version"
+        }
+      ],
+      "shared": {
+        "metrics": [],
+        "logs": [
+          {
+            "key": "event.name",
+            "type": "string",
+            "class": "state",
+            "place": "record",
+            "meaning": "the record's kind: session, agent, workflow or task"
+          },
+          {
+            "key": "session.id",
+            "type": "string",
+            "class": "id",
+            "place": "sessions",
+            "meaning": "the session's random id: joins every record, point and span of a session"
+          },
+          {
+            "key": "project",
+            "type": "string",
+            "class": "words",
+            "place": "words",
+            "meaning": "the last segment of the folder the session was opened in"
+          },
+          {
+            "key": "session.pick",
+            "type": "string",
+            "class": "words",
+            "place": "words",
+            "meaning": "the session's start, project and id, as the picker lists it"
+          },
+          {
+            "key": "session.started_at",
+            "type": "int",
+            "class": "time",
+            "place": "sessions",
+            "meaning": "when the session began, ms"
+          }
+        ],
+        "traces": []
+      }
+    },
+    "machine": {
+      "meaning": "the machine's own figures: memory, swap, load and CPU use (the plain collector's hostmetrics receiver, or Alloy's unix exporter), and the graphics card's when asked for (skyggn's poller of nvidia-smi); class machine, sent to a remote with the group machine alone, nothing per process, no host name or machine id",
+      "resource": [
+        {
+          "key": "service.name",
+          "type": "string",
+          "class": "state",
+          "place": "machine",
+          "reason": "the sender's name: every query selects records by it",
+          "meaning": "machine"
+        }
+      ],
+      "shared": {
+        "metrics": []
+      }
+    }
+  },
+  "records": [
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.cost.usage",
+      "group": "usage",
+      "meaning": "cost in USD, a counter",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the cost counter by model: no panel reads the cost counter",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "effort",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the effort asked: no panel splits by it",
+          "meaning": "the effort asked"
+        },
+        {
+          "key": "query_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the cost counter by source: no panel reads the cost counter",
+          "meaning": "what asked for the request: the main thread (main, repl_main_thread), a subagent, an auxiliary task, or a built-in agent by its type (agent:builtin:Explore); the engine cuts a custom agent's to agent:custom"
+        },
+        {
+          "key": "agent.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the cost counter by agent type: no panel reads the cost counter",
+          "meaning": "the agent's type (general-purpose, a person's own agent)"
+        },
+        {
+          "key": "skill_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the skill in use: no panel draws skills",
+          "meaning": "the skill in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_server_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP server in use: no panel draws it",
+          "meaning": "the MCP server in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP tool in use: no panel draws it",
+          "meaning": "the MCP tool in use",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.token.usage",
+      "group": "usage",
+      "meaning": "tokens, a counter",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the token counter by model: no panel splits it by model",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "input, output, cacheRead or cacheCreation"
+        },
+        {
+          "key": "effort",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the effort asked: no panel splits by it",
+          "meaning": "the effort asked"
+        },
+        {
+          "key": "query_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "what asked for the request: the main thread (main, repl_main_thread), a subagent, an auxiliary task, or a built-in agent by its type (agent:builtin:Explore); the engine cuts a custom agent's to agent:custom"
+        },
+        {
+          "key": "agent.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the token counter by agent type: no panel splits it so",
+          "meaning": "the agent's type"
+        },
+        {
+          "key": "skill_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the skill in use: no panel draws skills",
+          "meaning": "the skill in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_server_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP server in use: no panel draws it",
+          "meaning": "the MCP server in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP tool in use: no panel draws it",
+          "meaning": "the MCP tool in use",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.active_time.total",
+      "group": "productivity",
+      "meaning": "seconds of activity, a counter",
+      "attributes": [
+        {
+          "key": "type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the person's time or the engine's: no panel draws active time",
+          "meaning": "user or cli"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.session.count",
+      "group": "productivity",
+      "meaning": "sessions started, a counter",
+      "attributes": [
+        {
+          "key": "start_type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "how a session started: no panel draws it",
+          "meaning": "fresh, resume or continue"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.lines_of_code.count",
+      "group": "productivity",
+      "meaning": "lines changed, a counter",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "added or removed: no panel draws lines of code",
+          "meaning": "added or removed"
+        },
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the model that wrote them: no panel draws lines of code",
+          "meaning": "the model",
+          "mask": "model-arn"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.code_edit_tool.decision",
+      "group": "productivity",
+      "meaning": "edit permission decisions, a counter",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "decision",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "accept or reject: no panel draws decisions",
+          "meaning": "accept or reject"
+        },
+        {
+          "key": "source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what decided: no panel draws decisions",
+          "meaning": "what decided"
+        },
+        {
+          "key": "tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "reason": "the edit tool, masked: no panel draws edit decisions",
+          "meaning": "the editing tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "language",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the language edited: no panel draws it",
+          "meaning": "the language edited"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "claude-code",
+      "name": "claude_code.commit.count",
+      "group": "detail",
+      "needs": [
+        "sessions"
+      ],
+      "meaning": "commits made, a counter that adds up per session, so it goes only with sessions (stored as claude_code_commit_count_total; seen in the stores under claude-code and claude-code-desktop, with no key beyond the ones every metric of the engine shares)",
+      "seen": "stores",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "skyggn",
+      "name": "skyggn.session.info",
+      "group": "sessions",
+      "meaning": "a session's point, value 1, once a minute while it is at work: the session picker's list",
+      "attributes": [
+        {
+          "key": "session.id",
+          "type": "string",
+          "class": "id",
+          "place": "sessions",
+          "meaning": "the session's random id: joins every record, point and span of a session"
+        },
+        {
+          "key": "session.started_at",
+          "type": "int",
+          "class": "time",
+          "place": "sessions",
+          "reason": "a session's start on its point: the panels read it from skyggn's log records",
+          "meaning": "when the session began, ms"
+        },
+        {
+          "key": "project",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the session's project"
+        },
+        {
+          "key": "session.pick",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the session's start, project and id"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "api_request",
+      "group": "requests",
+      "meaning": "a request to the model answered",
+      "body": "claude_code.api_request",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "effort",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "the effort asked"
+        },
+        {
+          "key": "speed",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "normal or fast: no panel splits by it",
+          "meaning": "normal or fast"
+        },
+        {
+          "key": "query_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "what asked for the request: the main thread (main, repl_main_thread), a subagent, an auxiliary task, or a built-in agent by its type (agent:builtin:Explore); the engine cuts a custom agent's to agent:custom"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "how long it took"
+        },
+        {
+          "key": "ttft_ms",
+          "type": "int",
+          "class": "number",
+          "place": "detail",
+          "reason": "time to a request's first token: no panel draws it",
+          "meaning": "time to the first token"
+        },
+        {
+          "key": "input_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "input tokens"
+        },
+        {
+          "key": "output_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "output tokens"
+        },
+        {
+          "key": "cache_read_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens read from the cache"
+        },
+        {
+          "key": "cache_creation_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens written to the cache"
+        },
+        {
+          "key": "cache_creation_1h_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens written to the hour cache"
+        },
+        {
+          "key": "cache_creation_5m_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens written to the five-minute cache"
+        },
+        {
+          "key": "cost_usd",
+          "type": "double",
+          "class": "number",
+          "place": "record",
+          "meaning": "its cost in USD"
+        },
+        {
+          "key": "cost_usd_micros",
+          "type": "int",
+          "class": "number",
+          "place": "detail",
+          "reason": "a request's cost in millionths: the panels read cost_usd",
+          "meaning": "its cost in millionths of a USD"
+        },
+        {
+          "key": "agent.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the agent's type on a request: the panels name agents from skyggn's records",
+          "meaning": "the agent's type"
+        },
+        {
+          "key": "request_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API: ties the row to its server records",
+          "seen": "stores"
+        },
+        {
+          "key": "client_request_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "the engine's id for the request, sent to Anthropic",
+          "seen": "stores"
+        },
+        {
+          "key": "skill_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the skill in use: no panel draws skills",
+          "meaning": "the skill in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_server_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP server in use: no panel draws it",
+          "meaning": "the MCP server in use",
+          "seen": "stores"
+        },
+        {
+          "key": "mcp_tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the MCP tool in use: no panel draws it",
+          "meaning": "the MCP tool in use",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "api_error",
+      "group": "requests",
+      "meaning": "a request to the model failed",
+      "body": "claude_code.api_error",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "effort",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the effort asked: no panel splits by it",
+          "meaning": "the effort asked"
+        },
+        {
+          "key": "speed",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "normal or fast: no panel splits by it",
+          "meaning": "normal or fast"
+        },
+        {
+          "key": "query_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what a failed request was for: no panel splits errors by it",
+          "meaning": "what asked for the request: the main thread (main, repl_main_thread), a subagent, an auxiliary task, or a built-in agent by its type (agent:builtin:Explore); the engine cuts a custom agent's to agent:custom"
+        },
+        {
+          "key": "status_code",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "the HTTP status"
+        },
+        {
+          "key": "attempt",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "which try a request was: no panel draws retries",
+          "meaning": "which try it was"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "how long a failed request took: no panel draws it",
+          "meaning": "how long it took"
+        },
+        {
+          "key": "error",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the API's error text, whole"
+        },
+        {
+          "key": "agent.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "meaning": "the agent's type",
+          "reason": "a failed request's agent type: no panel reads it"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "assistant_response",
+      "group": "prompts",
+      "meaning": "the model's reply",
+      "body": "claude_code.assistant_response",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "a reply's model: no panel draws replies",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "query_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what a reply was for: no panel draws replies",
+          "meaning": "what asked for the request: the main thread (main, repl_main_thread), a subagent, an auxiliary task, or a built-in agent by its type (agent:builtin:Explore); the engine cuts a custom agent's to agent:custom"
+        },
+        {
+          "key": "message.uuid",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "reason": "it finds a prompt's or a reply's text in this machine's transcript",
+          "meaning": "the engine's random id of the message"
+        },
+        {
+          "key": "response_length",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a reply's length: no panel draws it",
+          "meaning": "the reply's length"
+        },
+        {
+          "key": "response",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the reply (<REDACTED> unless OTEL_LOG_ASSISTANT_RESPONSES or OTEL_LOG_USER_PROMPTS)"
+        },
+        {
+          "key": "request_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "user_prompt",
+      "group": "prompts",
+      "meaning": "a prompt typed or sent",
+      "body": "claude_code.user_prompt",
+      "attributes": [
+        {
+          "key": "message.uuid",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "reason": "it finds a prompt's or a reply's text in this machine's transcript",
+          "meaning": "the engine's random id of the message"
+        },
+        {
+          "key": "prompt_length",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a prompt's length: no panel draws it",
+          "meaning": "the prompt's length"
+        },
+        {
+          "key": "command_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "builtin or custom: no panel draws it",
+          "meaning": "builtin or custom"
+        },
+        {
+          "key": "delivery_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "how a prompt was sent: no panel draws it",
+          "meaning": "how it was sent",
+          "seen": "stores"
+        },
+        {
+          "key": "command_name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the slash command's name"
+        },
+        {
+          "key": "prompt",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the prompt (<REDACTED> unless OTEL_LOG_USER_PROMPTS)"
+        },
+        {
+          "key": "prompt_text",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the prompt (<REDACTED> unless OTEL_LOG_USER_PROMPTS)"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "tool_decision",
+      "group": "prompts",
+      "meaning": "a tool call allowed or refused",
+      "body": "claude_code.tool_decision",
+      "attributes": [
+        {
+          "key": "tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "reason": "the tool asked about, masked: no panel draws permission answers",
+          "meaning": "the tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "decision",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "accept or reject: no panel draws decisions",
+          "meaning": "accept or reject"
+        },
+        {
+          "key": "source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what decided: no panel draws decisions",
+          "meaning": "what decided (config, user)"
+        },
+        {
+          "key": "permission_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the permission mode: no panel draws it",
+          "meaning": "the permission mode"
+        },
+        {
+          "key": "tool_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "builtin, mcp or another: no panel draws it",
+          "meaning": "builtin, mcp or another"
+        },
+        {
+          "key": "classifier_verdict",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the classifier's word: no panel draws it",
+          "meaning": "the classifier's word",
+          "seen": "stores"
+        },
+        {
+          "key": "tool_use_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        },
+        {
+          "key": "request_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API",
+          "seen": "stores"
+        },
+        {
+          "key": "tool_parameters",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the call's parameters (MCP names; whole commands with OTEL_LOG_TOOL_DETAILS)",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "tool_result",
+      "group": "tools",
+      "valueNeeds": [
+        {
+          "key": "tool_name",
+          "is": [
+            "AskUserQuestion",
+            "ExitPlanMode"
+          ],
+          "needs": [
+            "prompts"
+          ],
+          "reason": "their size and time are the person's answer"
+        }
+      ],
+      "meaning": "a tool call's end",
+      "body": "claude_code.tool_result",
+      "attributes": [
+        {
+          "key": "tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "meaning": "the tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "success",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "true or false"
+        },
+        {
+          "key": "error_type",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "a tool error's class: no panel draws it",
+          "meaning": "the error's class (ShellError)"
+        },
+        {
+          "key": "decision_source",
+          "type": "string",
+          "class": "state",
+          "place": "prompts",
+          "reason": "what allowed a tool call: no panel draws it",
+          "meaning": "what allowed it"
+        },
+        {
+          "key": "decision_type",
+          "type": "string",
+          "class": "state",
+          "place": "prompts",
+          "reason": "accept or reject on a tool result: no panel draws it",
+          "meaning": "accept or reject"
+        },
+        {
+          "key": "duration_ms",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "meaning": "how long it ran"
+        },
+        {
+          "key": "tool_input_size_bytes",
+          "type": "string",
+          "class": "number",
+          "place": "detail",
+          "reason": "a tool call's input size: no panel draws it",
+          "meaning": "the input's size"
+        },
+        {
+          "key": "tool_result_size_bytes",
+          "type": "string",
+          "class": "number",
+          "place": "detail",
+          "reason": "a tool call's result size: no panel draws it",
+          "meaning": "the result's size"
+        },
+        {
+          "key": "mcp_server_scope",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "where an MCP server is set: no panel draws it",
+          "meaning": "where an MCP server is set",
+          "seen": "stores"
+        },
+        {
+          "key": "tool_use_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        },
+        {
+          "key": "request_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API",
+          "seen": "stores"
+        },
+        {
+          "key": "tool_parameters",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the call's parameters",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "subagent_completed",
+      "group": "agents",
+      "meaning": "an Agent-tool subagent that finished",
+      "body": "claude_code.subagent_completed",
+      "attributes": [
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "an agent's model at its end: the panels read agents from skyggn's records",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "final_model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the model an agent ended on: no panel draws it",
+          "meaning": "the model it ended on",
+          "mask": "model-arn"
+        },
+        {
+          "key": "model_swapped",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether an agent's model changed: no panel draws it",
+          "meaning": "whether the model changed"
+        },
+        {
+          "key": "agent.source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "built-in or another: no panel draws it",
+          "meaning": "built-in or another"
+        },
+        {
+          "key": "is_async",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether an agent ran in the background: no panel draws it",
+          "meaning": "whether it ran in the background"
+        },
+        {
+          "key": "is_built_in",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether an agent's type is built in: no panel draws it",
+          "meaning": "whether its type is built in"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "an agent's time at its end: the panels read agents from skyggn's records",
+          "meaning": "how long it ran"
+        },
+        {
+          "key": "total_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "an agent's last request's tokens: the panels read skyggn's agent records",
+          "meaning": "its last request's tokens"
+        },
+        {
+          "key": "total_tool_uses",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "an agent's tool calls: no panel draws it",
+          "meaning": "its tool calls"
+        },
+        {
+          "key": "agent_type",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "an agent's type at its end: the panels read types from skyggn's records",
+          "meaning": "its type (general-purpose, a person's own agent)"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "hook_registered",
+      "group": "detail",
+      "meaning": "a hook the engine loaded",
+      "body": "claude_code.hook_registered",
+      "attributes": [
+        {
+          "key": "hook_event",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a hook's event: no panel draws hooks",
+          "meaning": "the event it hooks (PreToolUse)"
+        },
+        {
+          "key": "hook_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "where a hook is set: no panel draws hooks",
+          "meaning": "where it is set (userSettings)"
+        },
+        {
+          "key": "hook_type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a hook's kind: no panel draws hooks",
+          "meaning": "command or another"
+        },
+        {
+          "key": "safe_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook or a plugin: no panel draws it",
+          "meaning": "true or false"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "hook_execution_start",
+      "group": "detail",
+      "meaning": "hooks starting",
+      "body": "claude_code.hook_execution_start",
+      "attributes": [
+        {
+          "key": "hook_event",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a hook's event: no panel draws hooks",
+          "meaning": "the event hooked"
+        },
+        {
+          "key": "hook_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "where a hook is set: no panel draws hooks",
+          "meaning": "where they are set"
+        },
+        {
+          "key": "num_hooks",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "how many"
+        },
+        {
+          "key": "managed_only",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook run: no panel draws hooks",
+          "meaning": "true or false"
+        },
+        {
+          "key": "safe_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook or a plugin: no panel draws it",
+          "meaning": "true or false"
+        },
+        {
+          "key": "hook_name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the hook with its matcher as written (PreToolUse:Bash)"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "hook_execution_complete",
+      "group": "detail",
+      "meaning": "hooks ended",
+      "body": "claude_code.hook_execution_complete",
+      "attributes": [
+        {
+          "key": "hook_event",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a hook's event: no panel draws hooks",
+          "meaning": "the event hooked"
+        },
+        {
+          "key": "hook_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "where a hook is set: no panel draws hooks",
+          "meaning": "where they are set"
+        },
+        {
+          "key": "managed_only",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook run: no panel draws hooks",
+          "meaning": "true or false"
+        },
+        {
+          "key": "safe_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook or a plugin: no panel draws it",
+          "meaning": "true or false"
+        },
+        {
+          "key": "num_hooks",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "num_success",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "num_blocking",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "num_cancelled",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "num_non_blocking_error",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "num_outputs_persisted",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's own count: no panel draws hooks",
+          "meaning": "a count"
+        },
+        {
+          "key": "total_duration_ms",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "how long a hook run took: no panel draws hooks",
+          "meaning": "how long they ran"
+        },
+        {
+          "key": "additional_context_chars",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's length: no panel draws hooks",
+          "meaning": "a length"
+        },
+        {
+          "key": "initial_user_message_chars",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's length: no panel draws hooks",
+          "meaning": "a length"
+        },
+        {
+          "key": "stdout_chars",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's length: no panel draws hooks",
+          "meaning": "a length"
+        },
+        {
+          "key": "system_message_chars",
+          "type": "string",
+          "class": "number",
+          "place": "record",
+          "reason": "a hook run's length: no panel draws hooks",
+          "meaning": "a length"
+        },
+        {
+          "key": "hook_name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the hook with its matcher as written"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "plugin_loaded",
+      "group": "detail",
+      "meaning": "a plugin the engine loaded",
+      "body": "claude_code.plugin_loaded",
+      "attributes": [
+        {
+          "key": "enabled_via",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "how a plugin is turned on: no panel draws plugins",
+          "meaning": "how it is turned on"
+        },
+        {
+          "key": "has_hooks",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a plugin: no panel draws plugins",
+          "meaning": "true or false"
+        },
+        {
+          "key": "has_mcp",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a plugin: no panel draws plugins",
+          "meaning": "true or false"
+        },
+        {
+          "key": "host_owned_mcp",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a plugin: no panel draws plugins",
+          "meaning": "true or false"
+        },
+        {
+          "key": "safe_mode",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a hook or a plugin: no panel draws it",
+          "meaning": "true or false"
+        },
+        {
+          "key": "agent_path_count",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a plugin's count: no panel draws plugins",
+          "meaning": "a count"
+        },
+        {
+          "key": "command_path_count",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a plugin's count: no panel draws plugins",
+          "meaning": "a count"
+        },
+        {
+          "key": "skill_path_count",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a plugin's count: no panel draws plugins",
+          "meaning": "a count"
+        },
+        {
+          "key": "plugin.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "a plugin's name: no panel draws plugins",
+          "meaning": "the plugin's name (\"third-party\" unless OTEL_LOG_TOOL_DETAILS)"
+        },
+        {
+          "key": "plugin.scope",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "where a plugin is installed: no panel draws plugins",
+          "meaning": "where it is installed"
+        },
+        {
+          "key": "marketplace.name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "a plugin's marketplace: no panel draws plugins",
+          "meaning": "its marketplace"
+        },
+        {
+          "key": "plugin_id_hash",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "a plugin's hash: no panel draws plugins",
+          "meaning": "a hash of its name and marketplace, reversible by guessing"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "managed_settings_resolved",
+      "group": "detail",
+      "meaning": "managed settings read at start",
+      "body": "claude_code.managed_settings_resolved",
+      "attributes": [
+        {
+          "key": "managed_settings.helper.applied",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on managed settings: no panel draws them",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "managed_settings.helper.state",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on managed settings: no panel draws them",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "managed_settings.source_behavior",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on managed settings: no panel draws them",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "managed_settings.trigger",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what resolved managed settings: no panel draws them",
+          "meaning": "startup or another"
+        },
+        {
+          "key": "managed_settings.sources",
+          "type": "array",
+          "class": "machine",
+          "place": "machine",
+          "reason": "where managed settings came from: no panel draws them",
+          "meaning": "where managed settings came from"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "compaction",
+      "group": "detail",
+      "meaning": "the context compacted",
+      "body": "claude_code.compaction",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "trigger",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what started a compaction: no panel draws compaction",
+          "meaning": "auto or manual"
+        },
+        {
+          "key": "success",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "whether a compaction worked: no panel draws compaction",
+          "meaning": "true or false"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "how long a compaction took: no panel draws compaction",
+          "meaning": "how long it took"
+        },
+        {
+          "key": "pre_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "tokens before a compaction: no panel draws compaction",
+          "meaning": "tokens before"
+        },
+        {
+          "key": "post_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "tokens after a compaction: no panel draws compaction",
+          "meaning": "tokens after"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "mcp_server_connection",
+      "group": "detail",
+      "meaning": "an MCP server connected or not",
+      "body": "claude_code.mcp_server_connection",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "status",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "connected or failed: no panel draws MCP connections",
+          "meaning": "connected or failed"
+        },
+        {
+          "key": "transport_type",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "how an MCP server is reached: no panel draws MCP connections",
+          "meaning": "stdio, http or another"
+        },
+        {
+          "key": "server_scope",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "where an MCP server is set: no panel draws MCP connections",
+          "meaning": "where it is set"
+        },
+        {
+          "key": "is_plugin",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on an MCP server: no panel draws MCP connections",
+          "meaning": "true or false"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "how long a connection took: no panel draws MCP connections",
+          "meaning": "how long it took"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "skill_activated",
+      "group": "detail",
+      "meaning": "a skill used",
+      "body": "claude_code.skill_activated",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "skill_source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "where a skill comes from: no panel draws skills",
+          "meaning": "where it comes from"
+        },
+        {
+          "key": "invocation_trigger",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what started a skill: no panel draws skills",
+          "meaning": "what started it"
+        },
+        {
+          "key": "skill_name",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "reason": "the skill in use: no panel draws skills",
+          "meaning": "the skill's name"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "retention_sweep",
+      "group": "detail",
+      "meaning": "old transcripts cleaned",
+      "body": "claude_code.retention_sweep",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "artifacts_deleted",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "error_count",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "files_past_cutoff",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "files_retained_fresh",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "history_entries_pruned",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "period_days",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "session_files_deleted",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "transcripts_deleted",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "transcripts_exempted_desktop",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a cleanup's count: no panel draws cleanup",
+          "meaning": "a count"
+        },
+        {
+          "key": "result",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "how a cleanup went: no panel draws cleanup",
+          "meaning": "how it went"
+        },
+        {
+          "key": "used_default",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "true or false on a cleanup: no panel draws cleanup",
+          "meaning": "true or false"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "claude-code",
+      "name": "feedback_survey",
+      "group": "detail",
+      "meaning": "the app's survey after a session: shown, then answered or abandoned (seen on 2.1.334 in Desktop; what an answered one carries was not seen)",
+      "body": "claude_code.feedback_survey",
+      "seen": "stores",
+      "attributes": [
+        {
+          "key": "event_type",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "what happened to a survey: no panel draws surveys",
+          "meaning": "what happened to the survey (seen: appeared, abandoned)",
+          "seen": "stores"
+        },
+        {
+          "key": "survey_type",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "which survey: no panel draws surveys",
+          "meaning": "which survey (seen: session)",
+          "seen": "stores"
+        },
+        {
+          "key": "appearance_id",
+          "type": "string",
+          "class": "id",
+          "place": "detail",
+          "reason": "a survey showing's random id: no panel draws surveys",
+          "meaning": "a random id of that showing",
+          "seen": "stores"
+        },
+        {
+          "key": "enabled_via_override",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "true or false on a survey: no panel draws surveys",
+          "meaning": "true or false: whether an override turned the survey on (the stores hold it as text: its type on the wire was not seen)",
+          "seen": "stores"
+        },
+        {
+          "key": "flags",
+          "type": "string",
+          "class": "machine",
+          "place": "detail",
+          "reason": "not known: no panel draws surveys",
+          "meaning": "not known: seen on one record of three; its meaning and its type on the wire were not seen, so it is classed as a machine fact",
+          "seen": "stores"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "skyggn",
+      "name": "session",
+      "group": "sessions",
+      "meaning": "a session, once per id, again when its project changes",
+      "body": "skyggn.session",
+      "attributes": [
+        {
+          "key": "started_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "meaning": "when it began, ms"
+        },
+        {
+          "key": "skyggn.version",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "skyggn's version on a session: no panel draws it",
+          "meaning": "skyggn's version"
+        },
+        {
+          "key": "surface",
+          "type": "string",
+          "class": "machine",
+          "place": "machine",
+          "reason": "the surface a session ran in: no panel draws it",
+          "meaning": "the surface word (terminal or Desktop's)"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "skyggn",
+      "name": "agent",
+      "group": "agents",
+      "meaning": "an agent the pane shows, at each change",
+      "body": "skyggn.agent",
+      "attributes": [
+        {
+          "key": "agent_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "meaning": "the agent's id: the engine's agent_id"
+        },
+        {
+          "key": "parent_agent_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "reason": "the agent that spawned an agent: no panel draws the tree",
+          "meaning": "the agent that spawned it"
+        },
+        {
+          "key": "workflow.run_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "meaning": "its workflow run"
+        },
+        {
+          "key": "state",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "running, quiet, waiting, stopping, done, failed or stopped"
+        },
+        {
+          "key": "presumed",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "true when an agent's end was presumed: no panel draws it",
+          "meaning": "true when its end was presumed"
+        },
+        {
+          "key": "background",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether an agent ran in the background: no panel draws it",
+          "meaning": "whether it ran in the background"
+        },
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "meaning": "its model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "started_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "meaning": "when it began, ms"
+        },
+        {
+          "key": "ended_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "reason": "when an agent, a workflow or a task ended: the panels read its duration",
+          "meaning": "when it ended, ms (once ended)"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "how long it ran, ms"
+        },
+        {
+          "key": "steps",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "its steps"
+        },
+        {
+          "key": "tool_calls",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "its tool calls"
+        },
+        {
+          "key": "tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens it used, as the pane counts"
+        },
+        {
+          "key": "input_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "input tokens"
+        },
+        {
+          "key": "output_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "output tokens"
+        },
+        {
+          "key": "cache_read_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens read from the cache"
+        },
+        {
+          "key": "cache_creation_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens written to the cache"
+        },
+        {
+          "key": "agent.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "its label: the Agent call's description or the workflow's label"
+        },
+        {
+          "key": "agent_type",
+          "type": "string",
+          "class": "name",
+          "place": "names",
+          "meaning": "its type (general-purpose, a person's own agent)"
+        },
+        {
+          "key": "workflow.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "its workflow's name"
+        },
+        {
+          "key": "why",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "why it failed: refused (with the API's category), API error, context full"
+        },
+        {
+          "key": "found",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "its report, only with otlpReports"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "skyggn",
+      "name": "workflow",
+      "group": "agents",
+      "meaning": "a workflow run, at each change",
+      "body": "skyggn.workflow",
+      "attributes": [
+        {
+          "key": "workflow.run_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "meaning": "the run's id: the engine's workflow.run_id"
+        },
+        {
+          "key": "state",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "running, done, failed or stopped"
+        },
+        {
+          "key": "halted",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "true when a workflow was stopped from outside: no panel draws it",
+          "meaning": "true when stopped from outside"
+        },
+        {
+          "key": "agents",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "its agents"
+        },
+        {
+          "key": "agents_ended",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "its agents that ended"
+        },
+        {
+          "key": "agents_failed",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "its agents that failed"
+        },
+        {
+          "key": "tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "tokens its agents used"
+        },
+        {
+          "key": "started_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "meaning": "when it began, ms"
+        },
+        {
+          "key": "ended_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "reason": "when an agent, a workflow or a task ended: the panels read its duration",
+          "meaning": "when it ended, ms (once ended)"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "how long it ran, ms"
+        },
+        {
+          "key": "workflow.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "its name"
+        }
+      ]
+    },
+    {
+      "signal": "logs",
+      "service": "skyggn",
+      "name": "task",
+      "group": "agents",
+      "meaning": "a background task, at each change",
+      "body": "skyggn.task",
+      "attributes": [
+        {
+          "key": "task_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "meaning": "the engine's task id"
+        },
+        {
+          "key": "task_kind",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "shell or monitor"
+        },
+        {
+          "key": "state",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "meaning": "running, done, failed or stopped"
+        },
+        {
+          "key": "agent_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "meaning": "the agent that started it",
+          "reason": "the agent that started a task: no panel reads it"
+        },
+        {
+          "key": "started_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "meaning": "when it began, ms"
+        },
+        {
+          "key": "ended_at",
+          "type": "int",
+          "class": "time",
+          "place": "record",
+          "reason": "when an agent, a workflow or a task ended: the panels read its duration",
+          "meaning": "when it ended, ms (once ended)"
+        },
+        {
+          "key": "duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "meaning": "how long it ran, ms"
+        },
+        {
+          "key": "task.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "its description, or its kind"
+        }
+      ]
+    },
+    {
+      "signal": "traces",
+      "service": "claude-code",
+      "name": "claude_code.interaction",
+      "group": "prompts",
+      "needs": [
+        "prompts"
+      ],
+      "meaning": "one prompt and all it led to",
+      "status": "words",
+      "attributes": [
+        {
+          "key": "gen_ai.operation.name",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on a span: no panel reads it",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "interaction.duration_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "how long a prompt's work took: no panel draws it",
+          "meaning": "how long it took"
+        },
+        {
+          "key": "interaction.sequence",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a prompt's place in its session: no panel draws it",
+          "meaning": "its place in the session"
+        },
+        {
+          "key": "parent.source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on a prompt's span: no panel reads it",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "queued_sends",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a count on a prompt's span: no panel draws it",
+          "meaning": "a count"
+        },
+        {
+          "key": "user_prompt_length",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "a prompt's length on its span: no panel draws it",
+          "meaning": "the prompt's length"
+        },
+        {
+          "key": "user_prompt",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the prompt (<REDACTED> unless OTEL_LOG_USER_PROMPTS)"
+        }
+      ]
+    },
+    {
+      "signal": "traces",
+      "service": "claude-code",
+      "name": "claude_code.llm_request",
+      "group": "requests",
+      "needs": [
+        "prompts"
+      ],
+      "meaning": "a request to the model",
+      "status": "words",
+      "events": [
+        {
+          "name": "gen_ai.request.attempt",
+          "place": "record",
+          "meaning": "one try of the request",
+          "attributes": [
+            {
+              "key": "attempt",
+              "type": "int",
+              "class": "number",
+              "place": "record",
+              "reason": "which try a request was: no panel draws retries",
+              "meaning": "which try"
+            }
+          ]
+        }
+      ],
+      "attributes": [
+        {
+          "key": "agent_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "reason": "the agent on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the agent"
+        },
+        {
+          "key": "workflow.run_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "reason": "the workflow run on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the workflow run"
+        },
+        {
+          "key": "model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the model on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "gen_ai.request.model",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "reason": "the model on a request's span: the panels read it off api_request",
+          "meaning": "the model",
+          "mask": "model-arn"
+        },
+        {
+          "key": "gen_ai.system",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "anthropic on a request's span: no panel reads it",
+          "meaning": "anthropic"
+        },
+        {
+          "key": "gen_ai.response.finish_reasons",
+          "type": "array",
+          "class": "state",
+          "place": "record",
+          "reason": "why a request stopped: no panel draws it",
+          "meaning": "why it stopped"
+        },
+        {
+          "key": "stop_reason",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "why a request stopped: no panel draws it",
+          "meaning": "why it stopped"
+        },
+        {
+          "key": "llm_request.context",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on a request's span: no panel reads it",
+          "meaning": "a fixed word"
+        },
+        {
+          "key": "query_source_safe",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what a request was for, on its span: the panels read query_source",
+          "meaning": "query_source written with dots (agent.builtin.Explore): the main thread, a subagent, an auxiliary task, or a built-in agent by its type; the engine cuts a custom agent's to its kind"
+        },
+        {
+          "key": "effort",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "the effort asked: no panel splits by it",
+          "meaning": "the effort asked"
+        },
+        {
+          "key": "speed",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "normal or fast: no panel splits by it",
+          "meaning": "normal or fast"
+        },
+        {
+          "key": "success",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether it worked on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "true or false"
+        },
+        {
+          "key": "error_class",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "an error's class on a span: no panel draws it",
+          "meaning": "the error's class"
+        },
+        {
+          "key": "status_code",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "the answer's code on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the HTTP status"
+        },
+        {
+          "key": "attempt",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "which try a request was: no panel draws retries",
+          "meaning": "which try"
+        },
+        {
+          "key": "ttft_ms",
+          "type": "int",
+          "class": "number",
+          "place": "detail",
+          "reason": "time to a request's first token: no panel draws it",
+          "meaning": "time to the first token"
+        },
+        {
+          "key": "first_content_ms",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "time to a request's first content: no panel draws it",
+          "meaning": "time to the first content"
+        },
+        {
+          "key": "input_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "input tokens on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "input tokens"
+        },
+        {
+          "key": "output_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "output tokens on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "output tokens"
+        },
+        {
+          "key": "cache_read_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "cache reads on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "tokens read from the cache"
+        },
+        {
+          "key": "cache_creation_tokens",
+          "type": "int",
+          "class": "number",
+          "place": "record",
+          "reason": "cache writes on a request's span, seen when its trace is opened: no panel queries it",
+          "meaning": "tokens written to the cache"
+        },
+        {
+          "key": "error",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the error's text (the API's message whole)"
+        },
+        {
+          "key": "workflow.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the workflow's name (\"custom\" unless OTEL_LOG_TOOL_DETAILS)"
+        }
+      ]
+    },
+    {
+      "signal": "traces",
+      "service": "claude-code",
+      "name": "claude_code.tool",
+      "group": "tools",
+      "needs": [
+        "prompts"
+      ],
+      "meaning": "a tool call, from ask to result",
+      "status": "words",
+      "attributes": [
+        {
+          "key": "agent_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "reason": "the agent on a tool's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the agent"
+        },
+        {
+          "key": "workflow.run_id",
+          "type": "string",
+          "class": "id",
+          "place": "agents",
+          "reason": "the workflow run on a tool's span, seen when its trace is opened: no panel queries it",
+          "meaning": "the workflow run"
+        },
+        {
+          "key": "gen_ai.operation.name",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "a fixed word on a span: no panel reads it",
+          "meaning": "execute_tool"
+        },
+        {
+          "key": "tool_name",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "reason": "the tool, masked, on its span, seen when its trace is opened: no panel queries it",
+          "meaning": "the tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "tool_name_safe",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "reason": "the tool on a tool's span: the panels read tool_name off tool_result",
+          "meaning": "the tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "gen_ai.tool.name",
+          "type": "string",
+          "class": "name",
+          "place": "record",
+          "whole": "names",
+          "reason": "the tool on a tool's span: the panels read tool_name off tool_result",
+          "meaning": "the tool: a built-in tool's name; any other goes as mcp or other unless names is on",
+          "mask": "builtin-tools"
+        },
+        {
+          "key": "bash_command_class",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "the shell command's class: no panel draws it",
+          "meaning": "the shell command's class (shell_builtin)"
+        },
+        {
+          "key": "bash_argv0",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the first word of the shell command"
+        },
+        {
+          "key": "tool_use_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        },
+        {
+          "key": "gen_ai.tool.call.id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        },
+        {
+          "key": "workflow.name",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the workflow's name"
+        }
+      ]
+    },
+    {
+      "signal": "traces",
+      "service": "claude-code",
+      "name": "claude_code.tool.blocked_on_user",
+      "group": "prompts",
+      "needs": [
+        "prompts"
+      ],
+      "meaning": "a permission prompt waiting on the person (the dashboards' Asked you)",
+      "status": "words",
+      "attributes": [
+        {
+          "key": "decision",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "accept or reject: no panel draws decisions",
+          "meaning": "accept or reject"
+        },
+        {
+          "key": "source",
+          "type": "string",
+          "class": "state",
+          "place": "record",
+          "reason": "what decided: no panel draws decisions",
+          "meaning": "what decided"
+        }
+      ]
+    },
+    {
+      "signal": "traces",
+      "service": "claude-code",
+      "name": "claude_code.tool.execution",
+      "group": "tools",
+      "needs": [
+        "prompts"
+      ],
+      "meaning": "a tool running",
+      "status": "words",
+      "attributes": [
+        {
+          "key": "success",
+          "type": "bool",
+          "class": "state",
+          "place": "record",
+          "reason": "whether it worked on a tool run's span, seen when its trace is opened: no panel queries it",
+          "meaning": "true or false"
+        },
+        {
+          "key": "error_class",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "an error's class on a span: no panel draws it",
+          "meaning": "the error's class"
+        },
+        {
+          "key": "error.type",
+          "type": "string",
+          "class": "state",
+          "place": "detail",
+          "reason": "a tool error's kind on its span: no panel draws it",
+          "meaning": "tool_error or another"
+        },
+        {
+          "key": "error",
+          "type": "string",
+          "class": "words",
+          "place": "words",
+          "meaning": "the error's text"
+        },
+        {
+          "key": "tool_use_id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        },
+        {
+          "key": "gen_ai.tool.call.id",
+          "type": "string",
+          "class": "id",
+          "place": "never",
+          "meaning": "issued by Anthropic's API for the call"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.memory.limit",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the machine's memory in all, bytes (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.linux.memory.available",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "memory available for starting new work without swapping, bytes, as free(1)'s available (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.paging.usage",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "swap used and free, bytes, by swap device (the plain collector)",
+      "attributes": [
+        {
+          "key": "device",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the swap device: the panels sum over it",
+          "meaning": "the swap device, such as /dev/sdc"
+        },
+        {
+          "key": "state",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "meaning": "used or free"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.cpu.load_average.1m",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over a minute (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.cpu.load_average.5m",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over five minutes (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.cpu.load_average.15m",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over fifteen minutes (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.cpu.time",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "seconds the CPUs spent in each state, summed over the CPUs, a counter (the plain collector)",
+      "attributes": [
+        {
+          "key": "state",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "a CPU mode: no panel draws CPU time",
+          "meaning": "user, system, idle, wait, nice, interrupt, softirq or steal"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.cpu.logical.count",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "how many logical CPUs the machine has (the plain collector)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_MemTotal_bytes",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the machine's memory in all, bytes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_MemAvailable_bytes",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "memory available for starting new work without swapping, bytes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_SwapTotal_bytes",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "swap in all, bytes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_SwapFree_bytes",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "swap free, bytes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_load1",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over a minute (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_load5",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over five minutes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_load15",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the load average over fifteen minutes (Alloy's unix exporter)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_cpu_seconds_total",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "seconds the CPUs spent in each mode, summed over the CPUs (Alloy's unix exporter)",
+      "attributes": [
+        {
+          "key": "mode",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "a CPU mode: no panel splits by it",
+          "meaning": "user, system, idle, iowait, nice, irq, softirq or steal"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "hw.gpu.utilization",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "how busy the graphics card is, 0 to 1: every app on the machine together, Windows's too under WSL",
+      "attributes": [
+        {
+          "key": "hw.id",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's index: tells two cards apart",
+          "meaning": "the card's index (nvidia-smi's index), never its serial number or UUID"
+        },
+        {
+          "key": "hw.type",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the device kind (gpu here): no panel filters by it",
+          "meaning": "gpu"
+        },
+        {
+          "key": "hw.model",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's model: no panel draws it",
+          "meaning": "the card's model name"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "hw.gpu.memory.usage",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the card's memory in use, bytes: every app together",
+      "attributes": [
+        {
+          "key": "hw.id",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's index: tells two cards apart",
+          "meaning": "the card's index (nvidia-smi's index), never its serial number or UUID"
+        },
+        {
+          "key": "hw.type",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the device kind (gpu here): no panel filters by it",
+          "meaning": "gpu"
+        },
+        {
+          "key": "hw.model",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's model: no panel draws it",
+          "meaning": "the card's model name"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "hw.gpu.memory.limit",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the card's memory in all, bytes",
+      "attributes": [
+        {
+          "key": "hw.id",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's index: tells two cards apart",
+          "meaning": "the card's index (nvidia-smi's index), never its serial number or UUID"
+        },
+        {
+          "key": "hw.type",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the device kind (gpu here): no panel filters by it",
+          "meaning": "gpu"
+        },
+        {
+          "key": "hw.model",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's model: no panel draws it",
+          "meaning": "the card's model name"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "hw.temperature",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the card's temperature, degrees Celsius",
+      "attributes": [
+        {
+          "key": "hw.id",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's index: tells two cards apart",
+          "meaning": "the card's index (nvidia-smi's index), never its serial number or UUID"
+        },
+        {
+          "key": "hw.type",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "meaning": "gpu"
+        },
+        {
+          "key": "hw.model",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's model: no panel draws it",
+          "meaning": "the card's model name"
+        }
+      ]
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "hw.power",
+      "class": "machine",
+      "group": "machine",
+      "meaning": "the card's power draw, watts",
+      "attributes": [
+        {
+          "key": "hw.id",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's index: tells two cards apart",
+          "meaning": "the card's index (nvidia-smi's index), never its serial number or UUID"
+        },
+        {
+          "key": "hw.type",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "meaning": "gpu"
+        },
+        {
+          "key": "hw.model",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "reason": "the card's model: no panel draws it",
+          "meaning": "the card's model name"
+        }
+      ]
+    }
+  ]
+}

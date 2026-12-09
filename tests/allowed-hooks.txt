@@ -1,0 +1,16 @@
+agent.spawn
+classic.Stop
+command.run{command=skyggn-clear}
+command.run{command=skyggn-demo}
+command.run{command=skyggn-grafana}
+command.run{command=skyggn-walkthrough}
+command.run{command=skyggn}
+prompt.submit
+session.measure
+session.start
+tool.call
+turn.complete
+turn.step
+ui.render{component=AbovePrompt}
+ui.render{component=Backdrop}
+ui.render{component=Pane, requestId=skyggn}

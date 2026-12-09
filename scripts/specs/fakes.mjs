@@ -1,0 +1,610 @@
+// The made-up programs and the clean environment the specs of doctor, setup, status --json and the
+// child runner use, and the environment every spec hands a child that runs with the caller's own.
+// Not a spec: CI runs scripts/specs/*.spec.mjs, and this file only serves them.
+//
+// Each of `claude`, `gcx` and `docker` is a fake written into a scratch `bin`, and a child's PATH
+// is that folder alone, beside links to exactly `node`, `tar`, `script` and `sh`. The
+// answers each fake gives are copied from the real programs' (gcx 1.9.1, Claude Code 2.1.318, the
+// docker client with Docker Compose v5.7.0 and a daemon of 29.9.3, or with no daemon).
+//
+//   cleanEnv(dir, extra)          an environment built from nothing, every path in `dir`
+//   ALLOWED_ENV, resolveIn(env, name)  what cleanEnv may hold; where a name on its PATH leads
+//   callerEnv(extra)              the caller's environment without its CLAUDE_CONFIG_DIR, with a
+//                                 settings file of the spec's own
+//   NO_NETWORK, guarded(options)  the --import of no-network.mjs, which cleanEnv's NODE_OPTIONS holds,
+//                                 and other NODE_OPTIONS with it before them
+//   HANGS, hangProgram(bin, name, kind), endHangs(dir)  a program that never answers, each of the
+//                                 three ways; every one a spec started, ended
+//   fakeClaude, fakeGcx, fakeDocker    the three programs, each with its modes and a log of its calls
+//   readLogger(dir, watched)      a module for NODE_OPTIONS that writes down every read of a watched path
+//   keepAnswers, stubDocker, fakeCache, servedStack, strangerStack, quietOffset, freeOffset
+//                                 copies of grafana.spec.mjs's own: a docker that runs a made-up compose
+//                                 project, a cache of programs, the native stack with servers in its
+//                                 programs' place, a stack this command did not start, and free ports
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { ALLOY, VERSIONS, ports } from '../lib/grafana.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+export const CLI = join(ROOT, 'scripts', 'grafana.mjs')
+// The guard that refuses every connection off this computer (no-network.mjs), as NODE_OPTIONS loads
+// it: every node child of an environment cleanEnv builds loads it, whatever the spec was run with.
+export const NO_NETWORK = `--import=${pathToFileURL(join(ROOT, 'scripts', 'specs', 'no-network.mjs')).href}`
+export const guarded = options => `${NO_NETWORK} ${options}`
+
+// --- the clean environment ---
+
+// Where a program is found on a PATH, or undefined.
+export function resolveIn(env, name) {
+  for (const d of String(env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    const f = join(d, name)
+    try { if (statSync(f).isFile()) return f } catch {}
+  }
+  return undefined
+}
+
+// The programs a child may find besides the fakes: each linked from the PATH this spec runs with.
+export const LINKED = ['node', 'tar', 'script', 'sh']
+// What cleanEnv holds, and what a test may add: every other variable of the spec's own is left out.
+export const ALLOWED_ENV = /^(?:PATH|HOME|TMPDIR|NODE_OPTIONS|XDG_[A-Z_]+|SKYGGN_GRAFANA_[A-Z_]+)$/
+
+// The scratch `bin` of `dir`, made once, with its links to node, tar, script and sh.
+export function binOf(dir) {
+  const bin = join(dir, 'bin')
+  if (!existsSync(bin)) {
+    mkdirSync(bin, { recursive: true })
+    for (const name of LINKED) {
+      const at = name === 'node' ? process.execPath : resolveIn(process.env, name)
+      if (at) symlinkSync(at, join(bin, name))
+    }
+  }
+  return bin
+}
+
+// An environment made from nothing: PATH is `dir`'s bin alone, HOME, TMPDIR (so a temporary folder
+// a child makes, and one a planted fault leaves, is in `dir`), the XDG folders and every path of
+// the stack's command in `dir`, and its ports moved off the default ones, and NODE_OPTIONS loading
+// the guard (NO_NETWORK) alone. GCX_CONFIG, GRAFANA_*, CLAUDE_* and DOCKER_* are absent unless
+// `extra` sets them; a key of `extra` set to undefined is taken out, and a NODE_OPTIONS of `extra`
+// comes after the guard's.
+export function cleanEnv(dir, extra = {}) {
+  const home = join(dir, 'home')
+  mkdirSync(home, { recursive: true })
+  mkdirSync(join(dir, 'tmp'), { recursive: true })
+  const env = {
+    PATH: binOf(dir),
+    HOME: home,
+    TMPDIR: join(dir, 'tmp'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    XDG_STATE_HOME: join(home, '.local', 'state'),
+    SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'),
+    SKYGGN_GRAFANA_DATA: join(dir, 'data'),
+    SKYGGN_GRAFANA_CACHE: join(dir, 'cache'),
+    SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json'),
+    // Claude Code's managed settings as doctor and on read them: never this machine's own
+    SKYGGN_GRAFANA_MANAGED_SETTINGS: join(dir, 'managed-settings.json'),
+    // never the default ports, which are a person's own stack's
+    SKYGGN_GRAFANA_OFFSET: quietOffset(),
+    // never the network: every node child loads the guard
+    NODE_OPTIONS: NO_NETWORK,
+  }
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === undefined) delete env[k]
+    else env[k] = k === 'NODE_OPTIONS' ? guarded(v) : v
+  }
+  return env
+}
+
+// The environment of a child that runs with the caller's own (its PATH, its tools): the caller's
+// CLAUDE_CONFIG_DIR left out, and SKYGGN_GRAFANA_SETTINGS naming a settings file of the spec's own,
+// in a folder made once under the temporary folder and removed when the spec ends, so the child
+// never takes, nor refuses over, the caller's Claude Code settings. `extra` is added after, and a key
+// of it set to undefined is taken out.
+let ownSettings
+export function callerEnv(extra = {}) {
+  if (!ownSettings) {
+    const dir = mkdtempSync(join(tmpdir(), 'skyggn-spec-settings-'))
+    process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+    ownSettings = join(dir, 'settings.json')
+  }
+  const env = { ...process.env, SKYGGN_GRAFANA_SETTINGS: ownSettings, ...extra }
+  delete env.CLAUDE_CONFIG_DIR
+  for (const [k, v] of Object.entries(extra)) if (v === undefined) delete env[k]
+  return env
+}
+
+// --- programs that never answer ---
+
+// The three ways a child never answers: `node`, a program that runs on and dies at the first
+// SIGTERM; `sh`, a shell whose own child holds the pipe after the shell is gone, so `close` never
+// comes to a wait on the shell alone; `trap`, a program that ignores SIGTERM.
+export const HANGS = ['node', 'sh', 'trap']
+const SLEEP = resolveIn(process.env, 'sleep') ?? '/bin/sleep'
+
+// Where every program that never answers writes its pid (and its sleep's): `<dir>/hang.pids`,
+// beside the `bin` folder it was written into. endHangs(dir) ends each, and its group, so a spec
+// whose wait never returns (a planted fault) still leaves nothing running.
+const hangPids = bin => join(dirname(bin), 'hang.pids')
+export function endHangs(dir) {
+  let pids = []
+  try { pids = readFileSync(join(dir, 'hang.pids'), 'utf8').split('\n').filter(Boolean).map(Number) } catch {}
+  for (const pid of pids) {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    try { process.kill(pid, 'SIGKILL') } catch {}
+  }
+}
+
+// A program `name` in `bin` that never answers, the given way.
+export function hangProgram(bin, name, kind) {
+  const pids = JSON.stringify(hangPids(bin))
+  const text = {
+    node: `#!${process.execPath}\nrequire('fs').appendFileSync(${pids}, process.pid + '\\n')\nsetInterval(() => {}, 1000)\n`,
+    sh: `#!/bin/sh\necho $$ >> ${pids}\n${SLEEP} 600\n`,
+    trap: `#!${process.execPath}\nrequire('fs').appendFileSync(${pids}, process.pid + '\\n')\nprocess.on('SIGTERM', () => {})\nsetInterval(() => {}, 1000)\n`,
+  }[kind]
+  if (!text) throw new Error(`no such hang: ${kind}`)
+  const file = join(bin, name)
+  writeFileSync(file, text, { mode: 0o755 })
+  chmodSync(file, 0o755)
+  return file
+}
+
+// The part every fake shares: its log of calls (argv, cwd and environment, one JSON line a call),
+// and the three hangs, written into a node program.
+const common = (log, bin) => `const fs = require('fs')
+const { spawn } = require('child_process')
+const args = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + '\\n')
+const hang = kind => {
+  fs.appendFileSync(${JSON.stringify(hangPids(bin))}, process.pid + '\\n')
+  if (kind === 'trap') process.on('SIGTERM', () => {})
+  // its own child holds the pipe: this program dies at SIGTERM, the sleep goes on
+  if (kind === 'sh') fs.appendFileSync(${JSON.stringify(hangPids(bin))}, spawn(${JSON.stringify(SLEEP)}, ['600'], { stdio: 'inherit' }).pid + '\\n')
+  setInterval(() => {}, 1000)
+}
+const HANGS = ${JSON.stringify(HANGS)}
+`
+// The calls a fake's log holds: [{ args, cwd, env }].
+const callsOf = log => () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : [])
+
+function writeProgram(file, text) {
+  writeFileSync(file, text, { mode: 0o755 })
+  chmodSync(file, 0o755)
+}
+
+// --- claude ---
+
+// A `claude` whose `--version` answers as Claude Code does ("2.1.318 (Claude Code)"). `mode`: ok,
+// fail (exit 1, a line on stderr), odd (an answer that is no version), or one of HANGS.
+export function fakeClaude(bin, { mode = 'ok', version = '2.1.318', log = join(bin, '..', 'claude.log') } = {}) {
+  writeProgram(join(bin, 'claude'), `#!${process.execPath}
+${common(log, bin)}
+const mode = ${JSON.stringify(mode)}
+if (HANGS.includes(mode)) hang(mode)
+else if (mode === 'fail') { console.error('claude: something went wrong'); process.exit(1) }
+else if (mode === 'odd') { console.log('Welcome! Some made-up words that are no version at all, and more of them'); process.exit(0) }
+else if (args[0] === '--version') { console.log(${JSON.stringify(version)} + ' (Claude Code)'); process.exit(0) }
+else { console.error('the fake claude answers --version only'); process.exit(2) }
+`)
+  return { calls: callsOf(log) }
+}
+
+// --- gcx ---
+
+export const GCX_VERSION = 'gcx version 1.9.1 built from 0123456789abcdef0123456789abcdef01234567 on 2026-01-01T00:00:00Z'
+// What `gcx config view -o json` printed for a user file holding one stack and its context, the
+// token redacted as gcx redacts it; the server and the context's name made up.
+export const GCX_VIEW = {
+  version: 1,
+  stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', token: '**REDACTED**', 'org-id': 1 } } },
+  contexts: { 'made-up': { stack: 'made-up' } },
+  'current-context': 'made-up',
+  diagnostics: { telemetry: 'disabled' },
+  credentials: { keychain: 'off' },
+}
+// The user file gcx writes when a config command finds no layer: 61 bytes, mode 600.
+export const GCX_FIRST_FILE = 'version: 1\ncontexts:\n  default: {}\ncurrent-context: default\n'
+
+// A `gcx`, answering as gcx 1.9.1 does:
+// - `--version`: its version line;
+// - `config path -o json`: the layers it reads, each as gcx types it: GCX_CONFIG alone (explicit)
+//   when set; else `.gcx.yaml` in its working folder (local), the user file under XDG_CONFIG_HOME or
+//   ~/.config (user), the system files under each of XDG_CONFIG_DIRS or /etc/xdg (system);
+// - `config view -o json`: `view`; `config current-context`: the view's current context;
+// - any config command that finds no layer first writes the user file, as the real one does.
+// `mode`: ok, fail (exit 1), stderr (exit 1 naming the view's server and current context, as a
+// failing gcx may), or one of HANGS; `modes` may give one of those to a single call, keyed by its
+// words ('--version', 'config path', 'config view').
+export function fakeGcx(bin, { mode = 'ok', modes = {}, version = GCX_VERSION, view = GCX_VIEW, log = join(bin, '..', 'gcx.log') } = {}) {
+  writeProgram(join(bin, 'gcx'), `#!${process.execPath}
+${common(log, bin)}
+const path = require('path')
+const e = process.env
+const view = ${JSON.stringify(view)}
+const key = args[0] === '--version' ? '--version' : args.slice(0, 2).join(' ')
+const mode = ${JSON.stringify(modes)}[key] ?? ${JSON.stringify(mode)}
+const there = f => { try { return fs.statSync(f).isFile() } catch { return false } }
+const userFile = path.join(e.XDG_CONFIG_HOME || path.join(e.HOME || '/nonexistent', '.config'), 'gcx', 'config.yaml')
+const layers = () => {
+  if (e.GCX_CONFIG) return there(e.GCX_CONFIG) ? [{ path: e.GCX_CONFIG, type: 'explicit', priority: 0 }] : []
+  const out = []
+  const local = path.join(process.cwd(), '.gcx.yaml')
+  if (there(local)) out.push({ path: local, type: 'local', priority: 1 })
+  if (there(userFile)) out.push({ path: userFile, type: 'user', priority: 2 })
+  for (const d of (e.XDG_CONFIG_DIRS || '/etc/xdg').split(':').filter(Boolean)) {
+    const f = path.join(d, 'gcx', 'config.yaml')
+    if (there(f)) out.push({ path: f, type: 'system', priority: 3 })
+  }
+  return out.map(l => ({ ...l, modified: '2026-01-01 00:00:00' }))
+}
+if (HANGS.includes(mode)) hang(mode)
+else if (mode === 'fail') { console.error('Error: something went wrong'); process.exit(1) }
+else if (mode === 'stderr') { console.error('Error: context "' + view['current-context'] + '": ' + Object.values(view.stacks ?? {}).map(s => s.grafana?.server).join(', ') + ' did not answer'); process.exit(1) }
+else if (args[0] === '--version') { console.log(${JSON.stringify(version)}); process.exit(0) }
+else if (args[0] === 'config') {
+  if (!layers().length) {
+    fs.mkdirSync(path.dirname(userFile), { recursive: true })
+    fs.writeFileSync(userFile, ${JSON.stringify(GCX_FIRST_FILE)}, { mode: 0o600 })
+  }
+  if (args[1] === 'path') console.log(JSON.stringify(layers(), null, 2))
+  else if (args[1] === 'view') console.log(JSON.stringify(view, null, 2))
+  else if (args[1] === 'current-context') console.log(view['current-context'] ?? 'default')
+  else { console.error('the fake gcx answers config path, view and current-context only'); process.exit(2) }
+  process.exit(0)
+}
+else { console.error('the fake gcx answers --version and config only'); process.exit(2) }
+`)
+  return { calls: callsOf(log), userFile: home => join(home, '.config', 'gcx', 'config.yaml') }
+}
+
+// --- docker, as doctor and setup ask it ---
+
+// The line the docker client writes with no daemon to talk to (seen with the socket missing).
+export const NO_DAEMON = 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory'
+// The line a shell outside the docker group gets, as the client writes it; and with a capital.
+export const REFUSED = 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'
+
+// A `docker` for the questions doctor and setup ask: `compose version`, `info`, `volume ls`. Each
+// takes its own mode: `compose` ok, fail or a hang; `info` ok, nodaemon, refuse, Refuse (the same
+// line with a capital), fail or a hang; `volumes` a list of names `volume ls` lists when they match
+// its name= filter, fail, or a hang. `absent: true` writes no docker at all; `dangling: true` makes
+// `docker` a link to a path that is not there, and `linked: true` a link to the program, written
+// beside the bin, as Docker Desktop's `docker` in Windows' Linux side is a link into its own folder.
+export function fakeDocker(bin, { compose = 'ok', info = 'ok', volumes = [], absent = false, dangling = false, linked = false, log = join(bin, '..', 'docker.log') } = {}) {
+  if (absent) return { calls: callsOf(log) }
+  if (dangling) {
+    symlinkSync(join(bin, '..', 'made-up-docker-desktop', 'docker'), join(bin, 'docker'))
+    return { calls: callsOf(log) }
+  }
+  const at = linked ? join(bin, '..', 'docker-desktop', 'docker') : join(bin, 'docker')
+  if (linked) mkdirSync(dirname(at), { recursive: true })
+  writeProgram(at, `#!${process.execPath}
+${common(log, bin)}
+const step = (mode, ok) => {
+  if (HANGS.includes(mode)) return hang(mode)
+  if (mode === 'fail') { console.error('docker: something went wrong'); process.exit(1) }
+  ok()
+}
+if (args[0] === 'compose' && args[1] === 'version') step(${JSON.stringify(compose)}, () => { console.log('Docker Compose version v5.7.0'); process.exit(0) })
+else if (args[0] === 'info') {
+  const mode = ${JSON.stringify(info)}
+  if (mode === 'nodaemon') { console.error(${JSON.stringify(NO_DAEMON)}); process.exit(1) }
+  if (mode === 'refuse') { console.error(${JSON.stringify(REFUSED)}); process.exit(1) }
+  if (mode === 'Refuse') { console.error(${JSON.stringify(REFUSED[0].toUpperCase() + REFUSED.slice(1))}); process.exit(1) }
+  step(mode, () => { console.log('29.9.3'); process.exit(0) })
+}
+else if (args[0] === 'volume' && args[1] === 'ls') {
+  const volumes = ${JSON.stringify(volumes)}
+  step(Array.isArray(volumes) ? 'ok' : volumes, () => {
+    const name = (args.find(a => a.startsWith('name=')) ?? 'name=').slice(5)
+    for (const v of volumes) if (v.includes(name)) console.log(v)
+    process.exit(0)
+  })
+}
+else { console.error('the fake docker answers compose version, info and volume ls only'); process.exit(2) }
+`)
+  if (linked) symlinkSync(at, join(bin, 'docker'))
+  return { calls: callsOf(log) }
+}
+
+// --- the read logger ---
+
+// A module that, loaded with --import (through NODE_OPTIONS, which every node child inherits, after
+// the guard), writes down to `log` each open or read of a path in `watched` or under one of them:
+// readFileSync, openSync, readFile, open, createReadStream, and fs.promises' readFile and open.
+// `{ nodeOptions, reads() }`: reads() gives [{ pid, how, path }].
+export function readLogger(dir, watched) {
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'watch-reads.mjs')
+  const log = join(dir, 'reads.log')
+  writeFileSync(log, '')
+  writeFileSync(file, `import fs from 'node:fs'
+import { resolve, sep } from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
+const watched = ${JSON.stringify(watched)}
+const hit = p => {
+  if (typeof p !== 'string' && !(p instanceof URL) && !Buffer.isBuffer(p)) return false
+  const s = resolve(p instanceof URL ? decodeURIComponent(p.pathname) : String(p))
+  return watched.some(w => s === w || s.startsWith(w + sep))
+}
+const note = (how, p) => { if (hit(p)) fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, how, path: String(p) }) + '\\n') }
+for (const name of ['readFileSync', 'openSync', 'readFile', 'open', 'createReadStream']) {
+  const real = fs[name]
+  fs[name] = function (p, ...rest) { note(name, p); return real.call(this, p, ...rest) }
+}
+for (const name of ['readFile', 'open']) {
+  const real = fs.promises[name]
+  fs.promises[name] = function (p, ...rest) { note('promises.' + name, p); return real.call(this, p, ...rest) }
+}
+syncBuiltinESMExports()
+`)
+  return {
+    nodeOptions: guarded(`--import=${pathToFileURL(file).href}`),
+    reads: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)),
+  }
+}
+
+// --- the command, as a child ---
+
+// The command run with `args` in `env` alone (no variable of the spec's own), stdin closed.
+export function cli(args, env, { node = [] } = {}) {
+  return new Promise(done => {
+    const child = spawn(process.execPath, [...node, CLI, ...args], { env, cwd: ROOT })
+    child.stdin.end()
+    let out = ''
+    let err = ''
+    child.stdout.on('data', d => { out += d })
+    child.stderr.on('data', d => { err += d })
+    child.on('close', code => done({ code, out, err }))
+  })
+}
+export const cliSync = (args, env) => {
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env, cwd: ROOT })
+  return { code: r.status, out: r.stdout, err: r.stderr }
+}
+
+// --- copies of grafana.spec.mjs's own (copied, not moved: that spec keeps its own) ---
+
+// Ports for a spec's command that are never a person's own stack's.
+export function quietOffset() {
+  return String(30000 + Math.floor(Math.random() * 500) * 10)
+}
+
+// Where the machine's temporary ports begin: the ones an outgoing connection is given.
+const TEMPORARY_FROM = (() => {
+  try { return Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]) || 32768 } catch { return 32768 }
+})()
+
+// A free block of ports below the temporary ones, found by binding.
+export async function freeOffset() {
+  const from = 14000
+  const top = Math.min(TEMPORARY_FROM, 60000) - 12346
+  const count = Math.floor((top - from) / 10)
+  if (count < 1) throw new Error('no room for a block of ports below the temporary ones')
+  const first = Math.floor(Math.random() * count)
+  for (let i = 0; i < count; i++) {
+    const offset = from + ((first + i * 13) % count) * 10
+    const all = Object.values(ports({ SKYGGN_GRAFANA_OFFSET: String(offset) }))
+    let ok = true
+    for (const port of all) {
+      ok = await new Promise(done => {
+        const s = createServer().once('error', () => done(false)).listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => done(true)))
+      })
+      if (!ok) break
+    }
+    if (ok) return String(offset)
+  }
+  throw new Error('no free ports')
+}
+
+// What the three stores answer about what they keep, keyed by path.
+export function keepAnswers(days, hours) {
+  const d = Number(days) || 7
+  const h = Number(hours) || d * 24
+  return {
+    '/api/v1/status/flags': JSON.stringify({ status: 'success', data: { 'storage.tsdb.retention.time': `${d}d` } }),
+    '/config': `table_manager:\n  retention_period: 0s\nlimits_config:\n  retention_period: ${d * 24}h\n  max_query_length: 0s\n`,
+    '/status/config': `backend_worker:\n  compaction:\n    block_retention: ${h}h0m0s\n`,
+  }
+}
+
+// Answers 200 on each service's readiness port at `offset`, as a stack run by Docker does; `skip`
+// leaves services out. Loki's last-record question gets `lastAt` (milliseconds) as its one record,
+// else no record. No pid file is written: this command started none of them.
+export async function strangerStack(offset, { skip = [], keep, lastAt } = {}) {
+  const ps = ports({ SKYGGN_GRAFANA_OFFSET: offset })
+  const keys = { prometheus: 'prometheus', loki: 'loki', tempo: 'tempo', otelcol: 'otlpHttp', grafana: 'grafana' }
+  const servers = []
+  const lokiAnswer = lastAt ? JSON.stringify({ data: { result: [{ stream: {}, values: [[`${BigInt(lastAt) * 1000000n}`, 'a record']] }] } }) : JSON.stringify({ data: { result: [] } })
+  for (const [s, key] of Object.entries(keys)) {
+    if (skip.includes(s)) continue
+    const server = createHttpServer((req, res) => {
+      req.resume()
+      res.setHeader('content-type', 'application/json')
+      const told = keep ? keepAnswers(keep)[req.url] : undefined
+      res.end(told ?? (req.url.startsWith('/loki/api/v1/query_range') ? lokiAnswer : req.url.startsWith('/loki/') ? JSON.stringify({ data: { result: [] } }) : '{}'))
+    })
+    await new Promise(done => server.listen(ps[key], '127.0.0.1', done))
+    servers.push(server)
+  }
+  return () => servers.forEach(x => x.close())
+}
+
+// A cache whose every service program is a copy of bash.
+export function fakeCache(dir, { alloy = true } = {}) {
+  const cache = join(dir, 'cache')
+  for (const v of alloy ? [...VERSIONS, ALLOY] : VERSIONS) {
+    const bin = join(cache, v.id, v.bin)
+    mkdirSync(dirname(bin), { recursive: true })
+    copyFileSync('/bin/bash', bin)
+    chmodSync(bin, 0o755)
+  }
+  return cache
+}
+
+const killAll = pids => pids.forEach(pid => { try { process.kill(-pid, 'SIGKILL') } catch {} try { process.kill(pid, 'SIGKILL') } catch {} })
+
+// A `docker` that writes down what it was asked and answers as `mode` says: `ok`, `refuse`,
+// `nodaemon`, `nocompose`. Its `compose up -d` starts a process that answers on each readiness port
+// the command handed it, and its `compose down` ends it; `compose ps` names a container while one
+// runs. With `absent`, the folder holds no docker at all. Written into `bin` (default `<dir>/bin`).
+export function stubDocker(dir, mode, bin = join(dir, 'bin')) {
+  mkdirSync(bin, { recursive: true })
+  const log = join(dir, 'docker.log')
+  const pids = join(dir, 'docker.pids')
+  writeFileSync(log, '')
+  writeFileSync(pids, '')
+  // `dangling`: a docker that is a link to a path that is not there; `linked-<mode>`: a link to the
+  // program of that mode, written beside the bin, as Docker Desktop's in Windows' Linux side is
+  const linked = mode.startsWith('linked-')
+  const at = linked ? join(dir, 'docker-desktop', 'docker') : join(bin, 'docker')
+  if (mode === 'dangling') symlinkSync(join(dir, 'made-up-docker-desktop', 'docker'), join(bin, 'docker'))
+  else if (mode !== 'absent') {
+    if (linked) mkdirSync(dirname(at), { recursive: true })
+    writeProgram(at, `#!${process.execPath}
+const fs = require('fs')
+const { spawn } = require('child_process')
+const keepAnswers = ${keepAnswers.toString()}
+const args = process.argv.slice(2)
+const e = process.env
+const mode = ${JSON.stringify(mode.replace(/^linked-/, ''))}
+fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n')
+if (args[0] === 'compose' && args[1] === 'version') {
+  if (mode === 'nocompose') { console.error("docker: 'compose' is not a docker command."); process.exit(1) }
+  console.log('Docker Compose version v5.7.0'); process.exit(0)
+}
+if (args[0] === 'info') {
+  if (mode === 'refuse') { console.error('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'); process.exit(1) }
+  if (mode === 'nodaemon') { console.error('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'); process.exit(1) }
+  console.log('29.9.3'); process.exit(0)
+}
+if (args.includes('config')) process.exit(0)
+if (args[0] === 'image') process.exit(1)
+const published = ${JSON.stringify(pids)} + '.published'
+const labels = ${JSON.stringify(pids)} + '.labels'
+const identityLabel = ${JSON.stringify(pids)} + '.identity'
+if (args[0] === 'ps' && args.includes('--filter')) {
+  const file = args.join(' ').includes('skyggn.identity') ? identityLabel : labels
+  if (fs.existsSync(file)) process.stdout.write(fs.readFileSync(file, 'utf8'))
+  process.exit(0)
+}
+if (args[0] === 'ps') {
+  if (fs.existsSync(published)) process.stdout.write(fs.readFileSync(published, 'utf8'))
+  process.exit(0)
+}
+const started = () => fs.readFileSync(${JSON.stringify(pids)}, 'utf8').split('\\n').filter(Boolean).map(Number)
+const volumes = ${JSON.stringify(pids)} + '.volumes'
+const project = args.includes('-p') ? args[args.indexOf('-p') + 1] : 'skyggn-grafana'
+const listed = () => (fs.existsSync(volumes) ? fs.readFileSync(volumes, 'utf8').split('\\n').filter(Boolean) : [])
+if (args[0] === 'volume' && args[1] === 'ls') {
+  const name = (args.find(a => a.startsWith('name=')) ?? 'name=').slice(5)
+  for (const v of listed()) if (v.includes(name)) console.log(v)
+  process.exit(0)
+}
+const withOverride = args.some(a => a.endsWith('docker-compose.alloy.yml'))
+if (args.includes('ps')) { if (started().length) console.log('0123abcd'); process.exit(0) }
+if (args.includes('down')) {
+  for (const pid of started()) { try { process.kill(-pid, 'SIGKILL') } catch {} try { process.kill(pid, 'SIGKILL') } catch {} }
+  const until = Date.now() + 5000
+  const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+  while (Date.now() < until && started().some(alive)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+  fs.writeFileSync(${JSON.stringify(pids)}, '')
+  fs.rmSync(published, { force: true })
+  fs.rmSync(labels, { force: true })
+  fs.rmSync(identityLabel, { force: true })
+  process.exit(0)
+}
+if (args.includes('up')) {
+  const ports = [e.SKYGGN_GRAFANA_PORT, e.SKYGGN_GRAFANA_OTLP_HTTP_PORT, e.SKYGGN_GRAFANA_PROMETHEUS_PORT, e.SKYGGN_GRAFANA_LOKI_PORT, e.SKYGGN_GRAFANA_TEMPO_PORT, ...(e.SKYGGN_GRAFANA_ALLOY_PORT ? [e.SKYGGN_GRAFANA_ALLOY_PORT] : [])]
+  for (const pid of started()) { try { process.kill(-pid, 'SIGKILL') } catch {} }
+  fs.writeFileSync(${JSON.stringify(pids)}, '')
+  const server = "const h = require('http'); const answer = " + JSON.stringify(keepAnswers(e.SKYGGN_GRAFANA_RETENTION_DAYS, e.SKYGGN_GRAFANA_RETENTION_HOURS)) + "; for (const p of " + JSON.stringify(ports) + ") { const s = h.createServer((q, r) => { q.resume(); r.setHeader('content-type', 'application/json'); r.end(answer[q.url] ?? (q.url.startsWith('/loki/') ? JSON.stringify({ data: { result: [] } }) : '{}')) }); const go = () => s.listen(Number(p), '127.0.0.1'); s.on('error', () => setTimeout(go, 50)); go() }"
+  const child = spawn(process.execPath, ['-e', server], { detached: true, stdio: 'ignore' })
+  child.unref()
+  fs.appendFileSync(${JSON.stringify(pids)}, child.pid + '\\n')
+  const made = [...new Set([...listed(), ...['prometheus', 'loki', 'tempo', 'grafana'].map(v => project + '_' + v), ...(withOverride ? [project + '_alloy'] : [])])]
+  fs.writeFileSync(volumes, made.map(v => v + '\\n').join(''))
+  fs.writeFileSync(labels, ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana'].map(s => s + '\\t' + (e['SKYGGN_GRAFANA_CONF_' + s.toUpperCase()] ?? '') + '\\n').join(''))
+  fs.writeFileSync(identityLabel, 'otelcol\\t' + (e.SKYGGN_GRAFANA_IDENTITY || 'drop') + '\\n')
+  const at = args.indexOf('-p')
+  fs.writeFileSync(published, (at >= 0 ? args[at + 1] : 'skyggn-grafana') + '\\t' + ports.map(p => '127.0.0.1:' + p + '->3000/tcp').join(', ') + '\\n')
+}
+process.exit(0)
+`)
+    if (linked) symlinkSync(at, join(bin, 'docker'))
+  }
+  return {
+    log: () => readFileSync(log, 'utf8'),
+    stop: () => killAll(readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number)),
+  }
+}
+
+// The native stack for real but for the programs: the command runs with a loader that has each
+// program of the fake cache run a small server in its place, still as that program, so `up`, the
+// pid files and `down` work as they do. `run(args, env)` runs the command so; `loader` is the module.
+export function servedStack(dir) {
+  const serve = join(dir, 'serve.mjs')
+  const starts = join(dir, 'starts.log')
+  writeFileSync(starts, '')
+  writeFileSync(serve, `import { createServer } from 'node:http'
+import { appendFileSync, readFileSync } from 'node:fs'
+const [bin, ...args] = process.argv.slice(2)
+const service = ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana', 'alloy'].find(s => bin.includes('/' + s + '-'))
+const arg = p => args.find(a => a.startsWith(p))?.slice(p.length)
+const conf = p => readFileSync(arg(p), 'utf8')
+const port = {
+  prometheus: () => arg('--web.listen-address=').split(':').pop(),
+  loki: () => /http_listen_port: (\\d+)/.exec(conf('-config.file='))[1],
+  tempo: () => /http_listen_port: (\\d+)/.exec(conf('-config.file='))[1],
+  otelcol: () => /http:\\s*\\n\\s*endpoint: [\\d.]+:(\\d+)/.exec(conf('--config=file:'))[1],
+  grafana: () => process.env.GF_SERVER_HTTP_PORT,
+  alloy: () => process.env.SKYGGN_GRAFANA_OTLP_HTTP_PORT,
+}[service]()
+if (service === 'alloy') {
+  createServer((q, r) => { q.resume(); let m = ''; try { m = readFileSync(process.env.SKYGGN_SPEC_METRICS, 'utf8') } catch {} r.end(q.url === '/metrics' ? m : 'Alloy is ready.') })
+    .listen(Number(arg('--server.http.listen-addr=').split(':').pop()), '127.0.0.1')
+}
+const answer = {
+  prometheus: { '/api/v1/status/flags': () => JSON.stringify({ data: { 'storage.tsdb.retention.time': arg('--storage.tsdb.retention.time=') } }) },
+  loki: { '/config': () => conf('-config.file=') },
+  tempo: { '/status/config': () => conf('-config.file=') },
+}[service] ?? {}
+const path = q => q.url.split('?')[0]
+const names = q => path(q).endsWith('/values') ? (path(q).startsWith('/api/v2/search/tag/') ? '{"tagValues":[]}' : path(q).includes('/label/') ? (service === 'loki' ? '{"status":"success"}' : '{"status":"success","data":[]}') : undefined) : undefined
+createServer((q, r) => { q.resume(); r.end(answer[q.url]?.() ?? names(q) ?? (q.url.startsWith('/loki/') ? '{"data":{"result":[]}}' : '{}')) })
+  .listen(Number(port), '127.0.0.1', () => appendFileSync(${JSON.stringify(starts)}, service + '\\n'))
+`)
+  const loader = join(dir, 'served.mjs')
+  writeFileSync(loader, `import cp from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+const real = cp.spawn
+const cache = process.env.SKYGGN_GRAFANA_CACHE + '/'
+cp.spawn = (bin, args, opts) => (String(bin).startsWith(cache)
+  ? real(bin, ['-c', '"$1" "$2" "$0" "\${@:3}" & wait', bin, ${JSON.stringify(process.execPath)}, ${JSON.stringify(serve)}, ...args], opts)
+  : real(bin, args, opts))
+syncBuiltinESMExports()
+`)
+  return {
+    loader,
+    run: (args, env, node = []) => cli(args, env, { node: ['--import', pathToFileURL(loader).href, ...node] }),
+    starts: () => readFileSync(starts, 'utf8').trim().split('\n').filter(Boolean),
+  }
+}
+
+// Every pid of the native stack's run folder, for a spec to end what it started.
+export function stackPids(data) {
+  const run = join(data, 'run')
+  if (!existsSync(run)) return []
+  return ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana', 'gpu'].flatMap(s => {
+    try { return [Number(readFileSync(join(run, `${s}.pid`), 'utf8'))] } catch { return [] }
+  }).filter(n => n > 0)
+}
+export const endAll = killAll

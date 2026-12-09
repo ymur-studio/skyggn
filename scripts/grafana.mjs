@@ -1,0 +1,2867 @@
+#!/usr/bin/env node
+// Runs the optional Grafana stack on this machine without Docker, and turns Claude Code's export
+// and skyggn's records to it on and off in the person's settings file. `start` does the first run
+// in one go, with Docker when it works here, and `stop` undoes it. `status`, `sample`, `on` and
+// `off` work as well beside the same stack run by grafana/docker-compose.yml. `cloud` writes the
+// dashboards for a Grafana Cloud stack, each picker set to one of that stack's data sources, for the
+// person to push with gcx. See `help`.
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  accessSync, chmodSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+  readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
+} from 'node:fs'
+import { createServer } from 'node:net'
+import { release, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+
+import {
+  ALLOY, ALLOY_CONF, ALLOY_DATA, FORMER, PORTS, READY_PORT, SERVICES, VERSIONS, accountKey, address, agreed, ago, alloyPort, alloyTemplate, alloyText, archiveName,
+  asksFirst, build, bytes, changeLines, checkArchive, collectorExtra, commands, confFiles, confSums, config, daysText, exportKeys, exportState, flagRefusal, nativeSumsOf,
+  forwardLines, forwardQuestion, forwardState, groupLines, hideSecrets, holdsOurs, holdsSecret, identityFlag, identityOf, keepDays, keepFlag, keptBy, listChange, listText, listWords,
+  parseGroups, portClash, queueDir, queueFileHolds, queueName, QUEUE_RECORD, readContract, readiness, readSaved, renderAll, savedWith, sends, settingsOff, settingsOn, shareList,
+  shownName, size, switchLine, templateVars, unreadShare,
+  tokenFileId, tokenFileOf, tokenFileRefusal, unzip, valueAt, wanted, ownAccount, withoutAccount, accountOutOfStep, ACCOUNT_KEY,
+  gpuOf, joinExtra, machineExtra, machineOf, switchFlag,
+  labelChangeLine, labelRefusal, ownFlagRefusal, removeRefusal, staleTemps, tokenCommand, tokenFrom, windowsRefusal, writeRefusal, writeSecret,
+  HELP_WORDS, helpCommands, DOWNLOAD, dockerVerdict, gb,
+  DATA_MARK, bothLine, configDirRefusal, dockerFix, dockerLink, holdsVolumes, managedRead, managedSaid, managedSettingsFile, nativeDataIn, startWay, wayNeedsVolumes,
+} from './lib/grafana.mjs'
+import { answering, driftAsks, driftDetails, driftLines, gather, heldNames, lastClaudeSelector } from './lib/grafana-drift.mjs'
+import { GPU_ARGS, GPU_TIMEOUT_MS, gpuTrouble } from './lib/grafana-gpu.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const MARK = DATA_MARK
+// What `up` makes in the data folder, and so all that `reset` deletes there.
+const OWN = [MARK, 'conf', 'run', 'prometheus', 'loki', 'tempo', 'grafana', ALLOY_CONF, ALLOY_DATA]
+const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
+// handed to compose as a second file only when Alloy is the collector
+const COMPOSE_ALLOY = join(ROOT, 'grafana', 'docker-compose.alloy.yml')
+const dockerDown = `docker compose -f ${COMPOSE} down`
+const wait = ms => new Promise(done => setTimeout(done, ms))
+
+const HELP = `node scripts/grafana.mjs <what>, or skyggn <what> after npm link in this folder, which needs npm's global folder writable by you (never sudo)
+  setup         the first steps, asking before each: load skyggn in Claude Code, start the stack, forward a copy to a remote
+                  --yes  loads the mod, starts the stack and turns the export on, asking nothing; never a remote
+                  --native  --docker  how the stack runs, as for start
+  start         the first run: start the stack, then turn the export and sending on, asking first
+                  --keep <days>  --docker  --native  --yes  and on's flags
+                  --alloy  --plain  --to <address> --user <id>  --token-file <file>  --local
+                  --share <groups>  what a remote is sent: group names joined by commas, or none (nothing unless set, then remembered)
+                  --label <name>  this machine's name at the remote, as service.instance.id (none unless set, then remembered)
+                  --identity keep|drop  the stores get Claude Code's account and email, or not (drop unless set)
+                  --machine on|off  the machine's memory, swap, load and CPU use (on unless set)
+                  --gpu on|off  the graphics card's use, memory, temperature and power (off unless set)
+  stop          undo start: turn the export and sending off, then stop the stack; the data stays
+                  --settings <file>
+  up            fetch what is missing, start the stack or apply changed configs, wait until ready
+                  --keep <days>  how long the stores keep data: 7 days unless set, then remembered
+                  --alloy  Grafana Alloy as the collector, remembered; --plain goes back
+                  --identity keep|drop  --machine on|off  --gpu on|off  as for start, remembered
+  down          stop it; the data stays
+  status        what runs, the data, the settings, the last records, names the contract does not list (asked of the last
+                  day; Loki may answer for about two)
+                  --json  the same facts as one JSON document, reading no token file
+  doctor        a line on each thing skyggn needs here and whether it works, then what to fix; exit 1 when a line is to fix
+  on | off      Claude Code's export and skyggn's sending to the stack, on or off, in ~/.claude/settings.json
+                  --reports  --no-traces  --details  --claude-only  --skyggn-only  --force  --settings <file>
+  sample        send a made-up session (the dashboards show it with Sample: shown)
+  reset --yes   stop it and delete its data
+  share         what a remote is sent: share alone shows it, share <groups> [--yes] sets it, share none sends nothing
+  label         this machine's name at a remote: label <name> sets it, label --none takes it off; the collector alone restarts
+                  1 to 32 letters, digits, dashes or underscores, seen by everyone who reads the remote: pick one that says nothing about you
+                  by Grafana's docs, there as instance="<name>" (metrics), | service_instance_id="<name>" (Loki), resource.service.instance.id (Tempo)
+  token         put the remote's token in its file, asked for and never shown, readable by you alone
+                  --stdin  read it from a pipe  --remove  delete the file  --yes  replace one  --token-file <file>  another file
+  usage         tokens, spend, cache writes, workflows and agents, read from the stack, changing nothing
+                  [hours] [session]  hours back (24 unless set), one session (its id or its first eight)
+  note          a mark on the usage dashboard: a Grafana annotation tagged skyggn
+                  "<words>" [--at <time>]  now unless --at gives "YYYY-MM-DD hh:mm", local, or ending Z or +hh:mm / -hh:mm
+  cloud         the dashboards for a Grafana Cloud stack, pushed with gcx, each picker set to a data source of that stack
+                  learn <context>  in your own terminal: lists the stack's data sources through gcx's context, keeps your picks
+                  files <context>  writes the dashboards with those picks into a folder of its own, prints the gcx line that pushes it
+  help          this list; --help and -h print it too, first or after a command but note and label
+start and stop handle a stack run by Docker too; status, sample, on and off work beside one
+--to forwards a copy of what the stack receives to a remote, through Alloy, asking first: nothing until share or
+--share picks groups, never identity or words`
+
+// The commands, read off the help's rows. `--help` or `-h` right after one of them prints the help,
+// but after `note`, whose words may begin with a dash, and `label`, whose rule says what a label is.
+const COMMANDS = helpCommands(HELP)
+const helpAsked = argv => HELP_WORDS.includes(argv[0]) || (COMMANDS.includes(argv[0]) && argv[0] !== 'note' && argv[0] !== 'label' && HELP_WORDS.includes(argv[1]))
+
+// A stop's line, and its exit code: 1, or 130 where the person stopped it with a Ctrl-C at a prompt
+// read key by key (where no SIGINT comes), as a shell gives a Ctrl-C.
+class Stop extends Error {
+  constructor(line, code = 1) {
+    super(line)
+    this.exitCode = code
+  }
+}
+const stop = (line, code) => { throw new Stop(line, code) }
+
+// --- processes ---
+
+const runDir = cfg => join(cfg.data, 'run')
+const pidFile = (cfg, s) => join(runDir(cfg), `${s}.pid`)
+const logFile = (cfg, s) => join(runDir(cfg), `${s}.log`)
+const portsFile = cfg => join(runDir(cfg), 'ports.json')
+// the program a service was started from, written beside its pid
+const programFile = (cfg, s) => join(runDir(cfg), `${s}.program`)
+// the sum of the configs a service was started with, written beside its pid
+const sumFile = (cfg, s) => join(runDir(cfg), `${s}.conf`)
+// what the running collector was started as, written beside its pid when it is Alloy
+const kindFile = cfg => join(runDir(cfg), 'otelcol.kind')
+// what the stores were last given of identity, written each time the collector starts and kept
+// across stops: a stack with no such file is read as one that held nothing back
+const identityFile = cfg => join(runDir(cfg), 'identity')
+const binDir = (cfg, v) => join(cfg.cache, v.id)
+const bins = cfg => Object.fromEntries(SERVICES.map(s => [s, binDir(cfg, build(s, cfg.collector))]))
+
+const readText = file => { try { return readFileSync(file, 'utf8').trim() } catch { return '' } }
+
+// What the pid file of a service names: `{ pid, ours }` when that process still runs the program
+// `up` started it from (whatever cache the environment names now), `{ pid, elsewhere }` when a
+// stack started without that record runs the service's build from another cache, else null. A
+// pid taken over by anything else after a reboot (an editor on tempo.yaml, say) never counts
+// and is never signaled.
+function probe(cfg, s) {
+  const pid = Number(readText(pidFile(cfg, s)))
+  if (!(pid > 0)) return null
+  let exe
+  try {
+    exe = readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '')
+  } catch {
+    return null
+  }
+  const recorded = readText(programFile(cfg, s))
+  if (recorded) return exe === recorded ? { pid, ours: true, exe } : null
+  // no record: only the cache's own path can say, for each build the service can run
+  for (const v of s === 'otelcol' ? [build(s), ALLOY, ...FORMER.otelcol] : [build(s), ...(FORMER[s] ?? [])]) {
+    const own = join(binDir(cfg, v), v.bin)
+    let real = own
+    try { real = realpathSync(own) } catch {}
+    if (exe === own || exe === real) return { pid, ours: true, exe }
+    const tail = `/${v.id}/${v.bin}`
+    if (exe.endsWith(tail)) return { pid, elsewhere: exe.slice(0, -tail.length), exe }
+  }
+  return null
+}
+
+// What the collector of this command's stack runs as: `{ collector, forward }`, or null when it is not running.
+function runningCollector(cfg) {
+  const p = probe(cfg, 'otelcol')
+  if (!p?.ours) return null
+  if (!p.exe.endsWith(`/${ALLOY.bin}`)) return { collector: undefined }
+  let forward
+  try { forward = JSON.parse(readFileSync(kindFile(cfg), 'utf8')).forward ?? undefined } catch {}
+  // a list that is not one sends nothing that this command can name
+  if (forward && !Array.isArray(forward.share)) forward = { ...forward, share: [] }
+  return { collector: 'alloy', forward }
+}
+
+// The collector's name as printed: alloy where Alloy runs, or is to run.
+const nameOf = (cfg, s) => (s === 'otelcol' ? shownName(s, runningCollector(cfg)?.collector ?? cfg.collector) : s)
+
+// The pid of a running service of this stack, or 0.
+// one look, not two: a service that ends between two looks would leave the second with nothing to read
+const alive = (cfg, s) => { const p = probe(cfg, s); return p?.ours ? p.pid : 0 }
+
+// A service that runs from a cache this environment does not name: no command here may signal
+// it, nor start it a second time.
+function elsewhere(cfg) {
+  const by = new Map()
+  for (const s of SERVICES) {
+    const dir = probe(cfg, s)?.elsewhere
+    if (dir) by.set(dir, [...(by.get(dir) ?? []), s])
+  }
+  return [...by].map(([dir, ss]) =>
+    `${ss.join(', ')} still ${ss.length > 1 ? 'run' : 'runs'} from ${dir}, not from ${cfg.cache}: run this again with SKYGGN_GRAFANA_CACHE=${dir}`)
+}
+
+// A non-empty folder without the marker is someone else's: the stack neither moves in nor
+// deletes anything there.
+function foreign(cfg) {
+  return existsSync(cfg.data) && readdirSync(cfg.data).length > 0 && !existsSync(join(cfg.data, MARK))
+}
+const notOurs = (cfg, what) => `${cfg.data} does not look like this stack's data: nothing ${what}`
+
+// While any service runs, its ports are the ones `up` wrote down: a command whose environment
+// gives others would print, or write into the settings, an address nothing listens on.
+function samePorts(cfg) {
+  if (!SERVICES.some(s => alive(cfg, s))) return
+  let running
+  try {
+    running = JSON.parse(readFileSync(portsFile(cfg), 'utf8'))
+  } catch {
+    return
+  }
+  const line = portClash(running, cfg.ports)
+  if (line) stop(line)
+}
+
+// Whether the port can be bound now. Connecting is no test here: on some machines a connection
+// to a closed port hangs instead of being refused.
+function free(port) {
+  return new Promise(done => {
+    const server = createServer()
+    server.once('error', () => done(false))
+    server.listen({ port, host: '127.0.0.1', exclusive: true }, () => server.close(() => done(true)))
+  })
+}
+
+// Each port of these services that is taken, with its service and the line that says so.
+async function busyPorts(cfg, services) {
+  const busy = []
+  for (const p of PORTS.filter(q => services.includes(q.service))) {
+    const port = cfg.ports[p.key]
+    if (!(await free(port))) busy.push({ service: p.service, line: `port ${port} for ${p.service} is in use (${p.env} moves it, SKYGGN_GRAFANA_OFFSET moves all)` })
+  }
+  return busy
+}
+
+// busyPorts, and Alloy's own port when Alloy is to start
+async function busyAll(cfg, services) {
+  const busy = await busyPorts(cfg, services)
+  if (cfg.collector === 'alloy' && services.includes('otelcol') && !(await free(cfg.ports.alloyHttp))) {
+    busy.push({ service: 'alloy', line: `port ${cfg.ports.alloyHttp} for alloy is in use (SKYGGN_GRAFANA_ALLOY_PORT moves it, SKYGGN_GRAFANA_OFFSET moves all)` })
+  }
+  return busy
+}
+
+const statOr = file => { try { return statSync(file) } catch { return undefined } }
+
+// One line when Alloy must not read this token file: missing, empty, not a plain file, not yours,
+// or readable by anyone else; null when it may. Its text is read here only to see that it is not
+// blank; with `read` false (status --json) it is never opened, and only a file of size 0 is empty.
+function tokenFileProblem(file, { read = true } = {}) {
+  const st = statOr(file)
+  let blank = false
+  if (st?.isFile() && !((st.mode & 0o077))) {
+    if (!read) blank = st.size === 0
+    else try { blank = readFileSync(file, 'utf8').trim() === '' } catch (err) { return `${file} cannot be read: ${err.code ?? err.message}` }
+  }
+  return tokenFileRefusal(file, st, process.getuid?.(), blank, howToken(file))
+}
+// The command that puts the token in this file.
+const howToken = file => { try { return tokenCommand(config(), file) } catch { return 'node scripts/grafana.mjs token' } }
+
+// Refuses such a token file in one line. While an Alloy of this stack forwards (`forwarding`, from
+// forwardsNow), it goes on with the token it read last, and the line says so.
+function tokenFileOk(file, forwarding = false) {
+  const no = tokenFileProblem(file)
+  if (no) stop(forwarding ? `${no}; alloy goes on forwarding with the token it read last until this is fixed, or start --local` : no)
+}
+
+// Whether an Alloy of this stack forwards to that remote now: natively, its kind file names the
+// remote and a list; else Alloy's own port answers with its forward exporter (Docker's). Only then
+// does it go on with the token it read last.
+async function forwardsNow(cfg, fwd) {
+  if (!fwd) return false
+  const r = runningCollector(cfg)
+  if (r) return oneRemote(r.forward, fwd) && r.forward.share.length > 0
+  const port = cfg.ports.alloyHttp ?? alloyPortOr(cfg)
+  if (!port || await free(port)) return false
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
+    return res.ok && forwardState(await res.text()) !== null
+  } catch {
+    return false
+  }
+}
+
+async function ready(cfg, s, deadline) {
+  const r = readiness(s, cfg.ports)
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(r.url, { method: r.method ?? 'GET', body: r.body, headers: r.headers, signal: AbortSignal.timeout(2000) })
+      if (res.ok) return true
+    } catch {}
+    if (!alive(cfg, s)) return false
+    await wait(250)
+  }
+  return false
+}
+
+// Whether a service answers its readiness address within 2 s, whoever started it. A port that
+// can still be bound has nothing on it, and is not asked: asking would hang until the limit.
+async function answers(cfg, s) {
+  if (await free(cfg.ports[READY_PORT[s]])) return false
+  const r = readiness(s, cfg.ports)
+  try {
+    const res = await fetch(r.url, { method: r.method ?? 'GET', body: r.body, headers: r.headers, signal: AbortSignal.timeout(2000) })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+// The services that answer on their ports with no process of this command's behind them: a
+// stack run by Docker, most likely.
+async function strangers(cfg, services = SERVICES) {
+  const asked = await Promise.all(services.map(async s => [s, !probe(cfg, s) && (await answers(cfg, s))]))
+  return asked.filter(([, yes]) => yes).map(([s]) => s)
+}
+const listed = ss => (ss.length > 1 ? `${ss.slice(0, -1).join(', ')} and ${ss[ss.length - 1]}` : ss[0])
+
+const signal = (pid, sig) => {
+  try {
+    process.kill(-pid, sig)
+  } catch {
+    try { process.kill(pid, sig) } catch {}
+  }
+}
+const gone = pid => { try { process.kill(pid, 0); return false } catch { return true } }
+
+// TERM to each process group, KILL after 15 s. Returns the pids it had to kill.
+async function stopGroup(pids) {
+  for (const pid of pids) signal(pid, 'SIGTERM')
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline && !pids.every(gone)) await wait(200)
+  const killed = pids.filter(pid => !gone(pid))
+  for (const pid of killed) signal(pid, 'SIGKILL')
+  return killed
+}
+
+// The collector goes first, and alone: on TERM it hands what it still holds to the stores,
+// which must still be up to take it. `services` stops only those. Returns the services it stopped, and a line for each one
+// that still runs. The pid file of a service that still runs is kept, so a later command can
+// still find and stop it.
+async function stopAll(cfg, services = SERVICES) {
+  const running = services.map(s => [s, alive(cfg, s)]).filter(([, pid]) => pid)
+  const first = running.filter(([s]) => s === 'otelcol').map(([, pid]) => pid)
+  const wasAlloy = runningCollector(cfg)?.collector === 'alloy'
+  // Alloy's own HTTP port, as up wrote it down
+  let alloyHttp
+  try { alloyHttp = JSON.parse(readFileSync(portsFile(cfg), 'utf8')).alloyHttp } catch {}
+  // Alloy stops in about 5 s whatever its remote does; a kill is said
+  if ((await stopGroup(first)).length && wasAlloy) console.log('alloy did not stop within 15 s: killed it')
+  await stopGroup(running.filter(([s]) => s !== 'otelcol').map(([, pid]) => pid))
+  const left = services === SERVICES ? elsewhere(cfg) : []
+  const still = services.filter(s => probe(cfg, s))
+  for (const s of services.filter(x => !still.includes(x))) {
+    rmSync(pidFile(cfg, s), { force: true })
+    rmSync(programFile(cfg, s), { force: true })
+    rmSync(sumFile(cfg, s), { force: true })
+    if (s === 'otelcol') rmSync(kindFile(cfg), { force: true })
+  }
+  for (const s of still.filter(x => alive(cfg, x))) left.push(`${nameOf(cfg, s)} (pid ${alive(cfg, s)}) did not stop`)
+  // a process of the group can let go of its port a moment after the leader is gone: an `up`
+  // right after would take it for someone else's
+  const deadline = Date.now() + 5000
+  for (const p of PORTS.filter(q => running.some(([s]) => s === q.service) && !still.includes(q.service))) {
+    while (Date.now() < deadline && !(await free(cfg.ports[p.key]))) await wait(100)
+  }
+  if (wasAlloy && alloyHttp && first.length && !still.includes('otelcol')) {
+    while (Date.now() < deadline && !(await free(alloyHttp))) await wait(100)
+  }
+  if (!SERVICES.some(s => probe(cfg, s))) rmSync(portsFile(cfg), { force: true })
+  const stopped = running.map(([s]) => s).filter(s => !still.includes(s))
+  return { stopped, left, names: stopped.map(s => (s === 'otelcol' && wasAlloy ? 'alloy' : s)) }
+}
+
+// --- the graphics card's poller ---
+//
+// A small Node process of skyggn's own (scripts/grafana-gpu.mjs), started with the stack while the
+// card's figures are asked for (start --gpu on) and stopped with it, natively and under Docker
+// alike: it reads nvidia-smi on this machine and sends to the collector's port here. Its pid is in
+// <data>/run/gpu.pid; it leaves by itself once that file no longer names it.
+
+const POLLER = join(ROOT, 'scripts', 'grafana-gpu.mjs')
+const gpuPidFile = cfg => join(runDir(cfg), 'gpu.pid')
+const gpuLog = cfg => join(runDir(cfg), 'gpu.log')
+
+// The poller's pid while the pid file names a process running this poller for this data folder, else 0.
+function gpuAlive(cfg) {
+  const pid = Number(readText(gpuPidFile(cfg)))
+  if (!(pid > 0)) return 0
+  let args
+  try { args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') } catch { return 0 }
+  return args.includes(POLLER) && args.includes(gpuPidFile(cfg)) ? pid : 0
+}
+
+// What nvidia-smi says when asked once: null when it answers, else one plain line.
+function nvidiaTrouble() {
+  const r = spawnSync('nvidia-smi', GPU_ARGS, { encoding: 'utf8', timeout: GPU_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] })
+  return gpuTrouble({ error: r.error, status: r.status, stderr: r.stderr })
+}
+
+// Starts the poller unless it runs already: never two. With no nvidia-smi here, one plain line and
+// nothing started; one that fails now is tried again by the poller at each reading.
+function startGpu(cfg) {
+  if (gpuAlive(cfg)) return
+  const trouble = nvidiaTrouble()
+  if (trouble === 'no nvidia-smi here') {
+    console.log('no nvidia-smi here: no GPU figures (the rest of the stack runs)')
+    return
+  }
+  if (foreign(cfg)) {
+    console.log(`${notOurs(cfg, 'written')}: no GPU figures`)
+    return
+  }
+  mkdirSync(runDir(cfg), { recursive: true })
+  writeFileSync(join(cfg.data, MARK), 'skyggn grafana stack data\n')
+  const log = openSync(gpuLog(cfg), 'a')
+  writeSync(log, `\n--- started ${new Date().toISOString()} ---\n`)
+  const child = spawn(process.execPath, [POLLER, '--port', String(cfg.ports.otlpHttp), '--pid-file', gpuPidFile(cfg)], {
+    cwd: cfg.data, detached: true, stdio: ['ignore', log, log], env: process.env,
+  })
+  closeSync(log)
+  writeFileSync(gpuPidFile(cfg), `${child.pid}\n`)
+  child.unref()
+  console.log(trouble ? `GPU figures every 30 s, once nvidia-smi answers (${trouble})` : 'GPU figures every 30 s (nvidia-smi)')
+}
+
+// Stops the poller if it runs, and takes its pid file away. Returns whether one ran.
+async function stopGpu(cfg) {
+  const pid = gpuAlive(cfg)
+  rmSync(gpuPidFile(cfg), { force: true })
+  if (!pid) return false
+  try { process.kill(pid, 'SIGTERM') } catch {}
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && !gone(pid)) await wait(100)
+  if (!gone(pid)) try { process.kill(pid, 'SIGKILL') } catch {}
+  return true
+}
+
+// The poller as the choice says: started while the card's figures are asked for, stopped otherwise.
+async function applyGpu(cfg) {
+  if (gpuOf(cfg) === 'on') return startGpu(cfg)
+  if (await stopGpu(cfg)) console.log('GPU figures off: stopped the poller')
+}
+
+// --- how long the stores keep data ---
+
+const STORES = ['prometheus', 'loki', 'tempo']
+
+// What each store of the stack on these ports keeps, in days, read off the store itself, so it is
+// true whoever started it: `{ prometheus, loki, tempo }`, null for one that is down or will not say.
+async function keptNow(cfg) {
+  const ask = async (s, path, json) => {
+    if (await free(cfg.ports[READY_PORT[s]])) return undefined
+    try {
+      const res = await fetch(`http://127.0.0.1:${cfg.ports[READY_PORT[s]]}${path}`, { signal: AbortSignal.timeout(2000) })
+      if (!res.ok) return undefined
+      return json ? (await res.json())?.data : await res.text()
+    } catch {
+      return undefined
+    }
+  }
+  const [flags, loki, tempo] = await Promise.all([ask('prometheus', '/api/v1/status/flags', true), ask('loki', '/config'), ask('tempo', '/status/config')])
+  return keptBy({ flags, loki, tempo })
+}
+
+// "7", or "prometheus 30, loki 30, tempo 7" when the stores differ; '' when none would say.
+function keptText(kept) {
+  const known = STORES.filter(s => kept[s] !== null)
+  if (!known.length) return ''
+  if (known.every(s => kept[s] === kept[known[0]])) return String(kept[known[0]])
+  return known.map(s => `${s} ${kept[s]}`).join(', ')
+}
+
+const differs = (kept, days) => STORES.some(s => kept[s] !== null && kept[s] !== days)
+
+// The stores of this command's own stack that keep other than `cfg.retentionDays` are stopped, the
+// collector first so what it holds reaches them, for `up` to start again with the new configs. The
+// data stays. Says so in one line; returns whether it did.
+async function applyKeep(cfg) {
+  const running = STORES.filter(s => alive(cfg, s))
+  if (!running.length) return false
+  const kept = await keptNow(cfg)
+  if (!differs(kept, cfg.retentionDays)) return false
+  console.log(`keeping ${daysText(cfg.retentionDays)} (was ${keptText(kept)}): restarting the stores`)
+  const { left } = await stopAll(cfg, ['otelcol', ...running])
+  if (left.length) stop(left.join('; '))
+  return true
+}
+
+// The config file's contents, checked: a bad one stops the command before it starts or writes anything.
+function savedKeep(cfg) {
+  let text = ''
+  try {
+    if (existsSync(cfg.configFile)) text = readFileSync(cfg.configFile, 'utf8')
+  } catch (err) {
+    stop(`${cfg.configFile} cannot be read: ${err.code ?? err.message}`)
+  }
+  try {
+    return { text, saved: readSaved(text, cfg.configFile) }
+  } catch (err) {
+    stop(err.message)
+  }
+}
+
+const keepLine = cfg => `keeps ${daysText(cfg.retentionDays)}: --keep <days> changes it`
+
+// Said once, when the collector first holds identity back in a stack whose stores already took
+// records: those keep it, since nothing in a store is rewritten.
+const heldLine = (cfg, docker) => `identity is held back from now on; what the stores took before keeps it until it ages out (${daysText(cfg.retentionDays)}) or ${docker ? `${composeDownData()} deletes all the stack's data` : 'reset --yes deletes all the stack\'s data'}`
+
+// --- configs changed since the stack started ---
+
+// What each service of the native stack would be started with now: its configs and its arguments.
+const nativeSums = cfg => nativeSumsOf(renderAll(ROOT, templateVars(cfg, ROOT)), commands(cfg, bins(cfg), join(cfg.data, 'conf')), { otelcol: joinExtra(collectorExtra(cfg, ROOT), machineExtra(cfg)) })
+
+// The sum of the configs and arguments a running service was started with: written beside its pid, or,
+// for one started before that was written, the configs `up` filled in for it, as they are in the data
+// folder, with the arguments it would be started with now (which no file of it holds). '' when neither says.
+function startedSum(cfg, s) {
+  const written = readText(sumFile(cfg, s))
+  if (written) return written
+  const conf = join(cfg.data, 'conf')
+  if (!existsSync(conf)) return ''
+  try {
+    return nativeSumsOf(confFiles(conf), commands(cfg, bins(cfg), conf))[s]
+  } catch {
+    return ''
+  }
+}
+
+// The services of this command's own stack started with other configs than it would start them
+// with now (after an update of skyggn, say) are stopped, for `up` to start again with the new
+// ones: the collector with any store, first, so what it holds reaches them. The data stays.
+// Says so in one line, naming each, and returns whether it did. Dashboards are read live and never count.
+async function applyConfigs(cfg) {
+  const running = SERVICES.filter(s => alive(cfg, s))
+  if (!running.length) return false
+  const want = nativeSums(cfg)
+  const changed = running.filter(s => {
+    const had = startedSum(cfg, s)
+    return had !== '' && had !== want[s]
+  })
+  if (!changed.length) return false
+  const flush = changed.some(s => STORES.includes(s)) && running.includes('otelcol') && !changed.includes('otelcol')
+  // the line names every service that restarts, the collector too when a store takes it along
+  const restarts = flush ? ['otelcol', ...changed] : changed
+  // fetched before anything stops, so a failed download leaves the stack as it was
+  await ensureBinaries(cfg, restarts)
+  console.log(`its configs or its arguments changed since it started: restarting ${listed(SERVICES.filter(s => restarts.includes(s)).map(s => nameOf(cfg, s)))}`)
+  const { left } = await stopAll(cfg, restarts)
+  if (left.length) stop(left.join('; '))
+  return true
+}
+
+// --- the collector: plain or Alloy, and forwarding ---
+
+// What waits for the remote, in bytes, as Alloy on this port says; null when it cannot be asked.
+async function waitingNow(port) {
+  if (!port || (await free(port))) return null
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
+    if (!res.ok) return null
+    return forwardState(await res.text())?.waiting ?? null
+  } catch {
+    return null
+  }
+}
+
+// Where a remote's queue waits: its folder natively, that folder in the override's volume under Docker.
+const queueWhere = (cfg, docker, fwd = cfg.forward) => (docker ? `Docker's volume ${composeProject()}_alloy (${queueName(fwd)})` : queueDir(cfg, fwd))
+// Whether two forwardings share a queue: the same address, user and list. The empty list has none.
+const sameQueue = (a, b) => Boolean(a && b) && queueName(a) !== null && queueName(a) === queueName(b)
+// Whether a forwarding has a queue at all: one that sends something.
+const queued = f => Boolean(f) && queueName(f) !== null
+// What deletes a queue in Docker's volume: compose's down -v, with the override that names the volume.
+const composeDownAll = () => `docker compose -p ${composeProject()} -f ${COMPOSE} -f ${COMPOSE_ALLOY} down -v`
+
+// Once a remote's list changes, or forwarding to it stops, what still waits under the old list stays
+// in that list's own queue, untouched, and goes only when that remote is sent that list again: one
+// line saying how much, where, what sends it and what deletes it. `waiting` is what Alloy said before
+// it stopped, null when it could not be asked.
+let queueSaid = false
+function keptQueueLine(cfg, fwd, waiting, docker = false) {
+  queueSaid = true
+  const url = hideSecrets(fwd.url)
+  const who = `${url} as ${fwd.user} (${listWords(fwd.share)})`
+  if (waiting === 0) return `nothing waits for ${who}`
+  const where = queueWhere(cfg, docker, fwd)
+  // the remote saved now takes share alone; another one is named again, a token file of its own too
+  const here = cfg.forward && cfg.forward.url === fwd.url && cfg.forward.user === fwd.user
+  const file = fwd.tokenFile && fwd.tokenFile !== tokenFileOf(cfg) ? ` --token-file ${shellArg(fwd.tokenFile)}` : ''
+  const again = here ? `share ${listText(fwd.share)}` : `start --to ${url} --user ${fwd.user}${file} --share ${listText(fwd.share)}`
+  // compose's down -v deletes the whole volume: every remote's queue, the one in use too
+  const gone = docker ? `${composeDownAll()} deletes it with all the stack's data, every queue too` : 'reset --yes deletes it with all the stack\'s data'
+  // with no Alloy to ask, only the folder is known: empty, it still takes 96 KB
+  if (waiting === null) return `the queue for ${who} stays in ${where}${docker ? '' : ` (${size(folderSize(where))} on disk)`}: ${again} sends what it holds, ${gone}`
+  return `${bytes(waiting)} for ${who} stays in ${where}: ${again} sends it, ${gone}`
+}
+
+// The collector of this command's own native stack runs as other than this run asks (the plain
+// one for Alloy, or Alloy forwarding elsewhere): it is stopped alone, for up to start the one
+// asked for, the stores staying up. Says so in one line; returns whether it did.
+async function applyCollector(cfg) {
+  const had = runningCollector(cfg)
+  if (!had) return false
+  const line = switchLine(had, cfg)
+  if (!line) return false
+  // fetched before the running one stops, so a failed download leaves the stack as it was
+  await ensureBinaries(cfg, ['otelcol'])
+  console.log(line)
+  const dropped = queued(had.forward) && !sameQueue(cfg.forward, had.forward) ? had.forward : null
+  const waiting = dropped ? await waitingNow(savedPort(cfg) ?? cfg.ports.alloyHttp) : null
+  const { left } = await stopAll(cfg, ['otelcol'])
+  if (left.length) stop(left.join('; '))
+  if (dropped) console.log(keptQueueLine(cfg, dropped, waiting))
+  return true
+}
+
+// Alloy's port as up wrote it down, for one asked of after the switch away from it.
+function savedPort(cfg) {
+  try { return JSON.parse(readFileSync(portsFile(cfg), 'utf8')).alloyHttp } catch { return undefined }
+}
+
+// Forwarding remembered before and stopped now, with no Alloy running to say so as it stopped:
+// what waited stays, said once, with what can be known of it.
+function queueLeft(cfg, saved, docker) {
+  const had = saved.forward
+  if (!queued(had) || queueSaid || sameQueue(cfg.forward, had)) return
+  if (!docker && !existsSync(queueDir(cfg, had))) return
+  console.log(keptQueueLine(cfg, had, null, docker))
+}
+
+// The line that says what a saved remote is sent, and how it stops.
+const forwardingLine = fwd => (fwd.share.length
+  ? `forwarding a copy to ${hideSecrets(fwd.url)} as ${fwd.user}: ${listWords(fwd.share)}; start --local stops it`
+  : `a remote is kept, ${hideSecrets(fwd.url)} as ${fwd.user}, and sent nothing: share <groups> picks what goes`)
+
+// --- binaries ---
+
+// fetch() says only "fetch failed"; the reason is in its cause.
+const why = err => {
+  const c = err?.cause
+  return c ? (c.code && !String(c.message).includes(c.code) ? `${c.code} ${c.message}` : c.message) : err?.message ?? String(err)
+}
+
+// The command as it was run, its words as a shell takes them and an address's secrets hidden: a
+// failed download names it, since start, up and share can each reach one.
+let ranAs = 'node scripts/grafana.mjs'
+
+async function download(v, file) {
+  const part = `${file}.part`
+  // Alloy is much the larger: say by how much, before the wait
+  console.log(v === ALLOY ? `fetching ${v.id} (${size(v.size)}; the plain collector is ${size(build('otelcol').size)})` : `fetching ${v.id} (${size(v.size)})`)
+  const again = `check the network and run ${ranAs} again`
+  let res
+  try {
+    res = await fetch(v.url, { signal: AbortSignal.timeout(30 * 60 * 1000) })
+  } catch (err) {
+    stop(`could not fetch ${v.url}: ${why(err)}; ${again}`)
+  }
+  if (!res.ok || !res.body) stop(`could not fetch ${v.url}: HTTP ${res.status}; ${again}`)
+  try {
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(part))
+  } catch (err) {
+    rmSync(part, { force: true })
+    stop(`could not fetch ${v.url}: ${why(err)}; ${again}`)
+  }
+  try {
+    await checkArchive(part, v.sha256)
+  } catch (err) {
+    rmSync(part, { force: true })
+    stop(`${v.url} does not match its pinned sha256: nothing unpacked`)
+  }
+  renameSync(part, file)
+}
+
+// Fetches and unpacks what is missing. Each archive's sum is checked before it is unpacked, and
+// an unpack lands in a side folder first, so a half-done one never counts.
+async function ensureBinaries(cfg, services) {
+  const dl = join(cfg.cache, 'dl')
+  mkdirSync(dl, { recursive: true })
+  for (const v of SERVICES.filter(s => services.includes(s)).map(s => build(s, cfg.collector))) {
+    if (existsSync(join(binDir(cfg, v), v.bin))) continue
+    const file = join(dl, archiveName(v))
+    if (existsSync(file)) {
+      try {
+        await checkArchive(file, v.sha256)
+      } catch (err) {
+        stop(`${err.message}: delete it and run ${ranAs} again`)
+      }
+    } else await download(v, file)
+    console.log(`unpacking ${v.id}`)
+    const side = join(cfg.cache, `.${v.id}.unpacking`)
+    rmSync(side, { recursive: true, force: true })
+    mkdirSync(side, { recursive: true })
+    if (file.endsWith('.zip')) unzip(file, side)
+    else {
+      const code = await new Promise(done => spawn('tar', ['-xzf', file, '-C', side, `--strip-components=${v.strip}`], { stdio: 'inherit' })
+        .on('error', () => done(-1)).on('close', done))
+      if (code !== 0) stop(`could not unpack ${file} (tar exited ${code})`)
+    }
+    chmodSync(join(side, v.bin), 0o755)
+    rmSync(binDir(cfg, v), { recursive: true, force: true })
+    renameSync(side, binDir(cfg, v))
+  }
+}
+
+// --- commands ---
+
+const nativeHere = () => process.platform === 'linux' && process.arch === 'x64'
+
+// `brief` leaves the per-service lines and the next step to `start`, which says its own.
+async function up(cfg, { brief = false } = {}) {
+  if (!nativeHere()) stop('the stack runs on linux x86_64 only; grafana/docker-compose.yml is the other way')
+  if (foreign(cfg)) stop(notOurs(cfg, 'written'))
+  const away = elsewhere(cfg)
+  if (away.length) stop(away.join('; '))
+  samePorts(cfg)
+  if (sends(cfg)) tokenFileOk(cfg.forward.tokenFile, await forwardsNow(cfg, cfg.had?.forward))
+  await applyKeep(cfg)
+  await applyCollector(cfg)
+  await applyConfigs(cfg)
+  const missing = SERVICES.filter(s => !alive(cfg, s))
+  if (!missing.length) {
+    console.log(`already up: Grafana at http://127.0.0.1:${cfg.ports.grafana}`)
+    return
+  }
+  let busy = await busyAll(cfg, missing)
+  if (busy.length) {
+    const others = await strangers(cfg, missing)
+    if (others.length) {
+      // a service that answers explains every port of its own that is taken
+      const rest = busy.filter(b => !others.includes(b.service)).map(b => b.line)
+      stop([
+        `${listed(others)} already ${others.length > 1 ? 'answer on their ports' : 'answers on its port'}, not started by this command: ` +
+        `use ${others.length > 1 ? 'them' : 'it'} as ${others.length > 1 ? 'they are' : 'it is'} (status, sample, on and off work beside ${others.length > 1 ? 'them' : 'it'}), ` +
+        `or stop ${others.length > 1 ? 'them' : 'it'} first (if Docker runs ${others.length > 1 ? 'them' : 'it'}: ${dockerDown})`,
+        ...rest,
+      ].join('; '))
+    }
+    stop(busy.map(b => b.line).join('; '))
+  }
+  await ensureBinaries(cfg, missing)
+  // the download can take minutes: look again just before starting
+  busy = await busyAll(cfg, missing)
+  const heldBefore = readText(identityFile(cfg))
+  const hadData = STORES.some(st => { try { return readdirSync(join(cfg.data, st)).length > 0 } catch { return false } })
+  if (busy.length) stop(busy.map(b => b.line).join('; '))
+
+  // the download can take minutes: look again before moving in
+  if (foreign(cfg)) stop(notOurs(cfg, 'written'))
+  mkdirSync(cfg.data, { recursive: true })
+  writeFileSync(join(cfg.data, MARK), 'skyggn grafana stack data\n')
+  for (const d of ['run', 'prometheus', 'loki', 'tempo', 'grafana/data', 'grafana/logs', 'grafana/plugins']) {
+    mkdirSync(join(cfg.data, d), { recursive: true })
+  }
+  const conf = join(cfg.data, 'conf')
+  for (const [rel, text] of renderAll(ROOT, templateVars(cfg, ROOT))) {
+    mkdirSync(dirname(join(conf, rel)), { recursive: true })
+    writeFileSync(join(conf, rel), text)
+  }
+  // Alloy's one file reads every address from its environment: rendered as the collector is about
+  // to start, so an edit in the checkout or a change of list reaches it only through a restart its
+  // sum asks for
+  if (cfg.collector === 'alloy' && missing.includes('otelcol')) {
+    writeAlloyConf(cfg)
+    mkdirSync(join(cfg.data, ALLOY_DATA), { recursive: true, mode: 0o750 })
+    if (sends(cfg)) {
+      // a copy of the records forwarded: no one else's to read
+      mkdirSync(queueDir(cfg), { recursive: true, mode: 0o750 })
+      chmodSync(queueDir(cfg), 0o750)
+      rememberQueue(cfg)
+    }
+  }
+
+  const cmds = commands(cfg, bins(cfg), conf)
+  const sums = nativeSums(cfg)
+  const t0 = Date.now()
+  for (const s of SERVICES) {
+    if (!missing.includes(s)) {
+      if (!brief) console.log(`${nameOf(cfg, s).padEnd(10)} already running`)
+      continue
+    }
+    // kept across starts, so the log of a crash is still there after the next up
+    const log = openSync(logFile(cfg, s), 'a')
+    writeSync(log, `\n--- started ${new Date().toISOString()} ---\n`)
+    // detached: its own session and process group, so it outlives this command and `down`
+    // stops it with its children (Grafana's plugin processes).
+    const child = spawn(cmds[s].bin, cmds[s].args, {
+      cwd: cfg.data, detached: true, stdio: ['ignore', log, log], env: { ...process.env, ...cmds[s].env },
+    })
+    closeSync(log)
+    writeFileSync(pidFile(cfg, s), `${child.pid}\n`)
+    // as /proc/<pid>/exe will name it, so a later command knows the process whatever cache it
+    // is told of
+    let program = cmds[s].bin
+    try { program = realpathSync(program) } catch {}
+    writeFileSync(programFile(cfg, s), `${program}\n`)
+    writeFileSync(sumFile(cfg, s), `${sums[s]}\n`)
+    if (s === 'otelcol' && cfg.collector === 'alloy') writeFileSync(kindFile(cfg), `${JSON.stringify({ collector: 'alloy', forward: cfg.forward ?? null })}\n`)
+    if (s === 'otelcol') writeFileSync(identityFile(cfg), `${identityOf(cfg)}\n`)
+    child.unref()
+  }
+  writeFileSync(portsFile(cfg), `${JSON.stringify(cfg.ports)}\n`)
+  const deadline = Date.now() + 120000
+  const results = await Promise.all(missing.map(async s => [s, await ready(cfg, s, deadline), Date.now() - t0]))
+  if (!brief) for (const [s, ok, ms] of results) if (ok) console.log(`${shownName(s, cfg.collector).padEnd(10)} ready     ${(ms / 1000).toFixed(1)} s`)
+  const failed = results.filter(([, ok]) => !ok).map(([s]) => s)
+  if (failed.length) {
+    const { left } = await stopAll(cfg)
+    // the card's poller stops with the stack, and is not left posting to a dead port
+    const gpu = await stopGpu(cfg)
+    stop(`${failed.map(s => shownName(s, cfg.collector)).join(', ')} did not become ready; stopped the stack${gpu ? ' and the GPU poller' : ''}${left.length ? ` but ${left.join('; ')}` : ''}. Log: ${logFile(cfg, failed[0])}`)
+  }
+  // the first start that holds identity back, of a stack whose stores took records before
+  if (missing.includes('otelcol') && hadData && identityOf(cfg) === 'drop' && heldBefore !== 'drop') console.log(heldLine(cfg, false))
+  if (brief) return
+  queueLeft(cfg, cfg.had ?? {}, false)
+  if (cfg.forward) console.log(forwardingLine(cfg.forward))
+  console.log(`Grafana: http://127.0.0.1:${cfg.ports.grafana}`)
+  console.log('next: node scripts/grafana.mjs sample   (a made-up session), or ... on   (your own sessions)')
+}
+
+// The one file Alloy runs, written into <data>/conf-alloy (750) as a file of 640, by a temporary file
+// and a rename: local.alloy as it is when nothing is sent, else forward.alloy rendered from the
+// contract for the saved list. Written first; every other file there is removed then (`later`
+// leaves that to the `tidy` it returns), so the folder holds that one. Natively up calls it as the
+// collector is about to start; under Docker start calls it right before compose runs, and the
+// override mounts the folder: there the other file goes only once compose has gone through, and
+// `undo` puts the file of this name back as it was when compose fails, so the folder still holds
+// what the running container names. The data folder is made with its mark, and one that is not
+// this stack's is refused.
+function writeAlloyConf(cfg, { later = false } = {}, contract = readContract(ROOT)) {
+  const name = alloyTemplate(cfg)
+  const text = alloyText(cfg, ROOT, contract)
+  if (foreign(cfg)) stop(notOurs(cfg, 'written'))
+  mkdirSync(cfg.data, { recursive: true })
+  if (!existsSync(join(cfg.data, MARK))) writeFileSync(join(cfg.data, MARK), 'skyggn grafana stack data\n')
+  const dir = join(cfg.data, ALLOY_CONF)
+  mkdirSync(dir, { recursive: true, mode: 0o750 })
+  chmodSync(dir, 0o750)
+  const file = join(dir, name)
+  let was = null
+  try { was = readFileSync(file) } catch {}
+  const put = body => {
+    const tmp = join(dir, `.${name}.skyggn-${process.pid}.tmp`)
+    writeFileSync(tmp, body, { mode: 0o640 })
+    chmodSync(tmp, 0o640)
+    renameSync(tmp, file)
+  }
+  put(text)
+  const tidy = () => { for (const e of readdirSync(dir)) if (e !== name) rmSync(join(dir, e), { recursive: true, force: true }) }
+  const undo = () => { if (was === null) rmSync(file, { force: true }); else put(was) }
+  if (!later) tidy()
+  return { file, tidy, undo }
+}
+
+// The config file put back as this run read it (`text`, '' for none), when a change could not be
+// applied: what it says is then what runs.
+function putBack(cfg, text) {
+  if (!text) return rmSync(cfg.configFile, { force: true })
+  const tmp = `${cfg.configFile}.skyggn-${process.pid}.tmp`
+  writeFileSync(tmp, text)
+  renameSync(tmp, cfg.configFile)
+}
+
+// Which address, user and list each queue folder is for, as up wrote it down beside them: `{ name: { url, user, share } }`.
+const queueRecord = cfg => join(cfg.data, ALLOY_DATA, QUEUE_RECORD)
+function queuesKnown(cfg) {
+  try {
+    const data = JSON.parse(readFileSync(queueRecord(cfg), 'utf8'))
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  } catch {
+    return {}
+  }
+}
+function rememberQueue(cfg) {
+  const known = queuesKnown(cfg)
+  const name = queueName(cfg.forward)
+  const share = cfg.forward.share
+  const had = known[name]
+  if (had?.url === cfg.forward.url && had?.user === cfg.forward.user && Array.isArray(had.share) && listText(had.share) === listText(share)) return
+  writeFileSync(queueRecord(cfg), `${JSON.stringify({ ...known, [name]: { url: cfg.forward.url, user: cfg.forward.user, share } }, null, 2)}\n`, { mode: 0o640 })
+}
+
+// Every remote's queue folder in the native stack's data that holds a file: `{ dir, who, current,
+// held }`, `who` its address and user as printed, `current` for the one the running Alloy forwards
+// to, `held` the bytes its files hold as read off them (null when one cannot be read).
+function queuesHere(cfg, running) {
+  const base = join(cfg.data, ALLOY_DATA)
+  let names = []
+  try { names = readdirSync(base).filter(n => /^queue(-[0-9a-f]{12})?$/.test(n)) } catch {}
+  const known = queuesKnown(cfg)
+  return names.map(n => join(base, n)).filter(dir => { try { return readdirSync(dir).length > 0 } catch { return false } }).map(dir => {
+    const n = dir.slice(base.length + 1)
+    const fwd = known[n]
+    const list = Array.isArray(fwd?.share) && fwd.share.every(g => typeof g === 'string') ? ` (${listWords(fwd.share)})` : ''
+    const who = fwd?.url ? `${hideSecrets(fwd.url)}${fwd.user ? ` as ${fwd.user}` : ''}${list}` : 'a remote'
+    return { dir, who, current: Boolean(running) && n === queueName(running), held: folderHolds(dir) }
+  })
+}
+
+// What a queue folder's files hold, in bytes, read off them; null when one cannot be read.
+function folderHolds(dir) {
+  let total = 0
+  try {
+    for (const f of readdirSync(dir)) {
+      const held = queueFileHolds(readFileSync(join(dir, f)))
+      if (held === null) return null
+      total += held
+    }
+  } catch {
+    return null
+  }
+  return total
+}
+
+async function down(cfg) {
+  const { stopped, left, names } = await stopAll(cfg)
+  // the card's poller stops with the stack
+  if (await stopGpu(cfg)) names.push('the GPU poller')
+  if (stopped.length) console.log(`stopped ${names.join(', ')}; data kept in ${cfg.data}`)
+  if (left.length) stop(left.join('; '))
+  if (stopped.length) return
+  if (names.length) return console.log('stopped the GPU poller')
+  const others = await strangers(cfg)
+  if (!others.length) return console.log('nothing was running')
+  const many = others.length > 1
+  console.log(`nothing of this command's was running; ${listed(others)} ${many ? 'answer on their ports' : 'answers on its port'}, not started by it: ` +
+    `if Docker runs ${many ? 'them' : 'it'}, ${dockerDown} stops ${many ? 'them' : 'it'}`)
+}
+
+function folderSize(path) {
+  let total = 0
+  const walk = p => {
+    let st
+    try { st = lstatSync(p) } catch { return }
+    if (st.isDirectory()) for (const e of readdirSync(p)) walk(join(p, e))
+    else total += st.size
+  }
+  walk(path)
+  return total
+}
+
+// When the newest record of that service arrived, asked of Loki over growing windows so an
+// active stack answers from its last hour.
+async function lastRecord(cfg, selector) {
+  const now = Date.now()
+  for (const hours of [1, 24, cfg.retentionDays * 24]) {
+    const q = new URLSearchParams({
+      query: selector, limit: '1', direction: 'backward',
+      start: String((now - hours * 3600e3) * 1e6), end: String((now + 60e3) * 1e6),
+    })
+    const res = await fetch(`http://127.0.0.1:${cfg.ports.loki}/loki/api/v1/query_range?${q}`, { signal: AbortSignal.timeout(2000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const stamps = (await res.json()).data.result.flatMap(r => r.values.map(v => Number(BigInt(v[0]) / 1000000n)))
+    if (stamps.length) return Math.max(...stamps)
+  }
+  return 0
+}
+
+// Whether what answers on this command's ports is its own compose project. A Docker that cannot
+// be asked cannot say, and counts as no.
+function ownCompose(cfg) {
+  return dockerHere().ok === true && composeRunning() && projectOn(SERVICES.map(s => cfg.ports[READY_PORT[s]])) === composeProject()
+}
+
+// The list the running collector of this command's native stack was started with, as its kind file
+// says: [] when it sends nothing, undefined when no Alloy of this command's runs.
+function runningList(cfg) {
+  const r = runningCollector(cfg)
+  if (r?.collector !== 'alloy') return undefined
+  return r.forward?.share ?? []
+}
+
+// What `status` says. With `json`, no line is printed: the same values, filled beside each line
+// below from the same reads, go to stdout once as one JSON document, and the token file is judged
+// by its size alone, never opened. scripts/specs/status-json.spec.mjs holds the document's shape.
+async function status(cfg, settingsPath, { json = false } = {}) {
+  samePorts(cfg)
+  const pad = s => s.padEnd(13)
+  const say = line => { if (!json) console.log(line) }
+  const facts = { shape: 1, skyggn: ownVersion(), services: [] }
+  const others = await strangers(cfg)
+  // its own stack under Docker is not a stranger's; a Docker that cannot be asked cannot say
+  const isDockers = others.length > 0 && ownCompose(cfg)
+  for (const s of SERVICES) {
+    const p = probe(cfg, s)
+    const away = p?.elsewhere ? `  (from ${p.elsewhere}, not ${cfg.cache})` : others.includes(s) ? (isDockers ? '  (Docker)' : '  (not started by this command)') : ''
+    // the collector that runs natively, else the one remembered
+    const shown = isDockers ? shownName(s, cfg.collector) : nameOf(cfg, s)
+    const up = Boolean(p || others.includes(s))
+    const whose = !up ? null : p?.elsewhere ? 'elsewhere' : p ? 'this' : isDockers ? 'docker' : 'other'
+    facts.services.push({ service: s, shown, up, address: address(s, cfg.ports), whose, from: p?.elsewhere ?? null })
+    say(`${pad(shown)}${up ? 'up  ' : 'down'}  ${address(s, cfg.ports)}${away}`)
+  }
+  // under Docker the stores write to its volumes, not to the native stack's folder
+  facts.data = isDockers ? { docker: true, project: composeProject() } : { docker: false, folder: cfg.data, bytes: existsSync(cfg.data) ? folderSize(cfg.data) : null }
+  say(`${pad('data')}${facts.data.docker ? `Docker's volumes (compose project ${facts.data.project})` : `${cfg.data} (${facts.data.bytes === null ? 'none yet' : size(facts.data.bytes)})`}`)
+  facts.keeps = { text: await keepsLine(cfg, others) }
+  say(`${pad('keeps')}${facts.keeps.text}`)
+  // said only when the stores get it: holding it back is the rule
+  facts.identity = identityOf(cfg)
+  if (facts.identity === 'keep') say(`${pad('identity')}kept in the stores (start --identity keep): start --identity drop holds it back; a remote never gets it`)
+  // the machine's figures are said only when off, the card's only when on: each one's default is not said
+  facts.machine = machineOf(cfg)
+  if (facts.machine === 'off') say(`${pad('machine')}off: the machine's memory and load are not collected (start --machine on collects them)`)
+  facts.gpu = { on: gpuOf(cfg) === 'on', poller: null }
+  if (facts.gpu.on) {
+    const pid = gpuAlive(cfg)
+    facts.gpu.poller = pid || null
+    say(`${pad('gpu')}on, every 30 s: ${pid ? `the poller runs (pid ${pid})` : 'the poller does not run: start starts it'}; start --gpu off stops it`)
+  }
+  // only while a remote is saved: where, its list from the config file and the one the running
+  // collector was started with, and, while something is sent, what Alloy says of it on its own port
+  facts.forward = null
+  if (cfg.forward) {
+    const fwd = cfg.forward
+    const running = runningList(cfg)
+    facts.forward = {
+      url: hideSecrets(fwd.url), user: fwd.user, share: fwd.share ?? [], running: running ?? null, label: fwd.label ?? null, tokenFile: fwd.tokenFile,
+      token: null, tokenRead: false, replaced: false, answers: null, state: null, where: null, port: null,
+    }
+    if (!sends(cfg)) {
+      for (const line of forwardLines(fwd, null, { running })) say(line)
+    } else {
+      const port = cfg.ports.alloyHttp
+      let state = null
+      let answered = false
+      if (!(await free(port))) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
+          if (res.ok) {
+            answered = true
+            state = forwardState(await res.text())
+          }
+        } catch {}
+      }
+      // the token file's own check, and under Docker whether the container still holds that file
+      const token = tokenFileProblem(fwd.tokenFile, { read: !json })
+      const held = isDockers && !token ? dockerLabels().get('otelcol') ?? '' : ''
+      const replaced = held.includes('-') && held.slice(held.lastIndexOf('-') + 1) !== tokenFileId(statOr(fwd.tokenFile))
+      const where = queueWhere(cfg, isDockers)
+      Object.assign(facts.forward, { token, tokenRead: !json, replaced, answers: answered, state, where, port })
+      for (const line of forwardLines(fwd, state, { where, port, answers: answered, trouble: token, replaced, running })) say(line)
+    }
+  }
+  let state
+  try {
+    state = existsSync(settingsPath) ? exportState(readFileSync(settingsPath, 'utf8'), cfg.ports.otlpHttp) : { claude: 'off', skyggn: 'off' }
+  } catch (err) {
+    state = { claude: err.message, skyggn: err.message, reports: err.message }
+  }
+  facts.settings = { file: settingsPath, claude: state.claude, skyggn: state.skyggn, reports: state.reports ?? 'off' }
+  say(`${pad('settings')}${settingsPath}`)
+  say(`${pad('  claude')}${facts.settings.claude}`)
+  say(`${pad('  skyggn')}${facts.settings.skyggn}`)
+  say(`${pad('  reports')}${facts.settings.reports}`)
+  // the sample's records are no sign that a session of yours sent anything
+  const real = '| session_id!~"sample-.*"'
+  // Claude Code's records under any name of its family, as the contract says it
+  const claude = () => `${lastClaudeSelector(readContract(ROOT))} ${real}`
+  facts.last = {}
+  for (const [name, selector] of [['claude', claude], ['skyggn', () => `{service_name="skyggn"} ${real}`]]) {
+    let last
+    if (!alive(cfg, 'loki') && !others.includes('loki')) last = { unknown: 'Loki is down' }
+    else {
+      try {
+        const at = await lastRecord(cfg, selector())
+        last = at ? { at: new Date(at).toISOString() } : { none: true }
+      } catch (err) {
+        last = { unknown: err.message }
+      }
+    }
+    facts.last[name] = last
+    say(`${pad('last ' + name)}${last.at ? ago(Date.now() - Date.parse(last.at)) : last.none ? 'none yet' : `unknown (${last.unknown})`}`)
+  }
+  // what the stores hold over the last day that the contract does not list; whatever happens,
+  // it costs a line and never the exit code
+  facts.unlisted = []
+  try {
+    facts.unlisted = await driftOf(cfg, others, readContract(ROOT))
+  } catch (err) {
+    facts.unlisted = [`${pad('unlisted')}unknown: ${err.message}`]
+  }
+  for (const line of facts.unlisted) say(line)
+  if (json) process.stdout.write(`${JSON.stringify(facts, null, 2)}\n`)
+}
+
+// This folder's version, as its manifest says it; null when the manifest cannot be read.
+function ownVersion() {
+  try { return JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version ?? null } catch { return null }
+}
+
+// The stores that are up asked, read-only and on loopback, for the names they hold over the last
+// day (scripts/lib/grafana-drift.mjs): the service names first, then the family's events, metrics
+// and spans of the stores that answered. Each answer within 2 s; anything else is `{ failed }`.
+async function driftOf(cfg, others, contract) {
+  const up = STORES.filter(s => alive(cfg, s) || others.includes(s))
+  const ask = async ({ store, path }) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cfg.ports[READY_PORT[store]]}${path}`, { signal: AbortSignal.timeout(2000) })
+      if (!res.ok) return { failed: `HTTP ${res.status}` }
+      return await res.json()
+    } catch (err) {
+      return { failed: err.message }
+    }
+  }
+  const round = async asks => gather(asks, await Promise.all(asks.map(ask)))
+  const now = Date.now()
+  const names = await round(driftAsks(now).filter(a => up.includes(a.store)))
+  const details = await round(driftDetails(contract, heldNames(names), now, answering(names)))
+  return driftLines(contract, { names, details })
+}
+
+// What the stack keeps, as it says itself, and what the next start would keep when that differs.
+async function keepsLine(cfg, others) {
+  const days = cfg.retentionDays
+  if (!STORES.some(s => alive(cfg, s) || others.includes(s))) return `${daysText(days)} once started`
+  const kept = await keptNow(cfg)
+  const now = keptText(kept)
+  if (!now) return `unknown; the next start keeps ${daysText(days)}`
+  if (!differs(kept, days)) return daysText(days)
+  const next = `${now} days; the next start keeps ${daysText(days)}`
+  // start changes its own stack only: its native one, or its compose project on these ports
+  if (!others.length) return `${next}: node scripts/grafana.mjs start applies it`
+  const docker = dockerHere()
+  const here = SERVICES.map(s => cfg.ports[READY_PORT[s]])
+  if (docker.ok && composeRunning() && projectOn(here) === composeProject()) return `${next}: node scripts/grafana.mjs start applies it`
+  if (docker.why === 'Docker refuses this shell') return `${next}: start applies it if Docker runs this stack, from a shell Docker lets in`
+  return `${next}: this stack is not this command's, so restart it where it was started`
+}
+
+// The settings file to edit: the real one behind a link, so the link stays a link.
+function settingsTarget(path) {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+// A file its owner made read-only is theirs to keep as it is: it is not replaced behind them.
+function writable(file) {
+  if (existsSync(file) && !(statSync(file).mode & 0o200)) stop(`${file} is read-only: nothing written`)
+  // the write goes through a new file beside it, so the folder (or the nearest one there is) must take one
+  let dir = dirname(file)
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir)
+  try {
+    accessSync(dir, constants.W_OK)
+  } catch {
+    stop(`${dir} cannot be written: nothing written`)
+  }
+}
+
+const copyOf = file => `${file}.before-skyggn-grafana`
+
+// Every key this command can write, whatever the flags: what marks a file it has changed.
+const allKeys = cfg => exportKeys(cfg.ports.otlpHttp, { grafana: cfg.ports.grafana, traces: true, details: true, reports: true })
+
+// Beside a settings file this command made from nothing: the one kind of file `off` and `stop`
+// may remove, once nothing is left in it. The mark holds a sum of the file as this command last
+// wrote it, and counts only while the file is still that: a file anyone else has written since,
+// or one put there after this one was removed, is theirs.
+const madeMark = file => `${file}.made-by-skyggn-grafana`
+const sumOf = text => createHash('sha256').update(text).digest('hex').slice(0, 16)
+const markText = (file, text) => `${sumOf(text)}\n${file} was made by node scripts/grafana.mjs on: off removes it once nothing is left in it\n`
+
+function madeHere(file, text) {
+  try {
+    return existsSync(file) && readFileSync(madeMark(file), 'utf8').split('\n')[0] === sumOf(text)
+  } catch {
+    return false
+  }
+}
+
+// A mark that no longer counts goes, so it cannot be taken for a later file's.
+function tidyMark(file) {
+  if (!existsSync(madeMark(file))) return
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  if (text === undefined || !madeHere(file, text)) rmSync(madeMark(file), { force: true })
+}
+
+// Whether this command's next write copies the file as it stands (`text`). A file that was there
+// before this command first wrote to it is copied at that write, whatever it holds. Later, the copy
+// is made anew only while the file holds none of this command's keys (after `off`, say), so it
+// stays the file as it was before this command first changed it, however many keys it adds later.
+// A file this command made has nothing to keep.
+function copiesNow(cfg, file, text) {
+  if (!existsSync(file) || madeHere(file, text)) return false
+  return !existsSync(copyOf(file)) || !holdsOurs(text, allKeys(cfg))
+}
+
+// Every write of `on`, `start`, `off` and `stop` goes through here, and copies the file aside
+// first when `copiesNow` says so. A file made from nothing is marked as this command's, and an
+// older copy beside it, which would say there was a file, goes. Says whether it made the copy.
+function writeSettings(cfg, file, text) {
+  mkdirSync(dirname(file), { recursive: true })
+  const was = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  const isOurs = was === undefined || madeHere(file, was)
+  const copies = copiesNow(cfg, file, was ?? '')
+  if (copies) copyFileSync(file, copyOf(file))
+  else if (was === undefined) rmSync(copyOf(file), { force: true })
+  const mode = was === undefined ? 0o600 : statSync(file).mode & 0o777
+  const tmp = `${file}.skyggn-${process.pid}.tmp`
+  writeFileSync(tmp, text, { mode })
+  renameSync(tmp, file)
+  if (isOurs) writeFileSync(madeMark(file), markText(file, text))
+  else rmSync(madeMark(file), { force: true })
+  return copies
+}
+
+// A value as printed: a name and password, or a query string, in an address are never shown.
+const quote = raw => {
+  const v = hideSecrets(raw)
+  return typeof v === 'string' ? JSON.stringify(v) : JSON.stringify(v) ?? String(v)
+}
+
+// Whether the copy beside the file, as it will be once `on` has written, holds what a key held.
+function copyHolds(cfg, file, text, c) {
+  if (copiesNow(cfg, file, text)) return true
+  try {
+    return JSON.stringify(valueAt(JSON.parse(readFileSync(copyOf(file), 'utf8')), c.name.split('.'))) === JSON.stringify(c.old)
+  } catch {
+    return false
+  }
+}
+
+// Where the values --force replaced can be had again: the copy, when it holds every one, else
+// the ~ lines, which print each whole but a name and password or a query string in an address, and those the copy
+// holds. '' when nothing was replaced.
+function forcedLine(cfg, file, text, changed) {
+  const replaced = changed.filter(c => 'old' in c)
+  if (!replaced.length) return ''
+  if (replaced.every(c => copyHolds(cfg, file, text, c))) return `the values --force replaced are in ${copyOf(file)}`
+  const hidden = replaced.some(c => holdsSecret(c.old))
+  return `the values --force replaced are on the ~ lines above${hidden ? `, but what is hidden there as ***, which is in ${copyOf(file)}` : ''}`
+}
+
+function halvesOf(flags) {
+  if (flags['claude-only'] && flags['skyggn-only']) stop('--claude-only and --skyggn-only together write nothing')
+  if (flags.reports && flags['claude-only']) stop('--reports is skyggn\'s option: not with --claude-only')
+  return { claude: !flags['skyggn-only'], skyggn: !flags['claude-only'] }
+}
+
+// What `on` would write, refusing as `on` does: a clash, a file that is not JSON (thrown by
+// settingsOn), a read-only file. Writes nothing.
+function planOn(cfg, flags, settingsPath) {
+  const halves = halvesOf(flags)
+  samePorts(cfg)
+  const file = settingsTarget(settingsPath)
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const all = exportKeys(cfg.ports.otlpHttp, { grafana: cfg.ports.grafana, traces: !flags['no-traces'], details: flags.details, reports: flags.reports, identity: identityOf(cfg), ...halves })
+  // Grafana's address is only for the link the mod gives: one a person set themselves is theirs,
+  // kept as it is and no clash, unless --force asks for this stack's
+  let own
+  try {
+    own = JSON.parse(text || '{}')?.pluginConfigs?.skyggn?.options?.grafanaUrl
+  } catch {}
+  const isTheirs = !flags.force && typeof own === 'string' && own !== ''
+  // the account switch a person set themselves is theirs, whatever it says, even under --force
+  const account = halves.claude ? ownAccount(text, beforeText(cfg, file, text)) : undefined
+  const mine = account === undefined ? all : withoutAccount(all)
+  const keys = isTheirs ? mine.filter(k => k.path[k.path.length - 1] !== 'grafanaUrl') : mine
+  const out = settingsOn(text, keys, { force: flags.force, file })
+  if (out.clashes.length && !flags.force) {
+    stop(`${out.clashes.map(c => `${c.name} already holds ${quote(c.value)}`).join('; ')}: nothing changed (--force overwrites)`)
+  }
+  // identity kept: the source's switch for the account keys goes, while it holds what on wrote
+  if (identityOf(cfg) === 'keep' && halves.claude && account === undefined) {
+    const off = settingsOff(out.text, accountKey(), { file })
+    if (off.changed.length) {
+      out.text = off.text
+      out.changed.push(...off.changed.map(c => ({ ...c, removed: true })))
+    }
+  }
+  // what the ~ line hides must be in the copy, or it would be lost
+  const lost = out.changed.find(c => 'old' in c && holdsSecret(c.old) && !copyHolds(cfg, file, text, c))
+  if (lost) stop(`${lost.name} holds a name and password or a query string in an address, which are never printed, and the copy beside ${file} does not keep it: nothing changed; set that value aside, then run this again`)
+  if (out.changed.length) writable(file)
+  const theirs = isTheirs && own !== `http://127.0.0.1:${cfg.ports.grafana}` ? own : undefined
+  return { file, text, out, halves, theirs, account, identity: identityOf(cfg) }
+}
+
+// A Grafana address the person set themselves, left as it is.
+const theirsLine = plan => `  kept pluginConfigs.skyggn.options.grafanaUrl = ${quote(plan.theirs)} (yours)`
+// The account switch the person set themselves, left as it is: on and start say so in one line.
+const accountName = `env.${ACCOUNT_KEY[0]}`
+const accountLine = plan => `  kept ${accountName} = ${quote(plan.account)} (yours): ${plan.identity === 'keep'
+  ? 'it says whether Claude Code sends the two account ids'
+  : 'identity is held back at the collector whatever Claude Code sends'}`
+// The file as it was before this command first changed it: the copy beside it; else the file as it
+// stands while it holds none of the other keys this command writes (it has not written there); else
+// '' (it has, and kept nothing from before).
+function beforeText(cfg, file, text) {
+  if (existsSync(copyOf(file))) {
+    try { return readFileSync(copyOf(file), 'utf8') } catch { return '' }
+  }
+  return holdsOurs(text, withoutAccount(allKeys(cfg))) ? '' : text
+}
+
+// what the copy beside the settings file is
+const beforeLine = 'as it was before this command first changed it'
+
+const changeLine = c => (c.removed ? `  - ${c.name}` : 'old' in c ? `  ~ ${c.name}: ${quote(c.old)} -> ${quote(c.value)}` : `  + ${c.name} = ${quote(c.value)}`)
+
+// Reports turned on earlier stay on, and a plain `on` reads as sending no words: say so.
+function reportsStay(flags, plan, settings) {
+  if (flags.reports || !plan.halves.skyggn) return
+  try {
+    if (JSON.parse(settings || '{}')?.pluginConfigs?.skyggn?.options?.otlpReports === true) console.log('reports stay on (otlpReports is true): node scripts/grafana.mjs off --reports turns them off')
+  } catch {}
+}
+
+// Managed settings (the file and the managed-settings.d folder beside it) that turn Claude Code's
+// telemetry off, or set any OTEL_ key: on and start say their line where they write the export keys
+// or find them on, as doctor's export line does, and name a file of them that is not a JSON object.
+// They are read, never written; a file that is not there or cannot be read says nothing.
+function managedSays() {
+  const file = managedSettingsFile()
+  if (!file) return
+  const { env, unread } = managedRead(file)
+  const line = managedSaid(env, unread)
+  if (line) console.log(line)
+}
+
+async function toggle(cfg, which, flags, settingsPath) {
+  let changed
+  if (which === 'on') {
+    const plan = planOn(cfg, flags, settingsPath)
+    const { file, text, out } = plan
+    if (!out.changed.length) {
+      console.log(`already on in ${file}`)
+      if (plan.account !== undefined) console.log(accountLine(plan))
+      reportsStay(flags, plan, text)
+      managedSays()
+      return
+    }
+    const forced = forcedLine(cfg, file, text, out.changed)
+    writeSettings(cfg, file, out.text)
+    changed = out.changed
+    console.log(`on: ${file}`)
+    for (const c of out.changed) console.log(changeLine(c))
+    if (plan.theirs) console.log(theirsLine(plan))
+    if (plan.account !== undefined) console.log(accountLine(plan))
+    if (existsSync(copyOf(file))) console.log(`${beforeLine}: ${copyOf(file)}`)
+    if (forced) console.log(forced)
+    reportsStay(flags, plan, out.text)
+    managedSays()
+    // a collector run by Docker counts as up
+    if (!alive(cfg, 'otelcol') && !(await answers(cfg, 'otelcol'))) console.log('the stack is down: node scripts/grafana.mjs start')
+  } else {
+    const { file, text, out } = planOff(cfg, flags, settingsPath)
+    tidyMark(file)
+    if (!text) {
+      console.log(`nothing to remove: ${file} does not exist`)
+      return
+    }
+    for (const k of out.kept) console.log(keptLine(k))
+    if (!out.changed.length) {
+      if (out.account !== undefined) console.log(ownLine(out.account))
+      console.log(`nothing to remove in ${file}`)
+      return
+    }
+    writeOff(cfg, file, out)
+    if (out.account !== undefined) console.log(ownLine(out.account))
+    changed = out.changed
+  }
+  console.log(readLine(changed))
+}
+
+// When what `on` and `off` wrote is read: Claude Code's export at a session's start, skyggn's
+// options when the mod is next loaded. A running session was seen to take a changed
+// OTEL_METRICS_INCLUDE_ACCOUNT_UUID within about ten seconds (2.1.330): not every setting waits.
+const readLine = changed => changed.every(c => c.name.startsWith('pluginConfigs.'))
+  ? 'skyggn reads these when it is next loaded: /reload-plugins in a running thread.'
+  : 'Claude Code reads these settings when a session starts; a running session may take some of them at once.'
+
+// What `off` would remove, refusing as `off` does: a file that is not JSON (thrown by
+// settingsOff), a read-only file, a folder that cannot take the new file. Writes nothing.
+function planOff(cfg, flags, settingsPath) {
+  const halves = halvesOf(flags)
+  samePorts(cfg)
+  const file = settingsTarget(settingsPath)
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  if (!text) return { file, text, out: { changed: [], kept: [] } }
+  // `off --reports` turns the reports off alone; plain `off` removes them with the rest
+  const all = exportKeys(cfg.ports.otlpHttp, { grafana: cfg.ports.grafana, traces: true, details: true, reports: true, ...halves })
+  // the account switch a person set themselves stays, whatever it says
+  const account = halves.claude && !flags.reports ? ownAccount(text, beforeText(cfg, file, text)) : undefined
+  const mine = account === undefined ? all : withoutAccount(all)
+  const keys = flags.reports ? mine.filter(k => k.path[k.path.length - 1] === 'otlpReports') : mine
+  const out = settingsOff(text, keys, { file })
+  out.account = account
+  if (out.changed.length) writable(file)
+  return { file, text, out }
+}
+
+const keptLine = k => `  kept ${k.name} = ${quote(k.value)} (not the value on writes)`
+const ownLine = value => `  kept ${accountName} = ${quote(value)} (yours)`
+
+function writeOff(cfg, file, out) {
+  // a file `on` made from nothing goes again once nothing is left in it; any other is written
+  let isEmpty = false
+  try {
+    const data = JSON.parse(out.text)
+    isEmpty = data !== null && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 0
+  } catch {}
+  let copied = false
+  if (isEmpty && madeHere(file, readFileSync(file, 'utf8'))) rmSync(file, { force: true })
+  else copied = writeSettings(cfg, file, out.text)
+  // once it holds none of this command's keys, what is left is the person's: a later write copies it
+  if (!holdsOurs(out.text, allKeys(cfg))) rmSync(madeMark(file), { force: true })
+  console.log(`off: ${file}`)
+  for (const c of out.changed) console.log(`  - ${c.name}`)
+  if (copied) console.log(`${beforeLine}: ${copyOf(file)}`)
+}
+
+// --- start: the first run in one command ---
+
+// Whether Docker can run the stack from this shell: `{ ok }`, or `{ why, line }`, a few words for
+// start's own line and the whole line `--docker` stops with. Asked with time limits: a daemon
+// that hangs must not hang the command.
+// The judgment and its words are dockerVerdict's (scripts/lib/grafana.mjs), which doctor and setup share.
+function dockerHere() {
+  const run = (args, timeout) => spawnSync('docker', args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] })
+  const compose = run(['compose', 'version'], 15000)
+  const asked = compose.error || compose.status !== 0 ? undefined : run(['info', '--format', '{{.ServerVersion}}'], 20000)
+  return dockerVerdict(compose, asked, { link: dockerLink(process.env.PATH), ...systemHere() })
+}
+
+// Alloy's override is handed to compose only when Alloy is the collector this command acts on
+let collectorNow
+const composeArgs = () => [...(process.env.COMPOSE_PROJECT_NAME ? ['-p', process.env.COMPOSE_PROJECT_NAME] : []), '-f', COMPOSE,
+  ...(collectorNow === 'alloy' ? ['-f', COMPOSE_ALLOY] : [])]
+const composeDown = () => `docker compose ${composeArgs().join(' ')} down`
+
+// What deletes the Docker stack's data: compose's down -v, handed the override too whenever its
+// volume may be there (Alloy is the collector, or was: Docker lists the volume). Given the base
+// file alone, down -v leaves that volume and what waits in it.
+function composeDownData() {
+  if (collectorNow === 'alloy') return `${composeDown()} -v`
+  const r = spawnSync('docker', ['volume', 'ls', '-q', '--filter', `name=${composeProject()}_alloy`], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })
+  const there = r.status === 0 && r.stdout.split('\n').some(l => l.trim() === `${composeProject()}_alloy`)
+  return `docker compose ${[...composeArgs(), ...(there ? ['-f', COMPOSE_ALLOY] : [])].join(' ')} down -v`
+}
+
+// Whether this compose project has containers running: the stack that answers is then Docker's.
+function composeRunning() {
+  const r = spawnSync('docker', ['compose', ...composeArgs(), 'ps', '-q'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })
+  return r.status === 0 && r.stdout.trim() !== ''
+}
+
+// Whether every image the compose file names is here already: only a first run pulls.
+function imagesHere() {
+  const run = args => spawnSync('docker', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })
+  const named = run(['compose', ...composeArgs(), 'config', '--images'])
+  const images = named.status === 0 ? named.stdout.split('\n').map(s => s.trim()).filter(Boolean) : []
+  return images.length > 0 && run(['image', 'inspect', '--format', '{{.Id}}', ...images]).status === 0
+}
+
+// Each port as its own variable, so compose, which cannot add an offset, publishes the ports this
+// command then looks for.
+// With them, how long the stores keep data: in days for Prometheus and Loki, in hours for Tempo,
+// which reads no days.
+// With them too, Grafana's role for a visitor with no login, and each service's sum of the configs
+// it reads, which compose puts on the service as its label skyggn.conf: the configs are mounted,
+// so a changed one changes nothing compose looks at, but a changed label recreates the service.
+const portEnv = cfg => ({
+  ...Object.fromEntries(PORTS.map(p => [p.env, String(cfg.ports[p.key])])),
+  SKYGGN_GRAFANA_RETENTION_DAYS: String(cfg.retentionDays),
+  SKYGGN_GRAFANA_RETENTION_HOURS: String(cfg.retentionDays * 24),
+  SKYGGN_GRAFANA_ANONYMOUS_ROLE: cfg.anonymousRole,
+  SKYGGN_GRAFANA_IDENTITY: identityOf(cfg),
+  // the machine's figures: Alloy reads the first, the plain collector's second config is the other
+  SKYGGN_GRAFANA_MACHINE: machineOf(cfg),
+  SKYGGN_GRAFANA_MACHINE_CONFIG: `file:/etc/otelcol/${machineOf(cfg) === 'on' ? 'otelcol-machine.yaml' : 'otelcol.yaml'}`,
+  ...Object.fromEntries(Object.entries(dockerSums(cfg)).map(([s, sum]) => [`SKYGGN_GRAFANA_CONF_${s.toUpperCase()}`, sum])),
+  ...alloyEnvDocker(cfg),
+})
+
+// What the override reads under Alloy: its port, the folder its one rendered file is in and that
+// file's name, and, while a remote is sent anything, where it goes. The token file's path, for the
+// override to mount; never the token. The label always, empty when none is set or nothing is sent,
+// so one in the person's shell never reaches the container.
+const alloyEnvDocker = cfg => (cfg.collector !== 'alloy' ? {} : {
+  SKYGGN_GRAFANA_ALLOY_PORT: String(cfg.ports.alloyHttp),
+  SKYGGN_GRAFANA_ALLOY_CONF_DIR: join(cfg.data, ALLOY_CONF),
+  SKYGGN_GRAFANA_ALLOY_CONFIG: alloyTemplate(cfg),
+  SKYGGN_GRAFANA_FORWARD_LABEL: sends(cfg) ? cfg.forward.label ?? '' : '',
+  ...(sends(cfg) ? {
+    SKYGGN_GRAFANA_FORWARD_URL: cfg.forward.url,
+    SKYGGN_GRAFANA_FORWARD_USER: cfg.forward.user,
+    SKYGGN_GRAFANA_FORWARD_TOKEN_FILE: cfg.forward.tokenFile,
+    // the remote's own queue folder in the volume: what waits for another remote stays in its own
+    SKYGGN_GRAFANA_FORWARD_QUEUE: queueName(cfg.forward),
+  } : {}),
+})
+
+// What each service under Docker reads: the configs as they are (Docker mounts them, and the
+// servers fill them in from their environment), the compose file, and Grafana's role.
+// While a remote is sent anything, the collector's ends in which file the token file is (`-<sum>`): a single-file
+// mount keeps the file it was given, so a token file replaced by rename needs the container made again.
+function dockerSums(cfg) {
+  const sums = confSums(confFiles(join(ROOT, 'grafana', 'conf')), {
+    '*': readText(COMPOSE), grafana: cfg.anonymousRole,
+    // Alloy's override and what it is handed count for the collector alone, and so does what it holds back
+    otelcol: `${cfg.collector === 'alloy' ? `${readText(COMPOSE_ALLOY)}\0${collectorExtra(cfg, ROOT, 'docker')}\0` : ''}identity=${identityOf(cfg)}${machineOf(cfg) === 'off' ? '\0machine=off' : ''}`,
+  })
+  if (cfg.collector === 'alloy' && sends(cfg)) sums.otelcol += `-${tokenFileId(statOr(cfg.forward.tokenFile))}`
+  return sums
+}
+
+// Each running service of this compose project with its label skyggn.conf, as `docker ps` reads
+// it; empty when Docker will not say.
+function dockerLabels(label = 'skyggn.conf') {
+  const r = spawnSync('docker', ['ps', '--filter', `label=com.docker.compose.project=${composeProject()}`, '--format', `{{.Label "com.docker.compose.service"}}\t{{.Label "${label}"}}`], {
+    encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  if (r.status !== 0) return new Map()
+  return new Map(r.stdout.split('\n').map(row => row.split('\t')).filter(([s]) => SERVICES.includes(s)).map(([s, sum = '']) => [s, sum.trim()]))
+}
+
+// The services of this compose project whose label says they were started from other configs than
+// these: their label differs from the sum. A service with no label was started before there was
+// one, and counts. Nothing when Docker will not say. `tokenOnly` is set when the collector's
+// differs in the token file alone.
+function dockerChanged(cfg) {
+  const label = dockerLabels()
+  const want = dockerSums(cfg)
+  const changed = SERVICES.filter(s => label.has(s) && label.get(s) !== want[s])
+  const had = label.get('otelcol') ?? ''
+  const base = sum => sum.replace(/-[^-]*$/, '')
+  changed.tokenOnly = changed.includes('otelcol') && had.includes('-') && want.otelcol.includes('-') && base(had) === base(want.otelcol)
+  return changed
+}
+
+// `done` runs once compose has gone through, `failed` when it has not, before the line that stops.
+async function dockerUp(cfg, { done = () => {}, failed } = {}) {
+  const t0 = Date.now()
+  const r = await new Promise(done => {
+    const child = spawn('docker', ['compose', ...composeArgs(), 'up', '-d'], { env: { ...process.env, ...portEnv(cfg) }, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', d => { out += d })
+    child.stderr.on('data', d => { out += d })
+    child.on('error', err => done({ code: -1, out: err.message }))
+    child.on('close', code => done({ code, out }))
+  })
+  if (r.code !== 0) {
+    const last = r.out.trim().split('\n').filter(Boolean).pop() ?? `exited ${r.code}`
+    stop(`docker compose up failed: ${last.trim()}${failed ? `; ${failed()}` : ''}`)
+  }
+  done()
+  const deadline = Date.now() + 180000
+  while (Date.now() < deadline) {
+    const asked = await Promise.all(SERVICES.map(s => answers(cfg, s)))
+    if (asked.every(Boolean)) return Date.now() - t0
+    await wait(1000)
+  }
+  stop(`the Docker stack did not become ready in 3 min: docker compose ${composeArgs().join(' ')} logs says why`)
+}
+
+// The stack, one way or another: one already answering is used as it is, with what it keeps
+// changed when it is this command's own or this compose project's. Returns `{ way, kept }`: how it
+// runs, and false when it was left keeping other than it should. `before` is the config file as
+// this run read it, put back when compose cannot apply a change to the Docker stack that runs.
+async function startStack(cfg, flags, before) {
+  const ours = SERVICES.filter(s => alive(cfg, s))
+  const others = await strangers(cfg)
+  if (SERVICES.every(s => ours.includes(s) || others.includes(s))) {
+    if (!others.length) {
+      console.log('stack already up (native)')
+      const t0 = Date.now()
+      const kept = await applyKeep(cfg)
+      const turned = await applyCollector(cfg)
+      if (await applyConfigs(cfg) || kept || turned) {
+        await up(cfg, { brief: true })
+        console.log(`stack ready in ${Math.round((Date.now() - t0) / 1000)} s`)
+        // `changed`: what the stores keep changed, which start then says
+        return { way: 'native', changed: kept }
+      }
+      return { way: 'native' }
+    }
+    const docker = dockerHere()
+    // the project can run elsewhere too, on other ports: only the one on these ports is this stack
+    const here = SERVICES.map(s => cfg.ports[READY_PORT[s]])
+    const mine = docker.ok && composeRunning() && projectOn(here) === composeProject()
+    console.log(mine ? 'stack already up (Docker)' : 'stack already up, not started by this command')
+    // a stack this command did not start keeps the collector it runs
+    if (!mine && switchLine(cfg.had ?? {}, cfg)) console.log('its collector is not this command\'s to change: left as it is')
+    const kept = await keptNow(cfg)
+    const changed = mine ? dockerChanged(cfg) : []
+    if (!differs(kept, cfg.retentionDays) && !changed.length) return { way: mine ? 'docker' : 'other' }
+    const was = keptText(kept)
+    if (mine) {
+      // one compose run applies both: it recreates each service whose settings or label changed
+      if (differs(kept, cfg.retentionDays)) console.log(`keeping ${daysText(cfg.retentionDays)} (was ${was}): restarting the stores`)
+      // a switch of the collector, said as one; what start remembered last is what runs
+      let turn = changed.includes('otelcol') ? switchLine(cfg.had ?? {}, cfg) : null
+      // the token file replaced by rename: the container still holds the old one
+      if (!turn && changed.tokenOnly) turn = 'the token file is another file now: restarting alloy to read it, the stores stay up'
+      const rest = turn ? changed.filter(s => s !== 'otelcol') : changed
+      if (turn) console.log(turn)
+      if (rest.length) console.log(`its configs or its arguments changed since it started: restarting ${listed(rest.map(s => shownName(s, cfg.collector)))}`)
+      const dropped = turn && queued(cfg.had?.forward) && !sameQueue(cfg.forward, cfg.had.forward) ? cfg.had.forward : null
+      const waiting = dropped ? await waitingNow(cfg.ports.alloyHttp ?? alloyPortOr(cfg)) : null
+      // a collector from before identity was held back carries no such label
+      const heldBefore = changed.includes('otelcol') ? dockerLabels('skyggn.identity').get('otelcol') ?? '' : 'drop'
+      const conf = cfg.collector === 'alloy' ? writeAlloyConf(cfg, { later: true }) : null
+      const ms = await dockerUp(cfg, {
+        done: () => conf?.tidy(),
+        failed: () => {
+          conf?.undo()
+          if (before !== undefined) putBack(cfg, before)
+          return `${cfg.configFile}${conf ? ` and ${dirname(conf.file)}` : ''} put back as they were`
+        },
+      })
+      if (dropped) console.log(keptQueueLine(cfg, dropped, waiting, true))
+      if (identityOf(cfg) === 'drop' && heldBefore !== 'drop') console.log(heldLine(cfg, true))
+      console.log(`stack ready in ${Math.round(ms / 1000)} s`)
+      return { way: 'docker', changed: differs(kept, cfg.retentionDays) }
+    }
+    const n = cfg.retentionDays
+    console.log(docker.why === 'Docker refuses this shell'
+      ? `it keeps ${was} days, not ${n}: left as it is. If Docker runs it, log in again (or run newgrp docker), then run start again`
+      : `it keeps ${was} days, not ${n}: left as it is; restart it where it was started, with SKYGGN_GRAFANA_RETENTION_DAYS=${n} and SKYGGN_GRAFANA_RETENTION_HOURS=${n * 24}`)
+    return { way: 'other', left: true }
+  }
+  // the way: startWay's judgment (a flag, a native stack partly up, the way remembered, where the
+  // data is, a docker command that does not answer, then Docker when it answers), each stop in
+  // start's words
+  const j = wayHere(cfg, flags, ours.length)
+  const d = j.stop || j.by === 'no docker' ? j.verdict() : {}
+  if (j.stop === 'native-only') stop('the native stack runs on linux x86_64 only: leave out --native to use Docker')
+  if (j.stop === 'docker' && j.by === 'flag') stop(d.line)
+  if (j.stop === 'docker' && j.by === 'docker down') stop(`${d.why}: ${dockerFix(d.kind, systemHere())} and run this again, or start --native to run the stack natively (which is then remembered)`)
+  if (j.stop === 'docker') stop(ranUnderDocker(d.why))
+  if (j.stop === 'both') stop(bothLine(cfg.data, composeProject()))
+  if (j.stop === 'none') stop(`${d.why}, and the native stack runs on linux x86_64 only: ${dockerFix(d.kind, systemHere())}, then run this again`)
+  const way = j.way
+  const why = j.by === 'no docker' ? d.why : j.by === 'data' ? `its data is in ${cfg.data}` : ''
+  if (way === 'docker') {
+    console.log(`starting the stack with Docker${imagesHere() ? '' : ` (the first time pulls its images, about ${gb(DOWNLOAD.images + (cfg.collector === 'alloy' ? DOWNLOAD.alloyImage : 0))} GB on disk)`}`)
+    if (cfg.collector === 'alloy') writeAlloyConf(cfg)
+    const ms = await dockerUp(cfg)
+    console.log(`stack ready in ${Math.round(ms / 1000)} s`)
+    return { way: 'docker' }
+  }
+  if (others.length) {
+    const rest = SERVICES.filter(s => !ours.includes(s) && !others.includes(s))
+    stop(`${listed(others)} already answer${others.length > 1 ? '' : 's'}, not started by this command, and ${listed(rest)} do${rest.length > 1 ? '' : 'es'} not: start the rest where they run (if Docker runs them: docker compose ${composeArgs().join(' ')} up -d), or stop them first (${composeDown()})`)
+  }
+  console.log(`starting the stack natively${why ? ` (${why})` : ''}`)
+  const t0 = Date.now()
+  await up(cfg, { brief: true })
+  console.log(`stack ready in ${Math.round((Date.now() - t0) / 1000)} s`)
+  return { way: 'native' }
+}
+
+// What startWay judges, read on this machine: the flags, the native services of this command's
+// that run, the way remembered, where the data is, and Docker, asked only where the answer turns
+// on it and once a run. `verdict()` gives Docker's answer, asked then if it was not.
+let dockerSeen
+const dockerOnce = () => (dockerSeen ??= dockerHere())
+function wayHere(cfg, flags, ours = SERVICES.filter(s => alive(cfg, s)).length) {
+  const f = {
+    native: Boolean(flags.native), docker: Boolean(flags.docker), ours, saved: cfg.savedWay, nativeHere: nativeHere(),
+    nativeData: nativeDataIn(cfg.data),
+    get verdict() { return dockerOnce() },
+  }
+  if (wayNeedsVolumes(f)) f.volumes = volumesHere()
+  return { ...startWay(f), verdict: dockerOnce }
+}
+
+// Whether this command's Docker volumes are there: false when Docker cannot say.
+function volumesHere() {
+  const r = spawnSync('docker', ['volume', 'ls', '--filter', `name=${composeProject()}_`, '--format', '{{.Name}}'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })
+  return r.status === 0 && holdsVolumes(r.stdout, composeProject())
+}
+
+// The system dockerFix words its fix for: Docker Desktop on macOS, Windows and Windows' Linux side.
+const systemHere = () => ({ platform: process.platform, wsl: /microsoft/i.test(release()) || Boolean(process.env.WSL_DISTRO_NAME) })
+// The line start stops with where the stack ran under Docker, by the way remembered, and Docker does
+// not answer.
+const ranUnderDocker = why => `${why}, and the stack last ran under Docker: once Docker answers, run this again${nativeHere() ? '; start --native runs the native stack, with its own data' : ''}`
+
+// One line from the terminal; nothing (Ctrl-D) reads as no, and so does Ctrl-C: the stack may
+// have just been started, and the lines that say how to stop it still have to come. Ctrl-C
+// answers null, so a question that takes a blank line as an answer can tell it apart. Once the
+// input has ended, every later question is answered at once as at its end, its question shown,
+// since no line can come any more.
+let inputEnded = false
+function ask(question) {
+  if (inputEnded || process.stdin.readableEnded) {
+    process.stdout.write(`${question}\n`)
+    return Promise.resolve('')
+  }
+  return new Promise(done => {
+    const rl = createInterface({ input: process.stdin, terminal: false })
+    let got = ''
+    let answered = false
+    const onInt = () => {
+      process.stdout.write('\n')
+      got = null
+      answered = true
+      rl.close()
+    }
+    process.once('SIGINT', onInt)
+    rl.once('line', line => { got = line; answered = true; rl.close() })
+    rl.once('close', () => {
+      process.off('SIGINT', onInt)
+      if (!answered) inputEnded = true
+      done(got)
+    })
+    // asked only once what takes the answer, a Ctrl-C too, is in place
+    process.stdout.write(question)
+  })
+}
+
+// A value as a shell takes it: quoted when it holds anything a shell would read.
+const shellArg = v => (/^[\w./:@%+=-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`)
+
+// The same command again, for a person to paste: the flags that mean the same for `on`.
+function onCommand(flags) {
+  const arg = shellArg
+  const parts = ['node scripts/grafana.mjs on']
+  for (const f of ['reports', 'no-traces', 'details', 'claude-only', 'skyggn-only', 'force']) if (flags[f]) parts.push(`--${f}`)
+  if (flags.settings) parts.push('--settings', arg(flags.settings))
+  return parts.join(' ')
+}
+
+// The same start again with --yes, for a person to paste: the flags that forward, the list as typed
+// groups or as <groups> when none was picked.
+function forwardCommand(fwd, flags, cfg, picked = true) {
+  const arg = shellArg
+  const parts = ['node scripts/grafana.mjs start --to', arg(fwd.url), '--user', arg(fwd.user)]
+  if (fwd.tokenFile !== tokenFileOf(cfg)) parts.push('--token-file', arg(fwd.tokenFile))
+  parts.push('--share', picked ? listText(fwd.share) : '<groups>')
+  if (fwd.label) parts.push('--label', fwd.label)
+  return [...parts, '--yes'].join(' ')
+}
+
+const NOTHING_CHOSEN = 'nothing chosen: share <groups> picks what goes'
+const QUESTION = 'send which? (blank: nothing; for example usage,sessions,requests) '
+
+// What a start sends a remote is chosen by the person, never by an unattended run. A new remote (none
+// saved, or another address or user) without --share: on a terminal one question, the remote's lines
+// and the groups, the drawn ones first; with --yes the empty list. A new remote with --share, or a
+// list that gains a group: on a terminal what starts and what stops, and [y/N]; --yes takes it as
+// typed. Without a terminal and --yes nothing changes, and one line names the command: for a new
+// remote also when the list typed is none. A list that only loses is not asked about: the restart's
+// line says what stops. Ctrl-C at a question is a no. Returns the forwarding to use.
+async function askForward(cfg, flags, saved, want, contract = readContract(ROOT)) {
+  if (!asksFirst(want, saved)) return want
+  const fresh = !saved.forward || saved.forward.url !== want.forward.url || saved.forward.user !== want.forward.user
+  const had = fresh ? [] : saved.forward.share
+  // as if forwarding had not been asked for: what was saved goes on
+  const unchanged = () => wanted({ ...flags, to: undefined, user: undefined, 'token-file': undefined, share: undefined }, saved, cfg)
+  // declined, what was saved goes on: a remote saved is not nothing
+  const no = saved.forward ? 'nothing changed' : 'nothing forwarded'
+  const later = saved.forward ? 'changes it' : 'forwards'
+  // a list typed that starts nothing sends nothing new: no question; a new remote is still saved
+  // only with a terminal or --yes
+  if (flags.share !== undefined && !listChange(contract, had, want.forward.share).starts.length) {
+    if (!fresh || flags.yes || process.stdin.isTTY) return want
+    console.log(`${no}: no terminal to ask on. ${forwardCommand(want.forward, flags, cfg)} ${later}`)
+    return unchanged()
+  }
+  if (fresh && flags.share === undefined) {
+    // an unattended start sends nothing it was not told to
+    if (flags.yes) {
+      console.log(NOTHING_CHOSEN)
+      return want
+    }
+    if (!process.stdin.isTTY) {
+      console.log(`${no}: no terminal to ask on. ${forwardCommand(want.forward, flags, cfg, false)} ${later}`)
+      return unchanged()
+    }
+    for (const line of [...forwardQuestion(want.forward), ...groupLines(contract)]) console.log(line)
+    const got = await ask(QUESTION)
+    // Ctrl-C: nothing saved, the stack goes on as it was; a blank line is the empty list
+    if (got === null) {
+      console.log(`${no}: ${forwardCommand(want.forward, flags, cfg, false)} ${saved.forward ? 'changes it' : 'forwards later'}`)
+      return unchanged()
+    }
+    const answer = got.trim()
+    const file = want.forward.tokenFile
+    const { list, refusal } = parseGroups(answer === '' ? 'none' : answer, contract, { tokenFile: file, how: tokenCommand(cfg, file), typed: false })
+    if (refusal) stop(refusal)
+    if (!list.length) console.log(NOTHING_CHOSEN)
+    else tokenFileOk(want.forward.tokenFile, await forwardsNow(cfg, saved.forward))
+    return { ...want, forward: { ...want.forward, share: list } }
+  }
+  tokenFileOk(want.forward.tokenFile, await forwardsNow(cfg, saved.forward))
+  if (flags.yes) return want
+  const again = fresh ? forwardCommand(want.forward, flags, cfg) : `node scripts/grafana.mjs start --share ${listText(want.forward.share)} --yes`
+  if (!process.stdin.isTTY) {
+    console.log(`${no}: no terminal to ask on. ${again} ${later}`)
+    return unchanged()
+  }
+  if (fresh) for (const line of forwardQuestion(want.forward)) console.log(line)
+  for (const line of changeLines(contract, had, want.forward.share)) console.log(line)
+  if (agreed(await ask('send these? [y/N] '))) return want
+  console.log(`${no}: ${again} ${saved.forward ? 'changes it' : 'forwards later'}`)
+  return unchanged()
+}
+
+// Writes what this run asks for into the config file, the rest of it kept, when it is not there
+// already; with `always`, also when it is (the text read is not the file's: a value it could not
+// read was taken out of it).
+function saveConfig(cfg, text, patch, { always = false } = {}) {
+  const was = readSaved(text, cfg.configFile)
+  const same = Object.entries(patch).every(([k, v]) => JSON.stringify(was[k]) === JSON.stringify(v))
+  if (same && !always) return text
+  const next = savedWith(text, patch, cfg.configFile)
+  writable(cfg.configFile)
+  mkdirSync(dirname(cfg.configFile), { recursive: true })
+  const tmp = `${cfg.configFile}.skyggn-${process.pid}.tmp`
+  writeFileSync(tmp, next)
+  renameSync(tmp, cfg.configFile)
+  return next
+}
+
+// The way the stack runs, remembered once it is up by start and up, so a bare start brings back the
+// same stack and its data: the file as it is now, since a start may have changed it.
+function saveWay(cfg, way) {
+  saveConfig(cfg, existsSync(cfg.configFile) ? readFileSync(cfg.configFile, 'utf8') : '', { way })
+}
+
+// What the config file remembers of the collector, as a patch for saveConfig.
+const collectorPatch = want => ({ collector: want.collector, forward: want.forward })
+// and of identity: "keep" only when the stores get it, the key left out otherwise
+const identityPatch = cfg => ({ identity: identityOf(cfg) === 'keep' ? 'keep' : undefined })
+// and of the machine's figures and the card's: each saved only when it is not the default
+const figuresPatch = cfg => ({ machine: machineOf(cfg) === 'off' ? 'off' : undefined, gpu: gpuOf(cfg) === 'on' ? 'on' : undefined })
+
+// Sets what this run acts on: the collector, the forwarding, and Alloy's own port when it is Alloy.
+function useCollector(cfg, want) {
+  cfg.collector = want.collector
+  cfg.forward = want.forward
+  collectorNow = want.collector
+  delete cfg.ports.alloyHttp
+  if (want.collector === 'alloy') cfg.ports.alloyHttp = alloyPort(process.env, cfg.ports)
+}
+
+// --local on a plain collector changes nothing: one line says so.
+const localLine = (flags, want) => { if (flags.local && want.collector !== 'alloy') console.log('nothing forwards: --local leaves the plain collector as it is') }
+
+// Whether start runs the stack under Docker: not beside a native stack that runs; else as startWay
+// judges, a way it stops at counting as none (asked only for an http address, which needs to know).
+function willBeDocker(cfg, flags) {
+  if (SERVICES.some(s => probe(cfg, s))) return false
+  const j = wayHere(cfg, flags, 0)
+  return j.way === 'docker' && !j.stop
+}
+
+// Alloy's port from the environment, or undefined where the offset leaves it none.
+function alloyPortOr(cfg) {
+  try { return alloyPort(process.env, cfg.ports) } catch { return undefined }
+}
+
+async function start(cfg, flags, settingsPath, keep) {
+  if (flags.docker && flags.native) stop('--docker and --native: choose one')
+  // refused before anything starts: a clash or a bad file is no reason to fetch about 768 MB
+  planOn(cfg, flags, settingsPath)
+  // an http loopback remote is this machine natively, and Alloy's own container under Docker:
+  // asked of what would be forwarded to, given now or remembered
+  // (asked again once the list is chosen, before anything is saved)
+  const httpUnderDocker = w => {
+    if (!sends(w) || !/^http:/i.test(w.forward.url) || !willBeDocker(cfg, flags)) return
+    stop(flags.to !== undefined
+      ? '--to with an http loopback address reaches nothing under Docker, where it is alloy\'s own container: give an https address'
+      : `forwarding to ${hideSecrets(w.forward.url)} reaches nothing under Docker, where it is alloy's own container: start --to an https address, --local, or --native`)
+  }
+  httpUnderDocker(keep.want)
+  localLine(flags, keep.want)
+  const want = await askForward(cfg, flags, keep.saved, keep.want)
+  httpUnderDocker(want)
+  try {
+    useCollector(cfg, want)
+  } catch (err) {
+    stop(err.message)
+  }
+  if (sends(want)) tokenFileOk(want.forward.tokenFile, await forwardsNow(cfg, keep.saved.forward))
+  let text = keep.text
+  if (keep.from === 'flag') text = saveConfig(cfg, text, { keepDays: keep.days })
+  text = saveConfig(cfg, text, collectorPatch(want))
+  text = saveConfig(cfg, text, figuresPatch(cfg))
+  saveConfig(cfg, text, identityPatch(cfg))
+  const stack = await startStack(cfg, flags, keep.text)
+  if (stack.way !== 'other') saveWay(cfg, stack.way)
+  // the card's poller starts and stops with a stack that is this command's, natively or under Docker
+  if (stack.way !== 'other') await applyGpu(cfg)
+  queueLeft(cfg, keep.saved, stack.way === 'docker')
+  // only when what is kept was just set or changed, and is so
+  const keeps = (keep.from === 'flag' || stack.changed) && !stack.left ? keepLine(cfg) : ''
+  // stop takes out all that on writes, whichever flags wrote it, and stops the stack whichever way it runs
+  const stopLine = onCommand({ settings: flags.settings }).replace(' on', ' stop')
+  const grafana = `Grafana: http://127.0.0.1:${cfg.ports.grafana}`
+  const sample = 'a sample session: node scripts/grafana.mjs sample'
+
+  // read again: the file may have changed while the stack started
+  const plan = planOn(cfg, flags, settingsPath)
+  const { file, out } = plan
+  let forced = ''
+  if (!out.changed.length) {
+    console.log(`already on in ${file}`)
+    if (plan.account !== undefined) console.log(accountLine(plan))
+    reportsStay(flags, plan, plan.text)
+    managedSays()
+  } else {
+    console.log(`to write in ${file}:`)
+    for (const c of out.changed) console.log(changeLine(c))
+    if (plan.theirs) console.log(theirsLine(plan))
+    if (plan.account !== undefined) console.log(accountLine(plan))
+    let yes = Boolean(flags.yes)
+    if (!yes && !process.stdin.isTTY) {
+      console.log(`nothing written: no terminal to ask on. ${onCommand(flags)} writes it`)
+    } else if (!yes) {
+      yes = agreed(await ask('write these? [y/N] '))
+      if (!yes) console.log(`nothing written: ${onCommand(flags)} writes it later`)
+    }
+    if (!yes) {
+      if (cfg.forward && stack.way !== 'other') console.log(forwardingLine(cfg.forward))
+      console.log(grafana)
+      if (keeps) console.log(keeps)
+      console.log(sample)
+      console.log(`stop the stack: ${stopLine}`)
+      return
+    }
+    forced = forcedLine(cfg, file, plan.text, out.changed)
+    writeSettings(cfg, file, out.text)
+    console.log(existsSync(copyOf(file)) ? `written; ${beforeLine}: ${copyOf(file)}` : 'written')
+    reportsStay(flags, plan, out.text)
+    managedSays()
+  }
+  if (cfg.forward && stack.way !== 'other') console.log(forwardingLine(cfg.forward))
+  console.log(grafana)
+  if (keeps) console.log(keeps)
+  console.log('new Claude Code sessions send to it; a running one starts its export only when started again, but may take other changed settings at once')
+  console.log(sample)
+  console.log(`undo: ${stopLine}`)
+  // stop removes a key --force wrote over, and puts back nothing: say where what it held is
+  if (forced) console.log(forced)
+}
+
+// --- stop: what start did, undone ---
+
+// The compose project's name: the one the environment gives, else the file's own.
+const composeProject = () => process.env.COMPOSE_PROJECT_NAME || (/^name: *(\S+)/m.exec(readText(COMPOSE))?.[1] ?? 'grafana')
+
+// The compose project whose container publishes one of these ports on this machine, or ''.
+function projectOn(ports) {
+  const r = spawnSync('docker', ['ps', '--format', '{{.Label "com.docker.compose.project"}}\t{{.Ports}}'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })
+  if (r.status !== 0) return ''
+  for (const row of r.stdout.split('\n')) {
+    const [project, published = ''] = row.split('\t')
+    if (project && ports.some(p => published.includes(`:${p}->`))) return project
+  }
+  return ''
+}
+
+// The line for a stack this command cannot stop from here: what runs, and what stops it.
+function stillLine(cfg, others, docker, again) {
+  const who = others.length === SERVICES.length ? `the stack at http://127.0.0.1:${cfg.ports.grafana}` : listed(others)
+  const it = others.length === SERVICES.length || others.length === 1 ? 'it' : 'them'
+  if (docker.why === 'Docker refuses this shell') {
+    return `still running: ${who}, not started by this command, and Docker refuses this shell. If Docker runs ${it}: log in again (or run newgrp docker), then ${again} again`
+  }
+  if (docker.ok) {
+    const project = projectOn(others.map(s => cfg.ports[READY_PORT[s]]))
+    if (project) {
+      const not = project === composeProject() ? '' : `, not ${composeProject()}`
+      return `still running: ${who}, Docker compose project ${project}${not}: docker compose -p ${project} -f ${COMPOSE} down stops ${it}`
+    }
+    return `still running: ${who}, started neither by this command nor by Docker here: stop ${it} where ${it === 'it' ? 'it was' : 'they were'} started`
+  }
+  return `still running: ${who}, not started by this command: stop ${it} where ${it === 'it' ? 'it was' : 'they were'} started`
+}
+
+async function stopCmd(cfg, flags, settingsPath) {
+  const part = ['reports', 'claude-only', 'skyggn-only', 'no-traces', 'details', 'force'].find(f => flags[f])
+  if (part) stop(`stop takes all of on's keys out: --${part} is not for it (off --reports, --claude-only and --skyggn-only take out a part)`)
+  // refused as off refuses, before anything is stopped
+  const { file, out } = planOff(cfg, {}, settingsPath)
+  tidyMark(file)
+  if (out.changed.length) writeOff(cfg, file, out)
+  else console.log(out.kept.length || out.account !== undefined ? `nothing to remove in ${file}` : `export and sending already off in ${file}`)
+  for (const k of out.kept) console.log(keptLine(k))
+  if (out.account !== undefined) console.log(ownLine(out.account))
+
+  let left = false
+  const ran = []
+  if (SERVICES.some(s => probe(cfg, s))) {
+    const native = await stopAll(cfg)
+    if (native.stopped.length) {
+      console.log(`stopped ${native.names.join(', ')}`)
+      ran.push('native')
+    }
+    for (const line of native.left) console.log(`still running: ${line}`)
+    left = native.left.length > 0
+  }
+  const docker = dockerHere()
+  let downFailed = false
+  // the project can run elsewhere too, on other ports: only the one on these ports is meant
+  const here = SERVICES.map(s => cfg.ports[READY_PORT[s]])
+  if (docker.ok && composeRunning() && projectOn(here) === composeProject()) {
+    const r = spawnSync('docker', ['compose', ...composeArgs(), 'down'], {
+      encoding: 'utf8', timeout: 180000, env: { ...process.env, ...portEnv(cfg) }, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    if (r.status === 0) {
+      console.log(`stopped the Docker stack (compose project ${composeProject()})`)
+      ran.push('docker')
+    } else {
+      const last = `${r.stdout}${r.stderr}`.trim().split('\n').filter(Boolean).pop() ?? (r.error ? r.error.message : `exited ${r.status}`)
+      // the line names the command to try again: what still answers is this project's
+      console.log(`still running: ${composeDown()} failed: ${last.trim()}`)
+      left = downFailed = true
+    }
+  }
+  // the card's poller stops with the stack, whichever way it ran
+  if (await stopGpu(cfg)) {
+    console.log('stopped the GPU poller')
+    if (!ran.length) ran.push('gpu')
+  }
+  const others = await strangers(cfg)
+  if (others.length && !downFailed) {
+    console.log(stillLine(cfg, others, docker, onCommand({ settings: flags.settings }).replace(' on', ' stop')))
+    left = true
+  }
+  if (!ran.length && !left) console.log('nothing was running')
+  if (ran.includes('native')) console.log(`data kept in ${cfg.data}; node scripts/grafana.mjs reset --yes deletes it`)
+  if (ran.includes('docker')) console.log(`data kept in Docker's volumes; ${composeDownData()} deletes it`)
+  if (out.changed.length) console.log('sessions already running keep their export until they end, and skyggn\'s sending until /reload-plugins')
+  if (left) process.exitCode = 1
+}
+
+// A made-up session, sent as Claude Code and skyggn would send one; its ids start `sample-`, and
+// the dashboards show it only with Sample: shown.
+async function sample(cfg) {
+  const lib = join(ROOT, 'scripts', 'lib', 'grafana-demo.mjs')
+  if (!existsSync(lib)) stop('scripts/lib/grafana-demo.mjs is missing: there is no sample session')
+  samePorts(cfg)
+  // asked of the port itself, not the pid files, so a stack run by Docker counts too
+  const otlp = `http://127.0.0.1:${cfg.ports.otlpHttp}`
+  try {
+    const res = await fetch(`${otlp}/v1/logs`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(2000),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  } catch {
+    stop(`nothing takes OTLP at ${otlp}: node scripts/grafana.mjs start`)
+  }
+  const { demoPayloads } = await import(pathToFileURL(lib).href)
+  const payloads = demoPayloads({ now: Date.now() })
+  const sent = {}
+  for (const [kind, path] of [['metrics', '/v1/metrics'], ['traces', '/v1/traces'], ['logs', '/v1/logs']]) {
+    for (const body of payloads[kind] ?? []) {
+      const res = await fetch(`${otlp}${path}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+      })
+      if (!res.ok) stop(`the stack refused the sample's ${kind}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
+      sent[kind] = (sent[kind] ?? 0) + 1
+    }
+  }
+  console.log(`sent ${sent.logs ?? 0} logs, ${sent.metrics ?? 0} metrics and ${sent.traces ?? 0} traces bodies`)
+  console.log(`open http://127.0.0.1:${cfg.ports.grafana}/d/skyggn-overview?var-sample=shown`)
+}
+
+// Deletes only what `up` makes there, then the folder if that leaves it empty: anything else
+// someone keeps in it stays.
+async function reset(cfg, yes) {
+  if (!existsSync(cfg.data)) {
+    console.log(`nothing to delete: ${cfg.data} does not exist`)
+    return
+  }
+  if (foreign(cfg)) stop(notOurs(cfg, 'deleted'))
+  const others = readdirSync(cfg.data).filter(e => !OWN.includes(e))
+  // while something of the person's own stays in it, the folder keeps the stack's mark: the next up still knows it
+  const ours = OWN.filter(e => existsSync(join(cfg.data, e)) && !(e === MARK && others.length > 0))
+  // an empty folder the stack never marked was made by someone else, and stays
+  if (!ours.length) {
+    console.log(`nothing to delete in ${cfg.data}`)
+    return
+  }
+  const kept = others.length ? `; kept: ${others.join(', ')}` : ''
+  // beside this project's Docker stack nothing is deleted: its collector mounts conf-alloy from
+  // here, and reset stops the native stack alone
+  if (!SERVICES.some(s => alive(cfg, s)) && (await strangers(cfg)).length && ownCompose(cfg)) {
+    const what = `the Docker stack runs (compose project ${composeProject()})${collectorNow === 'alloy' ? `, its collector reading ${join(cfg.data, ALLOY_CONF)}` : ''}`
+    if (yes) stop(`${what}: nothing deleted; ${composeDown()} stops it, then reset --yes deletes ${cfg.data}`)
+    console.log(`${what}: reset deletes nothing while it runs; ${composeDown()} stops it, then reset --yes deletes in ${cfg.data}: ${ours.join(', ')}${kept}`)
+    return
+  }
+  // what waits for each remote goes too: asked of Alloy, before it stops, for the one it forwards
+  // to; the others' queues are known by their size on disk alone
+  const queues = queuesHere(cfg, runningCollector(cfg)?.forward)
+  const current = queues.find(q => q.current)
+  const waiting = current ? await waitingNow(savedPort(cfg)) : null
+  // a queue that holds nothing is not named: its files are Alloy's bookkeeping, not records
+  const queueLines = verb => queues.flatMap(q => {
+    const held = q.current && waiting !== null ? waiting : q.held
+    if (held === 0) return []
+    if (held !== null) return [verb ? `deleting what waited for ${q.who}: ${bytes(held)}` : `${bytes(held)} waits for ${q.who}: reset --yes deletes it`]
+    return [verb ? `the queue for ${q.who} goes too: ${q.dir} (${size(folderSize(q.dir))} on disk)` : `the queue for ${q.who} is in ${q.dir} (${size(folderSize(q.dir))} on disk): reset --yes deletes it`]
+  })
+  if (!yes) {
+    const bytes = ours.reduce((n, e) => n + folderSize(join(cfg.data, e)), 0)
+    for (const line of queueLines(false)) console.log(line)
+    console.log(`would stop the stack and delete in ${cfg.data}: ${ours.join(', ')} (${size(bytes)})${kept}; add --yes`)
+    return
+  }
+  const { stopped, left, names } = await stopAll(cfg)
+  if (await stopGpu(cfg)) names.push('the GPU poller')
+  if (names.length) console.log(`stopped ${names.join(', ')}`)
+  // a store still running would go on writing into what is deleted under it
+  if (left.length) stop(`${left.join('; ')}: nothing deleted`)
+  for (const line of queueLines(true)) console.log(line)
+  for (const e of ours) rmSync(join(cfg.data, e), { recursive: true, force: true })
+  let removed = false
+  try {
+    rmdirSync(cfg.data)
+    removed = true
+  } catch {}
+  console.log(removed ? `deleted ${cfg.data}` : `deleted ${ours.join(', ')} in ${cfg.data}${kept}`)
+}
+
+// The config file with a forward.share it cannot read taken out, the rest as it is: share <groups>
+// writes over such a value, as the line that stops the other commands says. Any other fault throws.
+// `took` says a value was taken out, so what is saved next must be written whatever it equals.
+function withoutShare(text, file) {
+  try {
+    return { text, saved: readSaved(text, file), took: false }
+  } catch (err) {
+    if (err.message !== unreadShare(file)) throw err
+    const data = JSON.parse(text)
+    delete data.forward.share
+    const plain = `${JSON.stringify(data, null, 2)}\n`
+    return { text: plain, saved: readSaved(plain, file), took: true }
+  }
+}
+
+// `share` alone shows what a saved remote is sent and what not, read from the contract; `share
+// <groups>` sets it and `share none` sends nothing, the remote kept. A list that gains a group asks
+// first on a terminal, naming what starts and what stops, and needs --yes without one. Saved in the
+// config file, then handed to the collector alone, which restarts when this command's stack runs
+// sending to that remote; a stack that is down, or not this command's, is not started.
+async function shareCmd(words, flags) {
+  const extra = Object.keys(flags).filter(f => flags[f] !== undefined && f !== 'yes')
+  if (extra.length) stop(`--${extra[0]} is not for share: share [<groups>] [--yes]`)
+  if (words.length > 1) stop('share takes one list, such as share usage,sessions,requests')
+  const contract = readContract(ROOT)
+  let cfg
+  try { cfg = config() } catch (err) { stop(err.message) }
+  let want
+  if (words.length) {
+    const file = tokenFileOf(cfg)
+    const { list, refusal } = parseGroups(words[0], contract, { tokenFile: file, how: howToken(file) })
+    if (refusal) stop(refusal)
+    want = list
+  }
+  // share alone stops on a saved list it cannot read, as status does; share <groups> and share none
+  // write over it
+  let text = ''
+  try {
+    if (existsSync(cfg.configFile)) text = readFileSync(cfg.configFile, 'utf8')
+  } catch (err) {
+    stop(`${cfg.configFile} cannot be read: ${err.code ?? err.message}`)
+  }
+  const before = text
+  let saved
+  let took = false
+  try {
+    ({ text, saved, took = false } = want ? withoutShare(text, cfg.configFile) : { text, saved: readSaved(text, cfg.configFile) })
+  } catch (err) {
+    stop(err.message)
+  }
+  const had = saved.forward
+  if (!want) {
+    // with no remote the list is shown all the same: the groups a first start could pick
+    const shown = shareList(contract, had?.share ?? [], had?.label)
+    if (!had) shown[0] = 'no remote: start --to <address> --user <id> first'
+    for (const line of shown) console.log(line)
+    return
+  }
+  if (!had) stop('share sets what goes to a remote: start --to <address> --user <id> first')
+  if (listText(had.share) === listText(want) && JSON.parse(text).forward?.share !== undefined) return console.log(`share already ${listText(want)}: nothing changed`)
+  const { starts } = listChange(contract, had.share, want)
+  if (starts.length && !flags.yes) {
+    if (!process.stdin.isTTY) stop(`nothing changed: no terminal to ask on. share ${listText(want)} --yes changes it`)
+    for (const line of changeLines(contract, had.share, want)) console.log(line)
+    if (!agreed(await ask('send these? [y/N] '))) return console.log(`nothing changed: share ${listText(want)} --yes changes it`)
+  }
+  const forward = { ...had, share: want }
+  // what the collector runs by, as start would set it
+  cfg.retentionDays = keepDays({ saved }).days
+  cfg.identity = saved.identity
+  cfg.machine = saved.machine
+  cfg.gpu = saved.gpu
+  cfg.had = { collector: saved.collector, forward: had }
+  try { useCollector(cfg, { collector: saved.collector, forward }) } catch (err) { stop(err.message) }
+  samePorts(cfg)
+  const native = SERVICES.every(s => alive(cfg, s)) && oneRemote(runningCollector(cfg)?.forward, had)
+  const others = native ? [] : await strangers(cfg)
+  const docker = !native && !SERVICES.some(s => alive(cfg, s)) && others.length === SERVICES.length && ownCompose(cfg)
+  // what a restart needs is checked before anything is saved: a refusal leaves the list and the stack as they were
+  if ((native || docker) && sends(cfg)) tokenFileOk(had.tokenFile, await forwardsNow(cfg, had))
+  saveConfig(cfg, text, { forward }, { always: took })
+  if (native) {
+    await applyCollector(cfg)
+    await up(cfg, { brief: true })
+  } else if (docker) await startStack(cfg, {}, before)
+  else {
+    // nothing changes at the remote until that start
+    const running = others.length || SERVICES.some(s => alive(cfg, s))
+    return console.log(`remembered: the next start sends ${listWords(want)}${running ? '; until then the running collector sends what it did' : ''}`)
+  }
+  console.log(forwardingLine(forward))
+}
+
+// Whether two forwardings go to one remote: the same address, user and token file.
+const oneRemote = (a, b) => Boolean(a && b) && a.url === b.url && a.user === b.user && a.tokenFile === b.tokenFile
+
+// --- the token: put in its file, asked for unseen ---
+
+const lstatOr = file => { try { return lstatSync(file) } catch { return undefined } }
+
+// One line read from the terminal with nothing shown: raw mode is on before the prompt is printed,
+// so the terminal echoes nothing of it. Enter ends it; Ctrl-C, or Ctrl-D on an empty line, cancels
+// (`canceled` says which).
+// After the end, what the terminal still holds is read for a moment more and dropped, so the rest
+// of a paste that comes with it never reaches the shell; `more` says whether anything but a line end
+// came after. A line that comes later is the shell's.
+function askUnseen(prompt) {
+  return new Promise(done => {
+    const input = process.stdin
+    let text = ''
+    let ended = false
+    let more = false
+    let canceled = false
+    const cooked = () => { try { input.setRawMode(false) } catch {} }
+    process.once('exit', cooked)
+    const onData = chunk => {
+      for (const ch of chunk) {
+        if (ended) { if (ch !== '\r' && ch !== '\n') more = true; continue }
+        if (ch === '\r' || ch === '\n') end()
+        else if (ch === '\u0003' || (ch === '\u0004' && !text)) { canceled = ch === '\u0003' ? 'ctrl-c' : 'ctrl-d'; end() }
+        else if (ch === '\u0004') continue
+        else if (ch === '\u007f' || ch === '\b') text = text.slice(0, -1)
+        else text += ch
+      }
+    }
+    const end = () => {
+      ended = true
+      setTimeout(() => {
+        input.off('data', onData)
+        cooked()
+        input.pause()
+        process.stdout.write('\n')
+        done({ text: canceled ? '' : text, more, canceled })
+        text = ''
+      }, 200)
+    }
+    input.setRawMode(true)
+    input.setEncoding('utf8')
+    input.on('data', onData)
+    input.resume()
+    process.stdout.write(prompt)
+  })
+}
+
+// All a pipe holds, up to 64 KB: more is no token. Null when it held more.
+function readPipe() {
+  return new Promise(done => {
+    const chunks = []
+    let size = 0
+    process.stdin.on('data', c => { size += c.length; if (size <= 65536) chunks.push(c) })
+    process.stdin.on('end', () => done(size > 65536 ? null : Buffer.concat(chunks).toString('utf8')))
+    process.stdin.on('error', () => done(''))
+  })
+}
+
+// The temporary files of a write a kill ended, beside the token file: the person's own, by a
+// process that no longer runs (or this one's pid, which has written nothing yet), taken away.
+function clearStale(file, uid) {
+  let names = []
+  try { names = readdirSync(dirname(file)) } catch { return }
+  for (const { name, pid } of staleTemps(names, file)) {
+    let running = pid !== process.pid
+    if (running) try { process.kill(pid, 0) } catch (err) { running = err.code === 'EPERM' }
+    const st = lstatOr(join(dirname(file), name))
+    if (!running && st?.isFile() && (uid === undefined || st.uid === uid)) rmSync(join(dirname(file), name), { force: true })
+  }
+}
+
+const SECRET_FS = { existsSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync }
+
+// `token`: the remote's token, asked for with nothing shown (or read from a pipe with --stdin), put
+// in its file readable by the person alone, the folder too; never in an argument, a variable or a
+// printed line. `--remove` deletes the file, `--yes` replaces one.
+async function tokenCmd(words, flags) {
+  if (words.length) stop('token takes no word (not shown): a token typed on the command line is in your shell\'s history, so take it out of there, and replace the token if others can read that history')
+  const own = ownFlagRefusal('token', flags)
+  if (own) stop(own)
+  if (flags.remove && flags.stdin) stop('--remove and --stdin: choose one')
+  let cfg
+  try { cfg = config() } catch (err) { stop(err.message) }
+  const { saved } = savedKeep(cfg)
+  // the file forwarding reads: --token-file, else the one remembered, else the default beside the config file
+  const file = tokenFileOf(cfg, flags['token-file'] ?? saved.forward?.tokenFile)
+  const uid = process.getuid?.()
+  const remembered = saved.forward?.tokenFile === file
+  if (flags.remove) {
+    const st = lstatOr(file)
+    if (!st) return console.log(`no token file at ${file}: nothing to delete`)
+    let text = ''
+    // read only to see that it holds one token: a file of another shape is not deleted
+    if (st.isFile() && (uid === undefined || st.uid === uid)) {
+      if (st.size > 65536) text = 'more\nthan a token'
+      else try { text = readFileSync(file, 'utf8') } catch (err) { stop(`${file} cannot be read: ${err.code ?? err.message}: nothing deleted`) }
+    }
+    const no = removeRefusal(file, st, uid, text)
+    text = ''
+    if (no) stop(no)
+    rmSync(file)
+    console.log(`deleted ${file}`)
+    // the Alloy line only while Alloy forwards: with none running the next start refuses for the file
+    if (remembered) console.log(`forwarding to ${hideSecrets(saved.forward.url)} is still remembered: ${(await forwardsNow(cfg, saved.forward)) ? 'alloy goes on with the token it read last' : 'start needs a token file again'}; start --local stops it`)
+    return
+  }
+  // where it goes is checked before it is asked for, and again before it is written
+  // a folder that is missing: the nearest one there is held to the folder's rule
+  const near = () => {
+    let path = dirname(file)
+    while (!statOr(path) && dirname(path) !== path) path = dirname(path)
+    return { path, st: statOr(path) }
+  }
+  const where = () => writeRefusal(file, lstatOr(file), statOr(dirname(file)), uid, Boolean(flags.yes), near())
+  if (where()) stop(where())
+  let raw
+  if (flags.stdin) {
+    if (process.stdin.isTTY) stop('--stdin reads a pipe: run token alone to type it unseen')
+    raw = await readPipe()
+    if (raw === null) stop('that is longer than a token: nothing written')
+  } else {
+    if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== 'function') stop('no terminal to ask on: pipe the token in with token --stdin')
+    const typed = await askUnseen(`token for ${file} (not shown): `)
+    if (typed.canceled) stop('nothing written', typed.canceled === 'ctrl-c' ? 130 : 1)
+    if (typed.more) stop('more than one line came: nothing written, and nothing of it was shown')
+    raw = typed.text
+  }
+  const got = tokenFrom(raw)
+  raw = ''
+  if (got.refused) stop(got.refused)
+  if (where()) stop(where())
+  clearStale(file, uid)
+  let made
+  try {
+    made = writeSecret(file, got.token, SECRET_FS)
+  } catch (err) {
+    stop(`could not write ${file} (${err.code ?? err.message}): nothing written`)
+  }
+  const mode = path => (statSync(path).mode & 0o777).toString(8)
+  if (made) console.log(`made ${made}, yours alone (mode ${mode(made)})`)
+  console.log(`token written to ${file}, readable by you alone (mode ${mode(file)})`)
+  if (remembered) {
+    // Alloy natively reads the file again within a minute; a container holds the file it was given
+    const running = runningCollector(cfg)?.forward
+    console.log(running?.tokenFile === file ? 'alloy reads the new token within a minute' : 'start takes the new token')
+  }
+}
+
+// --- this machine's label at the remote ---
+
+// `label <name>` sets this machine's label, `label --none` takes it off: remembered in the forward
+// block of the config file, and handed to the collector alone, which restarts when this command's
+// stack runs forwarding to that remote; a stack that is down, or not this command's, is not started.
+async function labelCmd(words, flags) {
+  const own = ownFlagRefusal('label', flags)
+  if (own) stop(own)
+  if (flags.none && words.length) stop('label <name> and --none: choose one')
+  if (!flags.none && words.length !== 1) stop('label takes one name, such as label desk; label --none takes it off')
+  let cfg
+  try { cfg = config() } catch (err) { stop(err.message) }
+  const { text, saved } = savedKeep(cfg)
+  const had = saved.forward
+  const name = flags.none ? undefined : words[0]
+  const file = had?.tokenFile ?? tokenFileOf(cfg)
+  if (name !== undefined) {
+    const no = labelRefusal(name, file, tokenCommand(cfg, file))
+    if (no) stop(no)
+  }
+  if (!had) {
+    if (name === undefined) return console.log('no label set: nothing changed')
+    stop('a label rides on forwarding: start --to <address> --user <id> --label <name> first')
+  }
+  if (had.label === name) return console.log(name ? `label already ${name}: nothing changed` : 'no label set: nothing changed')
+  const { label: _, ...rest } = had
+  const forward = { ...rest, ...(name ? { label: name } : {}) }
+  const patch = { forward }
+  // what the collector runs by, as start would set it
+  cfg.retentionDays = keepDays({ saved }).days
+  cfg.identity = saved.identity
+  cfg.machine = saved.machine
+  cfg.gpu = saved.gpu
+  cfg.had = { collector: saved.collector, forward: had }
+  try { useCollector(cfg, { collector: saved.collector, forward }) } catch (err) { stop(err.message) }
+  samePorts(cfg)
+  // the label goes only with something sent: with nothing sent the collector has nothing to restart for
+  const native = sends(cfg) && SERVICES.every(s => alive(cfg, s)) && oneRemote(runningCollector(cfg)?.forward, had)
+  const docker = sends(cfg) && !native && !SERVICES.some(s => alive(cfg, s)) && (await strangers(cfg)).length === SERVICES.length && ownCompose(cfg)
+  if (native || docker) {
+    // what a restart needs is checked before anything stops: a refusal leaves the label and the stack as they were
+    tokenFileOk(had.tokenFile, await forwardsNow(cfg, had))
+    saveConfig(cfg, text, patch)
+    if (native) {
+      await applyCollector(cfg)
+      await up(cfg, { brief: true })
+    } else await startStack(cfg, {}, text)
+  } else {
+    saveConfig(cfg, text, patch)
+    // nothing changes at the remote until that start: no line about new series
+    // the label goes only with something sent: with nothing sent it waits for the groups share picks
+    if (!had.share.length) return console.log(name ? `label ${name} remembered: it goes with the groups share picks` : `label taken off (was ${had.label})`)
+    return console.log(name ? `label ${name} remembered, as service.instance.id: the next start sends it` : `label taken off (was ${had.label}): the next start sends none`)
+  }
+  console.log(labelChangeLine(name))
+}
+
+// The usage report and note's pure part, loaded only by those two, as the sample's is.
+const usageLib = () => import('./lib/grafana-usage.mjs')
+
+// The usage report: read-only questions to the stack's Prometheus and Loki on this command's
+// ports; what is asked and printed is in scripts/lib/grafana-usage.mjs.
+async function usageCmd(words, flags) {
+  const { askUrl, gather, usageArgs, usageQueries, usageReport } = await usageLib()
+  if (Object.keys(flags).some(k => flags[k] !== undefined)) stop('usage takes no flags: node scripts/grafana.mjs usage [hours] [session]')
+  let args
+  let cfg
+  try {
+    args = usageArgs(words)
+    cfg = config()
+  } catch (err) {
+    stop(err.message)
+  }
+  samePorts(cfg)
+  for (const s of ['prometheus', 'loki']) {
+    if (!(await answers(cfg, s))) stop(`the stack is not running here: ${s} does not answer at 127.0.0.1:${cfg.ports[s]} (node scripts/grafana.mjs start)`)
+  }
+  const now = Date.now()
+  const ask = async q => {
+    const store = q.store === 'prometheus' ? 'prometheus' : 'loki'
+    let res
+    let text
+    try {
+      // the store on this command's port answers, never one it would send the question on to
+      res = await fetch(askUrl(cfg.ports, q, now), { redirect: 'error', signal: AbortSignal.timeout(q.store === 'prometheus' ? 30000 : 60000) })
+      text = await res.text()
+    } catch (err) {
+      stop(`${store} did not answer a question at 127.0.0.1:${cfg.ports[store]}: ${err.cause?.message ?? err.message}`)
+    }
+    if (!res.ok) stop(`${store} refused a question: HTTP ${res.status} ${text.slice(0, 200).replace(/\s+/g, ' ').trim()}`)
+    try {
+      return JSON.parse(text).data?.result ?? []
+    } catch {
+      stop(`${store} at 127.0.0.1:${cfg.ports[store]} did not answer with JSON: is it the stack's ${store}?`)
+    }
+  }
+  const queries = usageQueries(args)
+  const answered = await gather(ask, queries, { hours: args.hours, end: BigInt(now) * 1000000n })
+  for (const line of usageReport(args, queries, answered)) console.log(line)
+}
+
+// A note: one annotation in the stack's Grafana, tagged skyggn, through its visitor with no login
+// (an Editor unless SKYGGN_GRAFANA_ANONYMOUS_ROLE says otherwise): no new credential.
+async function noteCmd(words, flags) {
+  const { noteAnswer, noteBody } = await usageLib()
+  const other = Object.keys(flags).filter(k => k !== 'at' && flags[k] !== undefined)
+  if (other.length) stop(`--${other[0]} is not for note: node scripts/grafana.mjs note "<words>" [--at <time>]`)
+  let body
+  let cfg
+  try {
+    body = noteBody(words, flags.at)
+    cfg = config()
+  } catch (err) {
+    stop(err.message)
+  }
+  samePorts(cfg)
+  if (!(await answers(cfg, 'grafana'))) stop(`the stack is not running here: grafana does not answer at 127.0.0.1:${cfg.ports.grafana} (node scripts/grafana.mjs start)`)
+  let res
+  try {
+    // posted to this command's Grafana alone, never again to an address it is sent on to
+    res = await fetch(`http://127.0.0.1:${cfg.ports.grafana}/api/annotations`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(10000),
+    })
+  } catch (err) {
+    stop(`grafana did not take the note: ${err.cause?.message ?? err.message}`)
+  }
+  const told = noteAnswer(res.status, await res.text(), body.time)
+  if (!told.ok) stop(told.line)
+  console.log(told.line)
+}
+
+// --- the dashboards for a Grafana Cloud stack, pushed with gcx ---
+
+// The pure part of cloud learn and cloud files, loaded only by them.
+const cloudLib = () => import('./lib/grafana-cloud.mjs')
+// A value of gcx's answer as the terminal shows it: a control character becomes ?.
+const plain = s => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
+// What gcx may print before its answer is taken for no list of data sources.
+const GCX_MOST = 16 * 1024 * 1024
+
+// How long gcx has to answer: SKYGGN_GRAFANA_GCX_SECONDS, else 60 seconds (lib.gcxSecondsOf).
+function gcxSeconds(lib) {
+  const { seconds, wrong } = lib.gcxSecondsOf(process.env.SKYGGN_GRAFANA_GCX_SECONDS)
+  if (wrong) stop(`${wrong}: nothing written`)
+  return seconds
+}
+
+// gcx's list of a context's data sources: gcx run as a child in `cwd`, with the allow-list's
+// environment alone, in a process group of its own, and its stdout alone read; its stderr reaches
+// the terminal as gcx wrote it. `{ how, code, signal, out }`: `how` is 'missing' when it could not
+// be run, 'late' when it did not end in time, 'interrupted' at a Ctrl-C and 'long' past GCX_MOST,
+// each of those three with gcx's process group killed: gcx and every process of its own still in
+// that group, not one that left it (a child gcx started in a session of its own); else `how` is
+// undefined, and nothing is killed.
+function gcxList(lib, name, cwd, seconds) {
+  return new Promise(done => {
+    let settled = false
+    let how
+    const chunks = []
+    let size = 0
+    const child = spawn('gcx', lib.gcxArgs(name), { cwd, env: lib.gcxEnv(process.env), stdio: ['ignore', 'pipe', 'inherit'], detached: true })
+    const kill = why => {
+      how = why
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    }
+    const onInt = () => { process.stdout.write('\n'); kill('interrupted') }
+    const limit = setTimeout(() => kill('late'), seconds * 1000)
+    const end = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(limit)
+      process.off('SIGINT', onInt)
+      done(result)
+    }
+    process.on('SIGINT', onInt)
+    // said once a Ctrl-C is taken here
+    console.log(`asking gcx for the data sources of context ${name} (it has ${seconds} s to answer)`)
+    child.on('error', err => end({ how: 'missing', err }))
+    child.stdout.on('data', c => {
+      size += c.length
+      if (size > GCX_MOST) kill('long')
+      else chunks.push(c)
+    })
+    child.on('close', (code, signal) => end({ how, code, signal, out: Buffer.concat(chunks).toString('utf8') }))
+  })
+}
+
+// A source as the person sees it among the candidates.
+const sourceText = s => `${plain(s.name)} (uid ${plain(s.uid)})${s.default ? ', the stack\'s default' : ''}`
+
+// `cloud learn <context>`: what the context's stack lists, through gcx, and the person's pick for
+// each picker, kept as uids in the target file after a typed yes; at a terminal alone.
+async function cloudLearn(lib, cfg, name) {
+  const file = lib.targetFile(cfg, name)
+  // stdin to read the answers from, stdout to show the sources and the questions on
+  if (!process.stdin.isTTY || !process.stdout.isTTY) stop(`no terminal to ask on: run ${lib.cloudCommand('learn', name)} in your own terminal; nothing written`)
+  const seconds = gcxSeconds(lib)
+  // gcx runs in a folder made for this run alone, empty, so it reads no .gcx.yaml (it reads one only
+  // in the folder it runs from), and removed once gcx has ended: learn writes nothing but the target file
+  let cwd
+  try {
+    cwd = mkdtempSync(join(tmpdir(), 'skyggn-gcx-'))
+  } catch (err) {
+    stop(`could not make a folder for gcx to run in under ${tmpdir()} (${err.code ?? err.message}): nothing written`)
+  }
+  let got
+  try {
+    got = await gcxList(lib, name, cwd, seconds)
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+  if (got.how === 'missing') stop(got.err?.code === 'ENOENT' ? 'gcx is not on the PATH: install it as Grafana\'s docs say; nothing written' : `gcx could not be run (${got.err?.code ?? got.err?.message}): nothing written`)
+  if (got.how === 'interrupted') stop('nothing written')
+  if (got.how === 'late') stop(`gcx did not answer in ${seconds} s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)`)
+  if (got.how === 'long') stop('gcx answered more than a list of data sources: nothing written')
+  if (got.code !== 0) stop(`gcx did not list the data sources of context ${name} (${got.signal ? `ended by ${got.signal}` : `exit ${got.code}`}): nothing written; its own words, if it said any, are above`)
+  let picked
+  try {
+    picked = lib.pickSources(JSON.parse(got.out))
+  } catch {
+    stop('gcx did not answer with a list of data sources: nothing written')
+  }
+  const missing = picked.filter(p => !p.sources.length)
+  if (missing.length) stop(`context ${name} lists no ${missing.map(p => `${p.type} data source (the ${p.label} picker's)`).join(' and no ')}: nothing written`)
+  const picks = {}
+  for (const p of picked) {
+    if (p.sources.length === 1) {
+      console.log(`${p.label} (${p.type}): ${sourceText(p.sources[0])}, the only one`)
+      picks[p.name] = p.sources[0]
+      continue
+    }
+    console.log(`${p.label} (${p.type}), ${p.sources.length} data sources:`)
+    p.sources.forEach((s, i) => console.log(`  ${i + 1}. ${sourceText(s)}`))
+    const answer = await ask(`${p.label}: which? (Enter takes 1) `)
+    if (answer === null) stop('nothing written')
+    const said = answer.trim() || '1'
+    if (!/^\d+$/.test(said) || Number(said) < 1 || Number(said) > p.sources.length) stop(`"${plain(said)}" is none of 1 to ${p.sources.length}: nothing written`)
+    picks[p.name] = p.sources[Number(said) - 1]
+  }
+  const yes = await ask(`keep these for context ${name} in ${file}? [y/N] `)
+  if (yes === null) stop('nothing written')
+  if (!agreed(yes)) return console.log('nothing written')
+  clearStale(file, process.getuid?.())
+  // the highest folder of the target file's that is not there yet, so a write that fails takes away
+  // the folders it made
+  let made
+  for (let d = dirname(file); !existsSync(d) && d !== dirname(d); d = dirname(d)) made = d
+  try {
+    writeSecret(file, JSON.stringify(lib.targetOf(picks), null, 2), SECRET_FS)
+  } catch (err) {
+    if (made) for (let d = dirname(file); ; d = dirname(d)) { try { rmdirSync(d) } catch { break } if (d === made) break }
+    stop(`could not write ${file} (${err.code ?? err.message}): nothing written`)
+  }
+  console.log(`kept in ${file}, readable by you alone (mode ${(statSync(file).mode & 0o777).toString(8)}): ${lib.cloudCommand('files', name)} writes the dashboards for it`)
+}
+
+// The committed resources of one folder of the repository, each with its file's name.
+const committed = dir => readdirSync(join(ROOT, dir)).filter(f => f.endsWith('.json')).sort()
+  .map(f => ({ file: f, resource: JSON.parse(readFileSync(join(ROOT, dir, f), 'utf8')) }))
+
+// `cloud files <context>`: the committed Folder and dashboards, each picker's `current` set from the
+// target file, written into the push folder, whose older copies of those files are removed first;
+// then the gcx line that pushes the whole folder. A push folder holding anything else (a dashboard
+// left from an older push, a file of the person's) is refused, naming each, and nothing is written.
+// What it prints names the types it set, never a uid or a data source's name.
+async function cloudFiles(lib, cfg, name) {
+  const file = lib.targetFile(cfg, name)
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    stop(err.code === 'ENOENT' ? `no target file for context ${name} at ${file}: ${lib.cloudCommand('learn', name)} writes it` : `${file} cannot be read: ${err.code ?? err.message}`)
+  }
+  const wrong = lib.targetWrong(text, file)
+  if (wrong) stop(wrong)
+  let files
+  try {
+    files = lib.manifestsFor([...committed(join('grafana', 'folders')), ...committed(join('grafana', 'dashboards'))], JSON.parse(text))
+  } catch (err) {
+    stop(`${err.message}: nothing written`)
+  }
+  const names = files.map(f => f.file)
+  if (new Set(names).size !== names.length) stop(`two committed files share a name (${names.join(', ')}): nothing written`)
+  const folder = lib.pushFolder(cfg, name)
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    // a folder made just now holds nothing, so a refusal here leaves nothing written
+    const stray = lib.strayFiles(readdirSync(folder), names)
+    if (stray.length) {
+      const them = stray.length > 1 ? 'them' : 'it'
+      stop(`${folder} holds ${stray.map(plain).join(', ')}, which cloud files does not write, and the gcx line pushes the whole folder: remove ${them}, then run ${lib.cloudCommand('files', name)} again; nothing written`)
+    }
+    for (const n of names) {
+      const st = lstatOr(join(folder, n))
+      if (st && !st.isFile()) stop(`${join(folder, n)} is not a file: nothing written`)
+    }
+    for (const n of names) rmSync(join(folder, n), { force: true })
+    for (const f of files) writeFileSync(join(folder, f.file), `${JSON.stringify(f.resource, null, 2)}\n`, { mode: 0o600 })
+  } catch (err) {
+    if (err instanceof Stop) throw err
+    stop(`could not write ${folder} (${err.code ?? err.message})`)
+  }
+  const dashboards = files.filter(f => f.resource?.kind === 'Dashboard').length
+  console.log(`wrote ${folder}: the Folder and ${dashboards} dashboards, each prometheus, loki and tempo picker set to the source cloud learn kept for context ${name}`)
+  console.log('push it with gcx:')
+  console.log(`  ${lib.gcxLine(name, folder)}`)
+}
+
+async function cloudCmd(words, flags) {
+  const given = Object.keys(flags).filter(k => flags[k] !== undefined)
+  if (given.length) stop(`--${given[0]} is not for cloud: node scripts/grafana.mjs cloud learn <context>, or cloud files <context>`)
+  const [verb, name, ...more] = words
+  if (verb !== 'learn' && verb !== 'files') stop('cloud takes learn <context> or files <context>: node scripts/grafana.mjs help')
+  if (more.length) stop(`unexpected ${more.map(plain).join(' ')} after cloud ${verb} <context>`)
+  const lib = await cloudLib()
+  const refused = lib.contextRefusal(name) ?? lib.gcxVariableRefusal(process.env)
+  if (refused) stop(refused)
+  let cfg
+  try { cfg = config() } catch (err) { stop(err.message) }
+  return verb === 'learn' ? cloudLearn(lib, cfg, name) : cloudFiles(lib, cfg, name)
+}
+
+async function main() {
+  // parseArgs takes a negative number for another flag, and of two --keep keeps the last in silence
+  const argv = process.argv.slice(2)
+  ranAs = ['node scripts/grafana.mjs', ...argv.map(a => shellArg(hideSecrets(a)))].join(' ')
+  // a token on the command line is refused before the parser can print any of it
+  let tokenAt = '~/.config/skyggn/remote.token'
+  try { tokenAt = tokenFileOf(config()) } catch {}
+  const early = flagRefusal('', {}, argv, tokenAt, howToken(tokenAt))
+  if (early) stop(early)
+  // the help, before the parser (which takes --help and -h for options it does not know) and
+  // before the config file or anything else is read
+  if (helpAsked(argv)) return console.log(HELP)
+  // on Windows itself every command but the help refuses: it runs in the Linux side (WSL)
+  if (windowsRefusal() && argv.length && argv[0] !== 'help') stop(windowsRefusal())
+  // a label beginning with one dash would reach the parser as short flags: the label's rule instead
+  const dashed = argv[0] === 'label' ? argv.slice(1).find(a => /^-[^-]/.test(a)) : undefined
+  if (dashed !== undefined) stop(labelRefusal(dashed, tokenAt, howToken(tokenAt)))
+  const keepAt = argv.flatMap((a, i) => (a === '--keep' || a.startsWith('--keep=') ? [i] : []))
+  if (keepAt.length > 1) stop('--keep given twice: say it once')
+  const after = keepAt.length === 1 && argv[keepAt[0]] === '--keep' ? argv[keepAt[0] + 1] ?? '' : ''
+  if (/^-\d/.test(after)) stop(`--keep takes a whole number of days from 1 to 3650, not "${after}"`)
+  let parsed
+  try {
+    parsed = parseArgs({
+      allowPositionals: true,
+      options: {
+        settings: { type: 'string' }, yes: { type: 'boolean' }, force: { type: 'boolean' },
+        'no-traces': { type: 'boolean' }, details: { type: 'boolean' }, reports: { type: 'boolean' },
+        'claude-only': { type: 'boolean' }, 'skyggn-only': { type: 'boolean' },
+        docker: { type: 'boolean' }, native: { type: 'boolean' }, keep: { type: 'string' },
+        alloy: { type: 'boolean' }, plain: { type: 'boolean' }, local: { type: 'boolean' },
+        to: { type: 'string' }, user: { type: 'string' }, 'token-file': { type: 'string' },
+        identity: { type: 'string' }, share: { type: 'string' }, machine: { type: 'string' }, gpu: { type: 'string' },
+        at: { type: 'string' }, label: { type: 'string' },
+        none: { type: 'boolean' }, stdin: { type: 'boolean' }, remove: { type: 'boolean' },
+        json: { type: 'boolean' },
+      },
+    })
+  } catch (err) {
+    // parseArgs's own words for a missing value are long and odd
+    if (err.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' && /'--keep\b/.test(err.message)) keepFlag('')
+    stop(err.message)
+  }
+  const [what = 'help', ...rest] = parsed.positionals
+  // share takes a list as its word
+  if (what === 'share') return shareCmd(rest, parsed.values)
+  // usage takes hours and a session, note its words
+  if (what === 'usage') return usageCmd(rest, parsed.values)
+  if (what === 'note') return noteCmd(rest, parsed.values)
+  // doctor and setup check their own flags and words, and read the config file themselves: a config
+  // file or a variable that cannot be read is one of doctor's lines, not a stop
+  if (what === 'doctor') return (await import('./lib/doctor.mjs')).doctorCmd(rest, parsed.values)
+  if (what === 'setup') return (await import('./lib/setup.mjs')).setupCmd(rest, parsed.values)
+  // the token and the label check their own flags and words: a word after token is never printed
+  if (what === 'token') return tokenCmd(rest, parsed.values)
+  if (what === 'label') return labelCmd(rest, parsed.values)
+  // cloud takes learn or files and a context's name
+  if (what === 'cloud') return cloudCmd(rest, parsed.values)
+  if (parsed.values.at !== undefined) stop('--at is for note')
+  // beside --to or --user a stray word may be the token: it is not printed
+  if (rest.length) stop(argv.some(a => /^--(to|user|token-file)(=|$)/.test(a)) ? `unexpected ${rest.length > 1 ? `${rest.length} words` : 'word'} after the command, not shown: a token is never given on the command line` : `unexpected ${rest.join(' ')}`)
+  const flags = parsed.values
+  if (what === 'help') return console.log(HELP)
+  if ((flags.docker || flags.native) && what !== 'start') stop('--docker and --native are for start')
+  if (flags.keep !== undefined && what !== 'start' && what !== 'up') stop('--keep is for start and up')
+  if (flags.json && what !== 'status') stop('--json is for status')
+  // an empty --settings names no file: refused, never read as one left out
+  if (flags.settings === '') stop('--settings needs a path')
+  // the commands that write Claude Code's settings never write a file it does not read: one named
+  // by --settings is the person's own choice
+  if (['on', 'off', 'start', 'stop'].includes(what) && flags.settings === undefined && configDirRefusal(process.env)) stop(configDirRefusal(process.env))
+  if (flags.identity !== undefined && what !== 'start' && what !== 'up') stop('--identity is for start and up: on and off follow what start remembered')
+  if (flags.share !== undefined && what === 'start') {
+    const { refusal } = parseGroups(flags.share, readContract(ROOT), { tokenFile: tokenAt, how: howToken(tokenAt) })
+    if (refusal) stop(refusal)
+  }
+  const identity = flags.identity === undefined ? undefined : identityFlag(flags.identity)
+  if (identity !== undefined && identity !== 'keep' && identity !== 'drop') stop(identity)
+  // the machine's figures and the card's: on or off, for start and up, then remembered
+  const turned = {}
+  for (const name of ['machine', 'gpu']) {
+    if (flags[name] === undefined) continue
+    if (what !== 'start' && what !== 'up') stop(`--${name} is for start and up`)
+    turned[name] = switchFlag(name, flags[name])
+    if (turned[name] !== 'on' && turned[name] !== 'off') stop(turned[name])
+  }
+  let cfg
+  let keep
+  try {
+    const flag = flags.keep === undefined ? undefined : keepFlag(flags.keep)
+    cfg = config()
+    const refused = flagRefusal(what, flags, argv, tokenFileOf(cfg, flags['token-file']), howToken(tokenFileOf(cfg, flags['token-file'])))
+    if (refused) stop(refused)
+    if (['start', 'up', 'status'].includes(what)) {
+      const { text, saved } = savedKeep(cfg)
+      keep = { ...keepDays({ flag, saved }), text, saved }
+      cfg.retentionDays = keep.days
+    } else if (['stop', 'down', 'reset'].includes(what)) {
+      // what is remembered says which collector to stop; a file that cannot be read says nothing
+      let saved = {}
+      try { saved = readSaved(existsSync(cfg.configFile) ? readFileSync(cfg.configFile, 'utf8') : '', cfg.configFile) } catch {}
+      keep = { saved }
+    }
+    // what the stores get of identity: the flag, then what start remembered; on and off read the
+    // file too, and a file that cannot be read holds identity back
+    if (!keep && (what === 'on' || what === 'off')) {
+      try { keep = { saved: readSaved(existsSync(cfg.configFile) ? readFileSync(cfg.configFile, 'utf8') : '', cfg.configFile) } } catch { keep = { saved: {} } }
+      cfg.identity = keep.saved.identity
+      keep = undefined
+    }
+    if (keep) cfg.identity = identity ?? keep.saved.identity
+    if (keep) {
+      cfg.machine = turned.machine ?? keep.saved.machine
+      cfg.gpu = turned.gpu ?? keep.saved.gpu
+    }
+    if (keep) {
+      cfg.had = { collector: keep.saved.collector, forward: keep.saved.forward }
+      cfg.savedWay = keep.saved.way
+      keep.want = what === 'start' || what === 'up' ? wanted(flags, keep.saved, cfg) : cfg.had
+      if (what !== 'start') {
+        useCollector(cfg, keep.want)
+      }
+    }
+  } catch (err) {
+    stop(err.message)
+  }
+  const settingsPath = flags.settings || cfg.settings
+  switch (what) {
+    case 'start': return start(cfg, flags, settingsPath, keep)
+    case 'stop': return stopCmd(cfg, flags, settingsPath)
+    case 'up': {
+      localLine(flags, keep.want)
+      await up(cfg)
+      await applyGpu(cfg)
+      // remembered once the stack is up with it: an up that refuses changes nothing
+      let text = keep.text
+      if (keep.from === 'flag') {
+        text = saveConfig(cfg, text, { keepDays: keep.days })
+        console.log(keepLine(cfg))
+      }
+      text = saveConfig(cfg, text, collectorPatch(keep.want))
+      text = saveConfig(cfg, text, { way: 'native' })
+      text = saveConfig(cfg, text, figuresPatch(cfg))
+      saveConfig(cfg, text, identityPatch(cfg))
+      queueLeft(cfg, keep.saved, false)
+      // up changes no settings: the source's account switch follows at the next on or start
+      if (identity !== undefined) {
+        const file = settingsTarget(settingsPath)
+        const settings = existsSync(file) ? readFileSync(file, 'utf8') : ''
+        if (accountOutOfStep(settings, beforeText(cfg, file, settings), cfg.ports.otlpHttp, identityOf(cfg))) {
+          console.log(`${accountName} in ${file} follows the choice at the next on or start: ${onCommand(flags)}`)
+        }
+      }
+      return
+    }
+    case 'down': return down(cfg)
+    case 'status': return status(cfg, settingsPath, { json: Boolean(flags.json) })
+    case 'on':
+    case 'off': return toggle(cfg, what, flags, settingsPath)
+    case 'sample': return sample(cfg)
+    case 'reset': return reset(cfg, flags.yes)
+    default: stop(`no command "${what}": node scripts/grafana.mjs help`)
+  }
+}
+
+// One line for whatever went wrong; SKYGGN_GRAFANA_DEBUG=1 adds the stack of one not foreseen.
+// A reader that has left (| head) is no error: printing stops, and what is under way is finished
+// (a collector switched and its choice not saved would leave the config file wrong).
+let readerGone = false
+process.stdout.on('error', err => {
+  if (err.code !== 'EPIPE' && !readerGone) throw err
+  readerGone = true
+  console.log = () => {}
+})
+
+main().catch(err => {
+  console.error(err?.message ?? String(err))
+  if (process.env.SKYGGN_GRAFANA_DEBUG && !(err instanceof Stop)) console.error(err?.stack)
+  process.exit(err instanceof Stop ? err.exitCode : 1)
+})

@@ -1,0 +1,8 @@
+./register.tsx gating hook without .catch: agent.spawn
+./register.tsx gating hook without .catch: classic.Stop
+./register.tsx gating hook without .catch: prompt.submit
+./register.tsx gating hook without .catch: tool.call
+.claude-plugin/plugin.json icon: No icon (ICON_MISSING)
+CLAUDE.md: root: CLAUDE.md at the plugin root is not loaded as project context
+Hosts not declared: hooks/register.tsx (process)
+Hosts not declared: hooks/register.tsx (url)

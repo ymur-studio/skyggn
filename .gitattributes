@@ -1,0 +1,12 @@
+# Every text file: LF in the repository and LF in a checkout, with core.autocrlf=true too
+* text=auto eol=lf
+# Pictures: as they are, never read as text
+*.png binary
+grafana/dashboards/*.json -text linguist-generated=true
+grafana/folders/*.json -text linguist-generated=true
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+*.mjs text eol=lf
+*.sh text eol=lf
+tests/snapshots/trees.ts linguist-generated=true
