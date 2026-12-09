@@ -2,6 +2,10 @@
 
 A Claude Code mod (it loads as a plugin folder) that shows what a session's agents, workflows and background tasks are doing, at a glance and in detail, without leaving the conversation. Beside it sits an optional Grafana stack that keeps the history.
 
+https://github.com/user-attachments/assets/3cfebf90-4ecc-49b9-8b8a-e4818359a33a
+
+*skyggn in 54 seconds: see every agent, know what failed, message it or stop it, and keep the history on your own machine.*
+
 ![The pane's hologram of the mixed demo: one pillar for each fake agent, a workflow's bracket on the floor](docs/images/mixed.png)
 
 *The hologram of the mixed demo, as CI's `hologram images` check draws it with resvg, outside the app.*
