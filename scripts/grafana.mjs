@@ -2,17 +2,18 @@
 // Runs the optional Grafana stack on this machine without Docker, and turns Claude Code's export
 // and skyggn's records to it on and off in the person's settings file. `start` does the first run
 // in one go, with Docker when it works here, and `stop` undoes it. `status`, `sample`, `on` and
-// `off` work as well beside the same stack run by grafana/docker-compose.yml. `cloud` writes the
-// dashboards for a Grafana Cloud stack, each picker set to one of that stack's data sources, for the
-// person to push with gcx. See `help`.
+// `off` work as well beside the same stack run by grafana/docker-compose.yml. `cloud push` puts the
+// dashboards into a Grafana Cloud stack with gcx after a typed yes, each picker set to one of that
+// stack's data sources; `cloud learn` and `cloud files` are its steps, for a push with gcx by hand.
+// See `help`.
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  accessSync, chmodSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+  accessSync, chmodSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
   readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, release, tmpdir } from 'node:os'
+import { homedir, release } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
@@ -87,6 +88,7 @@ const HELP = `node scripts/grafana.mjs <what>, or skyggn <what> after npm link i
   note          a mark on the usage dashboard: a Grafana annotation tagged skyggn
                   "<words>" [--at <time>]  now unless --at gives "YYYY-MM-DD hh:mm", local, or ending Z or +hh:mm / -hh:mm
   cloud         the dashboards for a Grafana Cloud stack, pushed with gcx, each picker set to a data source of that stack
+                  push [<context>]  in your own terminal: shows what goes where, asks, then pushes with gcx, to gcx's only stack or the one named
                   learn <context>  in your own terminal: lists the stack's data sources through gcx's context, keeps your picks
                   files <context>  writes the dashboards with those picks into a folder of its own, prints the gcx line that pushes it
   help          this list; --help and -h print it too, first or after a command but note and label
@@ -2838,193 +2840,31 @@ async function noteCmd(words, flags) {
 
 // --- the dashboards for a Grafana Cloud stack, pushed with gcx ---
 
-// The pure part of cloud learn and cloud files, loaded only by them.
+// The cloud commands, loaded only by them: scripts/lib/grafana-cloud.mjs.
 const cloudLib = () => import('./lib/grafana-cloud.mjs')
-// A value of gcx's answer as the terminal shows it: a control character becomes ?.
-const plain = s => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
-// What gcx may print before its answer is taken for no list of data sources.
-const GCX_MOST = 16 * 1024 * 1024
-
-// How long gcx has to answer: SKYGGN_GRAFANA_GCX_SECONDS, else 60 seconds (lib.gcxSecondsOf).
-function gcxSeconds(lib) {
-  const { seconds, wrong } = lib.gcxSecondsOf(process.env.SKYGGN_GRAFANA_GCX_SECONDS)
-  if (wrong) stop(`${wrong}: nothing written`)
-  return seconds
-}
-
-// gcx's list of a context's data sources: gcx run as a child in `cwd`, with the allow-list's
-// environment alone, in a process group of its own, and its stdout alone read; its stderr reaches
-// the terminal as gcx wrote it. `{ how, code, signal, out }`: `how` is 'missing' when it could not
-// be run, 'late' when it did not end in time, 'interrupted' at a Ctrl-C and 'long' past GCX_MOST,
-// each of those three with gcx's process group killed: gcx and every process of its own still in
-// that group, not one that left it (a child gcx started in a session of its own); else `how` is
-// undefined, and nothing is killed.
-function gcxList(lib, name, cwd, seconds) {
-  return new Promise(done => {
-    let settled = false
-    let how
-    const chunks = []
-    let size = 0
-    const child = spawn('gcx', lib.gcxArgs(name), { cwd, env: lib.gcxEnv(process.env), stdio: ['ignore', 'pipe', 'inherit'], detached: true })
-    const kill = why => {
-      how = why
-      try { process.kill(-child.pid, 'SIGKILL') } catch {}
-    }
-    const onInt = () => { process.stdout.write('\n'); kill('interrupted') }
-    const limit = setTimeout(() => kill('late'), seconds * 1000)
-    const end = result => {
-      if (settled) return
-      settled = true
-      clearTimeout(limit)
-      process.off('SIGINT', onInt)
-      done(result)
-    }
-    process.on('SIGINT', onInt)
-    // said once a Ctrl-C is taken here
-    console.log(`asking gcx for the data sources of context ${name} (it has ${seconds} s to answer)`)
-    child.on('error', err => end({ how: 'missing', err }))
-    child.stdout.on('data', c => {
-      size += c.length
-      if (size > GCX_MOST) kill('long')
-      else chunks.push(c)
-    })
-    child.on('close', (code, signal) => end({ how, code, signal, out: Buffer.concat(chunks).toString('utf8') }))
-  })
-}
-
-// A source as the person sees it among the candidates.
-const sourceText = s => `${plain(s.name)} (uid ${plain(s.uid)})${s.default ? ', the stack\'s default' : ''}`
-
-// `cloud learn <context>`: what the context's stack lists, through gcx, and the person's pick for
-// each picker, kept as uids in the target file after a typed yes; at a terminal alone.
-async function cloudLearn(lib, cfg, name) {
-  const file = lib.targetFile(cfg, name)
-  // stdin to read the answers from, stdout to show the sources and the questions on
-  if (!process.stdin.isTTY || !process.stdout.isTTY) stop(`no terminal to ask on: run ${lib.cloudCommand('learn', name)} in your own terminal; nothing written`)
-  const seconds = gcxSeconds(lib)
-  // gcx runs in a folder made for this run alone, empty, so it reads no .gcx.yaml (it reads one only
-  // in the folder it runs from), and removed once gcx has ended: learn writes nothing but the target file
-  let cwd
-  try {
-    cwd = mkdtempSync(join(tmpdir(), 'skyggn-gcx-'))
-  } catch (err) {
-    stop(`could not make a folder for gcx to run in under ${tmpdir()} (${err.code ?? err.message}): nothing written`)
-  }
-  let got
-  try {
-    got = await gcxList(lib, name, cwd, seconds)
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
-  }
-  if (got.how === 'missing') stop(got.err?.code === 'ENOENT' ? 'gcx is not on the PATH: install it as Grafana\'s docs say; nothing written' : `gcx could not be run (${got.err?.code ?? got.err?.message}): nothing written`)
-  if (got.how === 'interrupted') stop('nothing written')
-  if (got.how === 'late') stop(`gcx did not answer in ${seconds} s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)`)
-  if (got.how === 'long') stop('gcx answered more than a list of data sources: nothing written')
-  if (got.code !== 0) stop(`gcx did not list the data sources of context ${name} (${got.signal ? `ended by ${got.signal}` : `exit ${got.code}`}): nothing written; its own words, if it said any, are above`)
-  let picked
-  try {
-    picked = lib.pickSources(JSON.parse(got.out))
-  } catch {
-    stop('gcx did not answer with a list of data sources: nothing written')
-  }
-  const missing = picked.filter(p => !p.sources.length)
-  if (missing.length) stop(`context ${name} lists no ${missing.map(p => `${p.type} data source (the ${p.label} picker's)`).join(' and no ')}: nothing written`)
-  const picks = {}
-  for (const p of picked) {
-    if (p.sources.length === 1) {
-      console.log(`${p.label} (${p.type}): ${sourceText(p.sources[0])}, the only one`)
-      picks[p.name] = p.sources[0]
-      continue
-    }
-    console.log(`${p.label} (${p.type}), ${p.sources.length} data sources:`)
-    p.sources.forEach((s, i) => console.log(`  ${i + 1}. ${sourceText(s)}`))
-    const answer = await ask(`${p.label}: which? (Enter takes 1) `)
-    if (answer === null) stop('nothing written')
-    const said = answer.trim() || '1'
-    if (!/^\d+$/.test(said) || Number(said) < 1 || Number(said) > p.sources.length) stop(`"${plain(said)}" is none of 1 to ${p.sources.length}: nothing written`)
-    picks[p.name] = p.sources[Number(said) - 1]
-  }
-  const yes = await ask(`keep these for context ${name} in ${file}? [y/N] `)
-  if (yes === null) stop('nothing written')
-  if (!agreed(yes)) return console.log('nothing written')
-  clearStale(file, process.getuid?.())
-  // the highest folder of the target file's that is not there yet, so a write that fails takes away
-  // the folders it made
-  let made
-  for (let d = dirname(file); !existsSync(d) && d !== dirname(d); d = dirname(d)) made = d
-  try {
-    writeSecret(file, JSON.stringify(lib.targetOf(picks), null, 2), SECRET_FS)
-  } catch (err) {
-    if (made) for (let d = dirname(file); ; d = dirname(d)) { try { rmdirSync(d) } catch { break } if (d === made) break }
-    stop(`could not write ${file} (${err.code ?? err.message}): nothing written`)
-  }
-  console.log(`kept in ${file}, readable by you alone (mode ${(statSync(file).mode & 0o777).toString(8)}): ${lib.cloudCommand('files', name)} writes the dashboards for it`)
-}
 
 // The committed resources of one folder of the repository, each with its file's name.
 const committed = dir => readdirSync(join(ROOT, dir)).filter(f => f.endsWith('.json')).sort()
   .map(f => ({ file: f, resource: JSON.parse(readFileSync(join(ROOT, dir, f), 'utf8')) }))
 
-// `cloud files <context>`: the committed Folder and dashboards, each picker's `current` set from the
-// target file, written into the push folder, whose older copies of those files are removed first;
-// then the gcx line that pushes the whole folder. A push folder holding anything else (a dashboard
-// left from an older push, a file of the person's) is refused, naming each, and nothing is written.
-// What it prints names the types it set, never a uid or a data source's name.
-async function cloudFiles(lib, cfg, name) {
-  const file = lib.targetFile(cfg, name)
-  let text
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch (err) {
-    stop(err.code === 'ENOENT' ? `no target file for context ${name} at ${file}: ${lib.cloudCommand('learn', name)} writes it` : `${file} cannot be read: ${err.code ?? err.message}`)
-  }
-  const wrong = lib.targetWrong(text, file)
-  if (wrong) stop(wrong)
-  let files
-  try {
-    files = lib.manifestsFor([...committed(join('grafana', 'folders')), ...committed(join('grafana', 'dashboards'))], JSON.parse(text))
-  } catch (err) {
-    stop(`${err.message}: nothing written`)
-  }
-  const names = files.map(f => f.file)
-  if (new Set(names).size !== names.length) stop(`two committed files share a name (${names.join(', ')}): nothing written`)
-  const folder = lib.pushFolder(cfg, name)
-  try {
-    mkdirSync(folder, { recursive: true, mode: 0o700 })
-    // a folder made just now holds nothing, so a refusal here leaves nothing written
-    const stray = lib.strayFiles(readdirSync(folder), names)
-    if (stray.length) {
-      const them = stray.length > 1 ? 'them' : 'it'
-      stop(`${folder} holds ${stray.map(plain).join(', ')}, which cloud files does not write, and the gcx line pushes the whole folder: remove ${them}, then run ${lib.cloudCommand('files', name)} again; nothing written`)
-    }
-    for (const n of names) {
-      const st = lstatOr(join(folder, n))
-      if (st && !st.isFile()) stop(`${join(folder, n)} is not a file: nothing written`)
-    }
-    for (const n of names) rmSync(join(folder, n), { force: true })
-    for (const f of files) writeFileSync(join(folder, f.file), `${JSON.stringify(f.resource, null, 2)}\n`, { mode: 0o600 })
-  } catch (err) {
-    if (err instanceof Stop) throw err
-    stop(`could not write ${folder} (${err.code ?? err.message})`)
-  }
-  const dashboards = files.filter(f => f.resource?.kind === 'Dashboard').length
-  console.log(`wrote ${folder}: the Folder and ${dashboards} dashboards, each prometheus, loki and tempo picker set to the source cloud learn kept for context ${name}`)
-  console.log('push it with gcx:')
-  console.log(`  ${lib.gcxLine(name, folder)}`)
-}
-
+// `cloud push [<context>]`, `cloud learn <context>` and `cloud files <context>`: each refusal of
+// the words and the environment before anything is run or read, then the run, handed what this
+// file owns.
 async function cloudCmd(words, flags) {
   const given = Object.keys(flags).filter(k => flags[k] !== undefined)
-  if (given.length) stop(`--${given[0]} is not for cloud: node scripts/grafana.mjs cloud learn <context>, or cloud files <context>`)
+  if (given.length) stop(`--${given[0]} is not for cloud: node scripts/grafana.mjs cloud push [<context>], cloud learn <context> or cloud files <context>, with no flag`)
   const [verb, name, ...more] = words
-  if (verb !== 'learn' && verb !== 'files') stop('cloud takes learn <context> or files <context>: node scripts/grafana.mjs help')
-  if (more.length) stop(`unexpected ${more.map(plain).join(' ')} after cloud ${verb} <context>`)
+  if (!['push', 'learn', 'files'].includes(verb)) stop('cloud takes push [<context>], learn <context> or files <context>: node scripts/grafana.mjs help')
   const lib = await cloudLib()
-  const refused = lib.contextRefusal(name) ?? lib.gcxVariableRefusal(process.env)
+  if (more.length) stop(`unexpected ${more.map(lib.plain).join(' ')} after cloud ${verb} <context>`)
+  // push with no word takes gcx's only stack, whose name is checked once gcx has given it
+  const refused = (verb === 'push' && name === undefined ? null : lib.contextRefusal(name, verb)) ?? lib.gcxVariableRefusal(process.env, verb)
   if (refused) stop(refused)
   let cfg
   try { cfg = config() } catch (err) { stop(err.message) }
-  return verb === 'learn' ? cloudLearn(lib, cfg, name) : cloudFiles(lib, cfg, name)
+  const io = { ask, stop, Stop, clearStale, SECRET_FS, committed }
+  if (verb === 'push') return lib.cloudPush(io, cfg, name)
+  return verb === 'learn' ? lib.cloudLearn(io, cfg, name) : lib.cloudFiles(io, cfg, name)
 }
 
 async function main() {
@@ -3083,7 +2923,7 @@ async function main() {
   // the token and the label check their own flags and words: a word after token is never printed
   if (what === 'token') return tokenCmd(rest, parsed.values)
   if (what === 'label') return labelCmd(rest, parsed.values)
-  // cloud takes learn or files and a context's name
+  // cloud takes push, learn or files and a context's name
   if (what === 'cloud') return cloudCmd(rest, parsed.values)
   if (parsed.values.at !== undefined) stop('--at is for note')
   // beside --to or --user a stray word may be the token: it is not printed

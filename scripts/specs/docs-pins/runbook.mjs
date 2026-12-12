@@ -30,7 +30,14 @@ export const says = () => [
   { file: RUNBOOK, says: 'A blank answer, or a list start refuses, starts nothing and saves nothing.', why: 'Alloy alone: a blank or refused list starts nothing and saves nothing' },
   { file: RUNBOOK, says: 'Nothing starts Alloy alone again after a reboot, and what Claude Code sends until then is lost', why: 'Alloy alone after a reboot' },
   { file: RUNBOOK, says: '### Once for each Cloud stack', why: 'the dashboards: once for each Cloud stack, not each machine' },
-  { file: RUNBOOK, says: "then the gcx line it prints, so the stack has the new version's dashboards", why: 'updating: the dashboards pushed again to each Cloud stack that has them' },
+  { file: RUNBOOK, says: "from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards", why: 'updating: the dashboards pushed again to each Cloud stack that has them' },
+  { file: RUNBOOK, says: 'and names `cloud push` for the dashboards in Grafana Cloud (section 6, step 7), which it never runs.', why: "setup's step 4, or Alloy alone's last lines: it names cloud push and never runs it" },
+  { file: RUNBOOK, says: 'then run `node scripts/grafana.mjs cloud push` in your own terminal.', why: 'step 7: cloud push needs a terminal of your own, and refuses without one' },
+  { file: RUNBOOK, says: '`cloud push` takes gcx\'s only context with a stack; with several, name one: `cloud push <context>`.', why: 'cloud push with no name: gcx\'s only stack, never its current one (pickContext)' },
+  { file: RUNBOOK, says: 'The first time on this machine for a context, it lists the stack\'s data sources', why: 'cloud push: the picks are asked on a machine with no target file for that context, not once for each stack' },
+  { file: RUNBOOK, says: "Where a menu has several, the stack's own, `grafanacloud-<stack>-prom` (`-logs`, `-traces`), comes first, and Enter takes it.", why: "cloud push: Grafana Cloud's own form listed first (pickSources), so Enter takes it" },
+  { file: RUNBOOK, says: 'with `y`; a no pushes nothing.', why: 'cloud push: a no at the question pushes nothing (exit 0)' },
+  { file: RUNBOOK, says: 'The dashboards need nothing from this machine once another pushed them (step 7).', why: 'machine two: the dashboards are the Cloud stack\'s, pushed once from any one machine' },
   { file: RUNBOOK, says: 'is lost; the same holds whenever Windows stops its Linux side.', why: 'Alloy alone down once Windows stops its Linux side' },
   { file: RUNBOOK, says: "Setup writes the settings of that Claude Code, in the Linux home; the Desktop app on Windows reads the Windows side's settings, which setup does not write.", why: 'Windows: setup writes the Linux side\'s settings alone' },
   { file: RUNBOOK, says: "Where both are on, the clone loads in the installed copy's place; `enabledPlugins.\"skyggn@inline\": false` turns the clone off.", why: 'a clone beside skyggn installed by name, and the key that turns the clone off (cloneOffLine)' },
@@ -88,12 +95,12 @@ export const TAKE_DOWN = {
 export const DOWNLOADS = ['downloads about 768 MB', 'about 3.0 GB on disk', 'about 1.0 GB more on disk', 'about 181 MB to download']
 // The Cloud section, and its step that answers send which?
 export const CLOUD = { heading: /^## \d+\. A remote: Grafana Cloud$/, step: 'send which?' }
-// Step 7, the dashboards in Grafana Cloud: what it gives.
+// Step 7, the dashboards in Grafana Cloud: what it gives: cloud push, and the ways by hand linked.
 export const PUSH_STEP = {
   step: /^7\. Put the \w+ dashboards into your Grafana Cloud stack/,
   want: [
-    '](grafana.md#the-dashboards-in-grafana-cloud)', '`node scripts/grafana.mjs cloud learn <context>`', '`node scripts/grafana.mjs cloud files <context>`',
-    'prints the gcx line that pushes them', '](grafana.md#pushed-with-gcx)', "Grafana's **Import** page", '](grafana.md#imported-by-hand)',
+    '](grafana.md#the-dashboards-in-grafana-cloud)', '`node scripts/grafana.mjs cloud push`', '](grafana.md#pushed-with-gcx)', 'or gcx step by step',
+    "Grafana's **Import** page", '](grafana.md#imported-by-hand)',
   ],
 }
 

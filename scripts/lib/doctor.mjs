@@ -341,7 +341,7 @@ export function gather(io) {
     ? skyggnAt(fs, dirname(dirname(binReal))) : null
   const gcxPath = onPath(fs, env, 'gcx')
   const claudePath = onPath(fs, env, 'claude')
-  // the folder cloud learn keeps its target files in
+  // the folder cloud push and cloud learn keep their target files in
   const targets = dirname(targetFile(paths, 'x'))
   let names = []
   try { names = fs.readdirSync(targets).filter(n => n.endsWith('.json')) } catch {}
@@ -387,8 +387,8 @@ export function gather(io) {
     bin: { path: binPath ?? null, real: binReal, kind: !binPath ? 'none' : binReal === join(realOf(fs, io.root), 'scripts', 'grafana.mjs') ? 'this' : binOther ? 'copy' : 'program' },
     gcx: gcx.then(g => g.gcx),
     gcxConfig: gcx.then(g => g.config),
-    // the variables cloud learn and cloud files refuse while set, by name, and their line; the two
-    // that turn gcx's telemetry off
+    // the variables cloud push, cloud learn and cloud files refuse while set, by name, and their
+    // line; the two that turn gcx's telemetry off
     gcxEnv: { set: [...GCX_VARIABLES, ...GRAFANA_OVERRIDES].filter(k => isSet(env, k)), refusal: gcxVariableRefusal(env), config: isSet(env, 'GCX_CONFIG'), telemetry: env.GCX_TELEMETRY, dnt: env.DO_NOT_TRACK },
     managed: { file: managedFile, env: managed.env, unread: managed.unread },
     cloud: { dir: targets, files: names.map(n => ({ name: n, mode: (statOf(fs, join(targets, n))?.mode ?? 0) & 0o777 })) },
@@ -762,7 +762,7 @@ const JUDGE = {
     }
     if (!fixes.length) out[0] += `, mode ${(c.layers.find(x => x.type !== 'system') ?? c.layers[0]).mode.toString(8)}`
     if (c.layers.some(l => l.type === 'local')) {
-      out.push('a .gcx.yaml in this folder overrides the user file at a push')
+      out.push('a .gcx.yaml in this folder overrides the user file for gcx run from here (cloud push never reads it)')
       fixes.push('local')
     }
     if (c.mac) return { kind: fixes[0] ?? 'mac', text: [...out, 'telemetry and the token not checked on macOS', ...note].join('; ') }
@@ -797,8 +797,8 @@ const JUDGE = {
     const e = f.gcxEnv
     const gcx = Boolean(f.gcx.path)
     if (!e.set.length) return gcx ? { kind: 'clear', text: 'GCX_CONFIG, GCX_CONTEXT and gcx\'s GRAFANA_ overrides not set' } : { kind: 'nogcx', text: NOGCX }
-    // the first set names the kind; with gcx on the PATH each is to fix, as cloud learn and cloud
-    // files refuse while one is set, and their own line says why
+    // the first set names the kind; with gcx on the PATH each is to fix, as cloud push, cloud learn
+    // and cloud files refuse while one is set, and their own line says why
     const first = e.set[0]
     const kind = { GCX_CONFIG: 'config', GCX_CONTEXT: 'context', GRAFANA_SERVER: 'server', GRAFANA_TOKEN: 'token' }[first] ?? 'override'
     const parts = [refusedHere(e.refusal, e.set.length)]
@@ -814,7 +814,9 @@ const JUDGE = {
   cloud(f) {
     if (!f.gcx.path) return { kind: 'nogcx', text: NOGCX }
     const files = f.cloud.files
-    if (!files.length) return { kind: 'none', text: 'none: node scripts/grafana.mjs cloud learn <context> keeps one, once gcx works (optional)' }
+    // none: the command that pushes the dashboards and keeps a target file, for the person to run;
+    // doctor never runs it
+    if (!files.length) return { kind: 'none', text: 'none: node scripts/grafana.mjs cloud push pushes the dashboards and keeps a target file, once for each Cloud stack, from any one machine (optional)' }
     // what others can do with them, each kind found named with how many files its mode gives it to
     const open = files.filter(x => x.mode & 0o077)
     if (open.length) {
@@ -822,16 +824,18 @@ const JUDGE = {
       const said = OTHERS_CAN.filter(count).map((k, i) => `${i ? count(k) : plural(count(k), 'target file')} ${k}`)
       return { kind: 'mode', text: `${said.join(', ')}: chmod 600 ${shellPath(tilde(f.cloud.dir, f.home))}/*` }
     }
-    return { kind: 'some', text: `${plural(files.length, 'target file')}, kept by cloud learn` }
+    return { kind: 'some', text: `${plural(files.length, 'target file')}, kept by cloud push or cloud learn` }
   },
 }
 
 // The cloud commands' refusal (gcxVariableRefusal's line) as doctor says it: the variables named,
-// that cloud learn and cloud files refuse while they are set, and what unsetting them gives.
+// that cloud push, cloud learn and cloud files refuse while they are set, and what unsetting them
+// gives: push's gcx child gets none of them, so it reads what learn and the gcx line read.
 function refusedHere(line, n) {
   const m = /^(.+) set: (unset (?:it|them) \(unset [^)]*\)) and run this again, so (.+); nothing written$/.exec(line ?? '')
   if (!m) return line
-  return `${m[1]} set: cloud learn and cloud files refuse while ${n > 1 ? 'they are' : 'it is'}; ${m[2]}, so ${m[3]}`
+  const so = m[3].replace('cloud learn and the gcx line cloud files prints both read', 'cloud push, cloud learn and the gcx line cloud files prints all read')
+  return `${m[1]} set: cloud push, cloud learn and cloud files refuse while ${n > 1 ? 'they are' : 'it is'}; ${m[2]}, so ${so}`
 }
 
 // One line's judgment: { label, text, fix, kind }. `fix` is the line's own when it says, else

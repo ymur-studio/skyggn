@@ -44,7 +44,7 @@ func theDashboards() *dashboardv2.PanelBuilder {
 		"**skyggn session**: one session: its agents over time, its agents, workflow runs, tasks, requests, tool results and failures.",
 		"**skyggn usage**: what was spent and on what: cost at API prices, the cache, who spent it, avoidable spend, workflow runs and agents, the main context.",
 		"The pickers: **Metrics**, **Logs** and **Traces** are the stores the panels ask; **Machine** is each forwarding machine's label (All by default); **Session** is one session, or All on Overview and Usage; **Sample** shows or hides the made-up sample sessions; **Run**, on the session dashboard, draws one workflow run alone.",
-		"Open **skyggn overview** first: a row of its **Sessions** table opens that session on **skyggn session**. How to push these dashboards to another Grafana with gcx (skyggn's `cloud files` writes the files to push) or import them by hand, and how to set the links from a log line to its trace there, is in docs/grafana.md of skyggn's repository (\"The dashboards in Grafana Cloud\").")
+		"Open **skyggn overview** first: a row of its **Sessions** table opens that session on **skyggn session**. How to push these dashboards to another Grafana with gcx (skyggn's `cloud push` does it in one step) or import them by hand, and how to set the links from a log line to its trace there, is in docs/grafana.md of skyggn's repository (\"The dashboards in Grafana Cloud\").")
 }
 
 func readingARecord() *dashboardv2.PanelBuilder {

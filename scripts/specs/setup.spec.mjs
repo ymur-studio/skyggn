@@ -12,7 +12,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { DOWNLOAD, INSIDE_INSTALLED, LABEL_RULE, NODE_NEEDS, WINDOWS_SIDE, claudeAbsent, configDirRefusal, desktopFolders, dockerVerdict, gb, labelRefusal, mb, nodeLine as libNodeLine, storesRefusal, toRefusal, userRefusal } from '../lib/grafana.mjs'
+import { DASHBOARDS_ALONE, DOWNLOAD, INSIDE_INSTALLED, LABEL_RULE, NODE_NEEDS, WINDOWS_SIDE, claudeAbsent, configDirRefusal, desktopFolders, dockerVerdict, gb, labelRefusal, mb, nodeLine as libNodeLine, storesRefusal, toRefusal, userRefusal } from '../lib/grafana.mjs'
 import {
   ALONE_LINE, ALONE_NOT_STARTED, ALONE_SENDS, COLLECTOR_TAKEN, CLOUD_HEADING, CLOUD_ONCE, COPY_SUFFIX, INSTEAD_LINE, MENU_LATER, NO_LABEL, NO_TERMINAL, NO_TERMINAL_ALONE, aloneStopped, doneLine, gate, nodeLine, plan, promptWords, remoteHeading, remoteStep, runSetup, settingsFacts, settingsStep, setupIo, stackOf, stackStep, writeKey,
 } from '../lib/setup.mjs'
@@ -1282,8 +1282,8 @@ test('alloy alone picked: token, the address, the id and the label, then start -
     `        ${MENU_LATER}`,
     '3 of 4  the remote, such as Grafana Cloud, which keeps the history',
     `        ${ALONE_SENDS}`,
+    // start's own last lines (DASHBOARDS_ALONE) have just named cloud push: step 4 is its heading alone
     `4 of 4  the dashboards in Grafana Cloud: docs/grafana.md, ${CLOUD_HEADING}`,
-    `        ${CLOUD_ONCE}`,
     'done: open a new Claude Code thread; /skyggn opens the pane, and its foot says 0.0.0-spec. node scripts/grafana.mjs doctor says what is here.',
   ])
   // status is read for step 2 alone: step 3 has nothing to read it for
@@ -1448,11 +1448,12 @@ test('setup again on a machine that runs alloy alone: what is, nothing the mode 
   const three = yesDown.printed().indexOf('3 of 4  the remote, such as Grafana Cloud, which keeps the history')
   assert.equal(yesDown.printed()[three + 1], `        ${ALONE_SENDS}`, out(yesDown))
   assert.doesNotMatch(out(yesDown), /once it runs/)
-  // step 2's heading is alloy alone's, under --yes and in a terminal alike, and so is step 4's line
+  // step 2's heading is alloy alone's, under --yes and in a terminal alike, and so is step 4's line,
+  // but where alloy alone was just started again: start's own last lines have named cloud push
   for (const c of [yesDown, up, yes, down, no]) {
     assert.ok(c.printed().includes('2 of 4  alloy alone, which sends the history to a remote'), out(c))
     assert.doesNotMatch(out(c), /the local Grafana stack/)
-    assert.ok(c.printed().includes(`        ${CLOUD_ONCE}`), out(c))
+    assert.equal(c.printed().includes(`        ${CLOUD_ONCE}`), ![yesDown, down].includes(c), out(c))
   }
   // setup --docker: refused in start's words, and under --yes setup stops on it
   const docker = await kept({ flags: { docker: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] })
@@ -1492,13 +1493,41 @@ test('step 2\'s heading names alloy alone only where it may be offered: no way g
   }
 })
 
-test('the step of the dashboards in Grafana Cloud says they go to each Cloud stack once, not to each machine', async () => {
-  assert.equal(CLOUD_ONCE, 'they go to each Cloud stack once, from any one machine, and again after an update of skyggn: a stack that has them needs nothing from this one')
-  const c = await kept({ answers: ['y', 'skip'], docker: DOCKER_OK })
-  const at = c.printed().indexOf(`4 of 4  the dashboards in Grafana Cloud: docs/grafana.md, ${CLOUD_HEADING}`)
-  assert.equal(c.printed()[at + 1], `        ${CLOUD_ONCE}`)
-  // no command that puts them there is named: the stack's own page says how
-  assert.doesNotMatch(CLOUD_ONCE, /node scripts|gcx|push/)
+test('the step of the dashboards in Grafana Cloud names cloud push for the person to run, once for each Cloud stack, unless the start of alloy alone just named it, and never asks or runs it', async () => {
+  assert.equal(CLOUD_ONCE, 'they go to each Cloud stack once, from any one machine, and again after an update of skyggn: node scripts/grafana.mjs cloud push in your own terminal; a stack that has them needs nothing from this one')
+  const heading = `4 of 4  the dashboards in Grafana Cloud: docs/grafana.md, ${CLOUD_HEADING}`
+  const loaded = JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: ROOT } })
+  const cases = {
+    // in a terminal, with the stores on: no stack started, and a remote set up at step 3
+    skipped: await kept({ answers: ['y', 'skip'], docker: DOCKER_OK }),
+    forwarded: await kept({ answers: ['y', 'y', 'https://otlp-gateway-made-up.example/otlp', '135791', 'desk'], status: [statusFacts({ up: true })], tokenThere: true }),
+    // alloy alone picked at step 2, and on a machine that runs it, in a terminal and under --yes
+    alone: await kept({ answers: [...TO_ALONE, ADDR, ID, 'desk'], docker: DOCKER_OK }),
+    aloneUp: await kept({ settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: true, alone: true })] }),
+    aloneYes: await kept({ flags: { yes: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] }),
+  }
+  // alloy alone just started: start's own last lines name cloud push (DASHBOARDS_ALONE), so step 4
+  // does not name it again
+  const started = ['alone', 'aloneYes']
+  assert.match(DASHBOARDS_ALONE, /: node scripts\/grafana\.mjs cloud push in your own terminal/)
+  for (const [name, c] of Object.entries(cases)) {
+    assert.equal(c.code(), 0, `${name}: ${out(c)}`)
+    const at = c.seen().indexOf(heading)
+    assert.ok(at > 0, `${name}: ${c.seen().join('\n')}`)
+    if (started.includes(name)) {
+      assert.ok(c.seen()[at + 1].startsWith('done: '), `${name}: ${c.seen().join('\n')}`)
+      assert.equal(out(c).includes(CLOUD_ONCE), false, name)
+    } else assert.equal(c.seen()[at + 1], `        ${CLOUD_ONCE}`, name)
+    // said, never asked: no question from the step's heading on
+    assert.equal(c.seen().slice(at).some(l => l.startsWith('? ')), false, name)
+  }
+  // under --yes with the stores on, the step is its heading alone
+  const yes = await kept({ flags: { yes: true }, status: [statusFacts({ up: false }), statusFacts({ up: true })] })
+  assert.equal(yes.printed().at(-2), heading)
+  // never run, in any of them: no child of setup's is a cloud command, and no other runs gcx
+  for (const c of [...Object.values(cases), yes]) {
+    assert.equal(c.spawned().some(a => a.includes('cloud') || a.includes('push') || a.includes('gcx')), false, JSON.stringify(c.spawned()))
+  }
 })
 
 // --- the children for real ---

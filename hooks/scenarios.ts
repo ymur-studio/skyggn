@@ -11,7 +11,7 @@ const SECOND = 1000
 const MINUTE = 60 * SECOND
 
 // Shown in the pane, so anyone can tell which build is running. Keep in step with plugin.json.
-export const VERSION = '0.17.0'
+export const VERSION = '0.18.0'
 
 export const DEMO_PREFIX = 'demo-'
 

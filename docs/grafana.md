@@ -181,13 +181,13 @@ No `grafanaUrl` is written, and the local one `start` wrote is taken out: for a 
 
 ### The dashboards in Grafana Cloud
 
-The four dashboards work in a Grafana Cloud stack too, from the same files: no panel names a store of its own, each asks the stores picked in its **Metrics**, **Logs** and **Traces** menus. They go there pushed with gcx, Grafana's command line tool, or imported by hand, and need Grafana 13 or newer ([Grafana 12.x or older](#grafana-12x-or-older)). Run it all in a terminal on Ubuntu, or on Windows in the Linux side.
+The four dashboards work in a Grafana Cloud stack too, from the same files: no panel names a store of its own, each asks the stores picked in its **Metrics**, **Logs** and **Traces** menus. They go there pushed by `cloud push` with gcx, Grafana's command line tool, or imported by hand, and need Grafana 13 or newer ([Grafana 12.x or older](#grafana-12x-or-older)). Run it all in a terminal on Ubuntu, or on Windows in the Linux side.
 
 They go to each Cloud stack once, from any one machine with a clone, and again after each update of skyggn: a machine that only sends needs no gcx.
 
 #### Pushed with gcx
 
-Once:
+Once, on the machine you push from, sign gcx in to your stack with a service account's token, not the access policy token a machine sends with:
 
 1. Install gcx 1.9.1 with Grafana's script, fetched from gcx's main branch; the script [checks the download's SHA-256](https://github.com/grafana/gcx/blob/main/scripts/install.sh) and installs gcx to `~/.local/bin`. It is yours to run:
 
@@ -195,7 +195,9 @@ Once:
    curl -fsSL https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.sh | GCX_VERSION=1.9.1 sh
    ```
 
-   In your stack's Grafana, make a service account with the role Editor, and a token for it.
+   Where your shell then finds no `gcx`, add `~/.local/bin` to your PATH.
+
+   In your stack's Grafana, make a service account with the role Editor, and a token for it. A push needs Editor, and the stack's check of the files (gcx's validate) can pass with a Viewer's token too, so a check with no errors does not show that the push will be allowed.
 2. `gcx config path` names gcx's config file. Write it from this template, `<context>` a name of your own for the stack:
 
    ```yaml
@@ -217,13 +219,33 @@ Once:
 
    The token is in that file alone: never in a variable such as `GRAFANA_TOKEN`, an argument, or a chat. `telemetry: disabled` keeps gcx from sending usage reports, and `GCX_NO_UPDATE_NOTIFIER=1` before each gcx command keeps it from asking GitHub for a newer gcx.
 3. `GCX_NO_UPDATE_NOTIFIER=1 gcx config check` checks the file. Where it says the configuration is invalid, `missing stacks.<context>.grafana.org-id or stacks.<context>.grafana.stack-id`, and the address is right, set `stack-id:` under `grafana:` to your stack's id.
-4. `node scripts/grafana.mjs cloud learn <context>`, in your own terminal, not through an agent: its output names the stack. It asks `keep these for context <context> in <file>? [y/N]`, and a yes keeps the three uids in a file readable by you alone.
 
-Each time, after an update of skyggn too:
+   Where gcx cannot parse its file, its error can show the lines around the fault, the token's line among them when it is near: keep what gcx run by hand prints off a shared screen and out of a chat.
 
-1. `node scripts/grafana.mjs cloud files <context>` copies the four dashboards into `~/.cache/skyggn/push/<context>/`, readable by you alone, each menu set to the data source `cloud learn` kept, and prints the gcx line that pushes them. It never runs gcx and prints no name or uid.
+Then push, in your own terminal, not through an agent:
 
-`cloud learn` and `cloud files` refuse while any of these is set and not empty in your shell, naming each:
+```bash
+node scripts/grafana.mjs cloud push
+```
+
+With no name it takes the one context with a stack, never gcx's current one; where gcx has several, it names them and stops, and `node scripts/grafana.mjs cloud push <context>` names one. It names the stack at its address and asks its Grafana's version: below 13 it stops ([Grafana 12.x or older](#grafana-12x-or-older)), and where the stack does not say it, a line says so and the push goes on.
+
+The first time on this machine for a context, it lists the stack's Prometheus, Loki and Tempo by name and uid for the **Metrics**, **Logs** and **Traces** menus, asks which where there are several (Enter takes the stack's own, listed first), and asks `keep these for context <context> in <file>? [y/N]`: a no keeps nothing and pushes nothing. Later, it checks that the stack still lists each kept uid; `node scripts/grafana.mjs cloud learn <context>` picks again.
+
+It writes the Folder and the four dashboards into `~/.cache/skyggn/push/<context>/`, a folder of yours alone, never a link, and has the stack check the five files.
+
+Then it shows what goes where and asks `replace the folder skyggn and its 4 dashboards in <context>, edits made there included? [y/N]`: only `y` or `yes` pushes, and anything else, Enter too, pushes nothing. It pushes the five files as checked: where the folder changed before the push starts, it pushes nothing. A push ends `pushed 5 of 5 to <context>: one push serves every machine that sends to it`, then the overview's address.
+
+It refuses without a terminal and takes no flag, so neither a pipe nor a flag such as `--yes` can answer for you: run it yourself. In `cloud push`, a line typed before a question shows is dropped, so a `y` typed ahead never answers it. A Ctrl-C, or the terminal closing, stops it and gcx with it. gcx has 60 s for each answer, in `cloud push` and in `cloud learn` (`SKYGGN_GRAFANA_GCX_SECONDS`, a whole number from 1 to 3600, gives another wait).
+
+It gives gcx no more of your shell than `PATH`, `HOME` and `XDG_CONFIG_HOME`, and runs it in an empty folder of its own, so neither gcx's variables in your shell nor a `.gcx.yaml` reach it. It never shows gcx's own output: where a step fails, one line says what is true then, such as `nothing pushed`, and most such lines name the gcx command that says why, for you to run in your own terminal, not through an agent, as step 3 says.
+
+**By hand.** `cloud learn` and `cloud files` take the push's first steps and leave gcx's to you:
+
+1. `node scripts/grafana.mjs cloud learn <context>`, in your own terminal, not through an agent: its output names the stack. It picks the data sources as a first push does, and a yes keeps the three uids in a file readable by you alone, the one `cloud push` keeps.
+2. Each time, after an update of skyggn too, `node scripts/grafana.mjs cloud files <context>` copies the four dashboards into `~/.cache/skyggn/push/<context>/`, readable by you alone, each menu set to the data source `cloud learn` kept, and prints the gcx line that pushes them. It never runs gcx and prints no name or uid.
+
+`cloud push`, `cloud learn` and `cloud files` refuse while any of these is set and not empty in your shell, naming each:
 
 <!-- doc-tables:gcx-variables -->
 
@@ -234,8 +256,8 @@ Each time, after an update of skyggn too:
 
 A `GRAFANA_SERVER` with a `GRAFANA_TOKEN`, or a `.gcx.yaml` holding a token in the folder gcx runs from, can send gcx's requests to that server with that token. So run the lines below in the shell where `cloud files` just ran, from a folder with no `.gcx.yaml`.
 
-2. Validate: `GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources validate -p <the folder cloud files named>` says `No errors found.`
-3. Push, with the line `cloud files` printed:
+3. Validate: `GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources validate -p <the folder cloud files named>` says `No errors found.`
+4. Push, with the line `cloud files` printed:
 
    ```bash
    GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources push -p ~/.cache/skyggn/push/<context> --omit-manager-fields
@@ -243,7 +265,10 @@ A `GRAFANA_SERVER` with a `GRAFANA_TOKEN`, or a `.gcx.yaml` holding a token in t
 
    gcx counts what it pushed, `5 resources pushed, 0 errors`; add `-v` to name each that failed.
 
-The dashboards keep their uids, in the folder `skyggn`. A push replaces an edit made in the cloud without a word: the files in this repo are the source. An Editor's push over a copy imported at the top of the list can fail with `err="403 : "`: delete that copy and push again. `--omit-manager-fields` keeps your home folder's path out of the pushed dashboards.
+The dashboards keep their uids, in the folder `skyggn`. A push replaces an edit made in the cloud, which `cloud push` asks about first and gcx alone does not: the files in this repo are the source. Neither asks gcx to delete anything. `--omit-manager-fields`, which `cloud push` always gives, keeps your home folder's path out of the pushed dashboards.
+
+- **A push gcx stops part way:** `cloud push` says how many of the five went, where gcx counted them. An Editor's push over a copy imported at the top of the list, with one of the four uids, can fail with `err="403 : "`. Step 4's push line, with `-v`, pushes the five again and names each refused one: delete that copy in your stack and push again.
+- **Fewer than five, and no error:** gcx left the others as they were there: its push may leave out a resource another tool manages.
 
 #### Imported by hand
 
@@ -291,7 +316,7 @@ Each resource sent carries `skyggn.share`, the groups it holds, which the overvi
 
 ### Changing a dashboard
 
-The dashboards are written in Go with Grafana's Foundation SDK, in `internal/dashboards`, and the JSON is generated: change the Go, then run `go generate ./...` and `go test ./...` with Go 1.26 ([What it needs](development.md#what-it-needs)). A stack that is up takes the new files within 10 s; a Grafana Cloud stack at the next push or import. The steps are in [Working on the dashboards' Go](dashboards.md).
+The dashboards are written in Go with Grafana's Foundation SDK, in `internal/dashboards`, and the JSON is generated: change the Go, then run `go generate ./...` and `go test ./...` with Go 1.26 ([What it needs](development.md#what-it-needs)). A stack that is up takes the new files within 10 s; a Grafana Cloud stack at the next `cloud push` or import. The steps are in [Working on the dashboards' Go](dashboards.md).
 
 ### Sending the same shape from another tool
 
@@ -342,7 +367,7 @@ What the stack cannot tell or do. The mod's own are in [the guide](guide.md#know
 - **Live views.** Loki refuses every live tail (`max_concurrent_tail_requests: 0`, `grafana/conf/loki.yaml`), on its port and through Grafana's data source proxy. Explore's **Live** button does not stream on this stack: its road, through Grafana Live, answers `streaming is not supported`. Prometheus gives a web page no `Access-Control-Allow-Origin`; Grafana sends a host name other than its own to its own address.
 - **The images are pinned by tag:** under Docker each of the six images is named by its tag, and a tag can be moved to other bytes; the native archives are pinned by their sha256.
 - **After a reboot** the Docker stack comes back, except on Windows when Docker starts before the Linux side does: its containers then stay stopped. The native stack and Alloy alone do not come back, and neither do they once Windows stops its Linux side. `node scripts/grafana.mjs start` brings each back. While Alloy alone is down what Claude Code sends is lost. Grafana's alerting is off, so only skyggn's own toast says that sending stopped.
-- **Proxy and certificate settings:** `cloud learn` runs gcx with only `PATH`, `HOME` and `XDG_CONFIG_HOME` from your shell, so a proxy or certificate setting of your shell, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, does not reach gcx through the cloud commands. The gcx lines you run yourself have your shell's whole environment.
+- **Proxy and certificate settings:** `cloud push` and `cloud learn` run gcx with only `PATH`, `HOME` and `XDG_CONFIG_HOME` from your shell, so a proxy or certificate setting of your shell, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, does not reach gcx through the cloud commands. The gcx lines you run yourself have your shell's whole environment.
 - **Sent twice, rarely:** a reload while a send is under way loses the answer, so that batch goes again.
 - **Counters added together:** the stack adds up counters that only identity kept apart within one resource and scope alone. Two processes of one session whose resources differ only by identity would hand a store or a remote points alike, and it keeps one.
 - **Two runs of `on` or `off` at the same moment** can lose one half: nothing locks the settings file.

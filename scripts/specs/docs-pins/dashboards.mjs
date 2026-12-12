@@ -19,6 +19,7 @@ export const pointers = [
   { file: 'CLAUDE.md', near: 'A person\'s runbook for this code, `docs/dashboards.md`', to: 'docs/dashboards.md', holds: '## Recipes' },
   { file: 'docs/agents/stack.md', near: 'the messages that do not name their fix, are in `docs/dashboards.md`', to: 'docs/dashboards.md', holds: '### When a check fails' },
   { file: 'docs/agents/testing.md', near: 'every path, spec, constant and command `docs/dashboards.md` names to the tree', to: 'docs/dashboards.md', holds: '## Recipes' },
+  { file: 'docs/dashboards.md', near: 'and in `docs/agents/stack.md`, with `wrote the 5 files` there', to: 'docs/agents/stack.md', holds: '`cloud push` (`cloudPush` in `scripts/lib/grafana-cloud.mjs`' },
 ]
 
 // The quotes of the cloud texts that are no line of the code, each with what it is.
@@ -30,7 +31,7 @@ export const notIts = {}
 // The link the link check asks for.
 export const LINKS = { shared: '](#add-a-query-text-two-dashboards-share)' }
 // Names the page gives: paths, specs, constants said in their files, and commands of each kind.
-export const NAMED = ['internal/dashboards/layout.go', 'files_test.go', 'grafana-dashboards', 'what-leaves', 'PANEL_NEEDS', 'PICKER_KEYS', 'NUMBERS', 'SKYGGN_WANT_GO=1', 'cloud files', 'node scripts/grafana.mjs usage', 'node scripts/go-check.mjs']
+export const NAMED = ['internal/dashboards/layout.go', 'files_test.go', 'grafana-dashboards', 'what-leaves', 'PANEL_NEEDS', 'PICKER_KEYS', 'NUMBERS', 'SKYGGN_WANT_GO=1', 'cloud files', 'cloud push', 'node scripts/grafana.mjs usage', 'node scripts/go-check.mjs']
 export const SAID_IN = ['`PICKER_KEYS` in `scripts/lib/what-leaves.mjs`', '`FROM_DASHBOARD`, `scripts/lib/grafana-usage.mjs`']
 // The names the fifth-dashboard recipe makes up, which are not paths of the tree; a run's own log is written by the run.
 export const MADE_UP = ['internal/dashboards/tools.go', 'tools.json', 'skyggn-tools', '.ci/go.log']

@@ -2037,7 +2037,7 @@ const FIVE_LIST = FIVE_LITERAL[1]
 const QUEUE = '/w/data/alloy/queue-0a1b2c3d4e5f'
 // status --json with the stores off, as the command printed it (made-up paths and addresses)
 const aloneDoc = () => ({
-  shape: 1, skyggn: '0.17.0', stores: 'off',
+  shape: 1, skyggn: '0.18.0', stores: 'off',
   services: [{ service: 'otelcol', shown: 'alloy alone', up: true, address: 'http://127.0.0.1:37318 (grpc 127.0.0.1:37317)', whose: 'this', from: null }],
   data: { docker: false, folder: '/w/data', bytes: 168640, storesKept: false }, keeps: null, identity: 'drop', machine: 'on', gpu: { on: false, poller: null },
   forward: { url: 'http://127.0.0.1:39101/otlp', user: '424242', share: [...FIVE_LIST], running: [...FIVE_LIST], label: 'desk', tokenFile: '/w/remote.token', token: null, tokenRead: false, replaced: false, answers: true, state: { waiting: 0 }, where: QUEUE, port: 45345 },

@@ -9,6 +9,7 @@ export const flags = { oneList: true, quoted: true, blockCap: true, blocks: [] }
 export const says = () => [
   { file: "CLAUDE.md", says: "Keep each process under 1.5 GB, and run one heavy job at a time", why: "the memory caps: each process, and one heavy job at a time" },
   { file: "CLAUDE.md", says: "A public version is tagged with `claude plugin tag`", why: "the version's tag" },
+  { file: "CLAUDE.md", says: "`scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part", why: "the map: grafana-cloud.mjs holds the three cloud commands, push among them" },
 ]
 
 // The wider claims, refused in every Markdown file that ships, each named by what it would claim; and the lines that

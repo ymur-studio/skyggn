@@ -20,9 +20,9 @@ func FolderName() string {
 }
 
 // RenderFolder builds the Folder the dashboards are filed in and gives the bytes of its file: a
-// folder.grafana.app/v1 resource. cloud files (scripts/grafana.mjs) copies it beside the dashboards
-// into the push folder, and the gcx line it prints pushes them together, so that the folder they
-// name is in the Grafana they go to.
+// folder.grafana.app/v1 resource. cloud push and cloud files (scripts/lib/grafana-cloud.mjs) copy it
+// beside the dashboards into the push folder, which goes in one push, cloud push's or the gcx line
+// cloud files prints, so that the folder they name is in the Grafana they go to.
 func RenderFolder() ([]byte, error) {
 	m, err := folderv1.Manifest(folderName, folderv1.NewFolderBuilder(folderName)).Build()
 	if err != nil {

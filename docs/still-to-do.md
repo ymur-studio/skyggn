@@ -35,7 +35,7 @@ What is still to do or try, and checks still to add. Any item is a good place to
 
 ## The stack and Grafana Cloud
 
-- The four dashboards into Grafana Cloud: installing gcx, [a push with gcx](grafana.md#pushed-with-gcx), an import by hand, and the **Traces** menu after an import.
+- The four dashboards into Grafana Cloud: installing gcx, the first [`cloud push`](grafana.md#pushed-with-gcx) to a stack and its lines for files gcx refuses, an import by hand, and the **Traces** menu after an import.
 - The four dashboards looked at in a browser, locally and in Grafana Cloud.
 - Two machines sending to one Grafana Cloud stack: the **Machine** menu and the machine panels' legends.
 - Alloy alone, started from setup, sending to a real Grafana Cloud stack.

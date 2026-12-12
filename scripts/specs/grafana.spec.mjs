@@ -434,7 +434,11 @@ test('what waits for one remote stays in its own queue when forwarding moves to 
   const qa = join(data, 'alloy', queueName({ url: a, user: '42', share: ['usage', 'sessions'] }))
   const qb = join(data, 'alloy', queueName({ url: b, user: '42', share: ['usage', 'sessions'] }))
   try {
-    assert.equal((await s.run(['start', '--native', '--to', a, '--user', '42', '--share', 'usage,sessions', '--yes', '--settings', c.file], env)).code, 0)
+    const first = await s.run(['start', '--native', '--to', a, '--user', '42', '--share', 'usage,sessions', '--yes', '--settings', c.file], env)
+    assert.equal(first.code, 0)
+    // with the stores on, a remote saved says nothing of the dashboards: it may be no Grafana Cloud
+    // stack, and the local Grafana has them; setup's step 4 and doctor's cloud line name cloud push
+    assert.doesNotMatch(first.out + first.err, /cloud push|cloud learn|cloud files/)
     assert.equal(envOf(pidOf(data, 'otelcol')).SKYGGN_GRAFANA_FORWARD_QUEUE_DIR, qa)
     // a copy of what is forwarded: no one else's to read
     assert.equal(statSync(qa).mode & 0o777, 0o750)
@@ -1172,6 +1176,8 @@ test('start --stores off runs alloy alone: one program fetched for, started and 
     // the last lines: what goes, where the dashboards and a link come from, then as with the stores on
     const tail = [...aloneLines({ url: remote, user: '42', share: ['usage', 'sessions'] }), LATER, STOP_UNDO(c.file)]
     assert.deepEqual(out.slice(-tail.length), tail)
+    // the one command a machine of alloy alone may need, named for the person to run
+    assert.match(out.at(1 - tail.length), /: node scripts\/grafana\.mjs cloud push in your own terminal, unless another machine pushed them \(docs\/grafana\.md, The dashboards in Grafana Cloud\)$/)
     // the data folder: Alloy's alone, no store's folder, no rendered config of the stack's
     assert.deepEqual(readdirSync(data).sort(), ['.skyggn-grafana', 'alloy', 'conf-alloy', 'run'])
     assert.deepEqual(readdirSync(join(data, 'conf-alloy')), ['alone.alloy'])

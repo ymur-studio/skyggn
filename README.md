@@ -126,7 +126,7 @@ It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetr
 
 ## Tested builds
 
-0.17.0 is tested with Claude Code 2.1.318, 2.1.335, 2.1.337 and 2.1.341. The backdrop draws on 2.1.330 and later. A newer build may behave differently. skyggn and its stack run on Linux x86_64, and on Windows in its Linux side; macOS, ARM machines and Windows outside its Linux side are in [Still to do](docs/still-to-do.md).
+0.18.0 is tested with Claude Code 2.1.318, 2.1.335, 2.1.337 and 2.1.341. The backdrop draws on 2.1.330 and later. A newer build may behave differently. skyggn and its stack run on Linux x86_64, and on Windows in its Linux side; macOS, ARM machines and Windows outside its Linux side are in [Still to do](docs/still-to-do.md).
 
 ## Sending a change
 

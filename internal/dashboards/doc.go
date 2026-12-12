@@ -8,9 +8,9 @@
 // stack's Grafana 13.3.1 provisions from a folder, the form its import page takes by hand, and the
 // form gcx pushes to a Grafana. The Folder's file is a folder.grafana.app/v1 resource, built
 // with the SDK's folderv1 package. A push to another Grafana sends copies, not these files: cloud
-// files (scripts/grafana.mjs) copies the Folder's file and the dashboards, each data source picker
-// set to the source cloud learn kept for that Grafana, into a push folder, and the gcx line it prints
-// pushes that folder.
+// push and cloud files (scripts/lib/grafana-cloud.mjs) copy the Folder's file and the dashboards, each
+// data source picker set to the source kept for that Grafana, into a push folder, which cloud push
+// then pushes and the gcx line cloud files prints pushes.
 //
 // Every .json file under grafana/dashboards/ and grafana/folders/ is generated: change a dashboard in
 // its Go file here and run

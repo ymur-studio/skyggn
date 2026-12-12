@@ -2090,7 +2090,7 @@ test('every panel says in one line what it reads, in the contract\'s words', () 
 
 // The start-here dashboard: words alone, each text with its key words, and the three dashboards none.
 const START_WORDS = {
-  'The dashboards': ['skyggn overview', 'skyggn session', 'skyggn usage', 'Metrics', 'Logs', 'Traces', 'Machine', 'Session', 'Sample', 'Run', 'push', '`cloud files`', 'import'],
+  'The dashboards': ['skyggn overview', 'skyggn session', 'skyggn usage', 'Metrics', 'Logs', 'Traces', 'Machine', 'Session', 'Sample', 'Run', 'push', '`cloud push`', 'import'],
   'Reading a record': ['api_request', 'skyggn.agent', 'session_id', 'agent_id', 'cost_usd', 'unknown', "first eight"],
   'Do not deduplicate': ['Deduplication', 'None', 'Explore'],
   'What panels read': ['api_request', 'tool_result', 'api_error', 'the token counter', 'skyggn_session_info', 'system_', 'node_', 'hw_'],
@@ -2120,10 +2120,11 @@ function startWrong(d) {
 // the command does not take, the deduplication not set at None, the label flag the command
 // does not take, the Changes marks no annotation of the usage dashboard.
 const REPO = new URL('../../', import.meta.url)
-// The verbs of cloud, read off the command's help: each row under its line that begins `<verb> <context>`.
+// The verbs of cloud, read off the command's help: each row under its line that begins `<verb> <context>` or
+// `<verb> [<context>]`.
 function cloudVerbs() {
   const rows = readFileSync(new URL('scripts/grafana.mjs', REPO), 'utf8').match(/^ {2}cloud [^\n]*\n((?: {18}[^\n]*\n)+)/m)?.[1] ?? ''
-  return [...rows.matchAll(/^ {18}(\w+) <context>/gm)].map(m => m[1])
+  return [...rows.matchAll(/^ {18}(\w+) \[?<context>/gm)].map(m => m[1])
 }
 function startClaimsWrong(d) {
   const out = []
@@ -2179,9 +2180,9 @@ test('the start-here dashboard is words alone: the dashboards, reading a record,
   assert.deepEqual(claim('The dashboards', t => t.replace('is in docs/grafana.md of', 'is in the README of')), ['The dashboards: no section of the doc it names for the push, the import and the trace links'])
   assert.deepEqual(claim('The dashboards', t => t.replace('is in docs/grafana.md of', 'is in docs/cloud.md of')), ['The dashboards: no section of the doc it names for the push, the import and the trace links'])
   assert.deepEqual(claim('Machines', t => t.replace('--label <name>', '--name <name>')), ['Machines: a flag the command does not take'])
-  assert.deepEqual(cloudVerbs(), ['learn', 'files'])
-  assert.deepEqual(claim('The dashboards', t => t.replace('`cloud files`', '`cloud push`')), ['The dashboards: cloud push is no command of scripts/grafana.mjs'])
-  assert.deepEqual(claim('The dashboards', t => t.replace('`cloud files`', '`cloud learn`')), [])
+  assert.deepEqual(cloudVerbs(), ['push', 'learn', 'files'])
+  assert.deepEqual(claim('The dashboards', t => t.replace('`cloud push`', '`cloud send`')), ['The dashboards: cloud send is no command of scripts/grafana.mjs'])
+  assert.deepEqual(claim('The dashboards', t => t.replace('`cloud push`', '`cloud files`')), [])
   assert.deepEqual(claim('Changes', t => t.replace('**Changes** marks', '**Notes** marks')), ['Changes: no such marks on the usage dashboard'])
   assert.deepEqual(claim('Reading a record', t => t.replace('shows theirs as unknown', 'shows theirs as info')), ['Reading a record: the level not as sent'])
   // valid: the pickers named in another order

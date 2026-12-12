@@ -10,7 +10,9 @@
 //      --to … --native`, which asks what to send; on a machine that runs alloy alone, that again;
 //   3. a remote (in a terminal, on a stack that is up): `token`, three answers, then `start --to`;
 //      with alloy alone, nothing: it sends to the remote already;
-//   4. the dashboards in Grafana Cloud: a pointer to the stack's own page, once for each Cloud stack.
+//   4. the dashboards in Grafana Cloud: the stack's own page, and `cloud push` for the person to run
+//      in their own terminal, once for each Cloud stack (where alloy alone just started, start's own
+//      last lines have named it); setup never runs it.
 // `--yes` does 1 and 2 asking nothing, never picks alloy alone, and never does 3. Without a terminal
 // and without `--yes` it refuses and writes nothing. A Ctrl-C stops it; what is done stays, and every
 // child it waits on is ended first. Once the input has ended (Ctrl-D), each later question is
@@ -95,8 +97,9 @@ export const aloneStopped = (at, token) => `setup stopped at ${at}: alloy alone 
 export const tokenStopped = at => `setup stopped at ${at}: no token written (token's line above says why); what is done stays; ${COMMAND} setup asks again`
 // Said once alloy alone is picked, before start asks what to send.
 const ASKS_NEXT = `start asks next what to send: where another machine sends to the same stack, ${COMMAND} share there says its list`
-// The dashboards in Grafana Cloud are the stack's, not the machine's.
-export const CLOUD_ONCE = 'they go to each Cloud stack once, from any one machine, and again after an update of skyggn: a stack that has them needs nothing from this one'
+// The dashboards in Grafana Cloud are the stack's, not the machine's: the command that puts them
+// there, for the person to run, never run by setup.
+export const CLOUD_ONCE = `they go to each Cloud stack once, from any one machine, and again after an update of skyggn: ${COMMAND} cloud push in your own terminal; a stack that has them needs nothing from this one`
 
 // The native stack's programs are Linux x86_64 builds, alloy alone's too: one test, start's own.
 export const nativeHere = (platform, arch) => aloneRuns({ platform, arch })
@@ -640,10 +643,11 @@ export async function runSetup(io) {
       }
     }
 
-    // 4. the dashboards in Grafana Cloud
+    // 4. the dashboards in Grafana Cloud: said, never asked, and cloud push never run
     print(heading(4, cloudLine))
-    // with the stores on, --yes sets up no remote, and says nothing more of Cloud
-    if (!yes || stack.alone || alone === 'done') say(CLOUD_ONCE)
+    // with the stores on, --yes sets up no remote, and says nothing more of Cloud; once alloy alone
+    // has just started, start's own last lines (DASHBOARDS_ALONE) have named cloud push
+    if (alone !== 'done' && (!yes || stack.alone)) say(CLOUD_ONCE)
     if (failed) {
       print(`setup stopped: no stack: ${failed}`)
       return 1

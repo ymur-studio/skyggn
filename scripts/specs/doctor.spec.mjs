@@ -374,7 +374,7 @@ const CASES = [
   // macOS's user file: a space in its path, so the command quotes it, ~/ outside the quotes
   ['gcx config', 'mode', true, f => Object.assign(macOS(layers({ type: 'user', file: `${HOME}/Library/Application Support/gcx/config.yaml`, mode: 0o644 })(f)), { gcxConfig: { ...f.gcxConfig, layers: [{ type: 'user', file: `${HOME}/Library/Application Support/gcx/config.yaml`, mode: 0o644 }], mac: true } }),
     /^the user file; the user file is mode 644: chmod 600 ~\/'Library\/Application Support\/gcx\/config\.yaml'; telemetry and the token not checked on macOS$/],
-  ['gcx config', 'local', true, layers({ type: 'local', file: `${HERE}/.gcx.yaml`, mode: 0o600 }, { type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }), /; a \.gcx\.yaml in this folder overrides the user file at a push;/],
+  ['gcx config', 'local', true, layers({ type: 'local', file: `${HERE}/.gcx.yaml`, mode: 0o600 }, { type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }), /; a \.gcx\.yaml in this folder overrides the user file for gcx run from here \(cloud push never reads it\);/],
   ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: hang } }), /^the user file, mode 600; gcx config view gave nothing: no answer in 10 s$/],
   ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok('not json') } }), /gcx config view gave nothing: its answer is not JSON$/],
   ['gcx config', 'mac', false, f => Object.assign(macOS(f), { gcxConfig: { ...f.gcxConfig, ran: false, paths: null, view: null, mac: true } }), /^the user file, mode 600; telemetry and the token not checked on macOS$/],
@@ -382,17 +382,18 @@ const CASES = [
   ['gcx env', 'clear', false, f => f, /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set$/],
   // every variable set empty is unset
   ['gcx env', 'clear', false, vars(Object.fromEntries([...GCX_VARIABLES, ...GRAFANA_OVERRIDES].map(k => [k, '']))), /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set$/],
-  ['gcx env', 'token', true, vars({ GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_TOKEN is set: cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_TOKEN\), so cloud learn and the gcx line cloud files prints both read the same context$/],
-  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example' }), /^GRAFANA_SERVER is set: cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_SERVER\), so cloud learn and the gcx line cloud files prints both read the same context; gcx 1\.9\.1 refuses your context's token for GRAFANA_SERVER's address$/],
-  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example', GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_SERVER and GRAFANA_TOKEN are set: cloud learn and cloud files refuse while they are; unset them \(unset GRAFANA_SERVER GRAFANA_TOKEN\), so .*; with GRAFANA_TOKEN too, gcx 1\.9\.1 pushes to GRAFANA_SERVER's address with that token$/],
-  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml' }), /^GCX_CONFIG is set: cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONFIG\), so cloud learn and the gcx line cloud files prints both read gcx's default config$/],
-  ['gcx env', 'context', true, vars({ GCX_CONTEXT: 'planted-context' }), /^GCX_CONTEXT is set: cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONTEXT\), so gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's$/],
-  ['gcx env', 'override', true, vars({ GRAFANA_STACK_ID: '4' }), /^GRAFANA_STACK_ID is set: cloud learn and cloud files refuse while it is; /],
+  ['gcx env', 'token', true, vars({ GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_TOKEN is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_TOKEN\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context$/],
+  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example' }), /^GRAFANA_SERVER is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_SERVER\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context; gcx 1\.9\.1 refuses your context's token for GRAFANA_SERVER's address$/],
+  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example', GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_SERVER and GRAFANA_TOKEN are set: cloud push, cloud learn and cloud files refuse while they are; unset them \(unset GRAFANA_SERVER GRAFANA_TOKEN\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context; with GRAFANA_TOKEN too, gcx 1\.9\.1 pushes to GRAFANA_SERVER's address with that token$/],
+  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml' }), /^GCX_CONFIG is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONFIG\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config$/],
+  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml', GCX_CONTEXT: 'planted-context', GRAFANA_ORG_ID: '2' }), /^GCX_CONFIG, GCX_CONTEXT and GRAFANA_ORG_ID are set: cloud push, cloud learn and cloud files refuse while they are; unset them \(unset GCX_CONFIG GCX_CONTEXT GRAFANA_ORG_ID\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config and the same context, and gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's$/],
+  ['gcx env', 'context', true, vars({ GCX_CONTEXT: 'planted-context' }), /^GCX_CONTEXT is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONTEXT\), so gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's$/],
+  ['gcx env', 'override', true, vars({ GRAFANA_STACK_ID: '4' }), /^GRAFANA_STACK_ID is set: cloud push, cloud learn and cloud files refuse while it is; /],
   ['gcx env', 'nogcx', false, noGcx, /^–$/],
   // with no gcx, a variable that is set is still named, and is nothing to fix
   ['gcx env', 'token', false, f => vars({ GRAFANA_TOKEN: 'planted-token-value' })(noGcx(f)), /^GRAFANA_TOKEN is set/],
-  ['cloud', 'some', false, f => f, /^1 target file, kept by cloud learn$/],
-  ['cloud', 'none', false, f => Object.assign(f, { cloud: { ...f.cloud, files: [] } }), /^none: node scripts\/grafana\.mjs cloud learn <context> keeps one, once gcx works \(optional\)$/],
+  ['cloud', 'some', false, f => f, /^1 target file, kept by cloud push or cloud learn$/],
+  ['cloud', 'none', false, f => Object.assign(f, { cloud: { ...f.cloud, files: [] } }), /^none: node scripts\/grafana\.mjs cloud push pushes the dashboards and keeps a target file, once for each Cloud stack, from any one machine \(optional\)$/],
   ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'planted-target.json', mode: 0o644 }, { name: 'b.json', mode: 0o600 }] } }), /^1 target file can be read by others: chmod 600 ~\/\.config\/skyggn\/targets\/\*$/],
   ['cloud', 'mode', true, f => Object.assign(f, { cloud: { dir: `${HOME}/my config/targets`, files: [{ name: 'b.json', mode: 0o644 }] } }), /^1 target file can be read by others: chmod 600 ~\/'my config\/targets'\/\*$/],
   // what others can do is said as the modes give it: change alone, or read and change, over all of them
@@ -799,7 +800,7 @@ test('gcx config: a user file; a .gcx.yaml here; GCX_CONFIG; mode 644; telemetry
     writeFileSync(join(w.root, '.gcx.yaml'), 'version: 1\n', { mode: 0o600 })
     const local = await lineIn(io, 'gcx config')
     assert.deepEqual([local.kind, local.fix], ['local', true])
-    assert.match(local.text, /^\.gcx\.yaml in this folder and the user file, mode 600; a \.gcx\.yaml in this folder overrides the user file at a push;/)
+    assert.match(local.text, /^\.gcx\.yaml in this folder and the user file, mode 600; a \.gcx\.yaml in this folder overrides the user file for gcx run from here \(cloud push never reads it\);/)
     rmSync(join(w.root, '.gcx.yaml'))
     // GCX_CONFIG: gcx reads that file alone, so the user file is no layer; telemetry stops only by GCX_TELEMETRY
     const explicit = join(w.dir, 'explicit.yaml')
@@ -836,7 +837,9 @@ test('gcx env from the environment: each variable the cloud commands refuse is t
       assert.deepEqual([empty.kind, empty.fix], ['clear', false], k)
       const set = await lineIn(io({ [k]: 'planted-value' }), 'gcx env')
       assert.equal(set.fix, true, k)
-      assert.ok(set.text.startsWith(`${k} is set: cloud learn and cloud files refuse while it is; unset it (unset ${k})`), set.text)
+      assert.ok(set.text.startsWith(`${k} is set: cloud push, cloud learn and cloud files refuse while it is; unset it (unset ${k})`), set.text)
+      // the three commands named are the three that refuse: push with its own line, learn and files with theirs
+      assert.ok(gcxVariableRefusal({ [k]: 'planted-value' }, 'push') && gcxVariableRefusal({ [k]: 'planted-value' }), k)
       assert.equal(set.text.includes('planted-value'), false)
     }
   } finally {
@@ -976,7 +979,7 @@ test('cloud: no targets folder, one file, one others can read, whose name is nev
     const targets = join(dirname(w.env.SKYGGN_GRAFANA_CONFIG), 'targets')
     mkdirSync(targets, { recursive: true })
     writeFileSync(join(targets, 'planted-target.json'), '{}', { mode: 0o600 })
-    assert.equal((await lineIn(io, 'cloud')).text, '1 target file, kept by cloud learn')
+    assert.equal((await lineIn(io, 'cloud')).text, '1 target file, kept by cloud push or cloud learn')
     chmodSync(join(targets, 'planted-target.json'), 0o644)
     const open = await lineIn(io, 'cloud')
     assert.deepEqual([open.kind, open.fix, open.text], ['mode', true, `1 target file can be read by others: chmod 600 ${targets}/*`])

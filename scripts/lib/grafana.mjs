@@ -1126,9 +1126,9 @@ export function storesRefusal(flags, saved, { platform = process.platform, arch 
 }
 
 // What start and up say last with the stores off: what is sent and where, where the dashboards come
-// from (the Cloud stack's, put there once from any one machine), and, unless the person has set one
-// (`theirs`), how a session's link is had.
-export const DASHBOARDS_ALONE = 'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn (docs/grafana.md, The dashboards in Grafana Cloud)'
+// from (the Cloud stack's, put there once from any one machine by `cloud push`, which the person runs
+// and nothing here does), and, unless the person has set one (`theirs`), how a session's link is had.
+export const DASHBOARDS_ALONE = 'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn: node scripts/grafana.mjs cloud push in your own terminal, unless another machine pushed them (docs/grafana.md, The dashboards in Grafana Cloud)'
 export const LINK_ALONE = 'a link to each session: set grafanaUrl in /config to your Grafana Cloud\'s address'
 export const aloneSending = fwd => `sending to ${hideSecrets(fwd.url)} as ${fwd.user}: ${listWords(fwd.share)}; nothing is kept here`
 export const aloneLines = (fwd, theirs) => [aloneSending(fwd), DASHBOARDS_ALONE, ...(theirs ? [] : [LINK_ALONE])]

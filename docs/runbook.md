@@ -20,7 +20,7 @@ There are two ways.
 - **The mod and the stack, from a clone:** the steps below. Where both are on, the clone loads in the installed copy's place; `enabledPlugins."skyggn@inline": false` turns the clone off.
 
 1. Clone skyggn, say into `~/tools/skyggn`: `git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn`. On Windows, keep it in your home in the Linux side, not on a Windows drive.
-2. From that folder, `node scripts/grafana.mjs setup`. It loads the mod, then offers the local stack (section 4), or on Linux x86_64 Alloy alone (section 6, step 8), and a remote (section 6). It asks before each step that changes anything: a no skips a step, and Ctrl-C stops it, with what is done kept. Its last line says whether `/skyggn` opens the pane here, or what is missing.
+2. From that folder, `node scripts/grafana.mjs setup`. It loads the mod, then offers the local stack (section 4), or on Linux x86_64 Alloy alone (section 6, step 8), and a remote (section 6), and names `cloud push` for the dashboards in Grafana Cloud (section 6, step 7), which it never runs. It asks before each step that changes anything: a no skips a step, and Ctrl-C stops it, with what is done kept. Its last line says whether `/skyggn` opens the pane here, or what is missing.
    - Before it writes `CLAUDE_CODE_PLUGIN_DIRS`, naming this folder, into the `env` block of `~/.claude/settings.json`, it shows the line and asks `write it? [y/N]`, and its first write keeps a copy beside the file, `settings.json.before-skyggn-setup`.
 3. Or by hand: keep a copy of the settings file, `~/.claude/settings.json`. Then add the folder's full path to its `env` block, beside any keys already there:
 
@@ -34,7 +34,7 @@ There are two ways.
 5. Open a new thread. A thread that was open before may not know skyggn's commands.
    - In a terminal, `◈ skyggn  [ open ]` stands above the prompt from the start.
    - In a Desktop app that reads the settings setup wrote (not on Windows: section 1), `◈ skyggn` and its **open** button stand there from your first message on.
-6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.17.0`.
+6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.18.0`.
 
 ## 3. First look
 
@@ -83,12 +83,13 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 
 ### Once for each Cloud stack
 
-7. Put the four dashboards into your Grafana Cloud stack, pushed with gcx or imported by hand ([The dashboards in Grafana Cloud](grafana.md#the-dashboards-in-grafana-cloud)), and again after each update of skyggn (section 7). Pushed: once, with gcx set up for the stack, `node scripts/grafana.mjs cloud learn <context>` keeps the stack's own data sources; then `node scripts/grafana.mjs cloud files <context>` writes the dashboards with each menu set to them, and prints the gcx line that pushes them ([Pushed with gcx](grafana.md#pushed-with-gcx)). By hand: each file through Grafana's **Import** page ([Imported by hand](grafana.md#imported-by-hand)).
-   - Any one machine with a clone does this.
+7. Put the four dashboards into your Grafana Cloud stack ([The dashboards in Grafana Cloud](grafana.md#the-dashboards-in-grafana-cloud)), from any one machine with a clone, and again after each update of skyggn (section 7). Pushed: install gcx and sign it in to the stack, as the first steps of [Pushed with gcx](grafana.md#pushed-with-gcx) say, then run `node scripts/grafana.mjs cloud push` in your own terminal. By hand: each file through Grafana's **Import** page ([Imported by hand](grafana.md#imported-by-hand)), or gcx step by step, as Pushed with gcx says.
+   - `cloud push` takes gcx's only context with a stack; with several, name one: `cloud push <context>`. The first time on this machine for a context, it lists the stack's data sources for the **Metrics**, **Logs** and **Traces** menus. Where a menu has several, the stack's own, `grafanacloud-<stack>-prom` (`-logs`, `-traces`), comes first, and Enter takes it. Answer `keep these for context <context> in <file>? [y/N]` with `y`.
+   - Answer `replace the folder skyggn and its 4 dashboards in <context>, edits made there included? [y/N]` with `y`; a no pushes nothing. It ends `pushed 5 of 5 to <context>: one push serves every machine that sends to it`, then the overview's address in your stack.
 
 ### Alloy alone
 
-8. On Linux x86_64 (Ubuntu, and Windows in the Linux side), `start --stores off` runs Grafana Alloy alone, with no Prometheus, Loki, Tempo or Grafana: the remote keeps the history, and this machine keeps none ([Alloy alone](grafana.md#alloy-alone)). Step 1 comes first, for this machine's own token.
+8. On Linux x86_64 (Ubuntu, and Windows in the Linux side), `start --stores off` runs Grafana Alloy alone, with no Prometheus, Loki, Tempo or Grafana: the remote keeps the history, and this machine keeps none ([Alloy alone](grafana.md#alloy-alone)). The dashboards need nothing from this machine once another pushed them (step 7). Step 1 comes first, for this machine's own token.
    - By setup, while the stack is down: answer `alone` at its second step. It is never the default, and `setup --yes` never picks it.
    - By hand: step 2's `token`, then `node scripts/grafana.mjs start --stores off --to <endpoint> --user <instance id> --label <name>`. Answer `send which?` as in step 4, and `write these? [y/N]` with `y`.
    - A blank answer, or a list start refuses, starts nothing and saves nothing.
@@ -102,7 +103,7 @@ skyggn installed by name: `claude plugin update skyggn@skyggn`. The new version 
 1. `git pull` in its folder. With a dashboard of your own changed, settle its Go, then run `go generate ./...` ([the dashboards' runbook](dashboards.md)): the JSON is made from the Go, so take either side of a conflict there.
 2. Run `/reload-plugins` in each open thread: an open thread runs the version it loaded until then. The pane's foot shows which.
 3. With the stack, run `node scripts/grafana.mjs start` again. It restarts what changed, and the data stays.
-4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud files <context>`, then the gcx line it prints, so the stack has the new version's dashboards (section 6, step 7). Imported by hand, import the four files again.
+4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards (section 6, step 7). With gcx by hand, `cloud files <context>` and the gcx line it prints; imported by hand, import the four files again.
 
 ## 8. Troubleshooting
 

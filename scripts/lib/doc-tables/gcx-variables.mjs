@@ -1,6 +1,6 @@
-// The block `gcx-variables`: the variables `cloud learn` and `cloud files` refuse to run beside, from
-// scripts/lib/grafana-cloud.mjs: GCX_VARIABLES, then gcx's runtime overrides, GRAFANA_OVERRIDES, each
-// in the code's order.
+// The block `gcx-variables`: the variables `cloud push`, `cloud learn` and `cloud files` refuse to run
+// beside, from scripts/lib/grafana-cloud.mjs: GCX_VARIABLES, then gcx's runtime overrides,
+// GRAFANA_OVERRIDES, each in the code's order.
 //
 //   read()      { gcx, overrides }
 //   make(data)  the Markdown list

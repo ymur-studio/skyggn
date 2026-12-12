@@ -10,6 +10,6 @@ DEMO · fake agents  [ end demo ]
 2/4 ✕1  2 of 4 ended, 1 failed
 140k 7m  tokens, time
 ▁▄█ tokens ▄▄ model ▄ quiet ▄ failed ▄ ended  max 140k  tallest bar's tokens
-[ hide legend ]  skyggn 0.17.0  [ tour ]  demo: everything ▾  [ next demo ]
+[ hide legend ]  skyggn 0.18.0  [ tour ]  demo: everything ▾  [ next demo ]
 [band]
 ◈ DEMO 5 agents live · 3 done · ⟁ nightly-au… 2/4  [ ✕ 2 failed ]  [ open ] [-]

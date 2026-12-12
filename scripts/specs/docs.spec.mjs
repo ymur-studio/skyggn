@@ -1180,10 +1180,10 @@ test('every sentence that says how many data sources an import asks says each da
 
 // --- the cloud lines the docs quote ---
 
-// Every line of cloud learn and cloud files the docs quote is one the code prints. The quotes are
-// the code spans with a space in them (and the lines of a fenced bash block) of the Cloud section of
-// docs/grafana.md and of each bullet of docs/agents/stack.md that names `cloud learn` or `cloud
-// files`; each is the whole of a line the code prints, or a part of one, with the placeholders
+// Every line of the cloud commands (push, learn and files) the docs quote is one the code prints. The
+// quotes are the code spans with a space in them (and the lines of a fenced bash block) of the Cloud
+// section of docs/grafana.md, of each bullet of docs/agents/stack.md that names `cloud push`,
+// `cloud learn` or `cloud files`, and of the runbook's step 7 with its items; each is the whole of a line the code prints, or a part of one, with the placeholders
 // below standing for what the code fills in. The code's lines are its string and template literals
 // (the cloud part of scripts/grafana.mjs, from its heading to main, and scripts/lib/grafana-cloud.mjs),
 // each `${...}` a value, with cloudCommand and gcxLine written out as they print; the lines its
@@ -1287,9 +1287,9 @@ function cloudLines() {
   }
   const own = made.map(s => s.replaceAll(ASIDE, VALUE))
   // the command's lines, each value of one also each line the pure functions make (`${wrong}: nothing written`)
-  const cmd = codeStrings(cli.slice(from, to))
+  const cmd = [...codeStrings(cli.slice(from, to)), ...codeStrings(read('scripts/lib/grafana-cloud.mjs'))]
   const filled = cmd.flatMap(line => line.split(VALUE).slice(1).flatMap((_, i) => own.map(o => line.split(VALUE).map((part, k) => (k === 0 ? part : `${k === i + 1 ? o : VALUE}${part}`)).join(''))))
-  return [...cmd, ...codeStrings(read('scripts/lib/grafana-cloud.mjs')), ...own, ...filled, ...refusalLines()]
+  return [...cmd, ...own, ...filled, ...refusalLines()]
 }
 
 // gcxVariableRefusal's lines for two and three variables set (every two and every three, named in
@@ -1343,17 +1343,37 @@ function cloudQuotesWrong(texts, lines = cloudLines(), notPrinted = NOT_PRINTED)
   const quotes = cloudQuotes(texts)
   for (const { f, quote } of quotes) {
     if (notPrinted[quote]) continue
-    if (!lines.some(line => partOf(quote.replace(PLACEHOLDER, HOLE), line))) out.push(`${f}: no line of cloud learn or cloud files prints ${quote}`)
+    if (!lines.some(line => partOf(quote.replace(PLACEHOLDER, HOLE), line))) out.push(`${f}: no line of the cloud commands prints ${quote}`)
   }
   for (const quote of Object.keys(notPrinted)) if (!quotes.some(q => q.quote === quote)) out.push(`NOT_PRINTED holds ${quote}, which the texts do not quote`)
   return out
 }
-const cloudTexts = () => ({
+// The runbook's step 7 and its items: the lines of cloud push a person meets there.
+function pushStepText(runbook) {
+  const lines = runbook.split('\n')
+  const at = lines.findIndex(l => runbookPins.PUSH_STEP.step.test(l))
+  if (at < 0) return ''
+  const end = lines.findIndex((l, i) => i > at && !/^ {3}- /.test(l))
+  return lines.slice(at, end < 0 ? undefined : end).join('\n')
+}
+// The agents' page's items that name a cloud command, each with its sub-items.
+function cloudItems(stack) {
+  const out = []
+  let taking = false
+  for (const l of stack.split('\n')) {
+    if (/^- /.test(l)) taking = /`cloud (?:push|learn|files)\b/.test(l)
+    else if (!/^ +\S/.test(l)) taking = false
+    if (taking) out.push(l)
+  }
+  return out.join('\n')
+}
+const cloudTexts = (stack = read('docs/agents/stack.md')) => ({
   'docs/grafana.md': sectionOf(read('docs/grafana.md'), grafanaPins.CLOUD_SECTION),
-  'docs/agents/stack.md': read('docs/agents/stack.md').split('\n').filter(l => /^- /.test(l) && /`cloud (?:learn|files)\b/.test(l)).join('\n'),
+  'docs/agents/stack.md': cloudItems(stack),
+  [RUNBOOK]: pushStepText(read(RUNBOOK)),
 })
 
-test('every cloud learn and cloud files line the docs quote is one the code prints, a placeholder for each value', () => {
+test('every line of the cloud commands the docs quote is one the code prints, a placeholder for each value', () => {
   const texts = cloudTexts()
   const lines = cloudLines()
   assert.deepEqual(cloudQuotesWrong(texts, lines), [])
@@ -1365,14 +1385,28 @@ test('every cloud learn and cloud files line the docs quote is one the code prin
   const plant = (file, from, to) => cloudQuotesWrong(with1(texts, file, x => swap(x, from, to)), lines)
   // planted, each alone: the prompt with (y/N), a word of the stray line changed, a refusal's
   // reason changed, the agents' page's quote changed, a value's placeholder where the code prints words
-  assert.deepEqual(plant('docs/grafana.md', 'in <file>? [y/N]`', 'in <file>? (y/N)`'), ['docs/grafana.md: no line of cloud learn or cloud files prints keep these for context <context> in <file>? (y/N)'])
+  assert.deepEqual(plant('docs/grafana.md', 'in <file>? [y/N]`', 'in <file>? (y/N)`'), ['docs/grafana.md: no line of the cloud commands prints keep these for context <context> in <file>? (y/N)'])
   const which = x => x.replace(/ prints .*$/s, ' prints')
   const quoted = line => cloudQuotesWrong(with1(texts, 'docs/grafana.md', x => `${x}\nIt says \`${line}\`.`), lines)
-  assert.deepEqual(quoted('<folder> holds <name>, which cloud files does not write, and the gcx line pushes the whole folder: delete it, then run node scripts/grafana.mjs cloud files <context> again; nothing written').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
-  assert.deepEqual(quoted('GRAFANA_STACK_ID is set: unset it (unset GRAFANA_STACK_ID) and run this again, so cloud learn and the gcx line cloud files prints both read one context; nothing written').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
-  assert.deepEqual(plant('docs/agents/stack.md', '(it has <n> s to answer)', '(it has <n> seconds to answer)').map(which), ['docs/agents/stack.md: no line of cloud learn or cloud files prints'])
-  assert.deepEqual(quoted('the only <name>'), ['docs/grafana.md: no line of cloud learn or cloud files prints the only <name>'])
-  assert.deepEqual(quoted('done, nothing else to do'), ['docs/grafana.md: no line of cloud learn or cloud files prints done, nothing else to do'])
+  assert.deepEqual(quoted('<folder> holds <name>, which cloud files does not write, and the gcx line pushes the whole folder: delete it, then run node scripts/grafana.mjs cloud files <context> again; nothing written').map(which), ['docs/grafana.md: no line of the cloud commands prints'])
+  assert.deepEqual(quoted('GRAFANA_STACK_ID is set: unset it (unset GRAFANA_STACK_ID) and run this again, so cloud learn and the gcx line cloud files prints both read one context; nothing written').map(which), ['docs/grafana.md: no line of the cloud commands prints'])
+  assert.deepEqual(plant('docs/agents/stack.md', '(it has <n> s to answer)', '(it has <n> seconds to answer)').map(which), ['docs/agents/stack.md: no line of the cloud commands prints'])
+  assert.deepEqual(quoted('the only <name>'), ['docs/grafana.md: no line of the cloud commands prints the only <name>'])
+  assert.deepEqual(quoted('done, nothing else to do'), ['docs/grafana.md: no line of the cloud commands prints done, nothing else to do'])
+  // planted: a bullet of the agents' page that names `cloud push` alone, quoting a line push does not print
+  const pushBullet = `${read('docs/agents/stack.md')}\n- \`cloud push\` ends \`pushed all <n> to <context>\`.\n`
+  assert.deepEqual(cloudQuotesWrong(cloudTexts(pushBullet), lines), ['docs/agents/stack.md: no line of the cloud commands prints pushed all <n> to <context>'])
+  // the push item's sub-items read with it: the question quoted there; planted, a sub-item's quote
+  // changed, and an item that names no cloud command left out with its sub-items
+  assert.ok(texts['docs/agents/stack.md'].includes('`replace the folder skyggn and its 4 dashboards in <context>, edits made there included? [y/N]`'))
+  assert.deepEqual(plant('docs/agents/stack.md', 'prints `wrote the 5 files to <folder>`', 'prints `wrote all 5 files to <folder>`'), ['docs/agents/stack.md: no line of the cloud commands prints wrote all 5 files to <folder>'])
+  assert.deepEqual(cloudItems('- a list:\n  - `cloud push` ends `pushed all <n>`\n- `cloud files` writes\n  - `x y`\ntext\n  - `z w`\n'), '- `cloud files` writes\n  - `x y`')
+  // planted, each alone: the runbook's step 7 quoting the success line, the push question and the keep question as
+  // cloud push does not print them; and step 7 read, its items with it
+  assert.ok(texts[RUNBOOK].includes('`pushed 5 of 5 to <context>: one push serves every machine that sends to it`'))
+  for (const [from, to] of [['pushed 5 of 5 to', 'pushed all 5 to'], ['`replace the folder skyggn and its 4', '`push the folder skyggn and its 4'], ['`keep these for context <context> in <file>?', '`keep these picks?']]) {
+    assert.deepEqual(plant(RUNBOOK, from, to).map(which), ['docs/runbook.md: no line of the cloud commands prints'], from)
+  }
   // valid: a placeholder for a value, a value for a placeholder, a part of a line
   assert.deepEqual(quoted('asking gcx for the data sources of context <context> (it has <n> s to answer)'), [])
   assert.deepEqual(plant('docs/agents/stack.md', '(it has <n> s to answer)', '(it has 60 s to answer)'), [])
@@ -1403,7 +1437,7 @@ test('every cloud learn and cloud files line the docs quote is one the code prin
     `GCX_CONTEXT is set: unset it (unset GCX_CONTEXT) ${so} gcx's default config; nothing written`,
     `GRAFANA_STACK_ID is set: unset it (unset GRAFANA_STACK_ID) ${so} gcx's default config; nothing written`,
     `GRAFANA_SERVER and GRAFANA_TOKEN are set: unset them (unset GRAFANA_SERVER GRAFANA_TOKEN) ${so} gcx's default config and the same context; nothing written`,
-  ]) assert.deepEqual(refusal(line), [`docs/grafana.md: no line of cloud learn or cloud files prints ${line}`], line)
+  ]) assert.deepEqual(refusal(line), [`docs/grafana.md: no line of the cloud commands prints ${line}`], line)
   // planted: a NOT_PRINTED entry the texts do not quote
   assert.deepEqual(cloudQuotesWrong(texts, lines, { ...NOT_PRINTED, 'gcx says hello': 'gcx\'s words' }), ['NOT_PRINTED holds gcx says hello, which the texts do not quote'])
   // the reader: a template's value, a quoted string, a regular expression holding a quote skipped
@@ -1411,7 +1445,7 @@ test('every cloud learn and cloud files line the docs quote is one the code prin
   assert.ok(partOf(`a ${HOLE} b`, `a ${VALUE} b`) && partOf("a 'my stack' b", `a ${VALUE} b`) && !partOf('a two words b', `a ${VALUE} b`) && !partOf(HOLE, `${VALUE} x`))
 })
 
-// The variables cloud learn and cloud files refuse, as the docs name them: the Cloud section of
+// The variables cloud push, cloud learn and cloud files refuse, as the docs name them: the Cloud section of
 // docs/grafana.md names each of GRAFANA_OVERRIDES and both GCX_VARIABLES in code; the agents' page
 // names each, or a family of them as `GRAFANA_TLS_*` after its count in words.
 const COUNT_WORDS = { two: 2, three: 3, four: 4, five: 5 }
@@ -1429,7 +1463,7 @@ function refusedNamesWrong(texts, names = [...GCX_VARIABLES, ...GRAFANA_OVERRIDE
   return out
 }
 
-test('the docs name each variable cloud learn and cloud files refuse, gcx\'s runtime overrides and GCX_CONFIG and GCX_CONTEXT', () => {
+test('the docs name each variable the cloud commands refuse, gcx\'s runtime overrides and GCX_CONFIG and GCX_CONTEXT', () => {
   const texts = cloudTexts()
   assert.deepEqual(refusedNamesWrong(texts), [])
   // presence: the list is read, gcx's setup guide's fourteen and the two of gcx's own
@@ -1732,8 +1766,8 @@ test('the note beside Grafana\'s own Claude Code tools names both, the one addre
   assert.deepEqual(plant('conflict with it at startup', "conflict with it, by Claude Code's rules, at startup"), [])
 })
 
-// The runbook's step for the dashboards in Grafana Cloud gives both ways: pushed with gcx (cloud learn, then
-// cloud files, which prints the gcx line) and imported by hand, each linked to its section of docs/grafana.md.
+// The runbook's step for the dashboards in Grafana Cloud gives both ways: pushed with `cloud push`, and by hand
+// (the import, or gcx step by step), each linked to its section of docs/grafana.md.
 function pushStepWrong(docs) {
   const section = sectionOf(docs[RUNBOOK], runbookPins.CLOUD.heading) ?? ''
   const step = section.split('\n').find(l => runbookPins.PUSH_STEP.step.test(l))
@@ -1749,9 +1783,9 @@ test('the runbook\'s step for the dashboards in Grafana Cloud gives the gcx push
   const docs = userDocs()
   assert.deepEqual(pushStepWrong(docs), [])
   const plant = (file, from, to) => pushStepWrong(with1(docs, file, t => swap(t, from, to)))
-  // planted: the push's link misspelled, cloud learn gone, the import's page unnamed, a section renamed
+  // planted: the push's link misspelled, cloud push gone, the import's page unnamed, a section renamed
   assert.deepEqual(plant(RUNBOOK, '](grafana.md#pushed-with-gcx)', '](grafana.md#push-with-gcx)'), ['step 7 does not give ](grafana.md#pushed-with-gcx)'])
-  assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs cloud learn <context>` keeps', 'gcx keeps'), ['step 7 does not give `node scripts/grafana.mjs cloud learn <context>`'])
+  assert.deepEqual(plant(RUNBOOK, 'then run `node scripts/grafana.mjs cloud push` in', 'then run gcx in'), ['step 7 does not give `node scripts/grafana.mjs cloud push`'])
   assert.deepEqual(plant(RUNBOOK, "Grafana's **Import** page", "Grafana's import"), ["step 7 does not give Grafana's **Import** page"])
   assert.deepEqual(plant('docs/grafana.md', '### Imported by hand', '### By hand'), ['docs/grafana.md has no section Imported by hand'])
   // valid: the two ways in the other order
@@ -2261,8 +2295,8 @@ const OUTBOUND = securityPins.OUTBOUND
 function outboundWrong(security, code) {
   const list = sectionOf(security, securityPins.OUTBOUND_SECTION) ?? ''
   const out = OUTBOUND.filter(road => !list.includes(road)).map(road => `the outbound list does not name ${road}`)
-  for (const [who, env] of [['cloud learn', code.gcxSet], ['doctor', code.doctorEnv]]) {
-    if (env.GCX_TELEMETRY !== 'disabled' || env.GCX_NO_UPDATE_NOTIFIER !== '1') out.push(`${who}'s gcx runs with its telemetry or update check on`)
+  for (const [who, env] of [['the cloud commands', code.gcxSet], ['doctor', code.doctorEnv]]) {
+    if (env.GCX_TELEMETRY !== 'disabled' || env.GCX_NO_UPDATE_NOTIFIER !== '1') out.push(`gcx runs with its telemetry or update check on in ${who}`)
   }
   if (!/^analytics:\n\s+reporting_enabled: false$/m.test(code.loki)) out.push('loki.yaml leaves the usage report on')
   if (!/^usage_report:\n\s+reporting_enabled: false$/m.test(code.tempo)) out.push('tempo.yaml leaves the usage report on')
@@ -2322,7 +2356,7 @@ const CALLS = [
   { file: 'scripts/grafana.mjs', has: "spawn('docker', ['compose', ...composeArgs(), 'up', '-d']", to: [ROAD_PULL, ROAD_GRAFANA, ROAD_STORES, ROAD_FORWARD] },
   { file: 'scripts/grafana.mjs', has: 'fetch(`${otlp}', n: 2, to: [HERE] },
   { file: 'scripts/grafana.mjs', has: 'fetch(askUrl(', to: [HERE] },
-  { file: 'scripts/grafana.mjs', has: "spawn('gcx'", to: [ROAD_GCX] },
+  { file: 'scripts/lib/grafana-cloud.mjs', has: "spawn('gcx'", to: [ROAD_GCX] },
   // run, which doctor and setup call: each call is listed below
   { file: 'scripts/lib/child.mjs', has: 'spawn(cmd, args', to: [HERE, ROAD_DOCTOR_GCX] },
   { file: 'scripts/lib/doctor.mjs', has: 'io.run(path, args', to: [ROAD_DOCTOR_GCX] },
@@ -2432,8 +2466,8 @@ test('each fetch( and each spawn of a program in scripts/ that the scan reads re
   assert.equal(callsWrong({ ...texts, 'scripts/made-up.mjs': "import * as cp from 'node:child_process'\ncp.spawnSync('curl', ['https://example.com/'])\n" }).length, 1)
   assert.equal(callsWrong({ ...texts, 'scripts/made-up.mjs': "const cp = await import('node:child_process')\ncp.execFile('curl', [])\n" }).length, 1)
   assert.equal(callsWrong({ ...texts, 'scripts/lib/made-up.mjs': "import { run } from './child.mjs'\nawait run('curl', ['https://example.com/'])\n" }).length, 1)
-  assert.deepEqual(callsWrong(at('scripts/grafana.mjs', "const again = spawn('gcx', ['version'])")), ["scripts/grafana.mjs: 2 lines hold spawn('gcx', and 1 are listed"])
-  assert.deepEqual(callsWrong(texts, CALLS.map(c => (c.has === "spawn('gcx'" ? { ...c, to: ['**gcx**'] } : c))), ["scripts/grafana.mjs: spawn('gcx' goes to **gcx**, which the outbound list does not name"])
+  assert.deepEqual(callsWrong(at('scripts/lib/grafana-cloud.mjs', "const again = spawn('gcx', ['version'])")), ["scripts/lib/grafana-cloud.mjs: 2 lines hold spawn('gcx', and 1 are listed"])
+  assert.deepEqual(callsWrong(texts, CALLS.map(c => (c.has === "spawn('gcx'" ? { ...c, to: ['**gcx**'] } : c))), ["scripts/lib/grafana-cloud.mjs: spawn('gcx' goes to **gcx**, which the outbound list does not name"])
   assert.deepEqual(fetchesSh("set -e\ncurl -fsS https://example.com/x.tgz -o x.tgz\n"), ['curl -fsS https://example.com/x.tgz -o x.tgz'])
   // planted: a get of node:https by another name, a request through a namespace, a connection of node:net, a fetch in a probe,
   // and a shell script that asks npm or pulls an image
@@ -2484,10 +2518,13 @@ test('SECURITY.md lists every outbound road, and the code turns off what it says
   }
   rmSync(tmp, { recursive: true, force: true })
   assert.deepEqual(outboundWrong(security, code), [])
-  // planted: the gcx bullet gone, gcx's telemetry on for cloud learn and for doctor, each usage report on
-  assert.deepEqual(outboundWrong(security.replace('**gcx**, only with `cloud learn <context>`', '**gcx**'), code), ['the outbound list does not name **gcx**, only with `cloud learn <context>`'])
-  assert.deepEqual(outboundWrong(security, { ...code, gcxSet: { ...GCX_SET, GCX_TELEMETRY: 'enabled' } }), ["cloud learn's gcx runs with its telemetry or update check on"])
-  assert.deepEqual(outboundWrong(security, { ...code, doctorEnv: { ...code.doctorEnv, GCX_NO_UPDATE_NOTIFIER: undefined } }), ["doctor's gcx runs with its telemetry or update check on"])
+  // planted: the gcx bullet gone, `cloud push` gone from it, gcx's telemetry on for the cloud commands and for
+  // doctor, each usage report on
+  const gcxRoad = '**gcx**, only with `cloud learn <context>` or `cloud push [<context>]`'
+  assert.deepEqual(outboundWrong(security.replace(gcxRoad, '**gcx**'), code), [`the outbound list does not name ${gcxRoad}`])
+  assert.deepEqual(outboundWrong(security.replace(gcxRoad, '**gcx**, only with `cloud learn <context>`'), code), [`the outbound list does not name ${gcxRoad}`])
+  assert.deepEqual(outboundWrong(security, { ...code, gcxSet: { ...GCX_SET, GCX_TELEMETRY: 'enabled' } }), ['gcx runs with its telemetry or update check on in the cloud commands'])
+  assert.deepEqual(outboundWrong(security, { ...code, doctorEnv: { ...code.doctorEnv, GCX_NO_UPDATE_NOTIFIER: undefined } }), ['gcx runs with its telemetry or update check on in doctor'])
   assert.deepEqual(outboundWrong(security, { ...code, loki: code.loki.replace('reporting_enabled: false', 'reporting_enabled: true') }), ['loki.yaml leaves the usage report on'])
   assert.deepEqual(outboundWrong(security, { ...code, tempo: code.tempo.replace('reporting_enabled: false', 'reporting_enabled: true') }), ['tempo.yaml leaves the usage report on'])
   assert.deepEqual(outboundWrong(security, { ...code, alloyArgs: code.alloyArgs.filter(a => a !== '--disable-reporting') }), ['Alloy runs with its usage report on'])

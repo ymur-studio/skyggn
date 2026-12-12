@@ -13,7 +13,7 @@ Each dashboard's file is a `dashboard.grafana.app/v2` resource, the form Grafana
 - `spec.layout` is a grid of 24 columns that places each element once: its `x`, `y`, `width` and `height`.
 - Each query names its data source by a picker's variable (`${metrics}`, `${logs}`, `${traces}`), never by a store's uid, and carries the label `grafana.app/export-label` (`Metrics`, `Logs` or `Traces`): an import asks one data source for each label.
 
-`grafana/folders/skyggn.json` is that folder, a `folder.grafana.app/v1` Folder; `cloud files` copies it with the dashboards.
+`grafana/folders/skyggn.json` is that folder, a `folder.grafana.app/v1` Folder; `cloud push` and `cloud files` copy it with the dashboards.
 
 | Path | What it holds |
 |---|---|
@@ -36,7 +36,7 @@ From a Go function to a dashboard in Grafana:
 5. `go generate ./...` writes `grafana/dashboards/<name>.json` and `grafana/folders/skyggn.json`.
 6. A running stack's Grafana reads `grafana/dashboards` every 10 s (`grafana/conf/provisioning/dashboards/dashboards.yaml`): a changed file shows with no restart.
 
-Never leave a stray `.json` in either folder: Grafana provisions every `.json` under `grafana/dashboards`, and `cloud files` copies every `.json` at the top of either folder into what you push. `go test` fails on any file the code does not write.
+Never leave a stray `.json` in either folder: Grafana provisions every `.json` under `grafana/dashboards`, and `cloud push` and `cloud files` copy every `.json` at the top of either folder into what you push. `go test` fails on any file the code does not write.
 
 Grafana may log `[SHOULD NOT HAPPEN] failed to update managedFields` as it stores a v2 dashboard. The line is harmless: the dashboard is stored whole.
 
@@ -263,9 +263,10 @@ Example: **skyggn tools** (`skyggn-tools`), with the other dashboards' pickers a
 4. The links: `boardLink("Tools", "skyggn-tools")` in each other dashboard's file, and `'skyggn-tools>skyggn-session'` in `DROPS_SESSION`, since its **Session** offers All.
 5. A line for it in the start dashboard's **The dashboards** (`theDashboards`, `start.go`), whose (i) then says five.
 6. `PANEL_NEEDS` for its panel and pickers, then `node scripts/what-leaves.mjs`; an entry in `MUST_HAVE_DATA` and `MAY_BE_EMPTY`.
-7. The specs that list the dashboards' files, uids, pickers or counts each fail, naming the list to extend. `grafana-dashboards` also holds a sort default in `SORTS` and what every dashboard that asks the stores shows first.
+7. The specs that list the dashboards' files, uids, pickers or counts each fail, naming the list to extend. `grafana-dashboards` also holds a sort default in `SORTS` and what every dashboard that asks the stores shows first. `grafana-cloud` also counts what a push sends, its fake gcx's `5 resources pushed, 0 errors` among them: with a count left at 5, its pushes end `gcx pushed 5 of the 6`.
 8. `docs` fails `the four dashboards: there are 5` for each count in the [runbook](runbook.md)'s Cloud step: say five there, and add `five: 5` to `NUMBERS` in `docs.spec.mjs`.
 9. `docs` fails `docs/grafana.md: tools.json said 0 times` and the same of `docs/agents/stack.md`: give `tools.json` a sentence in the form of the others in the import step of [grafana.md](grafana.md#imported-by-hand) and in the line on the export labels in `docs/agents/stack.md`.
+10. The pages quote lines of `cloud push` whose counts no check reads: in the [runbook](runbook.md)'s step 7, in [grafana.md](grafana.md#pushed-with-gcx) and in `docs/agents/stack.md`, with `wrote the 5 files` there. Make `its 4 dashboards` say 5, and each count of the files, `pushed 5 of 5` among them, say 6.
 
 ### Move to a newer SDK release
 
@@ -302,7 +303,7 @@ The go stage, `node scripts/go-check.mjs`, prints one line, and `.ci/go.log` hol
 
 - **`go test ./...`**: each file equal to what the code builds, each uid once and 40 characters or fewer, the grid against `theLayout`, the export labels, the Folder and the data source pickers.
 - **The go stage**: `go mod verify`, gofmt, `go vet` and `go test`, fetching nothing.
-- **The quick set's specs**: the `Needs:` tails against `PANEL_NEEDS` and the queries, the links, the pickers, the usage command's panels, and what `cloud files` writes.
+- **The quick set's specs**: the `Needs:` tails against `PANEL_NEEDS` and the queries, the links, the pickers, the usage command's panels, and what `cloud files` writes and `cloud push` pushes.
 - **The Grafana check's `provisioned` step**: the stack's real Grafana provisions each file and holds it key for key.
 
 To lint the files with gcx, turn its telemetry off in its config, as [The dashboards in Grafana Cloud](grafana.md#the-dashboards-in-grafana-cloud) sets it up, and leave one rule off, since gcx's PromQL parser does not take the `anchored` modifier the token totals use:

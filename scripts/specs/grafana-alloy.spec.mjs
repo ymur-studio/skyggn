@@ -1046,11 +1046,11 @@ test('with the stores off a switch\'s line names no store, and the question and 
   assert.equal(aloneSending({ ...FWD, url: 'https://name:secret@b.example/otlp' }), 'sending to https://***@b.example/otlp as 123456: usage, sessions; nothing is kept here')
   assert.deepEqual(aloneLines(FWD), [
     sending,
-    'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn (docs/grafana.md, The dashboards in Grafana Cloud)',
+    'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn: node scripts/grafana.mjs cloud push in your own terminal, unless another machine pushed them (docs/grafana.md, The dashboards in Grafana Cloud)',
     'a link to each session: set grafanaUrl in /config to your Grafana Cloud\'s address',
   ])
-  // no command that cannot run first (cloud files needs cloud learn and gcx): the stack's own page says how
-  assert.doesNotMatch(DASHBOARDS_ALONE, /node scripts|cloud files|gcx/)
+  // the one command that runs first, cloud push, and never one that needs another before it
+  assert.doesNotMatch(DASHBOARDS_ALONE, /cloud files|cloud learn|gcx /)
   // a grafanaUrl of the person's own: no word on setting one
   assert.deepEqual(aloneLines(FWD, 'https://made-up.example.test'), [sending, DASHBOARDS_ALONE])
   assert.equal(LINK_ALONE, aloneLines(FWD)[2])

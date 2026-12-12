@@ -6,10 +6,10 @@
 //	go run ./cmd/skyggn-dashboards [-dir grafana/dashboards] [-folders grafana/folders]
 //
 // go generate ./... runs it with the folder the stack provisions from and the folder that keeps the
-// Folder's file. A push to another Grafana sends copies, not these folders: cloud files
-// (scripts/grafana.mjs) copies the Folder's file and the dashboards, each data source picker set to
-// the source cloud learn kept for that Grafana, into a push folder, and the gcx line it prints
-// pushes that folder.
+// Folder's file. A push to another Grafana sends copies, not these folders: cloud push and cloud
+// files (scripts/lib/grafana-cloud.mjs) copy the Folder's file and the dashboards, each data source
+// picker set to the source kept for that Grafana, into a push folder, which cloud push then pushes
+// and the gcx line cloud files prints pushes.
 package main
 
 import (
