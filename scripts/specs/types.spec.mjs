@@ -49,7 +49,7 @@ test('an Act with no arm in perform() fails the type-check', { skip }, () => {
 
 // The rule of the files the build gate runs only on 2.1.330 and later (tests/backdrop-set.test.tsx,
 // tests/backdrop-steps.test.tsx and tests/off-theme.test.tsx): each type-checks on 2.1.318's types too. What finally holds that is the type-check against 2.1.318's types, which
-// CI's round on that build runs (plain scripts/ci.sh, the PATH build laying its own types); a round whose types
+// CI's round on that build runs (plain scripts/ci.sh, the PATH build laying its own types in the head); a round whose types
 // are 2.1.330's does not. These text pins, which run wherever the specs do, refuse the ways the file could reach
 // past 2.1.318 that its text shows: the theme reached on any object (the test's own `$` among them, or a type built
 // from its calls), a hook name that no file run on 2.1.318 fakes, a hook's name built while it runs or `on` handed

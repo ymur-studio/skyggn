@@ -13,6 +13,8 @@ import {
   readSaved, render, savedWith, settingsOff, settingsOn, templateVars, FORWARD_BASE, forwardText, readContract,
 } from '../lib/grafana.mjs'
 import { attributeRows, decode, isIdentity, signalOf } from '../lib/otlp.mjs'
+import { IDENTITY as AGENTS_SAY } from './docs-pins/agents.mjs'
+import { IDENTITY as GRAFANA_SAYS } from './docs-pins/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
@@ -395,13 +397,13 @@ test('the Alloy check\'s identity tick carries identity on every part, and its r
 // --- what the docs say of counters that become one ---
 
 // A person's docs: the README and every page under docs/ but the agents' folder. The stack's
-// sentences pinned below are in docs/grafana.md; what no person's doc may say is asked of them all.
+// sentences pinned below are in docs/grafana.md (GRAFANA_SAYS, its pins in docs-pins/grafana.mjs); what no person's doc may say is asked of them all.
 const USER = ['README.md', ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.md')).sort().map(f => `docs/${f}`)]
 const GRAFANA = 'docs/grafana.md'
 const userDocs = () => USER.map(read).join('\n')
 const DOCS = [...USER, 'CLAUDE.md']
 // CLAUDE.md is a short core; its topic files under docs/agents hold the rest, and the sentences
-// pinned below on the collector and the merge are in collector.md, what the merge leaves out in docs/grafana.md too.
+// pinned below on the collector and the merge are in collector.md (AGENTS_SAY, in docs-pins/agents.mjs), what the merge leaves out in docs/grafana.md too.
 // What no doc may say is asked of the core and of every topic file together.
 // Every file under docs/agents, in a folder of it too: CLAUDE.md may name a topic file at any depth.
 const filesUnder = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? filesUnder(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
@@ -414,35 +416,74 @@ test('the docs name no build, round or who runs a check', () => {
   for (const f of ['docs/runbook.md', 'docs/guide.md', GRAFANA, 'docs/development.md']) assert.ok(DOCS.includes(f), f)
   for (const f of [...DOCS, ...TOPICS]) {
     const text = read(f)
-    for (const bad of [/\bin this round\b/i, /\bthe main session runs (them|it|the)\b/i, /\bstage G\d/i]) assert.doesNotMatch(text, bad, `${f} ${bad}`)
+    for (const bad of AGENTS_SAY.never) assert.doesNotMatch(text, bad, `${f} ${bad}`)
   }
 })
 
 test('each start that changes --identity under running sessions is said to add a jump, never only the first', () => {
-  assert.doesNotMatch(userDocs(), /later starts change nothing/)
-  assert.match(read(GRAFANA), /It happens on each start that changes `--identity` while sessions are at work; a start that does not change it adds nothing\./)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, /a one-time jump/)
-  assert.match(read(COLLECTOR), /each later `start` that changes `--identity` under running sessions makes one more/)
+  assert.doesNotMatch(userDocs(), GRAFANA_SAYS.laterStarts)
+  assert.match(read(GRAFANA), GRAFANA_SAYS.eachStart)
+  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, GRAFANA_SAYS.oneTime)
+  assert.match(read(COLLECTOR), AGENTS_SAY.eachLater)
 })
 
 test('what a stack that stood still showed once its counters were added together is said in no doc', () => {
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, /from before this fix/)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, /they rose again from the next `start`/)
+  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.beforeFix)
+  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.roseAgain)
 })
 
-test('that a running session takes a changed setting is said as seen once, not as a rule', () => {
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, /A session already running takes that switch within seconds/)
-  assert.match(read(COLLECTOR), /seen live once, on 2\.1\.330/)
+test('that a running session takes a changed setting is said as may, not as a rule', () => {
+  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.runningSession)
+  assert.match(read(COLLECTOR), AGENTS_SAY.mayTake)
+  // planted: the sentence said as a rule, and the wider claim put back
+  assert.doesNotMatch(read(COLLECTOR).replace('A running session may take a changed', 'A running session takes a changed'), AGENTS_SAY.mayTake)
+  assert.match('A session already running takes that switch within seconds.', AGENTS_SAY.runningSession)
 })
 
 test('the merge is claimed for points of one resource and scope, the case of two resources is said in the collector\'s page and the stack\'s known limits, and what ran on a real stack is said', () => {
   const claude = read(COLLECTOR)
-  assert.match(read(GRAFANA), /adds counters of one resource and scope that only identity kept apart together/)
-  assert.match(claude, /joins points of one resource and scope only: two resources that differ only by an identity key stay two, so a store or a remote handed points alike from both keeps one/)
-  assert.match(claude, /no request to a remote holds two points of one resource and scope alike/)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, /so no request to a remote holds two points alike/)
-  assert.match(read(GRAFANA), /Two processes of one session whose resources differ only by identity would hand a store or a remote points alike, and it keeps one/)
+  assert.match(read(GRAFANA), GRAFANA_SAYS.merge)
+  assert.match(claude, AGENTS_SAY.oneResource)
+  assert.match(claude, AGENTS_SAY.noRequest)
+  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.noRequestWider)
+  assert.match(read(GRAFANA), GRAFANA_SAYS.twoProcesses)
   // both checks run the merge on a real stack, and say so
-  assert.match(claude, /the two added together and rising, and one point at the remote;/)
-  assert.match(claude, /points that became alike on the way add up to what was sent;/)
+  assert.match(claude, AGENTS_SAY.addedRising)
+  assert.match(claude, AGENTS_SAY.alike)
+})
+
+// --- the keys the stack's page names ---
+
+// The keys the door holds back, as the stack's page names them under its heading for identity: each prefix of
+// IDENTITY_PREFIXES as `<prefix>.` and each of IDENTITY_NAMES in code, so the page names no fewer keys than the rule
+// holds back, and no bare name the rule does not hold back.
+function namedKeysWrong(text, prefixes = IDENTITY_PREFIXES, names = IDENTITY_NAMES) {
+  const lines = text.split('\n')
+  const at = lines.findIndex(l => GRAFANA_SAYS.heading.test(l))
+  if (at < 0) return ['docs/grafana.md: no section on who you are']
+  const end = lines.findIndex((l, i) => i > at && /^#{1,3} /.test(l))
+  const section = lines.slice(at + 1, end < 0 ? undefined : end).join('\n')
+  const out = []
+  for (const p of prefixes) if (!section.includes(`\`${p}.\``)) out.push(`docs/grafana.md: does not name the prefix ${p}.`)
+  for (const n of names) if (!section.includes(`\`${n}\``)) out.push(`docs/grafana.md: does not name ${n}`)
+  const listed = section.split('\n').find(l => l.startsWith(GRAFANA_SAYS.names)) ?? ''
+  for (const [, n] of listed.matchAll(/`([\w.]+)`/g)) if (!names.includes(n) && !GRAFANA_SAYS.passing.includes(n)) out.push(`docs/grafana.md: names ${n} as held back, which the rule does not hold back`)
+  for (const n of GRAFANA_SAYS.passing) if (IDENTITY_KEYS.test(n)) out.push(`docs/grafana.md: says ${n} passes, which the rule holds back`)
+  return out
+}
+
+test('the stack\'s page names every prefix and every bare name the door holds back, and only those, and the keys it says pass do pass', () => {
+  const text = read(GRAFANA)
+  assert.deepEqual(namedKeysWrong(text), [])
+  // presence: the rule's own lists are read
+  assert.ok(IDENTITY_PREFIXES.length === 4 && IDENTITY_NAMES.length > 10)
+  // planted, each alone: a name left out, a prefix left out, a name the rule does not hold, a name of the rule's
+  // that the page says passes, the heading renamed
+  const one = (from, to) => { assert.equal(text.split(from).length, 2, from); return namedKeysWrong(text.replace(from, to)) }
+  assert.deepEqual(one('`organization_uuid`, ', ''), ['docs/grafana.md: does not name organization_uuid'])
+  assert.deepEqual(one('`enduser.`', '`enduser`'), ['docs/grafana.md: does not name the prefix enduser.'])
+  assert.deepEqual(one('`enduser_id`.', '`enduser_id`, `user_prompt_id`.'), ['docs/grafana.md: names user_prompt_id as held back, which the rule does not hold back'])
+  assert.deepEqual(namedKeysWrong(text, IDENTITY_PREFIXES, [...IDENTITY_NAMES, 'user_session']), ['docs/grafana.md: does not name user_session'])
+  assert.deepEqual(namedKeysWrong(text, IDENTITY_PREFIXES, IDENTITY_NAMES.filter(n => n !== 'user_name')), ['docs/grafana.md: names user_name as held back, which the rule does not hold back'])
+  assert.deepEqual(namedKeysWrong(text.replace('### Who you are stays out', '### Who you are')), ['docs/grafana.md: no section on who you are'])
 })

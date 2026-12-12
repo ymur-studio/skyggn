@@ -29,7 +29,7 @@ const NO_DEMO = 'No demo was on.'
 const DEMO_HELP = 'Demos: mixed, failed, quiet, nested, workflow, background. Fixtures: sorting, finished, silent, crowd, releases. /skyggn-demo off ends a demo.'
 const DEMO_ON = (scenario: string) => `DEMO on: ${scenario}. These agents are fake and no model is called. /skyggn-demo off ends it.`
 const DEMO_OFF = 'DEMO off. Fake agents are gone, and real counts are as they were.'
-const NOT_SENDING = 'not sending: otlpEndpoint is empty. Set it in /config, or run node scripts/grafana.mjs start from skyggn\'s folder, then /reload-plugins here.'
+const NOT_SENDING = 'not sending: otlpEndpoint is empty. Set it in /config, or run node scripts/grafana.mjs start from a clone of skyggn, then /reload-plugins here.'
 const NO_UNDO = 'It has no undo; the band\'s clear has one.'
 
 // The session, and every write, open and toast the mod makes from here.

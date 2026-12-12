@@ -168,9 +168,9 @@ export const register: Register = (on, options) => {
             return
           }
           // Below this load's own time: the state was reset under this load, with no start, and this timer
-          // runs on (a /clear and a /branch, seen on 2.1.318 and 2.1.335; a resume in the same process, by
-          // Claude Code's docs). The turns are held and the picks owed (and lent to the state) first, so a turn
-          // typed while this load's time is written again waits for the picks loaded again below.
+          // runs on (a /clear and a /branch do so, and a resume in the same process may). The turns are held
+          // and the picks owed (and lent to the state) first, so a turn typed while this load's time is written
+          // again waits for the picks loaded again below.
           if (at < mine) {
             turnsDone = holdTurns($)
             await owePicks($)
@@ -638,7 +638,7 @@ export const register: Register = (on, options) => {
     // An address that does not count is told apart from none at all, which says where to set one.
     if (!outbox && limits.otlpGiven) return { text: grafanaSays({ endpoint: '', given: limits.otlpGiven, reports: false, grafana: '', sent: NOT_EXPORTED, sessionId: '' }) }
     const out = outbox
-    if (!out) return { text: `${grafanaSays({ endpoint: '', reports: false, grafana: '', sent: NOT_EXPORTED, sessionId: '' })}. Set it in /config, or run node scripts/grafana.mjs start from skyggn's folder, then /reload-plugins here.` }
+    if (!out) return { text: `${grafanaSays({ endpoint: '', reports: false, grafana: '', sent: NOT_EXPORTED, sessionId: '' })}. Set it in /config, or run node scripts/grafana.mjs start from a clone of skyggn, then /reload-plugins here.` }
     const sent = await read($, exported)
     let sessionId = ''
     if (limits.grafana) {

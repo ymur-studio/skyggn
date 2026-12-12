@@ -31,8 +31,7 @@ export const LONGEST_METRIC = 64
 const pad = s => s.padEnd(13)
 
 // The engine's metrics as Prometheus stores them: the contract's name to its one stored spelling
-// (seen in the stores: the unit and _total are added by the store's translation, which the
-// contract does not hold). The spec holds the keys to the contract's metrics of the family. A
+// (the store's translation adds the unit and _total, which the contract does not hold). The spec holds the keys to the contract's metrics of the family. A
 // listed metric sent with another unit or kind is stored under another spelling of its stem.
 export const STORED_NAMES = {
   'claude_code.cost.usage': 'claude_code_cost_usage_USD_total',
@@ -80,9 +79,9 @@ export function driftAsks(now) {
 
 // The values one answer holds, or undefined when it is not a store's answer of that kind: Loki's
 // and Prometheus's `data`, an array of strings (a `status` other than success fails it); Tempo's
-// `tagValues`, an array of `{ value }`. Loki asked of names it holds none of answers
-// `{"status":"success"}` with no `data` at all (seen on Loki 3.7.10, on a fresh store and for a
-// service it holds no records of): that is an empty list, not a store that did not answer.
+// `tagValues`, an array of `{ value }`. Loki asked of names it holds none of may answer
+// `{"status":"success"}` with no `data` at all (the stack's Loki, 3.7.10, does on a fresh store and
+// for a service it holds no records of): that is an empty list, not a store that did not answer.
 function valuesOf(store, body) {
   if (!body || typeof body !== 'object') return undefined
   if (store === 'tempo') {

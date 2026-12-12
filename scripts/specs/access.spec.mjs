@@ -396,7 +396,7 @@ test('the session\'s id is asked in one function, which only the sending (before
   // The outbox is made once, from the option, and the command takes it as it is: none, none asked.
   assert.match(REGISTER, /const outbox = limits\.otlp \? outboxTo\(limits\.otlp\) : undefined/)
   const grafana = REGISTER.slice(REGISTER.indexOf("on('command.run', { command: 'skyggn-grafana' }"), REGISTER.indexOf('// ---------- layer 0: the band ----------'))
-  assert.match(grafana, /const out = outbox\n\s*if \(!out\) return \{ text: `\$\{grafanaSays\(\{ endpoint: '', reports: false, grafana: '', sent: NOT_EXPORTED, sessionId: '' \}\)\}\. Set it in \/config, or run node scripts\/grafana\.mjs start from skyggn's folder, then \/reload-plugins here\.` \}\n/)
+  assert.match(grafana, /const out = outbox\n\s*if \(!out\) return \{ text: `\$\{grafanaSays\(\{ endpoint: '', reports: false, grafana: '', sent: NOT_EXPORTED, sessionId: '' \}\)\}\. Set it in \/config, or run node scripts\/grafana\.mjs start from a clone of skyggn, then \/reload-plugins here\.` \}\n/)
   // A word after it is refused before anything is asked.
   assert.match(grafana, /^on\('command\.run', \{ command: 'skyggn-grafana' \}, async \(\$, e\) => \{\n {4}const word = e\.args\.trim\(\)\n {4}if \(word !== ''\) return \{ text: noSuchWord\('skyggn-grafana', word, '\/skyggn-grafana'\) \}\n/)
   assert.equal((grafana.match(/\baskId\(/g) ?? []).length, 1)
@@ -1427,8 +1427,10 @@ test('the state keys are read off validate\'s two lines, whatever notes a build 
   assert.deepEqual(stateOf(''), { reads: [], writes: [] })
 })
 
-const validated = spawnSync(CLAUDE, ['plugin', 'validate', ROOT], { encoding: 'utf8' })
-// Without the engine CI's own validate stage fails, and says so: a skip here hides nothing.
+// The manifest by its path, as CI's validate stage names it: given the folder, validate reports on the marketplace file.
+const validated = spawnSync(CLAUDE, ['plugin', 'validate', join(ROOT, '.claude-plugin', 'plugin.json')], { encoding: 'utf8' })
+// Without a claude these tests skip, and the commit part's summary names each. The build part's validate
+// stage runs validate on every build, and fails without one.
 const skip = validated.error || validated.status === null ? `${CLAUDE} did not run` : false
 
 test('every state key the mod reads or writes is one of its own', { skip }, () => {
@@ -1439,7 +1441,7 @@ test('every state key the mod reads or writes is one of its own', { skip }, () =
 })
 
 // The call types on one register.tsx line as validate prints it, each once, sorted: what
-// scripts/ci.sh holds against tests/allowed-calls.txt (it drops the `(via …)` notes too).
+// the head of scripts/ci.sh, scripts/ci/head.sh, holds against tests/allowed-calls.txt (it drops the `(via …)` notes too).
 const callsOf = log => [...new Set([...log.replace(/\u001b\[[0-9;]*m/g, '').matchAll(/^.*?register\.tsx calls: (.*)$/gm)]
   .flatMap(([, list]) => list.replace(/ \(via [^)]*\)/g, '').split(','))
   .map(call => call.trim())

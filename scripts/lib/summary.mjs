@@ -71,3 +71,59 @@ export function summarize({ steps, stages, images }) {
   lines.push('', ok ? 'RESULT: PASS for what ran. Everything listed as skipped is still unproven.' : 'RESULT: FAIL')
   return { ok, text: lines.join('\n') }
 }
+
+// The commit part's own stages: go and the script specs (SKYGGN_CI_PART=commit). The part starts no
+// Claude Code session; one spec runs `claude plugin validate` when a claude is on the PATH.
+export const COMMIT_STAGES = ['go', 'script specs']
+// The stage lines every run of the build part or of the whole writes in .ci/stages.tsv, besides the
+// checks the summary reads from files of their own. The build part writes go and the script specs as
+// skipped.
+export const RUN_STAGES = ['engine', 'validate', 'outside access', 'inbound hooks', 'validate warnings', 'type-check', 'tests on a second engine', ...COMMIT_STAGES]
+
+// The stages with a line for each name in `required` that has none: failed, as it did not run. A run
+// whose lane or step ended before it wrote its line fails, in every part.
+export function withRequired(stages, required) {
+  return [...stages, ...required.filter(name => !stages.some(s => s.name === name)).map(name => ({ name, status: 'failed', why: 'did not run' }))]
+}
+
+// The commit part's summary: the stages it wrote and nothing of the build part, which did not run here, so
+// none of the build part's checks reads as failed or passed. A commit stage with no line did not run: failed.
+export function commitSummary(stages) {
+  const all = withRequired(stages, COMMIT_STAGES)
+  const ok = !all.some(s => s.status === 'failed')
+  const lines = ['', '=== skyggn CI summary: the commit part ===', '', 'Checks:']
+  for (const s of all) lines.push(`  ${s.status.toUpperCase().padEnd(8)} ${s.name}${s.why ? `: ${s.why}` : ''}`)
+  lines.push('', 'The build part did not run here: the engine, validate, the tests, the type-check, the images and the real-engine checks are in SKYGGN_CI_PART=build or all.')
+  lines.push('', ok ? 'RESULT: PASS for what ran. Everything listed as skipped is still unproven.' : 'RESULT: FAIL')
+  return { ok, text: lines.join('\n') }
+}
+
+// The spec tests node skipped, read from the TAP a run of `node --test` writes (.ci/specs.log): each by
+// its title, with the reason it gave, and node's count of the tests that passed. A title or reason node
+// escaped (\# and \\) is read back unescaped.
+const SPEC_SKIP = /^\s*ok \d+ - (.*?) # SKIP(?: (.*))?$/
+export function specSkips(log) {
+  const unescape = text => text.replace(/\\(.)/g, '$1')
+  const tests = []
+  for (const line of String(log ?? '').split('\n')) {
+    const m = SPEC_SKIP.exec(line)
+    if (m) tests.push({ title: unescape(m[1]), why: m[2] ? unescape(m[2]) : 'no reason given' })
+  }
+  const passed = [...String(log ?? '').matchAll(/^# pass (\d+)$/gm)].map(m => Number(m[1])).at(-1)
+  return { passed, tests }
+}
+
+// The stages with every spec test the script specs skipped named after that stage, one `spec test` line
+// each, skipped, with its title and reason, and the stage's own line counting them. A spec test that
+// skipped is no pass: the summary, and the driver's line for the run, say so. Stages with no script specs
+// run, or a run with no skip, stay as they are.
+export function withSpecSkips(stages, log) {
+  const at = stages.findIndex(s => s.name === 'script specs' && s.status !== 'skipped')
+  if (at < 0 || log === undefined) return stages
+  const { passed, tests } = specSkips(log)
+  if (!tests.length) return stages
+  const count = `${passed === undefined ? '' : `${passed} passed, `}${tests.length} skipped, each named below`
+  const stage = { ...stages[at], why: stages[at].status === 'passed' ? `passed for what ran: ${count}` : [stages[at].why, count].filter(Boolean).join('; ') }
+  const skips = tests.map(t => ({ name: 'spec test', status: 'skipped', why: `${t.title}: ${t.why}` }))
+  return [...stages.slice(0, at), stage, ...skips, ...stages.slice(at + 1)]
+}

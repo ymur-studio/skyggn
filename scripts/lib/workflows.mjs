@@ -79,6 +79,23 @@ export function pickedOn(screen) {
   return null
 }
 
+// The line typed for Claude Code's own workflows screen.
+export const WORKFLOWS = '/workflows'
+
+// What the screen shows once WORKFLOWS was typed: `open`, Claude Code's own workflows screen, its
+// list (`x to stop`) or a workflow's own (`x stop workflow`, on newer builds `x to stop workflow`);
+// `typed`, the prompt still holding the line; `gone`, an empty prompt and no such screen; null for
+// any other screen, such as a prompt holding other words or none drawn. The prompt is the last line
+// that starts with ❯ right under a rule. Pure.
+export function workflowsScreen(screen, line = WORKFLOWS) {
+  if (/x stop workflow|x to stop/.test(screen)) return 'open'
+  const lines = screen.split('\n')
+  const at = lines.findLastIndex((row, i) => i > 0 && row.startsWith('❯') && lines[i - 1].startsWith('─'))
+  if (at < 0) return null
+  const held = lines[at].slice(1).trim()
+  return held === '' ? 'gone' : held === line ? 'typed' : null
+}
+
 // The check's sessions, each in a real claude of its own. In the first the two agents are tried
 // again and work to their end. The next four end in a stop, from Claude Code's own /workflows
 // screen or from the pane: of a workflow whose agents were both tried again, or of one whose
@@ -87,6 +104,33 @@ export function pickedOn(screen) {
 // while the other's agent works on as a second try. In the last the one agent's answer comes
 // throttled, and its workflow is stopped from /workflows while the engine tries it again.
 export const SESSIONS = ['retried', 'screen-retried', 'pane-retried', 'screen-shells', 'pane-shells', 'failed', 'beside-new-agents', 'beside-second-try', 'screen-throttled']
+
+// How many sessions run at a time on a machine with that many processors (os.availableParallelism):
+// one fewer, at least one, and never more than there are sessions; one for a count that is no number. Pure.
+export const atOnce = (processors, sessions = SESSIONS.length) => Math.max(1, Math.min(sessions, Math.floor(processors) - 1 || 1))
+
+// Runs `run(name)` for each name in turn, `most` at a time: the next starts as soon as one ends.
+// Hands back each proof by its name, in the names' order, with the whole seconds it took
+// (`seconds`). One that fails, or throws, stops none of the rest.
+export async function inTurns(names, most, run, now = Date.now) {
+  const proofs = new Map()
+  let next = 0
+  const lane = async () => {
+    while (next < names.length) {
+      const name = names[next++]
+      const began = now()
+      let proof
+      try {
+        proof = await run(name)
+      } catch (err) {
+        proof = { status: 'failed', why: String(err?.message ?? err) }
+      }
+      proofs.set(name, { ...proof, seconds: Math.round((now() - began) / 1000) })
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(most, names.length) || 1) }, lane))
+  return Object.fromEntries(names.map(name => [name, proofs.get(name)]))
+}
 
 // What the sessions show together, in the summary's words. Each holds once every session it
 // rests on has passed.

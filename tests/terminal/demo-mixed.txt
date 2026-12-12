@@ -12,7 +12,7 @@ show: all ▾  sort: started ▾
 ✓   └ ▸ Scan indexes        21k  1m
   ▸ finished (1)  clear
 ▸ look
-[ what do these mean? ]  skyggn 0.16.0
+[ what do these mean? ]  skyggn 0.17.0
 [ tour ]
 demo: everything ▾  [ next demo ]
 [band]

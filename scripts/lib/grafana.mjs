@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, chmodSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join, normalize, isAbsolute, relative, resolve } from 'node:path'
+import { delimiter, dirname, join, normalize, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
@@ -56,9 +56,8 @@ export const ALLOY = {
 }
 
 // What a first start downloads, in bytes: the native stack's five programs, and Alloy's more when
-// it forwards. Under Docker, what the images take on disk once pulled, as Docker 29.9.3 gave each
-// image's size (not what a pull downloads, which was not measured): the five services' images,
-// and Alloy's more when it forwards. Every figure a person reads of these comes from here.
+// it forwards. Under Docker, what the images take on disk once pulled, each image's size as Docker
+// gives it (not what a pull downloads): the five services' images, and Alloy's more when it forwards. Every figure a person reads of these comes from here.
 export const DOWNLOAD = {
   native: VERSIONS.reduce((sum, v) => sum + v.size, 0),
   alloy: ALLOY.size,
@@ -199,6 +198,8 @@ const ownContract = () => (OWN_CONTRACT ??= readContract(join(dirname(fileURLToP
 // The one line a saved forward.share that is not a list of groups stops a command with; its value is
 // never printed, and no value gets a line of its own.
 export const unreadShare = file => `${file}: forward.share is not a list of groups: share <groups> picks what goes`
+// The stores off with the empty list: share <groups> writes a list over it, as over one it cannot read.
+export const emptyAlone = file => `${file}: "stores": "off" needs something to send, and forward.share is empty: share <groups> picks it, or take "stores" out`
 
 // The two ways start runs the stack, as the config file remembers the last one.
 export const WAYS = ['native', 'docker']
@@ -247,6 +248,12 @@ export function readSaved(text, file, contract = ownContract()) {
     // saved list is the empty list
     data.forward = { ...f, url: normalUrl(f.url), share: normalList(contract, f.share ?? []) }
   }
+  // the stores off: Alloy alone sends to the remote, so it needs one, and something to send it
+  if (data.stores !== undefined && data.stores !== 'off') {
+    throw new Error(`${file}: stores must be "off" or left out, not ${JSON.stringify(hideSecrets(data.stores))}`)
+  }
+  if (data.stores === 'off' && !data.forward) throw new Error(`${file}: "stores": "off" sends to a remote alone, and no forward is saved: take "stores" out, or fix it`)
+  if (data.stores === 'off' && !data.forward.share.length) throw new Error(emptyAlone(file))
   return data
 }
 
@@ -368,7 +375,8 @@ export const IDENTITY_KEYS = new RegExp(IDENTITY_SOURCE, 'i')
 export const IDENTITY_OTTL = `(?i)${IDENTITY_SOURCE}`
 // The same keys as each store names them: Prometheus and Loki turn the dot into an underscore, so
 // there any name starting user_, organization_, identity_ or enduser_ counts (wider than the door:
-// a sender's own user_prompt would count too, which neither engine build puts in those stores);
+// a sender's own user_prompt would count too, and the contract places user_prompt and
+// user_prompt_length on spans alone, which Tempo holds);
 // Tempo keeps the dot and reads as the door does (its user_prompt is a prompt, not identity).
 const STORED = new RegExp(`^((${IDENTITY_PREFIXES.join('|')})_|(${IDENTITY_PREFIXES.join('|')})$)`, 'i')
 export const IDENTITY_STORED = { prometheus: STORED, loki: STORED, tempo: IDENTITY_KEYS }
@@ -380,7 +388,7 @@ export const IDENTITY_STORED = { prometheus: STORED, loki: STORED, tempo: IDENTI
 // since each counted its own share and the sum is what was counted; a gauge's the largest, since each
 // is a reading of one thing at one moment, and adding readings would count it twice (skyggn's
 // session point, value 1, stays 1). Only points of one time are made one: aggregate_on_attributes
-// keeps points of other times apart (seen on Alloy 1.22.0). The cumulative one keeps the oldest start.
+// keeps points of other times apart, as the stack's Alloy (1.22.0) does. The cumulative one keeps the oldest start.
 // No record the contract names is a histogram, and nothing makes one alike: none is touched.
 export const MERGE_STATEMENTS = [
   'aggregate_on_attributes("sum") where type == METRIC_DATA_TYPE_SUM',
@@ -389,7 +397,8 @@ export const MERGE_STATEMENTS = [
 // A counter that is a double, as the remote's merges add it. A merge hands its points on in an order
 // that changes from one request to the next, and a merge after it adds them in that order: three or
 // more doubles can then add up to two values a last bit apart, and a remote reads the lower as the
-// counter's reset (seen on Alloy 1.22.0 with the door's merge, remote_identity's and the groups').
+// counter's reset (the stack's Alloy, 1.22.0, does so through the door's merge, remote_identity's and
+// the groups').
 // So on the remote's path, before its first merge (remote_identity's datapoint block, after its
 // identity delete), each point of a monotonic double sum goes to the nearest 2^-30: it moves by 2^-31
 // at most, and a sum of such points below 8,388,608 is exact in any order (the every-list spec adds
@@ -593,9 +602,11 @@ export function unzip(file, dest) {
 // skyggn's `grafanaUrl`, so /skyggn-grafana can link to the session. `reports` is skyggn's
 // second option: each ended agent's final report goes too.
 // `identity` 'keep' leaves out OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false, which otherwise takes the two
-// account keys off the export at the source (seen on metrics, events and spans); the collector holds
+// account keys off the export at the source (off metrics, events and spans); the collector holds
 // back the rest of identity, and the account keys too, whatever the source sends.
-export function exportKeys(port, { grafana, traces = true, details = false, claude = true, skyggn = true, reports = false, identity = 'drop' } = {}) {
+// `inline` writes skyggn's keys under `skyggn@inline` too, which a clone reads over `skyggn`, key by
+// key: Claude Code's own options dialog for a clone saves every value it shows there.
+export function exportKeys(port, { grafana, traces = true, details = false, claude = true, skyggn = true, reports = false, identity = 'drop', inline = false } = {}) {
   const endpoint = `http://127.0.0.1:${port}`
   const env = [
     ['CLAUDE_CODE_ENABLE_TELEMETRY', '1'],
@@ -610,12 +621,22 @@ export function exportKeys(port, { grafana, traces = true, details = false, clau
     ...(identity === 'keep' ? [] : [ACCOUNT_KEY]),
     ...(details ? [['OTEL_LOG_TOOL_DETAILS', '1']] : []),
   ]
+  const options = [
+    ['otlpEndpoint', endpoint],
+    ...(grafana !== undefined ? [['grafanaUrl', `http://127.0.0.1:${grafana}`]] : []),
+    ...(reports ? [['otlpReports', true]] : []),
+  ]
+  const ids = ['skyggn', ...(inline ? [CLONE_ID] : [])]
   return [
     ...(claude ? env.map(([k, value]) => ({ path: ['env', k], value })) : []),
-    ...(skyggn ? [{ path: ['pluginConfigs', 'skyggn', 'options', 'otlpEndpoint'], value: endpoint }] : []),
-    ...(skyggn && grafana !== undefined ? [{ path: ['pluginConfigs', 'skyggn', 'options', 'grafanaUrl'], value: `http://127.0.0.1:${grafana}` }] : []),
-    ...(skyggn && reports ? [{ path: ['pluginConfigs', 'skyggn', 'options', 'otlpReports'], value: true }] : []),
+    ...(skyggn ? ids.flatMap(id => options.map(([k, value]) => ({ path: ['pluginConfigs', id, 'options', k], value }))) : []),
   ]
+}
+
+// Whether the settings' text holds a `skyggn@inline` object: where on and start write skyggn's keys
+// too. False for a file that cannot be read.
+export function holdsInline(text) {
+  try { return isObject(valueAt(parseSettings(text), ['pluginConfigs', CLONE_ID])) } catch { return false }
 }
 
 // The source's own switch for the account keys, written while identity is held back.
@@ -650,7 +671,7 @@ export function accountOutOfStep(text, before, port, identity) {
 }
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-export const keyName = path => path.join('.')
+export const keyName = path => path.map(part => (/^[\w-]+$/.test(part) ? part : `"${part}"`)).join('.')
 
 // The file's own layout: its indent (none for a one-line file), its line end and whether it
 // ends in one.
@@ -679,7 +700,8 @@ function show(data, layout) {
 
 // Adds the keys. A key holding another value, or a path through something that is not an
 // object, is a clash: with any clash and no `force`, nothing changes. With `force`, each value
-// replaced is in `changed` with its `old` one, so the person sees what they lost.
+// replaced is in `changed` with its `old` one, so the person sees what they lost; each entry of
+// `changed` carries its `path`, since a name quotes a part that is not a word.
 export function settingsOn(text, keys, { force = false, file } = {}) {
   const data = parseSettings(text, file)
   const changed = []
@@ -693,7 +715,7 @@ export function settingsOn(text, keys, { force = false, file } = {}) {
         if (!force) { blocked = true; break }
         const name = keyName(path.slice(0, i + 1))
         clashes.push({ name, value: node[part] })
-        changed.push({ name, value: {}, old: node[part] })
+        changed.push({ name, value: {}, old: node[part], path: path.slice(0, i + 1) })
         node[part] = {}
       }
       node = node[part]
@@ -710,7 +732,7 @@ export function settingsOn(text, keys, { force = false, file } = {}) {
       if (!force) continue
     }
     node[leaf] = value
-    changed.push(old === undefined ? { name: keyName(path), value } : { name: keyName(path), value, old })
+    changed.push(old === undefined ? { name: keyName(path), value, path } : { name: keyName(path), value, old, path })
   }
   if (clashes.length && !force) return { text, changed: [], clashes }
   return { text: changed.length ? show(data, layoutOf(text)) : text, changed, clashes }
@@ -796,13 +818,13 @@ export function holdsOurs(text, keys) {
 }
 
 // What /skyggn-grafana says while skyggn's otlpEndpoint holds an address it does not send to (grafanaSays in
-// hooks/export.ts; grafana.spec holds the two equal): NOT_SENDING_APART for a form a reader and a URL parser
+// hooks/export.ts; grafana-stack.spec holds the two equal): NOT_SENDING_APART for a form a reader and a URL parser
 // read apart, NOT_SENDING for any other.
 export const NOT_SENDING = 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]'
 export const NOT_SENDING_APART = 'not sending: otlpEndpoint holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 
 // Whether an option's value is an http or https address that holds a \, or an @ after the first / past //, as
-// the mod reads it (readApart in hooks/export.ts, which grafana.spec holds equal).
+// the mod reads it (readApart in hooks/export.ts, which grafana-stack.spec holds equal).
 export function readApart(value) {
   if (typeof value !== 'string') return false
   const given = value.trim()
@@ -811,7 +833,7 @@ export function readApart(value) {
 }
 
 // Whether skyggn sends to its otlpEndpoint option, by the mod's own rule (endpointOf in hooks/export.ts, which
-// grafana.spec holds equal): http or https, plain visible ASCII with a host and nothing after the path, no
+// grafana-stack.spec holds equal): http or https, plain visible ASCII with a host and nothing after the path, no
 // backslash and no @ after the first / past //, then the host a URL parser reads, as the engine's fetch reads
 // it: any host for https, this computer's own for http.
 export function skyggnSends(value) {
@@ -832,13 +854,15 @@ export function skyggnSends(value) {
   return u.protocol === 'https:' || LOOPBACK.has(u.hostname)
 }
 
-// What the settings say about the export, for `status`.
-export function exportState(text, port) {
+// What the settings say about the export, for `status`. skyggn's half is read from the options of the
+// copy that loads: the one installed by name's own (`installed`), else a clone's (copiesOf).
+export function exportState(text, port, { installed = false } = {}) {
   const data = parseSettings(text)
   const env = isObject(data.env) ? data.env : {}
   const mine = `http://127.0.0.1:${port}`
   const claudeOn = env.CLAUDE_CODE_ENABLE_TELEMETRY === '1' && Boolean(env.OTEL_EXPORTER_OTLP_ENDPOINT)
-  const options = data.pluginConfigs?.skyggn?.options ?? {}
+  const copies = copiesOf(data)
+  const options = (installed ? copies.installedOptions : copies.cloneOptions) ?? {}
   const option = options.otlpEndpoint
   const where = url => (String(url).replace(/\/+$/, '').replace(/\/v1\/logs$/, '') === mine ? url : `${url} (not this stack)`)
   // an option of blanks alone is empty, as /skyggn-grafana reads it (isGiven in hooks/export.ts)
@@ -903,9 +927,11 @@ export function size(bytes) {
 //                                 which address, user and list each queue folder there is for
 //   tokenFileId(st)               a short sum of which file the token file is (device and inode)
 //   sends(cfg)                    whether a remote is sent anything: one is saved, and its list is not empty
-//   ALLOY_TEMPLATES, alloyTemplate(cfg)  the rendered file's name: 'forward.alloy' when it sends, else 'local.alloy'
+//   ALLOY_TEMPLATES, alloyTemplate(cfg)  the rendered file's name: 'forward.alloy' when it sends, else 'local.alloy';
+//                                 'alone.alloy' (ALONE_TEMPLATE) with the stores off
 //   alloyText(cfg, root, contract)  that file's text: grafana/alloy/local.alloy as it is, or the base
-//                                 with the remote's branch rendered for the saved list
+//                                 with the remote's branch rendered for the saved list; with the stores
+//                                 off, that with the stores cut out (aloneText)
 //   alloyArgs(cfg, file), alloyEnv(cfg)  how Alloy is started natively (commands() uses them)
 //   collectorExtra(cfg, root)     what a service's sum adds for the collector: undefined when plain,
 //                                 so every plain sum stays as it was; the rendered text and the list,
@@ -913,7 +939,8 @@ export function size(bytes) {
 //   tokenFileOf(cfg, given)       --token-file, else remote.token beside the config file
 //   flagRefusal(what, flags, argv)  one line for a flag that is not for this command, a pair that
 //                                 contradicts, or a token on the command line; null when fine
-//   wanted(flags, saved, cfg)     { collector, forward } this run asks for, or throws one line
+//   wanted(flags, saved, cfg, here)  { collector, forward } this run asks for, and stores: 'off' when
+//                                 they are off, or throws one line
 //   toRefusal(url, tokenFile), userRefusal(user, tokenFile), tokenFileRefusal(file, st, uid, blank)
 //   asksFirst(want, saved)        whether a start must ask first: a new remote, or a list that gains a group
 //   forwardQuestion(fwd)          the remote's lines shown before the question
@@ -1031,14 +1058,105 @@ export const tokenFileId = st => (st ? createHash('sha256').update(`${st.dev}:${
 // Whether a remote is sent anything: one is saved and its list is not empty. A remote kept with the
 // empty list runs local.alloy, makes no queue and is handed no forward variable.
 export const sends = cfg => Boolean(cfg?.forward) && Array.isArray(cfg.forward.share) && cfg.forward.share.length > 0
-export const alloyTemplate = cfg => ALLOY_TEMPLATES[sends(cfg) ? 1 : 0]
+export const alloyTemplate = cfg => (storesOff(cfg) ? ALONE_TEMPLATE : ALLOY_TEMPLATES[sends(cfg) ? 1 : 0])
 
 // The text of the one file Alloy runs: local.alloy as it is when nothing is sent, else the base with
-// the remote's branch rendered from the contract for the saved list.
+// the remote's branch rendered from the contract for the saved list; with the stores off, that text
+// with the stores cut out (aloneText), and never for the empty list.
 export function alloyText(cfg, root, contract = readContract(root)) {
   const dir = join(root, 'grafana', 'alloy')
+  if (storesOff(cfg)) {
+    if (!sends(cfg)) throw new Error(NOTHING_TO_SEND)
+    return aloneText(forwardText(readFileSync(join(dir, FORWARD_BASE), 'utf8'), contract, cfg.forward.share))
+  }
   return sends(cfg) ? forwardText(readFileSync(join(dir, FORWARD_BASE), 'utf8'), contract, cfg.forward.share) : readFileSync(join(dir, ALLOY_TEMPLATES[0]), 'utf8')
 }
+
+// --- the stores off: Alloy alone ---
+//
+// `start --stores off` (and `up`) runs Grafana Alloy alone, natively on Linux x86_64: no Prometheus,
+// Loki, Tempo or Grafana here, and what the person shares goes to the remote. Saved as "stores": "off"
+// beside the forward it needs, and only with a list that is not empty; `--stores on` takes it out.
+//
+//   storesOf(cfg), storesOff(cfg)  'on' or 'off' for a config or a saved file; whether they are off
+//   servicesOf(cfg)               the services this stack runs: SERVICES, or ['otelcol'] alone
+//   ALONE_TEMPLATE                the file Alloy runs alone, in <data>/conf-alloy beside nothing else
+//   storesWanted(flags, saved)    'on' or 'off' for this run: --stores, else what was saved
+//   storesRefusal(flags, saved, here)  one line for what cannot go with the stores off, or null
+//   NOTHING_TO_SEND, NO_REMOTE_ALONE  the lines for the empty list and for no remote
+//   machineRuns(cfg), gpuRuns(cfg)  whether the machine's figures are read and the card's poller
+//                                 runs: with the stores off, only while the group machine is shared
+//   ALONE_ARGS                    what Alloy alone is started with beside alloyArgs' own: no
+//                                 profiling pages, no support bundle
+//   aloneLines(fwd, theirs)       the last lines of start and up with the stores off
+//   ALONE_SHOWN, ALONE_KEPT, ALONE_LOST, GPU_UNSHARED  status's and doctor's words for alloy alone
+//   storesOffLine(data), storesOnLine  the lines of the switch, off and back on
+export const storesOf = cfg => (cfg?.stores === 'off' ? 'off' : 'on')
+export const storesOff = cfg => storesOf(cfg) === 'off'
+export const servicesOf = cfg => (storesOff(cfg) ? ['otelcol'] : SERVICES)
+export const ALONE_TEMPLATE = 'alone.alloy'
+export const NOTHING_TO_SEND = '--stores off needs something to send: --share <groups>'
+export const NO_REMOTE_ALONE = '--stores off sends to a remote alone: --to <address> --user <id>'
+// up takes what start remembered: the same two lines, naming the commands that set them
+const UP_LINES = { [NOTHING_TO_SEND]: '--stores off needs something to send: share <groups> picks it', [NO_REMOTE_ALONE]: '--stores off sends to a remote alone: start --stores off --to <address> --user <id>' }
+// Where Alloy alone runs: natively, on Linux x86_64 alone, its one pinned build.
+export const aloneRuns = ({ platform, arch }) => platform === 'linux' && arch === 'x64'
+
+// --stores as given, else what the config file remembers: 'on' or 'off'.
+export const storesWanted = (flags, saved) => (flags.stores === undefined ? storesOf(saved) : switchFlag('stores', flags.stores) === 'off' ? 'off' : 'on')
+
+// What cannot go with the stores off, before anything is read or started: one line, or null when
+// the stores are on or nothing stands in the way. `here` is { platform, arch, what }: the system, and
+// the command (start or up). The remote and the list are wanted's to judge.
+export function storesRefusal(flags, saved, { platform = process.platform, arch = process.arch, what = 'start' } = {}) {
+  if (storesWanted(flags, saved) !== 'off') return null
+  if (!aloneRuns({ platform, arch })) {
+    return `--stores off runs natively on Linux x86_64 alone; ${platform === 'darwin' ? 'on macOS, ' : ''}start --stores on runs the stack under Docker`
+  }
+  // off as typed now, or as the config file remembers it: a remembered one is undone by --stores on
+  const typed = flags.stores !== undefined
+  if (flags.plain) return typed ? '--stores off runs alloy alone: not with --plain' : `--plain runs the stores' own collector, and they are off: ${what} --stores on --plain`
+  if (flags.local) return `--local stops forwarding, which leaves alloy alone nothing: ${what === 'up' ? 'down' : 'stop'}, or ${what} --stores on --local`
+  if (flags.keep !== undefined) return `--keep is how long the stores keep data, and they are off${typed ? '' : `: ${what} --stores on --keep <days>`}`
+  if (flags.identity !== undefined && identityFlag(flags.identity) === 'keep') return `--identity keep gives the stores identity, and they are off; a remote never gets it${typed ? '' : `: ${what} --stores on --identity keep`}`
+  if (flags.identity === undefined && saved.identity === 'keep') return `identity is kept in the stores (start --identity keep), and they are off: ${what} --identity drop --stores off`
+  if (flags.docker) return `--stores off runs natively, on Linux x86_64 (and Windows in the Linux side): ${typed ? 'leave out --docker' : 'start --stores on --docker'}`
+  if (what === 'start' && !flags.native && saved.way === 'docker') return '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'
+  return null
+}
+
+// What start and up say last with the stores off: what is sent and where, where the dashboards come
+// from (the Cloud stack's, put there once from any one machine), and, unless the person has set one
+// (`theirs`), how a session's link is had.
+export const DASHBOARDS_ALONE = 'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn (docs/grafana.md, The dashboards in Grafana Cloud)'
+export const LINK_ALONE = 'a link to each session: set grafanaUrl in /config to your Grafana Cloud\'s address'
+export const aloneSending = fwd => `sending to ${hideSecrets(fwd.url)} as ${fwd.user}: ${listWords(fwd.share)}; nothing is kept here`
+export const aloneLines = (fwd, theirs) => [aloneSending(fwd), DASHBOARDS_ALONE, ...(theirs ? [] : [LINK_ALONE])]
+// What status and doctor call the one program, and what its row says up and down.
+export const ALONE_SHOWN = 'alloy alone'
+export const ALONE_KEPT = 'nothing is kept here'
+export const ALONE_LOST = 'what Claude Code sends now is lost; start brings it back'
+// The card's line in status while it is on and its figures go nowhere: the group machine not shared.
+export const GPU_UNSHARED = 'on, no figures: with the stores off they go with the group machine, which is not shared (share <groups> with machine sends them)'
+// The switch: the services of the stack that stop or start, and the collector restarted beside them.
+// `same` says whether what waits for the remote stays in the queue Alloy goes on with.
+export const storesOffLine = (stopped, data) => (stopped.length > 1
+  ? `${listedAnd(stopped)} stop; their data stays in ${data}: start --stores on starts them again`
+  : `${stopped[0]} stops; its data stays in ${data}: start --stores on starts it again`)
+export const storesOnLine = 'prometheus, loki, tempo and grafana start; what went to the remote while they were off is there alone'
+export const restartLine = same => `the collector's config changed: restarting alloy${same ? '; what waits for the remote stays' : ''}`
+const listedAnd = ss => (ss.length > 1 ? `${ss.slice(0, -1).join(', ')} and ${ss[ss.length - 1]}` : ss[0])
+
+// Whether the machine's figures are read, and whether the card's poller runs: as machine and gpu
+// say, and with the stores off only while the group machine is shared, since the remote is then
+// all that would take them.
+const machineShared = cfg => !storesOff(cfg) || (sends(cfg) && cfg.forward.share.includes('machine'))
+export const machineRuns = cfg => machineOf(cfg) === 'on' && machineShared(cfg)
+export const gpuRuns = cfg => gpuOf(cfg) === 'on' && machineShared(cfg)
+
+// With the stores off, Alloy's profiling pages and its support bundle are closed: the bundle would gather
+// what Alloy's own page shows, the remote, the user and the label (never the token).
+export const ALONE_ARGS = ['--server.http.enable-pprof=false', '--server.http.disable-support-bundle']
 
 export function alloyArgs(cfg, file) {
   return [
@@ -1051,28 +1169,32 @@ export function alloyArgs(cfg, file) {
     '--stability.level=public-preview',
     // a stop takes about 5 s whatever the remote does; what is in flight to it stays on disk
     '--feature.component-shutdown-deadline=5s',
+    ...(storesOff(cfg) ? ALONE_ARGS : []),
   ]
 }
 
 // What the templates read from the environment: addresses, the remote's address and user, the
 // token file's path, and the label. Never the token: Alloy reads the file itself. The label is
 // always handed while a remote is sent anything, empty when none is set, so one in the person's
-// shell never reaches Alloy.
+// shell never reaches Alloy. With the stores off, no store's address: the file Alloy runs alone
+// names none.
 export function alloyEnv(cfg) {
   const p = cfg.ports
   return {
     SKYGGN_GRAFANA_BIND: '127.0.0.1',
     SKYGGN_GRAFANA_OTLP_GRPC_PORT: String(p.otlpGrpc),
     SKYGGN_GRAFANA_OTLP_HTTP_PORT: String(p.otlpHttp),
-    SKYGGN_GRAFANA_PROMETHEUS_HOST: '127.0.0.1',
-    SKYGGN_GRAFANA_PROMETHEUS_PORT: String(p.prometheus),
-    SKYGGN_GRAFANA_LOKI_HOST: '127.0.0.1',
-    SKYGGN_GRAFANA_LOKI_PORT: String(p.loki),
-    SKYGGN_GRAFANA_TEMPO_HOST: '127.0.0.1',
-    SKYGGN_GRAFANA_TEMPO_OTLP_PORT: String(p.tempoOtlp),
+    ...(storesOff(cfg) ? {} : {
+      SKYGGN_GRAFANA_PROMETHEUS_HOST: '127.0.0.1',
+      SKYGGN_GRAFANA_PROMETHEUS_PORT: String(p.prometheus),
+      SKYGGN_GRAFANA_LOKI_HOST: '127.0.0.1',
+      SKYGGN_GRAFANA_LOKI_PORT: String(p.loki),
+      SKYGGN_GRAFANA_TEMPO_HOST: '127.0.0.1',
+      SKYGGN_GRAFANA_TEMPO_OTLP_PORT: String(p.tempoOtlp),
+    }),
     SKYGGN_GRAFANA_IDENTITY: identityOf(cfg),
     // the unix exporter's figures are scraped unless this says off
-    SKYGGN_GRAFANA_MACHINE: machineOf(cfg),
+    SKYGGN_GRAFANA_MACHINE: machineRuns(cfg) ? 'on' : 'off',
     ...(sends(cfg) ? {
       SKYGGN_GRAFANA_FORWARD_URL: cfg.forward.url,
       SKYGGN_GRAFANA_FORWARD_USER: cfg.forward.user,
@@ -1086,13 +1208,14 @@ export function alloyEnv(cfg) {
 // What the collector's sum adds under Alloy: its build, the text it runs as rendered, how it is
 // started and where it sends what to. Undefined for the plain collector, so its sums are what they
 // always were. A remote kept with the empty list adds nothing of it: the collector runs as with none.
+// With the stores off it adds that too, so a switch either way restarts Alloy; with them on, nothing.
 export function collectorExtra(cfg, root, how = 'native') {
   if (cfg.collector !== 'alloy') return undefined
   const name = alloyTemplate(cfg)
   const text = alloyText(cfg, root)
   const f = sends(cfg) ? { url: cfg.forward.url, user: cfg.forward.user, tokenFile: cfg.forward.tokenFile, share: cfg.forward.share, ...(cfg.forward.label ? { label: cfg.forward.label } : {}) } : null
   const started = how === 'native' ? { args: alloyArgs(cfg, join(cfg.data, ALLOY_CONF, name)), env: alloyEnv(cfg) } : { port: cfg.ports.alloyHttp }
-  return JSON.stringify({ build: ALLOY.id, template: name, text, forward: f, ...started })
+  return JSON.stringify({ build: ALLOY.id, template: name, text, forward: f, ...started, ...(storesOff(cfg) ? { stores: 'off' } : {}) })
 }
 
 export const tokenFileOf = (cfg, given) => (given ? resolve(given) : join(dirname(cfg.configFile), 'remote.token'))
@@ -1461,6 +1584,83 @@ export function configDirRefusal(env = process.env) {
   return `CLAUDE_CONFIG_DIR is set, so Claude Code reads its settings in ${resolve(dir)}: put export SKYGGN_GRAFANA_SETTINGS=${arg} in your shell's profile, so every command writes the file Claude Code reads`
 }
 
+// --- skyggn installed by name, and a clone ---
+
+// Claude Code's ids for skyggn: installed by name from its own marketplace, and loaded from a folder
+// (a clone named in CLAUDE_CODE_PLUGIN_DIRS, or --plugin-dir).
+export const INSTALLED_ID = 'skyggn@skyggn'
+export const CLONE_ID = 'skyggn@inline'
+// Where a command that needs a clone points.
+export const CLONE_HOW = 'clone skyggn and run setup there (README.md, Install)'
+
+// The plugins folders this shell can name, each holding Claude Code's copies installed by name
+// under cache/: CLAUDE_CODE_PLUGIN_CACHE_DIR's, the one in CLAUDE_CONFIG_DIR's folder, and
+// ~/.claude/plugins. A leading ~ in CLAUDE_CODE_PLUGIN_CACHE_DIR is home, as Claude Code reads it.
+const expandHome = (p, home) => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p)
+export function pluginsRoots(env, home) {
+  return [...new Set([
+    ...(isSet(env, 'CLAUDE_CODE_PLUGIN_CACHE_DIR') ? [resolve(expandHome(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, home))] : []),
+    ...(isSet(env, 'CLAUDE_CONFIG_DIR') ? [join(resolve(env.CLAUDE_CONFIG_DIR), 'plugins')] : []),
+    join(home, '.claude', 'plugins'),
+  ])]
+}
+
+// Whether a folder, by its real path, is a copy installed by name: inside the cache of one of those
+// plugins folders, each read through `real` (a real path) too.
+export function insideInstalled(folder, env, home, real = p => p) {
+  return pluginsRoots(env, home).some(root => {
+    const cache = real(join(root, 'cache')) ?? join(root, 'cache')
+    return folder.startsWith(cache + sep)
+  })
+}
+
+// What the parsed settings say of the two copies: whether the one installed by name is on, whether
+// a clone is turned off (which lets the installed copy load), and the options each reads. The
+// installed copy reads its own key alone; a clone reads `skyggn`, then `skyggn@inline` over it, key
+// by key, as Claude Code merges them.
+export function copiesOf(data) {
+  const optionsOf = id => {
+    const o = valueAt(data, ['pluginConfigs', id, 'options'])
+    return isObject(o) ? o : undefined
+  }
+  const [plain, inline] = [optionsOf('skyggn'), optionsOf(CLONE_ID)]
+  return {
+    installed: valueAt(data, ['enabledPlugins', INSTALLED_ID]) === true,
+    cloneOff: valueAt(data, ['enabledPlugins', CLONE_ID]) === false,
+    installedOptions: optionsOf(INSTALLED_ID),
+    cloneOptions: plain || inline ? { ...plain, ...inline } : undefined,
+  }
+}
+
+// Whether the copy installed by name is the one that loads, by the settings' text: it is on, or this
+// folder is that copy (`inside`), and no folder in CLAUDE_CODE_PLUGIN_DIRS is a skyggn (`isSkyggn` of
+// its path), or a clone is turned off. False for a file that cannot be read.
+export function installedAlone(text, isSkyggn, home, inside = false) {
+  let data
+  try { data = parseSettings(text) } catch { return false }
+  const c = copiesOf(data)
+  if (!c.installed && !inside) return false
+  if (c.cloneOff) return true
+  const dirs = valueAt(data, ['env', 'CLAUDE_CODE_PLUGIN_DIRS'])
+  return !(typeof dirs === 'string' && dirs.split(delimiter).filter(Boolean).some(p => isSkyggn(resolve(expandHome(p, home)))))
+}
+
+// What on and start say while the copy installed by name is the one that loads: what they write is
+// a clone's options. INSTALLED_ALONE run from a clone, INSTALLED_INSIDE run from the installed copy.
+const INSTALLED_READS = `skyggn installed by name (${INSTALLED_ID}) reads its own options, so skyggn's own records reach Grafana only from a clone that loads`
+export const INSTALLED_ALONE = `${INSTALLED_READS}: node scripts/grafana.mjs setup adds this folder`
+export const INSTALLED_INSIDE = `${INSTALLED_READS}: ${CLONE_HOW}`
+
+// What on, start, setup and doctor say while the settings turn a clone off (enabledPlugins), which
+// setup does not change: `file` as shown, `installed` whether the copy installed by name is on,
+// `named` whether the file names this folder.
+export const cloneOffLine = (file, installed, named = false) => `${file} ${named ? 'names this folder, but ' : ''}turns ${CLONE_ID} off, so ${installed
+  ? `skyggn installed by name (${INSTALLED_ID}) loads in this folder's place`
+  : 'this folder does not load'}: take enabledPlugins."${CLONE_ID}" out`
+
+// What setup and start say run from a copy installed by name, which Claude Code replaces at an update.
+export const INSIDE_INSTALLED = `this folder is skyggn installed by name, which Claude Code replaces at each update: ${CLONE_HOW}`
+
 // A token's shape: one line, no spaces and no other key (a tab, an arrow's escape, a paste marker),
 // at most 4096. `{ token }`, or `{ refused }`, one line that never repeats it.
 function tokenShape(raw) {
@@ -1618,8 +1818,23 @@ function shareOf(flags, had, tokenFile, how) {
 }
 
 // The collector and forwarding this run asks for, from its flags and what the config file
-// remembers: `{ collector, forward }`, collector undefined for the plain one. Throws one line.
-export function wanted(flags, saved, cfg) {
+// remembers: `{ collector, forward }`, collector undefined for the plain one, and `stores: 'off'`
+// beside them when the stores are off (with them on, the key is not there). Throws one line. `here`
+// is storesRefusal's: the system and the command.
+export function wanted(flags, saved, cfg, here) {
+  if (storesWanted(flags, saved) !== 'off') return wantedCollector(flags, saved, cfg)
+  const no = storesRefusal(flags, saved, here)
+  if (no) throw new Error(no)
+  const want = wantedCollector(flags, saved, cfg)
+  const line = l => (here?.what === 'up' ? UP_LINES[l] : l)
+  if (!want.forward) throw new Error(line(NO_REMOTE_ALONE))
+  // a new remote with no --share is asked for its list on a terminal; --yes never picks one
+  const fresh = !saved.forward || saved.forward.url !== want.forward.url || saved.forward.user !== want.forward.user
+  if (!want.forward.share.length && (flags.share !== undefined || !fresh || flags.yes)) throw new Error(line(NOTHING_TO_SEND))
+  return { ...want, stores: 'off' }
+}
+
+function wantedCollector(flags, saved, cfg) {
   if (flags.plain) return { collector: undefined, forward: undefined }
   const had = saved.forward
   const tokenFile = tokenFileOf(cfg, flags['token-file'] ?? had?.tokenFile)
@@ -1670,10 +1885,11 @@ export const asksFirst = (want, saved) => Boolean(want.forward) && (!saved.forwa
 
 // The remote's lines, shown before a start asks: where, as whom, the label, the token's file, what
 // may wait, and what never goes. Before the stack is started, so before it is known whether the
-// queue will be a folder or Docker's volume.
-export function forwardQuestion(fwd) {
+// queue will be a folder or Docker's volume. With the stores off (`alone`) nothing is kept here, and
+// what goes is no copy: the head line says so.
+export function forwardQuestion(fwd, { alone = false } = {}) {
   return [
-    'forwarding a copy of what the stack receives, the groups you pick:',
+    alone ? 'sending what you pick to a remote with Alloy alone; nothing is kept here:' : 'forwarding a copy of what the stack receives, the groups you pick:',
     `  to       ${hideSecrets(fwd.url)} as ${fwd.user}`,
     '  user     not a secret: it is saved and shown',
     ...(fwd.label ? [`  label    ${fwd.label}, as service.instance.id on every record: everyone who reads the remote sees it`] : []),
@@ -1694,10 +1910,15 @@ export function changeLines(contract, had, want) {
 const turning = (list, verb) => `${listWords(list)} ${verb}${list.length === 1 ? 's' : ''}`
 
 // The line a switch on a running stack says, null when the collector stays as it is. `had` and
-// `want` are `{ collector, forward }`. A remote kept with the empty list runs as none.
+// `want` are `{ collector, forward }`. A remote kept with the empty list runs as none. With the stores
+// off (`want.stores`) there are none to stay up, and the line ends at the restart.
 export function switchLine(had, want) {
   const was = had.collector === 'alloy' ? 'alloy' : 'plain'
   const now = want.collector === 'alloy' ? 'alloy' : 'plain'
+  if (storesOff(want)) {
+    const line = switchLine({ ...had, stores: undefined }, { ...want, stores: undefined })
+    return line && line.replace(/, the stores stay up$/, '')
+  }
   const stay = 'the stores stay up'
   if (was !== now) return now === 'alloy' ? `the collector becomes alloy: restarting it, ${stay}` : `the collector becomes the plain one again: restarting it, ${stay}`
   if (now === 'plain') return null
@@ -1824,6 +2045,7 @@ export const bytes = n => (n < 1e3 ? `${Math.round(n)} B` : size(n))
 //   FORWARD_BASE, BRANCH_START, BRANCH_END, BRANCH_ENTRY  the base template, the lines its branch
 //                                 goes between, and the branch's first input
 //   forwardText(base, contract, list)  the base with the remote's branch rendered for the list
+//   aloneText(text)               forwardText's text with the stores cut out: what Alloy runs alone
 //   shareList(contract, list, label)  what the list sends and what it does not, for share
 
 export const CONTRACT = join('grafana', 'contract', 'records.v1.json')
@@ -2104,7 +2326,7 @@ const CLEARS = {
 // exemplar's and a span link's attributes cannot be cleaned, so a point or a span with one is
 // dropped (the identity filter, `filter`); a resource's entity refs have no path in the statements,
 // so each resource is rebuilt from its attributes alone, which leaves them behind (remote_resource,
-// `rebuild`), and leaves its dropped count behind too (seen on Alloy 1.22.0). A contract that lets
+// `rebuild`), and leaves its dropped count behind too, as the stack's Alloy (1.22.0) does. A contract that lets
 // one of them go is refused at render.
 const DROPS = {
   metrics: { exemplars: { by: 'filter', path: 'datapoint', condition: 'Len(exemplars) > 0', why: 'its attributes cannot be cleaned' } },
@@ -2180,10 +2402,10 @@ export function remoteBranch(contract, list, { tag = '', next = FORWARD_NEXT } =
     outputTo(input('groupbyattrs remote_resource')),
     '}',
   ].join('\n'))
-  // DROPS' rebuild: with no keys each resource is made again from its attributes alone. Seen on Alloy
-  // 1.22.0: a scope's name, version and attributes, a metric's unit and description, its points, a
-  // log with its ids and a span with its events went on under it as they came; a scope's schema
-  // address did not (the groups' step clears it anyway), nor the resource's dropped count. Before the name step and the groups' steps,
+  // DROPS' rebuild: with no keys each resource is made again from its attributes alone. With the
+  // stack's Alloy (1.22.0), a scope's name, version and attributes, a metric's unit and description, its
+  // points, a log with its ids and a span with its events go on under it as they came; a scope's schema
+  // address does not (the groups' step clears it anyway), nor the resource's dropped count. Before the name step and the groups' steps,
   // so each reads a rebuilt resource, and before the groups' merge, which makes one the alike points
   // of two resources it may join.
   out.push([
@@ -2378,6 +2600,80 @@ export function forwardText(base, contract, list) {
   const branch = remoteBranch(contract, list)
   const note = comment(`Groups sent: ${listWords(normalList(contract, list))}. Rendered at start from ${CONTRACT.split('\\').join('/')} by remoteBranch() in scripts/lib/grafana.mjs.`).join('\n')
   return `${base.slice(0, a + BRANCH_START.length)}\n${note}\n\n${branch}\n${base.slice(b)}`
+}
+
+// The stores' three exporters in the forward template, each block's first line, in their order, and
+// the identity filter's fan-out to each beside the remote's branch: what aloneText cuts and narrows.
+const STORE_BLOCKS = ['otelcol.exporter.otlphttp "prometheus" {', 'otelcol.exporter.otlphttp "loki" {', 'otelcol.exporter.otlp "tempo" {']
+const FAN_OUT = [['metrics', 'otelcol.exporter.otlphttp.prometheus.input'], ['logs   ', 'otelcol.exporter.otlphttp.loki.input'], ['traces ', 'otelcol.exporter.otlp.tempo.input']]
+// The comment lines the forward template says of the stores, and what the file Alloy runs alone says
+// in their place: the template keeps them, so the full stack's text and sum stay as they are.
+const ALONE_WORDS = [
+  ["// skyggn's OTLP door under Alloy with a copy forwarded: the plain collector's cleaning step and fan-out",
+    "// skyggn's OTLP door under Alloy alone, the stores off (start --stores off): the plain collector's cleaning step"],
+  ["// (grafana/conf/otelcol.yaml), the stores, and a copy to a remote OTLP/HTTP endpoint (such as Grafana Cloud's OTLP",
+    "// (grafana/conf/otelcol.yaml) and what goes to a remote OTLP/HTTP endpoint (such as Grafana Cloud's OTLP"],
+  ['//   its 200 once the local exporters have the data, and what the remote\'s queue refuses is counted in',
+    '//   its 200 once the batch has the data, and what the remote\'s queue refuses is counted in'],
+  ['// The door\'s cleaning step, before any store sees a record: identity, every attribute whose key starts',
+    '// The door\'s cleaning step, before the remote\'s branch sees a record: identity, every attribute whose key starts'],
+  ["// The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off (node scripts/grafana.mjs",
+    "// The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off, as it does with the stores off"],
+  ['// start --machine off): memory in all and available, swap in all and free, the load averages and the time the',
+    '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free, the load averages and the time the'],
+  ['// after this step stores no span with a link while identity is held back. An exemplar\'s are not cleaned',
+    '// after this step passes no span with a link while identity is held back. An exemplar\'s are not cleaned'],
+  ['// either: Prometheus, as the stack runs it, keeps no exemplar. Claude Code sends neither.',
+    '// either: a point with an exemplar does not go to the remote. Claude Code sends neither.'],
+  ['  // Counters that only an identity key kept apart are one counter once it is gone, and a store keeps',
+    '  // Counters that only an identity key kept apart are one counter once it is gone, and the remote\'s store keeps'],
+  ['// Stores no span with a link while identity is held back (its attributes cannot be cleaned).',
+    '// Passes no span with a link while identity is held back (its attributes cannot be cleaned).'],
+]
+// How many times `part` is in `text`.
+const timesIn = (text, part) => text.split(part).length - 1
+
+// What Alloy runs alone, with the stores off: `text`, which forwardText renders for a list, with the
+// stores' three exporters cut out and the identity filter's fan-out narrowed to the remote's branch.
+// Every other line is as forwardText renders it but the comment lines ALONE_WORDS names. Throws
+// one line when a block it expects is not there, or when the branch is empty: with nothing shared
+// there is nothing to run.
+export function aloneText(text) {
+  const a = text.indexOf(BRANCH_START)
+  const b = text.indexOf(BRANCH_END)
+  if (a < 0 || b < a) throw new Error('the forward template has no remote\'s branch to render')
+  if (!text.slice(a + BRANCH_START.length, b).trim()) throw new Error('an empty list sends nothing: with the stores off there is nothing to run')
+  let head = text.slice(0, a)
+  // the stores' blocks: each once, in order, and nothing else between the first and the branch
+  const at = STORE_BLOCKS.map(line => head.indexOf(`\n${line}\n`))
+  if (STORE_BLOCKS.some(line => timesIn(head, `\n${line}\n`) !== 1) || at.some((p, i) => i && p < at[i - 1])) {
+    throw new Error('the forward template has moved: the stores\' three exporters are not where aloneText cuts them')
+  }
+  // from the comment lines right above the first block
+  let cut = at[0] + 1
+  while (cut > 0) {
+    const prev = head.lastIndexOf('\n', cut - 2) + 1
+    if (!head.slice(prev, cut - 1).startsWith('//')) break
+    cut = prev
+  }
+  const blocks = head.slice(cut).split('\n').filter(l => /^\S/.test(l) && !l.startsWith('//') && l !== '}')
+  if (blocks.join('\n') !== STORE_BLOCKS.join('\n')) throw new Error('the forward template has moved: something other than the stores stands between them and the remote\'s branch')
+  head = head.slice(0, cut)
+  // the fan-out: the remote's branch alone
+  for (const [kind, store] of FAN_OUT) {
+    const line = `    ${kind} = [${store}, ${BRANCH_ENTRY}]\n`
+    if (timesIn(head, line) !== 1) throw new Error(`the forward template has moved: the identity filter's ${kind.trim()} fan-out is not where aloneText narrows it`)
+    head = head.replace(line, `    ${kind} = [${BRANCH_ENTRY}]\n`)
+  }
+  for (const [was, now] of ALONE_WORDS) {
+    if (timesIn(head, `${was}\n`) !== 1) throw new Error(`the forward template has moved: its comment "${was.slice(3, 40)}…" is not where aloneText rewords it`)
+    head = head.replace(`${was}\n`, `${now}\n`)
+  }
+  const alone = head + text.slice(a)
+  if (/PROMETHEUS|LOKI|TEMPO|exporter\.otlphttp\.(prometheus|loki)|exporter\.otlp\.tempo/.test(alone.split('\n').filter(l => !l.trim().startsWith('//')).join('\n'))) {
+    throw new Error('the forward template has moved: a store is still named once the stores are cut out')
+  }
+  return alone
 }
 
 // What a list sends and what it does not, for share: the list, each group on and off with its

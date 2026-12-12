@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readContract } from '../lib/grafana.mjs'
+import { listRefusal, readContract } from '../lib/grafana.mjs'
 import { expected } from '../lib/grafana-model.mjs'
 import { loadBoards } from '../lib/dashboard-files.mjs'
-import { PAGE, PANEL_NEEDS, readsOf, whatLeaves } from '../lib/what-leaves.mjs'
+import { needsText, PAGE, PANEL_NEEDS, PROOFS, readsOf, whatLeaves } from '../lib/what-leaves.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const CONTRACT = readContract(ROOT)
@@ -23,28 +23,39 @@ function pageWrong(text, contract = CONTRACT, needs = PANEL_NEEDS) {
   return []
 }
 
-// The words that claim for every case, and what shows each: a sentence holding one names a spec
-// file of this repo and a test of it, or the Alloy check.
+// The words that claim for every case, and what shows each: a sentence of the page holding one begins
+// as one entry of PROOFS (scripts/lib/what-leaves.mjs) begins, and that entry names a spec file of this
+// repo and a test of it. The page names no spec: the tests are in the map, not on the page.
 // never, always, every, none, only, nothing, or no followed by a list, a group, a panel or a remote
 const ABSOLUTE = /\b(?:never|always|every|none|only|nothing)\b|\bno (?:lists?|groups?|panels?|remotes?)\b/i
-const PROOF = /`scripts\/specs\/[\w-]+\.spec\.mjs`|\bthe Alloy check\b/
 // The test titles of a spec file, as written in its test() calls.
 const titlesOf = file => [...readFileSync(join(ROOT, file), 'utf8').matchAll(/^test\((['"`])((?:\\.|(?!\1).)*)\1/gm)].map(m => m[2].replace(/\\(.)/g, '$1'))
-// Where a page's words claim with no proof, or name a proof that is not there: a sentence of an
-// absolute with none named; a spec file that does not exist; a title its file has no test of.
-// Table rows are the contract's lines, the model's and the map's, held by the generator and by
+// The page's sentences: each line but a table row and the page's own note, cut where a sentence ends,
+// a list item's mark taken off.
+const sentencesOf = text => text.split('\n').filter(l => !l.startsWith('|') && !l.startsWith('<!--'))
+  .flatMap(l => l.split(/(?<=[.!?])\s+(?=[A-Z`*])/)).map(x => x.replace(/^- /, ''))
+// Where a page's words claim with no proof, or the map names a proof that is not there: a sentence of
+// an absolute that no entry begins; an entry that begins no sentence of the page, or two; an entry
+// with no test; a spec file that does not exist; a title its file has no test of; a spec named on the
+// page. Table rows are the contract's lines, the model's and the map's, held by the generator and by
 // sectionsWrong below; the comment is the page's own note.
-function proofsWrong(text) {
+function proofsWrong(text, proofs = PROOFS) {
   const out = []
-  for (const line of text.split('\n')) {
-    if (line.startsWith('|') || line.startsWith('<!--')) continue
-    for (const sentence of line.split(/(?<=[.!?])\s+(?=[A-Z`*])/)) if (ABSOLUTE.test(sentence) && !PROOF.test(sentence)) out.push(`no proof: ${sentence}`)
-    for (const m of line.matchAll(/`(scripts\/specs\/[\w-]+\.spec\.mjs)`: ((?:"[^"]+"(?:, )?)+)/g)) {
-      if (!existsSync(join(ROOT, m[1]))) { out.push(`no such spec: ${m[1]}`); continue }
-      const titles = titlesOf(m[1])
-      for (const [, title] of m[2].matchAll(/"([^"]+)"/g)) if (!titles.some(t => t.includes(title))) out.push(`${m[1]} has no test "${title}"`)
+  const sentences = sentencesOf(text)
+  const entries = Object.entries(proofs)
+  for (const sentence of sentences) if (ABSOLUTE.test(sentence) && !entries.some(([, p]) => sentence.startsWith(p.begins))) out.push(`no proof: ${sentence}`)
+  for (const [id, { begins, specs }] of entries) {
+    const n = sentences.filter(x => x.startsWith(begins)).length
+    if (n !== 1) out.push(`${id}: begins ${n ? `${n} sentences` : 'no sentence'} of the page: ${begins}`)
+    if (!Object.values(specs ?? {}).flat().length) out.push(`${id}: names no test`)
+    for (const [name, titles] of Object.entries(specs ?? {})) {
+      const file = `scripts/specs/${name}.spec.mjs`
+      if (!existsSync(join(ROOT, file))) { out.push(`${id}: no such spec: ${file}`); continue }
+      const have = titlesOf(file)
+      for (const title of titles) if (!have.some(t => t.includes(title))) out.push(`${id}: ${file} has no test "${title}"`)
     }
   }
+  for (const line of text.split('\n')) if (!line.startsWith('<!--') && /scripts\/specs\//.test(line)) out.push(`a spec named on the page: ${line}`)
   return out
 }
 
@@ -298,50 +309,126 @@ test('every record and key the model sends is in the page\'s sections of each gr
   assert.deepEqual(sectionsWrong(usagePage, viaUsage), [])
 })
 
-test('every sentence of the page that says never, always, every, none, only, nothing or no list, group, panel or remote names what shows it, and every test it names is there', () => {
+test('every sentence of the page that says never, always, every, none, only, nothing or no list, group, panel or remote begins as an entry of PROOFS, and every test that entry names is there', () => {
   assert.deepEqual(proofsWrong(SHIPPED), [])
-  // planted, each alone and in another case: an absolute with no proof
+  assert.ok(Object.keys(PROOFS).length >= 15, `${Object.keys(PROOFS).length} entries`)
+  assert.ok(sentencesOf(SHIPPED).filter(x => ABSOLUTE.test(x)).length >= 12, 'the page\'s absolutes are read')
+  // planted, each alone and in another case: an absolute with no entry
   for (const said of ['Nothing leaves.', 'It is NEVER sent.', 'Every key goes.', 'Only usage goes.', 'None of it waits.', 'It always goes.']) {
     assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [`no proof: ${said}`], said)
   }
-  // planted: a test its spec does not hold; a spec that is not there; this file's own test misnamed
-  assert.deepEqual(proofsWrong(SHIPPED.replace('"share shows the list and what goes"', '"share shows nothing"')), ['scripts/specs/grafana.spec.mjs has no test "share shows nothing"'])
-  assert.deepEqual(proofsWrong(SHIPPED.replace('`scripts/specs/grafana-contract.spec.mjs`', '`scripts/specs/grafana-places.spec.mjs`')), ['no such spec: scripts/specs/grafana-places.spec.mjs'])
-  assert.deepEqual(proofsWrong(SHIPPED.replace('"every record and key the model sends"', '"every record the model sends twice"')), ['scripts/specs/what-leaves.spec.mjs has no test "every record the model sends twice"'])
-  // planted: an absolute spelled no list, no group, no panel or no remote, the page's own sentence
-  // among them with its proof taken out
-  const noList = SHIPPED.split('\n').find(l => l.startsWith('No list sends these ('))
-  assert.ok(noList, 'the page says No list sends these')
-  const bare = noList.replace(/ \([^()]*(?:\([^()]*\)[^()]*)*\)\./g, '.')
-  assert.ok(!PROOF.test(bare) && bare.startsWith('No list sends these.'), bare)
-  assert.ok(proofsWrong(SHIPPED.replace(noList, bare)).includes('no proof: No list sends these.'), bare)
+  // planted: an absolute spelled no list, no group, no panel or no remote
   for (const said of ['No group carries it.', 'It is read by no panel.', 'No remote gets it.', 'no lists hold it.']) assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [`no proof: ${said}`], said)
-  // valid: an absolute with the Alloy check named, a sentence with none, a row of a table; no in
-  // another sense (no other key, a list of none, no record of its own)
-  for (const said of ['Every key goes (the Alloy check\'s none run).', 'A key goes when its place lets it.', '| `x` | never |', 'No list sends these (the Alloy check).', 'It has no records of its own.', 'A key with no listed place.']) assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [], said)
+  // planted: the page's own sentences, each with its entry taken out of the map: it has no proof
+  const noList = sentencesOf(SHIPPED).find(x => x.startsWith('No list sends these'))
+  assert.ok(noList, 'the page says No list sends these')
+  const { 'no list sends': gone, ...without } = PROOFS
+  assert.ok(gone)
+  assert.deepEqual(proofsWrong(SHIPPED, without), [`no proof: ${noList}`])
+  for (const [id, p] of Object.entries(PROOFS)) {
+    const { [id]: _, ...rest } = PROOFS
+    const said = sentencesOf(SHIPPED).find(x => x.startsWith(p.begins))
+    assert.deepEqual(proofsWrong(SHIPPED, rest), ABSOLUTE.test(said) ? [`no proof: ${said}`] : [], id)
+  }
+  // planted: a test its spec does not hold; a spec that is not there; this file's own test misnamed; an entry with no test
+  const swapTitle = (id, file, from, to) => ({ ...PROOFS, [id]: { ...PROOFS[id], specs: { ...PROOFS[id].specs, [file]: PROOFS[id].specs[file].map(t => (t === from ? to : t)) } } })
+  assert.deepEqual(proofsWrong(SHIPPED, swapTitle('share none', 'grafana', 'share shows the list and what goes', 'share shows nothing')), ['share none: scripts/specs/grafana.spec.mjs has no test "share shows nothing"'])
+  const { 'grafana-contract': contractTitles, ...otherSpecs } = PROOFS['spans need prompts'].specs
+  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'spans need prompts': { ...PROOFS['spans need prompts'], specs: { ...otherSpecs, 'grafana-places': contractTitles } } }), ['spans need prompts: no such spec: scripts/specs/grafana-places.spec.mjs'])
+  assert.deepEqual(proofsWrong(SHIPPED, swapTitle('every key here', 'what-leaves', 'every record and key the model sends', 'every record the model sends twice')), ['every key here: scripts/specs/what-leaves.spec.mjs has no test "every record the model sends twice"'])
+  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'share none': { ...PROOFS['share none'], specs: {} } }), ['share none: names no test'])
+  // planted: an entry that begins no sentence of the page, and one that begins two
+  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'made up': { begins: 'Every made-up key', specs: { 'what-leaves': ['every record and key the model sends'] } } }), ['made up: begins no sentence of the page: Every made-up key'])
+  assert.deepEqual(proofsWrong(`${SHIPPED}\nNo list sends these either.\n`), ['no list sends: begins 2 sentences of the page: No list sends these'])
+  // planted: a spec named on the page, as the page once named each
+  assert.deepEqual(proofsWrong(SHIPPED.replace('No list sends these:', 'No list sends these (`scripts/specs/what-leaves.spec.mjs`: "every record and key the model sends"):')), ['a spec named on the page: No list sends these (`scripts/specs/what-leaves.spec.mjs`: "every record and key the model sends"):'])
+  // valid: a sentence with no absolute, a row of a table; no in another sense (no other key, a list of none is a row,
+  // no record of its own)
+  for (const said of ['A key goes when its place lets it.', '| `x` | never |', 'It has no records of its own.', 'A key with no listed place.']) assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [], said)
 })
 
-test('the page says the three principles, a row for each group in the contract\'s order with its own line, what any group shows besides, and the mark as Grafana Cloud\'s docs say', () => {
+test('the page says the three principles, a row for each group in the contract\'s order with its own line, what any group shows besides, and the mark skyggn sets', () => {
   const rows = partOf(SHIPPED, 'The groups').filter(l => /^\| `[a-z]+` \|/.test(l))
   assert.deepEqual(rows.map(l => l.match(/^\| `([a-z]+)`/)[1]), CONTRACT.groups.map(g => g.name))
+  const readBy = {}
   for (const g of CONTRACT.groups) {
     const cells = rows.find(l => l.startsWith(`| \`${g.name}\` |`)).slice(2, -2).split(' | ')
-    assert.equal(cells.length, 4, g.name)
+    assert.equal(cells.length, 3, g.name)
     assert.equal(cells[1], g.line, g.name)
-    // a group no panel reads says so in both columns; a drawn one names the panels that read it
-    assert.equal(cells[2] === 'no shipped panel' && cells[3] === 'none', !g.drawn, g.name)
+    // a group no dashboard reads says no, as the question at a first start --to does; a drawn one
+    // says whether a panel needs it to draw or reads it to show more alone
+    assert.equal(cells[2] === 'no', !g.drawn, g.name)
+    readBy[g.name] = cells[2]
   }
+  assert.deepEqual(readBy, { usage: 'to draw', sessions: 'to draw', requests: 'to draw', agents: 'to draw', tools: 'to draw', prompts: 'to draw', productivity: 'no', detail: 'no', machine: 'to draw', names: 'to show more' })
+  // planted: the map changed under the page, names needed to draw by a panel: its row is the first
+  // line that differs, and the page made of that map says to draw there
+  const drawsNames = { ...PANEL_NEEDS, 'skyggn-overview/Tools': { and: ['tools', 'names'] } }
+  assert.match(pageWrong(SHIPPED, CONTRACT, drawsNames)[0], /^line \d+: \| `names` \| .* \| to show more \|$/)
+  assert.ok(whatLeaves(CONTRACT, drawsNames).split('\n').some(l => /^\| `names` \| .* \| to draw \|$/.test(l)))
+  // the groups that need the same groups are said once, in the command's own words; groups that
+  // need others are each said apart
+  assert.ok(SHIPPED.includes(`Usage and productivity need sessions: their totals add up per session. ${listRefusal(CONTRACT, ['names']).replace(/^n/, 'N')}.\n`))
+  const apart = structuredClone(CONTRACT)
+  apart.needs.productivity = ['sessions', 'requests']
+  assert.ok(whatLeaves(apart, PANEL_NEEDS).includes(`${listRefusal(apart, ['usage']).replace(/^u/, 'U')}. ${listRefusal(apart, ['productivity']).replace(/^p/, 'P')}. Names alone`))
   for (const words of ['1. **Nothing leaves until you pick.**', '2. **You are asked once, and an unattended start keeps your choice.**', '3. **Identity and words never go.**',
-    'Any group with records shows when you worked', "is Claude Code's own: whether Claude Code also sends it to Anthropic's API was not checked",
+    'Any group with records shows when you worked', "- The session id, in `sessions`, is Claude Code's own id for the session.\n",
     'the gap between one request\'s end and the next one\'s start shows how long each tool call, its permission wait and an answer to a question took',
     "What each group sends is this version's: a newer skyggn can add a record or a key to a group you picked.",
     "makes the records a person's on a remote that others share",
-    'That Grafana Cloud keeps such a key on `target_info` and as log metadata is from its docs']) assert.ok(SHIPPED.includes(words), words)
+    "- A key marked (arn mask): a model named by a cloud provider's resource name (a value that begins `arn:`) goes as what follows its last slash, so the account number before it does not go",
+    "on every resource it sends, and never in the local stores. The overview's **Groups sent** reads it."]) assert.ok(SHIPPED.includes(words), words)
+  // the page links no list of open items, and says nothing of what a remote does with the mark
+  assert.doesNotMatch(SHIPPED, /not-checked|still-to-do|target_info|Anthropic/)
+  // the item that reads the tables names the record tables' own column for a record's least list
+  const listColumn = SHIPPED.split('\n').find(l => l.startsWith('| record | ')).split(' | ')[1]
+  assert.ok(partOf(SHIPPED, 'What each group sends').some(l => l.startsWith('- A record goes when ') && l.includes(`(its "${listColumn}" cell, the least list that sends it)`)), listColumn)
   // the mark's key and the label's are the contract's
-  assert.ok(SHIPPED.includes(`\`${CONTRACT.mark.key}\`, the groups in the contract's order joined by commas`))
+  assert.ok(SHIPPED.includes(`skyggn sets \`${CONTRACT.mark.key}\`, the groups in the contract's order joined by commas`))
   assert.ok(SHIPPED.includes(`sent as \`${CONTRACT.label.key}\``))
   // the sections, in order
   assert.deepEqual(SHIPPED.split('\n').filter(l => l.startsWith('## ')), ['## Three principles', '## The groups', '## What each group sends', '## Outside the groups', '## What any group shows besides', '## What each panel needs'])
+})
+
+// Where the table of what each panel needs, read back, is not the map: a panel or picker in no row
+// or in two, one the map does not hold, or one whose row says another need than its tail.
+function panelsWrong(text, needs = PANEL_NEEDS) {
+  const out = []
+  const seen = new Map()
+  for (const [board, titles, draw, more] of rowsOf(partOf(text, 'What each panel needs') ?? []).filter(c => c[0] !== 'dashboard')) {
+    for (const title of titles.split('; ')) {
+      const id = `${board}/${title}`
+      const said = `Needs: ${draw}.${more === 'none' ? '' : ` More with ${more}.`}`
+      if (seen.has(id)) out.push(`${id}: in two rows`)
+      seen.set(id, said)
+      if (!needs[id]) out.push(`${id}: not in the map`)
+      else if (needsText(needs[id], CONTRACT) !== said) out.push(`${id}: the page says ${said} where the map says ${needsText(needs[id], CONTRACT)}`)
+    }
+  }
+  for (const id of Object.keys(needs)) if (!seen.has(id)) out.push(`${id}: in no row`)
+  return out
+}
+
+test('the table of what each panel needs holds every panel and picker of the map once, each with its own need', () => {
+  assert.deepEqual(panelsWrong(SHIPPED), [])
+  assert.ok(rowsOf(partOf(SHIPPED, 'What each panel needs')).length < Object.keys(PANEL_NEEDS).length / 2, 'the panels of one dashboard with one need share a row')
+  // planted, each alone: a panel dropped from its row; a panel moved to a row of another need; a
+  // panel named twice; a title the map does not hold; a row's more taken off
+  const row = SHIPPED.split('\n').find(l => l.startsWith('| skyggn-usage | Cost at API prices; '))
+  for (const [planted, want] of [
+    [SHIPPED.replace(row, row.replace('Big writes; ', '')), ['skyggn-usage/Big writes: in no row']],
+    [SHIPPED.replace(row, row.replace('Big writes; ', 'Big writes; Workflows; ')), ['skyggn-usage/Workflows: the page says Needs: requests. where the map says Needs: agents.', 'skyggn-usage/Workflows: in two rows']],
+    [SHIPPED.replace(row, row.replace('Big writes; ', 'Big writes; Big writes; ')), ['skyggn-usage/Big writes: in two rows']],
+    [SHIPPED.replace(row, row.replace('Big writes; ', 'Big reads; ')), ['skyggn-usage/Big reads: not in the map', 'skyggn-usage/Big writes: in no row']],
+    [SHIPPED.replace('| skyggn-usage | In the figures | requests | sessions |', '| skyggn-usage | In the figures | requests | none |'), ['skyggn-usage/In the figures: the page says Needs: requests. where the map says Needs: requests. More with sessions.']],
+  ]) {
+    assert.notEqual(planted, SHIPPED)
+    assert.deepEqual(panelsWrong(planted), want)
+  }
+  // valid: the page the generator makes of a map with a panel's need changed
+  const moved = { ...PANEL_NEEDS, 'skyggn-usage/Big writes': { and: ['requests'], more: ['agents'] } }
+  assert.deepEqual(panelsWrong(whatLeaves(CONTRACT, moved), moved), [])
 })
 
 // The command's own help says what the page says share does.

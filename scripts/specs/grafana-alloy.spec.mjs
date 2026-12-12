@@ -11,6 +11,9 @@ import {
   queueFileHolds, queueName, readContract, readSaved, render, savedText, savedWith, shownName, switchLine, templateVars, toRefusal, tokenFileId, tokenFileOf, tokenFileRefusal, othersCan, sends, alloyText, changeLines,
   userRefusal, wanted, LABEL_RULE, TOKEN_COMMAND, WINDOWS_LINE, holdsOneToken, labelChangeLine, labelRefusal, ownFlagRefusal, removeRefusal, staleTemps, tempFor,
   tokenCommand, tokenFrom, windowsRefusal, writeRefusal, writeSecret, shellArg, shellPath,
+  ALONE_ARGS, DASHBOARDS_ALONE, LINK_ALONE, aloneLines, aloneSending, gpuRuns, joinExtra, machineExtra, machineRuns, restartLine, servicesOf, storesOf,
+  storesOffLine, storesOnLine,
+  ALONE_TEMPLATE, FORWARD_BASE, NOTHING_TO_SEND, NO_REMOTE_ALONE, aloneRuns, aloneText, forwardText, storesOff, storesRefusal, storesWanted,
 } from '../lib/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -135,7 +138,7 @@ const alloyCfg = (forward, env = { SKYGGN_GRAFANA_DATA: '/d', SKYGGN_GRAFANA_OFF
   cfg.ports.alloyHttp = alloyPort(env, cfg.ports)
   return cfg
 }
-const FWD = { url: 'https://otlp-gateway-prod-eu-west-2.grafana.net/otlp', user: '123456', tokenFile: '/cfg/remote.token', share: ['usage', 'sessions'] }
+const FWD = { url: 'https://otlp.example.test/otlp', user: '123456', tokenFile: '/cfg/remote.token', share: ['usage', 'sessions'] }
 
 test('Alloy starts with its usage report off, public preview for the queue, a bounded stop, its port on loopback and its storage in the data folder', () => {
   const bins = Object.fromEntries(SERVICES.map(s => [s, `/c/${s}`]))
@@ -294,7 +297,7 @@ test('the config file remembers the collector and the forwarding beside keepDays
 })
 
 test('each remote and list has a queue of its own: one folder per address, user and list, whatever the token file or the list\'s order', () => {
-  const other = { ...FWD, url: 'https://otlp-gateway-prod-us-east-0.grafana.net/otlp' }
+  const other = { ...FWD, url: 'https://otlp-other.example.test/otlp' }
   // made up of the address, the user and the list alone, so a fixed one stays fixed
   assert.equal(queueName(FWD), queueName({ ...FWD }))
   assert.equal(queueName(FWD), queueName({ ...FWD, tokenFile: '/elsewhere/tok' }))
@@ -443,7 +446,7 @@ test('a flag that is not for the command, a pair that contradicts, or a token on
 
 test('the remote\'s address: https, or http on this machine alone, and never with a name, password or query in it', () => {
   const t = '/c/remote.token'
-  assert.equal(toRefusal('https://otlp-gateway-prod-eu-west-2.grafana.net/otlp', t), null)
+  assert.equal(toRefusal('https://otlp.example.test/otlp', t), null)
   for (const ok of ['http://127.0.0.1:39001/otlp', 'http://localhost:4318/otlp', 'http://[::1]:4318/otlp']) assert.equal(toRefusal(ok, t), null, ok)
   // what was typed is never repeated, whatever scheme it parses under: it may be the token
   const https = '--to needs an https address (an http one only on 127.0.0.1 or localhost)'
@@ -554,7 +557,7 @@ test('what a run asks for: the flags over what is remembered, --to implying Allo
 test('the question shows where it goes, as whom, that identity and words never go, where the token is and how much may wait; then the groups, the drawn ones first', () => {
   assert.deepEqual(forwardQuestion(FWD), [
     'forwarding a copy of what the stack receives, the groups you pick:',
-    '  to       https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456',
+    '  to       https://otlp.example.test/otlp as 123456',
     '  user     not a secret: it is saved and shown',
     '  never    identity (user.*, organization.*, identity.*, enduser.*) and words (prompt text, project names, commands)',
     '  token    read by Alloy from /cfg/remote.token',
@@ -631,7 +634,7 @@ test('what Alloy\'s /metrics says of the forwarding, the remote\'s exporter alon
   assert.equal(forwardState('otelcol_exporter_queue_size{component_id="otelcol.exporter.otlphttp.loki"} 1\n'), null)
   assert.equal(forwardState(''), null)
   assert.deepEqual(forwardLines(FWD, forwardState(METRICS), { where: '/d/alloy/queue', port: 32345 }), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
+    'forward      https://otlp.example.test/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
     '  waiting    2 KB in /d/alloy/queue',
     '  forwarded  477 records since alloy started; 213 refused, the queue full',
     '  refused    the token, 6 records dropped (HTTP 401): put a valid one in /cfg/remote.token',
@@ -639,7 +642,7 @@ test('what Alloy\'s /metrics says of the forwarding, the remote\'s exporter alon
     '  answers    200 x213, 401 x3, no connection x92 since alloy started',
   ])
   assert.deepEqual(forwardLines(FWD, null, { port: 32345, answers: false }), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
+    'forward      https://otlp.example.test/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
     '  state      unknown: alloy does not answer on 127.0.0.1:32345',
   ])
   const quiet = forwardState('otelcol_exporter_queue_size{component_id="otelcol.exporter.otlphttp.forward",data_type="logs"} 0\n')
@@ -650,7 +653,7 @@ test('what Alloy\'s /metrics says of the forwarding, the remote\'s exporter alon
   // the token file's own trouble, and under Docker a file the container no longer holds: one row each
   const gone = tokenFileRefusal('/cfg/remote.token', undefined, 1000, false)
   assert.deepEqual(forwardLines(FWD, quiet, { where: 'q', port: 1, trouble: gone }).slice(0, 3), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
+    'forward      https://otlp.example.test/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
     '  token      no token file at /cfg/remote.token: alloy goes on with the token it read last; fix it, or start --local',
     '  waiting    nothing in q',
   ])
@@ -668,11 +671,11 @@ test('status says the saved list, the running one when it is another, and the on
   const quiet = forwardState('otelcol_exporter_queue_size{component_id="otelcol.exporter.otlphttp.forward",data_type="logs"} 0\n')
   // a remote kept with the empty list: one line, nothing asked of Alloy
   assert.deepEqual(forwardLines({ ...FWD, share: [] }, null, { port: 1, answers: false }), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends nothing: share <groups> picks what goes',
+    'forward      https://otlp.example.test/otlp as 123456, sends nothing: share <groups> picks what goes',
   ])
   // the running collector started with another list
   assert.deepEqual(forwardLines(FWD, quiet, { where: 'q', port: 1, running: ['tools'] }).slice(0, 2), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
+    'forward      https://otlp.example.test/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
     '  running    tools: start sends the saved list',
   ])
   assert.equal(forwardLines({ ...FWD, share: [] }, null, { running: ['usage', 'sessions'] })[1], '  running    usage, sessions: start sends the saved list')
@@ -783,7 +786,7 @@ test('the question and status name the label when one is set, and say nothing of
   assert.ok(!forwardQuestion(FWD).some(l => l.startsWith('  label')))
   const quiet = forwardState('otelcol_exporter_queue_size{component_id="otelcol.exporter.otlphttp.forward",data_type="logs"} 0\n')
   assert.deepEqual(forwardLines({ ...FWD, label: 'desk' }, quiet, { where: 'q', port: 1 }).slice(0, 3), [
-    'forward      https://otlp-gateway-prod-eu-west-2.grafana.net/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
+    'forward      https://otlp.example.test/otlp as 123456, sends usage, sessions; token in /cfg/remote.token',
     '  label      desk, as service.instance.id: label --none takes it off',
     '  waiting    nothing in q',
   ])
@@ -950,4 +953,263 @@ test('where the token cannot be written, and what token --remove will not delete
   assert.equal(removeRefusal(f, st({ isSymbolicLink: () => true, isFile: () => false }), 1000, MADE_UP), `${f} is a link: nothing deleted (remove the link itself if that is what you mean)`)
   assert.equal(removeRefusal(f, st({ isFile: () => false }), 1000, ''), `${f} is not a plain file: nothing deleted`)
   assert.equal(removeRefusal(f, st({ uid: 0 }), 1000, MADE_UP), `${f} is not yours (owner uid 0): nothing deleted`)
+})
+
+// --- the stores off: Alloy alone ---
+
+// The collector's sum under Alloy, natively, for fixed configs with the stores on: what a running
+// Alloy was started with, so a person who updates sees it restart only when this changes. The stores
+// off add to it; with them on they add nothing. Like NATIVE above,
+// a change to the forward template or to Alloy's start changes these, and restarts every Alloy once.
+const ALLOY_NATIVE = { local: 'c9ef0e3dd204fc51', forward: '50608f61e7b6dacb', label: '51fa40c1482e56be', machine: '1f96bdeee23bf40b' }
+const alloySum = cfg => {
+  const files = confFiles(join(ROOT, 'grafana', 'conf')).map(([rel, text]) => [rel, render(text, templateVars(cfg, '/r'))])
+  return nativeSumsOf(files, commands(cfg, BINS, '/d/conf'), { otelcol: joinExtra(collectorExtra(cfg, ROOT), machineExtra(cfg)) }).otelcol
+}
+const MACHINE_FWD = { ...FWD, share: ['usage', 'sessions', 'machine'] }
+
+test('with the stores on, the collector\'s sum under Alloy is these pinned values: local, forwarding, with a label, with the machine\'s figures off', () => {
+  const machine = { machine: 'off', identity: 'keep', gpu: 'on' }
+  assert.deepEqual({
+    local: alloySum(alloyCfg()),
+    forward: alloySum(alloyCfg(FWD)),
+    label: alloySum(alloyCfg({ ...FWD, label: 'desk' })),
+    machine: alloySum(Object.assign(alloyCfg(MACHINE_FWD), machine)),
+  }, ALLOY_NATIVE)
+  // "on" said in so many words is the stores left on
+  assert.equal(alloySum({ ...alloyCfg(FWD), stores: 'on' }), ALLOY_NATIVE.forward)
+  assert.equal(storesOf(alloyCfg(FWD)), 'on')
+  assert.deepEqual(servicesOf(alloyCfg(FWD)), SERVICES)
+})
+
+test('Alloy alone starts with no profiling pages and no support bundle, is handed no store\'s address, and reads the machine only while it is shared', () => {
+  const alone = forward => ({ ...alloyCfg(forward), stores: 'off' })
+  const cmd = commands(alone(FWD), BINS, '/d/conf').otelcol
+  assert.deepEqual(cmd.args, [
+    'run', '/d/conf-alloy/alone.alloy', '--server.http.listen-addr=127.0.0.1:32345', '--storage.path=/d/alloy',
+    '--disable-reporting', '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s',
+    '--server.http.enable-pprof=false', '--server.http.disable-support-bundle',
+  ])
+  assert.deepEqual(ALONE_ARGS, cmd.args.slice(-2))
+  assert.deepEqual(Object.keys(cmd.env).filter(k => /PROMETHEUS|LOKI|TEMPO/.test(k)), [])
+  // every name the file Alloy runs alone reads is handed, and nothing of a store
+  const code = alloyText(alone(FWD), ROOT).split('\n').filter(l => !l.trim().startsWith('//')).join('\n')
+  for (const [, name] of code.matchAll(/sys\.env\("([A-Z_]+)"\)/g)) assert.ok(name in cmd.env, name)
+  // the machine's figures and the card's: only with the group machine, whatever machine and gpu say
+  assert.equal(cmd.env.SKYGGN_GRAFANA_MACHINE, 'off')
+  assert.equal(alloyEnv(alone(MACHINE_FWD)).SKYGGN_GRAFANA_MACHINE, 'on')
+  assert.equal(alloyEnv({ ...alone(MACHINE_FWD), machine: 'off' }).SKYGGN_GRAFANA_MACHINE, 'off')
+  assert.equal(machineRuns(alone(FWD)), false)
+  assert.equal(machineRuns(alone(MACHINE_FWD)), true)
+  assert.equal(gpuRuns({ ...alone(FWD), gpu: 'on' }), false)
+  assert.equal(gpuRuns({ ...alone(MACHINE_FWD), gpu: 'on' }), true)
+  assert.equal(gpuRuns(alone(MACHINE_FWD)), false)
+  // with the stores on, as machine and gpu say, shared or not
+  assert.equal(machineRuns(alloyCfg(FWD)), true)
+  assert.equal(gpuRuns({ ...alloyCfg(FWD), gpu: 'on' }), true)
+  assert.equal(gpuRuns(config({}, '/home/x')), false)
+  // the full stack runs everything else as it did, the stores' services alone set aside
+  assert.deepEqual(servicesOf(alone(FWD)), ['otelcol'])
+  assert.deepEqual(commands(alloyCfg(FWD), BINS, '/d/conf').otelcol.args.filter(a => ALONE_ARGS.includes(a)), [])
+})
+
+test('the switch of the stores either way restarts Alloy, and keeps what waits for the remote: the queue is the same folder', () => {
+  const full = alloyCfg(FWD)
+  const alone = { ...alloyCfg(FWD), stores: 'off' }
+  assert.notEqual(alloySum(alone), alloySum(full))
+  assert.notEqual(collectorExtra(alone, ROOT, 'docker'), collectorExtra(full, ROOT, 'docker'))
+  assert.equal(queueDir(alone), queueDir(full))
+  assert.equal(queueName({ ...FWD, stores: 'off' }), queueName(FWD))
+  // what the switch says
+  assert.equal(storesOffLine(['prometheus', 'loki', 'tempo', 'grafana'], '/d'), 'prometheus, loki, tempo and grafana stop; their data stays in /d: start --stores on starts them again')
+  assert.equal(storesOffLine(['grafana'], '/d'), 'grafana stops; its data stays in /d: start --stores on starts it again')
+  assert.equal(storesOnLine, 'prometheus, loki, tempo and grafana start; what went to the remote while they were off is there alone')
+  assert.equal(restartLine(true), 'the collector\'s config changed: restarting alloy; what waits for the remote stays')
+  assert.equal(restartLine(false), 'the collector\'s config changed: restarting alloy')
+})
+
+test('with the stores off a switch\'s line names no store, and the question and the last lines say nothing is kept here', () => {
+  const fwd = { collector: 'alloy', forward: FWD, stores: 'off' }
+  const list = share => ({ collector: 'alloy', forward: { ...FWD, share }, stores: 'off' })
+  assert.equal(switchLine(fwd, list(['usage', 'sessions', 'tools'])), 'tools starts: restarting alloy')
+  assert.equal(switchLine(fwd, { ...fwd, forward: { ...FWD, url: 'https://b.example/otlp' } }), 'forwarding changes: restarting alloy')
+  assert.equal(switchLine(fwd, { ...fwd, forward: { ...FWD, label: 'desk' } }), 'the label becomes desk (was none), as service.instance.id: restarting alloy')
+  assert.equal(switchLine({ collector: undefined }, fwd), 'the collector becomes alloy: restarting it')
+  assert.equal(switchLine(fwd, { ...fwd }), null)
+  // the head line alone changes: the rest is the remote's, as it is with the stores on
+  const q = forwardQuestion(FWD, { alone: true })
+  assert.equal(q[0], 'sending what you pick to a remote with Alloy alone; nothing is kept here:')
+  assert.deepEqual(q.slice(1), forwardQuestion(FWD).slice(1))
+  assert.equal(forwardQuestion(FWD)[0], 'forwarding a copy of what the stack receives, the groups you pick:')
+  const sending = 'sending to https://otlp.example.test/otlp as 123456: usage, sessions; nothing is kept here'
+  assert.equal(aloneSending(FWD), sending)
+  assert.equal(aloneSending({ ...FWD, url: 'https://name:secret@b.example/otlp' }), 'sending to https://***@b.example/otlp as 123456: usage, sessions; nothing is kept here')
+  assert.deepEqual(aloneLines(FWD), [
+    sending,
+    'the dashboards go to each Cloud stack once, from any one machine, and again after an update of skyggn (docs/grafana.md, The dashboards in Grafana Cloud)',
+    'a link to each session: set grafanaUrl in /config to your Grafana Cloud\'s address',
+  ])
+  // no command that cannot run first (cloud files needs cloud learn and gcx): the stack's own page says how
+  assert.doesNotMatch(DASHBOARDS_ALONE, /node scripts|cloud files|gcx/)
+  // a grafanaUrl of the person's own: no word on setting one
+  assert.deepEqual(aloneLines(FWD, 'https://made-up.example.test'), [sending, DASHBOARDS_ALONE])
+  assert.equal(LINK_ALONE, aloneLines(FWD)[2])
+  // the docs heading the line names is there
+  assert.match(readFileSync(join(ROOT, 'docs', 'grafana.md'), 'utf8'), /^### The dashboards in Grafana Cloud$/m)
+})
+
+test('the config file keeps the stores off as "stores": "off", only beside a remote sent something; any other value, no remote or nothing to send is named', () => {
+  const fwd = { collector: 'alloy', forward: FWD }
+  assert.deepEqual(readSaved(JSON.stringify({ ...fwd, stores: 'off' }), 'f'), { ...fwd, stores: 'off' })
+  assert.equal(storesOff(readSaved(JSON.stringify({ ...fwd, stores: 'off' }), 'f')), true)
+  // "on" is the stores left out, never written: a value but "off" is the file's to fix
+  for (const v of ['on', 'OFF', ' off', false, 0, null, ['off']]) {
+    assert.throws(() => readSaved(JSON.stringify({ ...fwd, stores: v }), 'f'), { message: `f: stores must be "off" or left out, not ${JSON.stringify(v)}` }, JSON.stringify(v))
+  }
+  // an address in it is never printed whole
+  assert.throws(() => readSaved(JSON.stringify({ ...fwd, stores: 'https://name:pw@b.example/otlp' }), 'f'), { message: 'f: stores must be "off" or left out, not "https://***@b.example/otlp"' })
+  // alloy alone sends to a remote: none saved, or one with nothing to send, is refused, naming the key
+  const noRemote = 'f: "stores": "off" sends to a remote alone, and no forward is saved: take "stores" out, or fix it'
+  const nothing = 'f: "stores": "off" needs something to send, and forward.share is empty: share <groups> picks it, or take "stores" out'
+  for (const data of [{ stores: 'off' }, { collector: 'alloy', stores: 'off' }, { keepDays: 3, stores: 'off' }]) {
+    assert.throws(() => readSaved(JSON.stringify(data), 'f'), { message: noRemote }, JSON.stringify(data))
+  }
+  const { share, ...bare } = FWD
+  for (const forward of [bare, { ...FWD, share: [] }]) {
+    assert.throws(() => readSaved(JSON.stringify({ collector: 'alloy', forward, stores: 'off' }), 'f'), { message: nothing }, JSON.stringify(forward))
+  }
+  // a list it cannot read is named as with the stores on, before the stores are judged
+  assert.throws(() => readSaved(JSON.stringify({ collector: 'alloy', forward: { ...FWD, share: 'most' }, stores: 'off' }), 'f'), { message: 'f: forward.share is not a list of groups: share <groups> picks what goes' })
+  // every other key is kept beside it, and taking it out is the stores on
+  const text = JSON.stringify({ ...fwd, stores: 'off', keepDays: 3 })
+  assert.equal(readSaved(savedWith(text, { machine: 'off' }, 'f'), 'f').stores, 'off')
+  assert.equal('stores' in readSaved(savedWith(text, { stores: undefined }, 'f'), 'f'), false)
+  assert.equal(storesOf(readSaved(JSON.stringify(fwd), 'f')), 'on')
+})
+
+const HERE = { platform: 'linux', arch: 'x64', what: 'start' }
+const UP = { ...HERE, what: 'up' }
+
+test('--stores as given, else as the file says; what cannot go with the stores off is one line each, in its order, and nothing with them on', () => {
+  const off = { collector: 'alloy', forward: FWD, stores: 'off' }
+  const on = { collector: 'alloy', forward: FWD }
+  assert.equal(storesWanted({}, {}), 'on')
+  assert.equal(storesWanted({}, off), 'off')
+  assert.equal(storesWanted({ stores: 'on' }, off), 'on')
+  assert.equal(storesWanted({ stores: ' OFF ' }, on), 'off')
+  // where it runs: natively on Linux x86_64 alone
+  assert.equal(aloneRuns(HERE), true)
+  for (const [platform, arch] of [['linux', 'arm64'], ['darwin', 'arm64'], ['darwin', 'x64'], ['win32', 'x64'], ['freebsd', 'x64']]) assert.equal(aloneRuns({ platform, arch }), false, `${platform} ${arch}`)
+  // each names the way the stack runs there: under Docker, with the stores on
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { ...HERE, arch: 'arm64' }), '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker')
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'win32', arch: 'x64' }), '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker')
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'darwin', arch: 'arm64' }), '--stores off runs natively on Linux x86_64 alone; on macOS, start --stores on runs the stack under Docker')
+  // what is saved off is refused there too, and every other refusal waits behind the system's
+  assert.equal(storesRefusal({ plain: true }, off, { platform: 'darwin', arch: 'x64' }), '--stores off runs natively on Linux x86_64 alone; on macOS, start --stores on runs the stack under Docker')
+  // with the stores on, given or saved, nothing is refused here, whatever else is asked
+  const every = { plain: true, local: true, keep: '14', identity: 'keep', docker: true }
+  assert.equal(storesRefusal(every, on, HERE), null)
+  assert.equal(storesRefusal({ ...every, stores: 'on' }, off, HERE), null)
+  assert.equal(storesRefusal(every, on, { platform: 'darwin', arch: 'arm64' }), null)
+  // each refusal alone, saved off (naming the --stores on that goes with it) and given with --stores
+  // off (naming only what cannot go with it), for start and for up
+  const keepLine = '--keep is how long the stores keep data, and they are off'
+  const identityLine = '--identity keep gives the stores identity, and they are off; a remote never gets it'
+  const dockerLine = '--stores off runs natively, on Linux x86_64 (and Windows in the Linux side)'
+  for (const [flags, start, up, given] of [
+    [{ plain: true }, '--plain runs the stores\' own collector, and they are off: start --stores on --plain', '--plain runs the stores\' own collector, and they are off: up --stores on --plain', '--stores off runs alloy alone: not with --plain'],
+    [{ local: true }, '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: down, or up --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local'],
+    [{ keep: '14' }, `${keepLine}: start --stores on --keep <days>`, `${keepLine}: up --stores on --keep <days>`, keepLine],
+    [{ identity: 'keep' }, `${identityLine}: start --stores on --identity keep`, `${identityLine}: up --stores on --identity keep`, identityLine],
+    [{ identity: ' KEEP' }, `${identityLine}: start --stores on --identity keep`, `${identityLine}: up --stores on --identity keep`, identityLine],
+    [{ docker: true }, `${dockerLine}: start --stores on --docker`, `${dockerLine}: start --stores on --docker`, `${dockerLine}: leave out --docker`],
+  ]) {
+    assert.equal(storesRefusal(flags, off, HERE), start, JSON.stringify(flags))
+    assert.equal(storesRefusal(flags, off, UP), up, `up ${JSON.stringify(flags)}`)
+    assert.equal(storesRefusal({ ...flags, stores: 'off' }, on, HERE), given, `--stores off ${JSON.stringify(flags)}`)
+  }
+  // identity kept, as the file remembers it: the stores it is kept in are off, so --identity drop goes with --stores off
+  const kept = { ...on, identity: 'keep' }
+  assert.equal(storesRefusal({ stores: 'off' }, kept, HERE), 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off')
+  assert.equal(storesRefusal({}, { ...kept, stores: 'off' }, UP), 'identity is kept in the stores (start --identity keep), and they are off: up --identity drop --stores off')
+  assert.equal(storesRefusal({ stores: 'off', identity: 'drop' }, kept, HERE), null)
+  assert.equal(storesRefusal({}, kept, HERE), null)
+  // --identity drop is what alloy alone does anyway
+  assert.equal(storesRefusal({ identity: 'drop' }, off, HERE), null)
+  // a way saved as Docker: start says what stops it and goes on natively, and what goes back to it;
+  // with --native, or for up, which runs natively, nothing
+  const docker = { ...off, way: 'docker' }
+  assert.equal(storesRefusal({}, docker, HERE), '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it')
+  assert.equal(storesRefusal({ native: true }, docker, HERE), null)
+  assert.equal(storesRefusal({}, docker, UP), null)
+  assert.equal(storesRefusal({}, { ...off, way: 'native' }, HERE), null)
+  // the order: the system first, then --plain, --local, --keep, --identity keep, --docker
+  assert.equal(storesRefusal({ ...every, stores: 'off' }, on, HERE), '--stores off runs alloy alone: not with --plain')
+  assert.equal(storesRefusal({ ...every, plain: false }, off, HERE), '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local')
+  assert.equal(storesRefusal({ keep: '14', identity: 'keep', docker: true }, off, HERE), `${keepLine}: start --stores on --keep <days>`)
+  assert.equal(storesRefusal({ identity: 'keep', docker: true }, off, HERE), `${identityLine}: start --stores on --identity keep`)
+  assert.equal(storesRefusal({ docker: true }, { ...kept, stores: 'off' }, HERE), 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off')
+  assert.equal(storesRefusal({ docker: true }, docker, HERE), `${dockerLine}: start --stores on --docker`)
+})
+
+test('what a run asks for with the stores off: the remote and its list as with them on, beside "off"; no remote, or nothing to send, refused, and a new remote left to ask', () => {
+  const cfg = config({ SKYGGN_GRAFANA_CONFIG: '/cfg/grafana.json' }, '/home/x')
+  const on = { collector: 'alloy', forward: FWD }
+  const off = { ...on, stores: 'off' }
+  const to = { to: 'https://otlp.example/otlp', user: '42' }
+  // given, or remembered: what the stores on would ask for, and the stores off beside it
+  assert.deepEqual(wanted({ stores: 'off' }, on, cfg, HERE), { ...on, stores: 'off' })
+  assert.deepEqual(wanted({}, off, cfg, HERE), { ...on, stores: 'off' })
+  assert.deepEqual(wanted({ stores: 'off', ...to, share: 'usage,sessions' }, {}, cfg, HERE), { collector: 'alloy', forward: { url: 'https://otlp.example/otlp', user: '42', tokenFile: '/cfg/remote.token', share: ['usage', 'sessions'] }, stores: 'off' })
+  assert.deepEqual(wanted({ share: 'tools', label: 'desk' }, off, cfg, HERE), { collector: 'alloy', forward: { ...FWD, share: ['tools'], label: 'desk' }, stores: 'off' })
+  // the stores on, given over a file that says off: what the stores on always asked for, and no key
+  assert.deepEqual(wanted({ stores: 'on' }, off, cfg, HERE), on)
+  assert.deepEqual(wanted({}, on, cfg, HERE), on)
+  // going back to the whole stack with the plain collector, or with no remote: as --plain and --local always do
+  assert.deepEqual(wanted({ stores: 'on', plain: true, identity: 'drop' }, off, cfg, HERE), { collector: undefined, forward: undefined })
+  assert.deepEqual(wanted({ stores: 'on', local: true }, off, cfg, HERE), { collector: 'alloy', forward: undefined })
+  // storesRefusal's lines first
+  assert.throws(() => wanted({ plain: true }, off, cfg, HERE), { message: '--plain runs the stores\' own collector, and they are off: start --stores on --plain' })
+  assert.throws(() => wanted({ stores: 'off' }, on, cfg, { ...HERE, arch: 'arm64' }), { message: '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker' })
+  // no remote: start names --to, up names the start that sets one
+  assert.throws(() => wanted({ stores: 'off' }, {}, cfg, HERE), { message: NO_REMOTE_ALONE })
+  assert.equal(NO_REMOTE_ALONE, '--stores off sends to a remote alone: --to <address> --user <id>')
+  assert.throws(() => wanted({ stores: 'off' }, { collector: 'alloy' }, cfg, UP), { message: '--stores off sends to a remote alone: start --stores off --to <address> --user <id>' })
+  // the empty list: typed, or what that remote kept; with --yes a new remote is never asked for one
+  assert.equal(NOTHING_TO_SEND, '--stores off needs something to send: --share <groups>')
+  const kept = { collector: 'alloy', forward: { ...FWD, share: [] } }
+  for (const [flags, saved] of [
+    [{ stores: 'off', ...to, share: 'none' }, {}],
+    [{ stores: 'off', share: 'none' }, on],
+    [{ stores: 'off' }, kept],
+    [{ stores: 'off', to: FWD.url }, kept],
+    [{ stores: 'off', ...to, yes: true }, {}],
+  ]) assert.throws(() => wanted(flags, saved, cfg, HERE), { message: NOTHING_TO_SEND }, JSON.stringify(flags))
+  assert.throws(() => wanted({ stores: 'off' }, kept, cfg, UP), { message: '--stores off needs something to send: share <groups> picks it' })
+  // a new remote with no --share and no --yes: start asks for the list on a terminal, and refuses a blank one there
+  const fresh = wanted({ stores: 'off', ...to }, {}, cfg, HERE)
+  assert.deepEqual(fresh, { collector: 'alloy', forward: { url: 'https://otlp.example/otlp', user: '42', tokenFile: '/cfg/remote.token', share: [] }, stores: 'off' })
+  assert.equal(asksFirst(fresh, {}), true)
+  assert.deepEqual(wanted({ stores: 'off', to: 'https://b.example/otlp' }, kept, cfg, HERE).forward.share, [])
+})
+
+test('with the stores off Alloy runs alone.alloy: the --to text with the stores cut out, never for the empty list; with them on, the files are forward.alloy and local.alloy as rendered', () => {
+  const base = readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8')
+  const contract = readContract(ROOT)
+  const off = { ...alloyCfg(FWD), stores: 'off' }
+  assert.equal(ALONE_TEMPLATE, 'alone.alloy')
+  assert.equal(alloyTemplate(off), 'alone.alloy')
+  assert.equal(alloyText(off, ROOT), aloneText(forwardText(base, contract, FWD.share)))
+  assert.notEqual(alloyText(off, ROOT), alloyText(alloyCfg(FWD), ROOT))
+  for (const forward of [undefined, { ...FWD, share: [] }]) {
+    assert.throws(() => alloyText({ ...alloyCfg(forward), stores: 'off' }, ROOT), { message: NOTHING_TO_SEND }, JSON.stringify(forward))
+  }
+  // the stores on: local.alloy, or the base with the remote's branch
+  assert.equal(alloyTemplate(alloyCfg()), 'local.alloy')
+  assert.equal(alloyTemplate(alloyCfg({ ...FWD, share: [] })), 'local.alloy')
+  assert.equal(alloyTemplate(alloyCfg(FWD)), 'forward.alloy')
+  assert.equal(alloyText(alloyCfg(FWD), ROOT), forwardText(base, contract, FWD.share))
+  assert.equal(alloyText(alloyCfg(), ROOT), readFileSync(join(ROOT, 'grafana', 'alloy', 'local.alloy'), 'utf8'))
+  // the collector's sum covers the file's name and its text
+  assert.match(collectorExtra(off, ROOT), /"template":"alone\.alloy"/)
 })

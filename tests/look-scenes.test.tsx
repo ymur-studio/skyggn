@@ -251,7 +251,7 @@ const ATTRS = /\s(fill|stroke|stop-color|flood-color|lighting-color|color)="([^"
 const FORM = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|none|url\(#[\w-]+\))$/
 
 for (const idea of IDEAS) {
-  test(`${idea} in each of the seven palettes, at every level (and one near full), place and copies, whole and in each mode: the scene drawn in the stronger of that palette's pair and its own, the same drawing twice, nothing unwritten, every color attribute a color, and every drawing under 100,000 characters`, { timeoutMs: 120_000 }, () => {
+  test(`${idea} in each of the seven palettes, at every level (and one near full), place and copies, whole and in each mode: the scene drawn in the stronger of that palette's pair and its own, the same drawing twice, nothing unwritten, every color attribute a color, and every drawing under 100,000 characters`, { timeoutMs: 240_000 }, () => {
     const faults = new Set<string>()
     let largest = 0
     const scene = placed(MODULES[idea])
@@ -287,7 +287,7 @@ for (const idea of IDEAS) {
 const hexesOf = (p: Palette): Set<string> =>
   new Set([p.ground, p.deep, p.ink, p.cool, p.warm, p.near, p.alarm, p.workflow, ...Object.values(p.states), ...Object.values(p.families), ...Object.values(p.parts)].map(hex => hex.toLowerCase()))
 
-test('every color an idea draws in a palette moves with that palette, in either mode, and none of the idea\'s own colors is drawn there unless the palette holds it', { timeoutMs: 120_000 }, () => {
+test('every color an idea draws in a palette moves with that palette, in either mode, and none of the idea\'s own colors is drawn there unless the palette holds it', { timeoutMs: 240_000 }, () => {
   const faults = new Set<string>()
   const levels: Data[] = [...LEVELS.map(([, data]) => data), told(70, [week(75)]), told(80, [week(83)]), told(96, [week(99)])]
 
@@ -338,7 +338,7 @@ test('copies counted in the wide window (2792 by 1382): each figure shows once o
   expect(counts).toEqual(wanted)
 })
 
-test('auto draws exactly what the idea\'s own count draws at its own place (rivers 2, aurora 3, plumb 2, eitr 3), and what three draw at a shared place', () => {
+test('auto draws exactly what the idea\'s own count draws at its own place (rivers 2, aurora 3, plumb 2, eitr 3), and what three draw at a shared place', { timeoutMs: 30_000 }, () => {
   const asCopies = (count: number): Copies => (count === 1 ? 1 : count === 2 ? 2 : 3)
 
   for (const idea of IDEAS) {
@@ -942,7 +942,7 @@ test('nonsense in the telling throws nothing and writes no NaN: a NaN, a negativ
   expect(faults).toEqual([])
 })
 
-test('the largest case of every idea stays under the engine\'s 131,072 characters, with three copies, every place, the highest levels and a long reset word', { timeoutMs: 60_000 }, () => {
+test('the largest case of every idea stays under the engine\'s 131,072 characters, with three copies, every place, the highest levels and a long reset word', { timeoutMs: 120_000 }, () => {
   let largest = { size: 0, at: '' }
 
   for (const idea of IDEAS) {

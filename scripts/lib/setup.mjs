@@ -6,11 +6,15 @@
 //   1. the mod: CLAUDE_CODE_PLUGIN_DIRS in Claude Code's settings names this folder (with doctor's
 //      claude line first where no claude is on the PATH, and its Windows-side line);
 //   2. the stack: `start --native` or `start --docker`, which asks its own question about the keys;
+//      on Linux x86_64 also alloy alone (`alone`): `token`, three answers, then `start --stores off
+//      --to … --native`, which asks what to send; on a machine that runs alloy alone, that again;
 //   3. a remote (in a terminal, on a stack that is up): `token`, three answers, then `start --to`;
-//   4. the dashboards in Grafana Cloud: a pointer to the stack's own page.
-// `--yes` does 1 and 2 asking nothing, and never 3. Without a terminal and without `--yes` it
-// refuses and writes nothing. A Ctrl-C stops it; what is done stays, and every child it waits on is
-// ended first. Once the input has ended (Ctrl-D), each later question is answered as at its end.
+//      with alloy alone, nothing: it sends to the remote already;
+//   4. the dashboards in Grafana Cloud: a pointer to the stack's own page, once for each Cloud stack.
+// `--yes` does 1 and 2 asking nothing, never picks alloy alone, and never does 3. Without a terminal
+// and without `--yes` it refuses and writes nothing. A Ctrl-C stops it; what is done stays, and every
+// child it waits on is ended first. Once the input has ended (Ctrl-D), each later question is
+// answered as at its end.
 //
 // The parts:
 //   gate(facts, flags)              the line setup refuses with before anything, or null
@@ -32,8 +36,8 @@ import { fileURLToPath } from 'node:url'
 
 import { endChildren, holdGroup, run, signalGroup, stopOnSignals } from './child.mjs'
 import {
-  ALLOY, DOWNLOAD, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
-  nativeDataIn, nodeLine, nodeOld, onWindowsSide, parseSettings, readSaved, settingsOn, shellArg, startWay, toRefusal, tokenFileOf, userRefusal, wayNeedsVolumes,
+  ALLOY, DOWNLOAD, INSIDE_INSTALLED, aloneRuns, INSTALLED_ID, cloneOffLine, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
+  nativeDataIn, nodeLine, nodeOld, normalUrl, onWindowsSide, parseSettings, readSaved, settingsOn, shellArg, startWay, storesRefusal, toRefusal, tokenFileOf, userRefusal, wayNeedsVolumes,
 } from './grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -60,14 +64,42 @@ export const TRIES = 3
 
 export { nodeLine }
 export const NO_TERMINAL = `no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts the stack (natively about ${mb(DOWNLOAD.native)} MB downloaded once, or under Docker images that take about ${gb(DOWNLOAD.images)} GB on disk; five programs left running) and writes the export keys, so every new Claude Code session sends to it; a remote is set up in a terminal`
+// The same, where the config file has the stores off: --yes starts alloy alone again.
+export const NO_TERMINAL_ALONE = 'no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts alloy alone again (one program left running, sending to the remote saved) and writes the export keys, so every new Claude Code session sends to it'
 export const stopLine = at => `setup stopped${at ? ` at ${at}` : ''}: what is done stays; ${DOCTOR}`
 const STEP = { settings: 'step 1 (the mod)', stack: 'step 2 (the stack)', remote: 'step 3 (the remote)' }
 const NATIVE_WORDS = `natively (no Docker; about ${mb(DOWNLOAD.native)} MB downloaded once)`
 const DOCKER_WORDS = `under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk)`
 const REMOTE_LATER = `${COMMAND} token, then ${COMMAND} start --to <address> --user <id> --label <name> (docs/runbook.md, 6)`
+// Alloy alone, as step 2 offers it on Linux x86_64: the word, and the line said before the question.
+export const ALONE_LINE = `alone: only Grafana Alloy runs here, sending to a remote such as Grafana Cloud, which keeps the history (about ${mb(DOWNLOAD.alloy)} MB downloaded once)`
+// The heading of step 2 where alloy alone is offered, and of step 3 once it is the way.
+const STACK_HEADING = 'the local Grafana stack, which keeps the history'
+const STACK_OR_ALONE = 'the history: the local Grafana stack keeps it, or alloy alone sends it to a remote'
+// The heading of step 2 on a machine whose config file has the stores off.
+const ALONE_HEADING = 'alloy alone, which sends the history to a remote'
+const ALONE_REMOTE = 'the remote, such as Grafana Cloud, which keeps the history'
+export const ALONE_SENDS = 'alloy alone sends to it: share and label change it'
+// `extra`: the words start needs before --stores off where the config file makes a refusal of it.
+const aloneLater = (extra = '') => `alloy alone is not started: ${COMMAND} token, then ${COMMAND} start ${extra}--stores off --to <address> --user <id> --label <name> starts it`
+const ALONE_LATER = aloneLater()
+// Step 3 once alloy alone was picked at step 2 and not started there.
+export const ALONE_NOT_STARTED = 'alloy alone is not started: the line at step 2 says what starts it'
+// What a label is for, said before its question where a blank means none.
+export const NO_LABEL = 'with no label, the Machine menu leaves this machine out, and its memory and load land on one line with any other machine\'s that has none'
+export const MENU_LATER = 'the Machine menu lists this machine once one of its new sessions has sent usage'
+// Setup's stop where start refused alloy alone before it saved anything, `token` the token file
+// setup wrote on the way, which stays: the line to type is setup again.
+export const aloneStopped = (at, token) => `setup stopped at ${at}: alloy alone is not started, and start saved nothing (its line above says why); what is done stays${token ? `, the token in ${token} too` : ''}; ${COMMAND} setup asks again`
+// Setup's stop where token wrote no token (a blank, Ctrl-D, a file it may not write): its line says why.
+export const tokenStopped = at => `setup stopped at ${at}: no token written (token's line above says why); what is done stays; ${COMMAND} setup asks again`
+// Said once alloy alone is picked, before start asks what to send.
+const ASKS_NEXT = `start asks next what to send: where another machine sends to the same stack, ${COMMAND} share there says its list`
+// The dashboards in Grafana Cloud are the stack's, not the machine's.
+export const CLOUD_ONCE = 'they go to each Cloud stack once, from any one machine, and again after an update of skyggn: a stack that has them needs nothing from this one'
 
-// The native stack's programs are Linux x86_64 builds.
-export const nativeHere = (platform, arch) => platform === 'linux' && arch === 'x64'
+// The native stack's programs are Linux x86_64 builds, alloy alone's too: one test, start's own.
+export const nativeHere = (platform, arch) => aloneRuns({ platform, arch })
 // This machine as a person names it.
 export function systemName({ platform, arch, wsl }) {
   const cpu = arch === 'x64' ? 'x86_64' : arch
@@ -85,14 +117,14 @@ export const commandLine = args => [COMMAND, ...args.map(shellArg)].join(' ')
 const OWN = ['yes', 'native', 'docker']
 
 // The line setup refuses with before it asks, reads or writes anything; null when it may go on.
-// `facts`: `{ words, node, tty }`.
+// `facts`: `{ words, node, tty, alone }`, `alone` true where the config file has the stores off.
 export function gate(facts, flags) {
   if (facts.words?.length) return `setup takes no words (not shown): ${COMMAND} setup [--yes] [--native | --docker]`
   const other = Object.keys(flags ?? {}).filter(k => flags[k] !== undefined && !OWN.includes(k))
   if (other.length) return `setup takes --yes, --native and --docker alone, not ${other.map(k => `--${k}`).join(', ')}`
   if (flags?.native && flags?.docker) return '--docker and --native: choose one'
   if (nodeOld(facts.node)) return nodeLine(facts.node)
-  if (!facts.tty && !flags?.yes) return NO_TERMINAL
+  if (!facts.tty && !flags?.yes) return facts.alone ? NO_TERMINAL_ALONE : NO_TERMINAL
   return null
 }
 
@@ -102,8 +134,11 @@ export function gate(facts, flags) {
 // CLAUDE_CODE_PLUGIN_DIRS judged by `real` (a real path, or undefined) and `manifest` (a folder's
 // `.claude-plugin/plugin.json`, or null). Never JSON.parse's own words, which quote the file.
 export function settingsFacts({ file, shown, env, home, root, read, real, manifest, writeRefusal, wsl = false }) {
-  // this folder on a Windows drive, seen from the Linux side: said, and written only when asked
-  const facts = { file, shown, home, windowsSide: Boolean(wsl) && onWindowsSide(real(root) ?? root) }
+  // `windowsSide`: this folder on a Windows drive, seen from the Linux side, said, and written only
+  // when asked; `inside`: this folder is a copy installed by name, which Claude Code replaces at an update
+  const here = real(root) ?? root
+  const facts = { file, shown, home, windowsSide: Boolean(wsl) && onWindowsSide(here), inside: insideInstalled(here, env, home, real) }
+  if (facts.inside) return facts
   const configDir = configDirRefusal(env)
   if (configDir) return { ...facts, configDir }
   const { exists, text } = read(file)
@@ -122,7 +157,10 @@ export function settingsFacts({ file, shown, env, home, root, read, real, manife
   if (value !== undefined && typeof value !== 'string') return { ...facts, error: `env.${KEY_NAME} in ${shown} is not a list of folders: nothing written; edit the file` }
   const refused = writeRefusal(file)
   if (refused) return { ...facts, error: refused }
-  const here = real(root) ?? root
+  // the copy installed by name, on in these settings: this folder, once named, loads in its place,
+  // unless the settings turn a clone off (enabledPlugins), which setup leaves as it is
+  const { installed, cloneOff } = copiesOf(data)
+  Object.assign(facts, { installed, cloneOff })
   const entries = String(value ?? '').split(delimiter).filter(Boolean).map(raw => {
     const path = raw === '~' ? home : raw.startsWith('~/') ? join(home, raw.slice(2)) : resolve(raw)
     const at = real(path)
@@ -132,15 +170,24 @@ export function settingsFacts({ file, shown, env, home, root, read, real, manife
   return { ...facts, value, entries }
 }
 
+// What step 1 says where skyggn installed by name is on: this folder takes its place.
+export const INSTEAD_LINE = `this folder takes the place of skyggn installed by name (${INSTALLED_ID}), whose options and saved picks stay with it`
+
 // Step 1's choice: `{ skip }`, `{ refuse, fatal }` or `{ ask, value, force, lines, no, other }`
-// (`no` the line after a no, `other` the other skyggn a no leaves named). Every refusal of this
-// step stops setup: a mod that does not load, or a file setup must not write, is the first thing to
-// fix. A folder on the Windows side is written only when asked: --yes refuses it.
+// (`no` the line after a no, `other` the other skyggn a no leaves named); a skip or an ask has `off`
+// too where the settings turn a clone off, the line that says this folder does not load. Every
+// refusal of this step stops setup: a mod that does not load, or a file setup must not write, is the
+// first thing to fix. A folder on the Windows side is written only when asked: --yes refuses it.
 export function settingsStep(s, flags, root) {
+  if (s.inside) return { refuse: INSIDE_INSTALLED, fatal: true }
   if (s.configDir) return { refuse: s.configDir, fatal: true }
   if (s.error) return { refuse: s.error, fatal: true }
-  if (s.entries.some(e => e.here)) return { skip: `${s.shown} already names this folder` }
+  const cloneOff = s.cloneOff ? cloneOffLine(s.shown, s.installed) : undefined
+  const off = cloneOff ? { off: cloneOff } : {}
+  if (s.entries.some(e => e.here)) return { skip: cloneOff ? cloneOffLine(s.shown, s.installed, true) : `${s.shown} already names this folder`, ...off }
   if (s.windowsSide && flags.yes) return { refuse: 'setup --yes does not write a folder on the Windows side: setup in a terminal asks first', fatal: true }
+  // said before the question, and under --yes before the write
+  const instead = cloneOff ? [cloneOff] : s.installed ? [INSTEAD_LINE] : []
   const others = s.entries.filter(e => e.skyggn)
   if (others.length) {
     const first = others[0]
@@ -150,24 +197,28 @@ export function settingsStep(s, flags, root) {
     const value = kept.join(delimiter)
     const other = `${first.raw} (${first.skyggn.version})`
     return {
-      ask: `replace ${other} with this folder? [y/N] `, value, force: true, lines: [`${s.shown}: ${KEY_NAME} = ${value}`],
-      no: `nothing written: ${s.shown} still names ${other}, and Claude Code loads one copy at a time; setup again asks again`, other,
+      ask: `replace ${other} with this folder? [y/N] `, value, force: true, lines: [`${s.shown}: ${KEY_NAME} = ${value}`, ...instead],
+      no: `nothing written: ${s.shown} still names ${other}, and Claude Code loads one copy at a time; setup again asks again`, other, ...off,
     }
   }
   const no = 'nothing written: setup again asks again, or add it by hand (docs/runbook.md, 2)'
   if (s.entries.length) {
     const value = [s.value, root].join(delimiter)
-    return { ask: 'write it? [y/N] ', value, force: true, lines: [`${s.shown}: ${KEY_NAME} = ${value}`, 'the folders already there stay'], no }
+    return { ask: 'write it? [y/N] ', value, force: true, lines: [`${s.shown}: ${KEY_NAME} = ${value}`, 'the folders already there stay', ...instead], no, ...off }
   }
-  return { ask: 'write it? [y/N] ', value: root, force: false, lines: [`${s.shown}: ${KEY_NAME} = ${root}`], no }
+  return { ask: 'write it? [y/N] ', value: root, force: false, lines: [`${s.shown}: ${KEY_NAME} = ${root}`, ...instead], no, ...off }
 }
 
 // The last line, from what step 1 left and whether a Claude Code runs here: `/skyggn` and the pane
 // only where the mod loads from this folder and a Claude Code is here; else what is missing.
-// `mod`: `loads` (written, or there already), `not written`, or `other` (another skyggn kept, named).
-export function doneLine({ mod, other, claudeHere, version }) {
+// `mod`: `loads` (written, or there already), `not written`, `installed` (not written, and skyggn
+// installed by name is on, which loads instead), `other` (another skyggn kept, named), or `off`
+// (written, or there already, but the settings turn a clone off: `off` the line that says so).
+export function doneLine({ mod, other, off, claudeHere, version }) {
   const doctor = `${COMMAND} doctor says what is here.`
+  if (mod === 'off') return `done, but ${off}. ${doctor}`
   if (mod === 'other') return `done, but the settings name ${other} in this folder's place: ${COMMAND} setup again replaces it at step 1. ${doctor}`
+  if (mod === 'installed') return `done: skyggn installed by name (${INSTALLED_ID}) loads in new threads and reads its own options, so skyggn's own records reach Grafana only from a clone that loads: ${COMMAND} setup again asks at step 1. ${doctor}`
   if (mod !== 'loads') return `done, but skyggn is not loaded here: ${COMMAND} setup again asks at step 1, or add it by hand (docs/runbook.md, 2). ${doctor}`
   if (!claudeHere) return `done, but no Claude Code runs here yet, as the claude line above says: once one does, its new threads load skyggn, and /skyggn opens the pane. ${doctor}`
   return `done: open a new Claude Code thread; /skyggn opens the pane, and its foot says ${version}. ${doctor}`
@@ -175,8 +226,8 @@ export function doneLine({ mod, other, claudeHere, version }) {
 
 // --- step 2: the stack ---
 
-// The facts of `status --json` setup reads: all five services up, whose they are, and whether the
-// export and skyggn's sending are on to this stack.
+// The facts of `status --json` setup reads: all five services up (alloy alone's one, with the stores
+// off: `alone`), whose they are, and whether the export and skyggn's sending are on to this stack.
 export function stackOf(facts) {
   const services = Array.isArray(facts?.services) ? facts.services : []
   const up = services.length > 0 && services.every(s => s.up === true)
@@ -186,7 +237,9 @@ export function stackOf(facts) {
   // a native stack of this command's partly up is start's to finish
   const ours = services.filter(s => s.up === true && s.whose === 'this').length
   const [claude, skyggn] = [toHere(facts?.settings?.claude), toHere(facts?.settings?.skyggn)]
-  return { up, way, ours, exportOn: claude && skyggn, remote: facts?.forward != null }
+  // another's program on the collector's port, which alloy alone cannot start beside
+  const collectorTaken = services.some(s => s.service === 'otelcol' && s.up === true && s.whose === 'other')
+  return { up, way, ours, exportOn: claude && skyggn, remote: facts?.forward != null, ...(collectorTaken ? { collectorTaken } : {}), ...(facts?.stores === 'off' ? { alone: true } : {}) }
 }
 const wayWords = way => ({ native: 'natively', docker: 'under Docker', other: 'not started by this command' }[way])
 
@@ -196,9 +249,13 @@ const wayWords = way => ({ native: 'natively', docker: 'under Docker', other: 'n
 // folder as shown. The default is the way start would take (startWay). `{ skip }`, `{ refuse, fatal }` (fatal under --yes alone:
 // a stack that cannot start), `{ run }` with `ask` (a yes or no), or `{ choices, default }` (a way
 // to pick), with `notStarted`, the line a skip there ends with, where start would stop too: what
-// start says then.
+// start says then. On Linux x86_64 the choices hold `alone` too, never the default, with `alone` the
+// lines its pick says first: `{ refuse }` when start would refuse alloy alone here before anything
+// (start's own line), else `{ lines }`. `f.saved` is what the config file remembers. A machine whose
+// config file has the stores off (`st.alone`) is asked only about alloy alone.
 export function stackStep(f, flags) {
   const st = f.stack
+  if (st.alone) return aloneStep(f, flags)
   if (st.up && st.exportOn) return { skip: `the stack is up (${wayWords(st.way)}), and the export is on: start again applies a change` }
   if (st.up) {
     return {
@@ -248,18 +305,65 @@ export function stackStep(f, flags) {
     def = 'skip'
   } else if (j.stop) return { refuse: noDocker, fatal: Boolean(flags.yes) }
   if (flags.yes) return { run: ['start', `--${def}`, '--yes'] }
-  const choices = [...(native ? ['native'] : []), ...(docker.ok ? ['docker'] : []), 'skip']
+  // alloy alone runs where the native stack does, and needs no Docker
+  const choices = [...(native ? ['native'] : []), ...(docker.ok ? ['docker'] : []), ...(native ? ['alone'] : []), 'skip']
   if (native && !docker.ok && def !== 'skip') lines.push(`Docker is not offered: ${docker.why}`)
-  const words = [native ? NATIVE_WORDS : '', docker.ok ? DOCKER_WORDS : ''].filter(Boolean).join(' or ')
-  return { choices, default: def, lines, ask: `${words}? [${choices.join('/')}] (${def}) `, ...(notStarted ? { notStarted } : {}) }
+  if (native) lines.push(ALONE_LINE)
+  const words = [native ? NATIVE_WORDS : '', docker.ok ? DOCKER_WORDS : '', native ? 'alone' : ''].filter(Boolean)
+  const said = words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0]
+  return {
+    choices, default: def, lines, ask: `${said}? [${choices.join('/')}] (${def}) `, ...(notStarted ? { notStarted } : {}),
+    ...(native ? { alone: alonePick(f) } : {}),
+  }
 }
+// What a pick of alloy alone says while another's program answers on the collector's port.
+export const COLLECTOR_TAKEN = `the collector's port already answers, not started by this command: stop it first; ${COMMAND} status says which`
 // A skip where start would stop too begins so.
 const STOPS_TOO = `the stack is not started, and ${COMMAND} start stops here too`
 
+// What a pick of alloy alone says before anything: start's own refusal of the words setup gives it,
+// where the config file makes one (identity kept in the stores), with `later`, the start that goes
+// past it; or the line that says where the stack's data stays when it last ran under Docker.
+function alonePick(f) {
+  const saved = f.saved ?? {}
+  // start refuses it too, but only once the token and the answers are in
+  if (f.stack?.collectorTaken) return { refuse: COLLECTOR_TAKEN, later: aloneLater() }
+  const refuse = storesRefusal({ stores: 'off', native: true }, saved, { platform: f.platform, arch: f.arch, what: 'start' })
+  // the line after it names a start that goes past it: identity kept is dropped by --identity drop
+  if (refuse) return { refuse, later: aloneLater(saved.identity === 'keep' ? '--identity drop ' : '') }
+  return { lines: saved.way === 'docker' ? ['the stack last ran under Docker, and its data stays in Docker\'s volumes: start --stores on --docker goes back to it'] : [] }
+}
+
+// Step 2 on a machine whose config file has the stores off: alloy alone, up or started again,
+// never a way it refuses. `{ skip }`, `{ refuse, fatal }` (start's own line, fatal under --yes), or
+// `{ run, ask, no }`.
+function aloneStep(f, flags) {
+  const st = f.stack
+  if (st.up && st.way === 'other') return { skip: `alloy alone's port answers, not started by this command: ${COMMAND} status says which` }
+  if (st.up && st.exportOn) return { skip: 'alloy alone is up, and the export is on: nothing is kept here; start again applies a change' }
+  const yes = flags.yes ? ['--yes'] : []
+  if (st.up) {
+    return {
+      run: ['start', ...yes],
+      ask: `alloy alone is up, and the export is off: ${COMMAND} start turns it on, asking before it writes. run it? [y/N] `,
+      no: `the export stays off: ${COMMAND} on turns it on`,
+    }
+  }
+  const refuse = storesRefusal({ native: true, docker: flags.docker }, f.saved ?? {}, { platform: f.platform, arch: f.arch, what: 'start' })
+  if (refuse) return { refuse, fatal: Boolean(flags.yes) }
+  return {
+    run: ['start', '--native', ...yes],
+    ask: 'alloy alone is down: what Claude Code sends now is lost. start it again? [y/N] ',
+    no: `alloy alone stays down: ${COMMAND} start starts it`,
+  }
+}
+
 // --- step 3: a remote ---
 
-// Step 3's choice: `{ skip }` or `{ ask, way }`, from the stack as status says it now.
+// Step 3's choice: `{ skip }` or `{ ask, way }`, from the stack as status says it now. With alloy
+// alone there is nothing to do: it sends to the remote already, or will once it runs.
 export function remoteStep(f, flags) {
+  if (f.stack.alone) return { skip: f.stack.up && f.stack.way !== 'other' ? ALONE_SENDS : `alloy alone sends to it once it runs (${COMMAND} start): share and label change it` }
   if (flags.yes) return { skip: `a remote is set up in a terminal: ${COMMAND} setup, or ${REMOTE_LATER}` }
   const st = f.stack
   if (st.remote) return { skip: 'a remote is set: share and label change it' }
@@ -270,7 +374,8 @@ export function remoteStep(f, flags) {
 
 // The words of step 3's heading: Alloy's download is named where step 3 is asked on this command's
 // native stack and Alloy's program is not in the cache yet (`alloy` true).
-export const remoteHeading = alloy => `a copy to a remote, such as Grafana Cloud (optional${alloy ? `; natively it adds Alloy, about ${mb(DOWNLOAD.alloy)} MB to download` : ''})`
+// With alloy alone (`alone` true) the remote is where the history is, not a copy.
+export const remoteHeading = (alloy, alone = false) => (alone ? ALONE_REMOTE : `a copy to a remote, such as Grafana Cloud (optional${alloy ? `; natively it adds Alloy, about ${mb(DOWNLOAD.alloy)} MB to download` : ''})`)
 
 // A refusal of `--to`, `--user` or `--label`, worded for a flag, in the words of an answer to a
 // prompt: one shaped by a token says the token goes in its file, never at the prompt. Every other
@@ -297,7 +402,7 @@ export function plan(facts, flags = {}) {
     settings: settingsStep(facts.settings, flags, facts.root ?? ROOT),
     stack: stackStep(facts, flags),
     remote: remoteStep(facts, flags),
-    cloud: { line: cloudLine },
+    cloud: { line: cloudLine, once: CLOUD_ONCE },
   }
 }
 const cloudLine = `the dashboards in Grafana Cloud: docs/grafana.md, ${CLOUD_HEADING}`
@@ -359,14 +464,14 @@ export async function runSetup(io) {
     return /^\s*y(es)?\s*$/i.test(got ?? '')
   }
   // A step's child: its command printed, then run with the terminal; `ok` true when it ended well,
-  // else the stop line said.
-  async function child(args, at) {
+  // else the stop line said. `failed`, given, words an end other than 0 when it gives a line.
+  async function child(args, at, failed) {
     say(commandLine(args))
     const r = await io.spawnStep(args, intr)
     // 130: a Ctrl-C the child read itself, at a prompt read key by key (token's): the person's stop
     if (r.interrupted || r.code === 130) return stopWith(stopLine(at))
     if (r.error) return stopWith(`setup stopped at ${at}: ${commandLine(args)} could not start (${r.error.code ?? r.error.message}); what is done stays; ${DOCTOR}`)
-    if (r.code !== 0) return stopWith(`setup stopped at ${at}: ${commandLine(args)} ended with ${r.code ?? r.signal}; what is done stays; ${DOCTOR}`)
+    if (r.code !== 0) return stopWith(failed?.() ?? `setup stopped at ${at}: ${commandLine(args)} ended with ${r.code ?? r.signal}; what is done stays; ${DOCTOR}`)
     return true
   }
   function stopWith(line) {
@@ -378,22 +483,24 @@ export async function runSetup(io) {
     print(stopLine(at))
     return 1
   }
-  // status --json, read for steps 2 and 3; a line and no stack when it gives none
-  async function stackNow() {
+  // status --json, read for steps 2 and 3; a line and no stack when it gives none. `read`, given,
+  // is handed what was read (null for nothing) before any line about it.
+  async function stackNow(read = () => {}) {
     const r = await noted(io.readStatus(), `waiting on status, which asks Docker and the stack: up to ${secs(waits.status)}`)
-    if (r.facts) return stackOf(r.facts)
-    print(`${r.why}; setup cannot tell whether the stack is up; ${COMMAND} status`)
-    return null
+    const stack = r.facts ? stackOf(r.facts) : null
+    read(stack)
+    if (!stack) print(`${r.why}; setup cannot tell whether the stack is up; ${COMMAND} status`)
+    return stack
   }
 
   async function steps() {
-    const refusal = gate({ words: [], node: io.nodeVersion, tty: io.isTTY }, flags)
+    const refusal = gate({ words: [], node: io.nodeVersion, tty: io.isTTY, alone: !io.isTTY && !yes && io.saved().stores === 'off' }, flags)
     if (refusal) {
       print(refusal)
       return 1
     }
     print(yes
-      ? 'setup --yes: the mod and the stack, asking nothing; a remote is set up in a terminal'
+      ? `setup --yes: the mod and the stack, asking nothing${io.saved().stores === 'off' ? '' : '; a remote is set up in a terminal'}`
       : 'setup: up to four steps, each asked first; Ctrl-C stops it, and what is done stays')
 
     // 1. the mod
@@ -412,6 +519,8 @@ export async function runSetup(io) {
       s = { refuse: err.message }
     }
     if (facts1?.windowsSide) say(WINDOWS_SIDE)
+    // a clone turned off: written or there already, this folder does not load
+    if (s.off) Object.assign(left, { mod: 'off', off: s.off })
     if (s.skip) say(s.skip)
     else if (s.refuse) {
       say(s.refuse)
@@ -422,7 +531,7 @@ export async function runSetup(io) {
       if (go === null) return halt(STEP.settings)
       if (!go) {
         say(s.no)
-        Object.assign(left, s.other ? { mod: 'other', other: s.other } : { mod: 'not written' })
+        Object.assign(left, s.other ? { mod: 'other', other: s.other } : facts1?.installed ? { mod: 'installed' } : { mod: 'not written' })
       } else {
         let done
         try {
@@ -436,12 +545,19 @@ export async function runSetup(io) {
     }
 
     // 2. the stack
-    print(heading(2, 'the local Grafana stack, which keeps the history'))
-    let stack = await stackNow()
+    // alloy alone where the config file has the stores off; named beside the stack where step 2 may
+    // offer it: in a terminal, on Linux x86_64, with no way given
+    const saved = io.saved()
+    const offers = nativeHere(io.platform, io.arch) && !yes && !flags.native && !flags.docker && saved.stores !== 'off'
+    // where alloy alone may be offered, the heading waits for status: it is offered only while the stack is down
+    if (!offers) print(heading(2, saved.stores === 'off' ? ALONE_HEADING : STACK_HEADING))
+    let stack = await stackNow(st => { if (offers) print(heading(2, st && !st.up && !st.alone ? STACK_OR_ALONE : STACK_HEADING)) })
     if (!stack) return halt(STEP.stack)
-    const facts = { platform: io.platform, arch: io.arch, wsl: io.wsl, stack, savedWay: io.savedWay() }
+    const facts = { platform: io.platform, arch: io.arch, wsl: io.wsl, stack, savedWay: saved.way, saved }
     let failed = null
-    if (!stack.up) {
+    // alloy alone: 'done' once its start ended well, picked here or started again
+    let alone = null
+    if (!stack.up && !stack.alone) {
       facts.docker = await noted(io.dockerVerdict(), `asking Docker whether it answers: up to ${secs(waits.compose + waits.info)}`)
       // where the data is: the native stores' folders, and, only where the answer turns on them,
       // this command's Docker volumes
@@ -471,8 +587,14 @@ export async function runSetup(io) {
           if (t.choices.includes(word)) picked = word
           else say(`${t.choices.join(', ')} or a blank line (${t.default})`)
         }
-        args = picked && picked !== 'skip' ? ['start', `--${picked}`] : null
-        if (!args) say(t.notStarted ?? `the stack is not started: ${COMMAND} start starts it`)
+        if (picked === 'alone') {
+          alone = await aloneRun(t.alone)
+          if (alone === 'stopped') return 1
+          args = null
+        } else {
+          args = picked && picked !== 'skip' ? ['start', `--${picked}`] : null
+          if (!args) say(t.notStarted ?? `the stack is not started: ${COMMAND} start starts it`)
+        }
       } else if (!yes) {
         const go = await yesNo(t.ask)
         if (go === null) return halt(STEP.stack)
@@ -481,20 +603,31 @@ export async function runSetup(io) {
           args = null
         }
       }
-      if (args && !(await child(args, STEP.stack))) return 1
+      if (args) {
+        if (!(await child(args, STEP.stack))) return 1
+        // alloy alone started again, or its export turned on: it sends to the remote now
+        if (stack.alone) alone = 'done'
+      }
     }
 
-    // 3. a remote
+    // 3. a remote: with alloy alone just started, it sends there already, and nothing is asked
     const r0 = remoteStep({ stack }, flags)
-    if (r0.skip && yes) {
-      print(heading(3, remoteHeading(false)))
+    if (alone === 'done') {
+      print(heading(3, remoteHeading(false, true)))
+      say(ALONE_SENDS)
+    } else if (alone === 'refused' || alone === 'skipped') {
+      // alloy alone picked and not started: the remote is its, and needs no stack
+      print(heading(3, remoteHeading(false, true)))
+      say(ALONE_NOT_STARTED)
+    } else if (r0.skip && yes) {
+      print(heading(3, remoteHeading(false, stack.alone)))
       say(r0.skip)
     } else {
       // read again: step 2 may have started it, or not
       stack = await stackNow()
       if (!stack) return halt(STEP.remote)
       const r = remoteStep({ stack }, flags)
-      print(heading(3, remoteHeading(Boolean(r.ask) && r.way === 'native' && !io.alloyCached())))
+      print(heading(3, remoteHeading(Boolean(r.ask) && r.way === 'native' && !io.alloyCached(), stack.alone)))
       if (r.skip) say(r.skip)
       else {
         const go = await yesNo(r.ask)
@@ -509,6 +642,8 @@ export async function runSetup(io) {
 
     // 4. the dashboards in Grafana Cloud
     print(heading(4, cloudLine))
+    // with the stores on, --yes sets up no remote, and says nothing more of Cloud
+    if (!yes || stack.alone || alone === 'done') say(CLOUD_ONCE)
     if (failed) {
       print(`setup stopped: no stack: ${failed}`)
       return 1
@@ -517,26 +652,47 @@ export async function runSetup(io) {
     return 0
   }
 
-  // Step 3 once the person said yes: where each answer comes from, `token` with the terminal, the
-  // three answers, then `start --to`. The token goes from the person to `token` alone.
+  // Step 2's alloy alone once picked: start's own refusal of it said, where the config file makes
+  // one, and nothing started; else the remote's steps, ending in `start --stores off --to … --native`.
+  async function aloneRun(pick) {
+    if (pick.refuse) {
+      say(pick.refuse)
+      say(pick.later)
+      return 'refused'
+    }
+    for (const line of pick.lines) say(line)
+    return remoteRun('alone')
+  }
+
+  // The remote's steps, at step 3 once the person said yes (`way` the stack's, native or docker), or
+  // at step 2 for alloy alone (`way` alone): where each answer comes from, `token` with the terminal,
+  // the three answers, then `start --to`. The token goes from the person to `token` alone.
   async function remoteRun(way) {
+    const isAlone = way === 'alone'
+    const at = isAlone ? STEP.stack : STEP.remote
     say('In the Cloud portal, your stack\'s OpenTelemetry tile gives the OTLP address and the instance id;')
     say('the token is an access policy token with metrics:write, logs:write and traces:write (docs/runbook.md, 6).')
     const tokenFile = io.tokenFile()
+    // the token file as setup made it here, which a later stop leaves where it is
+    let made = false
     if (io.exists(tokenFile)) say(`${tilde(tokenFile, io.home)} is there already, and setup keeps it: ${TOKEN_COMMAND} --yes replaces it`)
-    else if (!(await child(['token'], STEP.remote))) return 'stopped'
+    else if (!(await child(['token'], at, () => tokenStopped(at)))) return 'stopped'
+    else made = true
+    // start keeps a label the config file holds where none is given
+    const labelKept = isAlone && Boolean(io.saved().forward?.label)
     const answers = {}
     const prompts = [
       ['to', 'the remote\'s OTLP address: ', a => promptWords(toRefusal(a, tokenFile, TOKEN_COMMAND))],
       ['user', 'your instance id: ', a => promptWords(userRefusal(a, tokenFile))],
-      ['label', `a label for this machine (${LABEL_RULE}; everyone who reads the remote sees it; blank: none): `, a => (a === '' ? null : promptWords(labelRefusal(a, tokenFile, TOKEN_COMMAND)))],
+      ['label', `a label for this machine (${LABEL_RULE}; its own, not another machine's; everyone who reads the remote sees it; blank: ${labelKept ? 'the one saved' : 'none'}): `, a => (a === '' ? null : promptWords(labelRefusal(a, tokenFile, TOKEN_COMMAND)))],
     ]
     for (const [key, question, refusal] of prompts) {
+      if (key === 'label' && !labelKept) say(NO_LABEL)
       let ok
       for (let i = 0; i < TRIES && ok === undefined; i++) {
         const got = await ask(question)
         if (got === null || got === undefined) {
-          halt(STEP.remote)
+          halt(at)
           return 'stopped'
         }
         const no = refusal(got.trim())
@@ -544,13 +700,27 @@ export async function runSetup(io) {
         else ok = got.trim()
       }
       if (ok === undefined) {
-        say(`nothing forwarded: ${REMOTE_LATER} forwards later`)
+        say(isAlone ? ALONE_LATER : `nothing forwarded: ${REMOTE_LATER} forwards later`)
         return 'skipped'
       }
       answers[key] = ok
     }
-    const args = ['start', '--to', answers.to, '--user', answers.user, ...(answers.label ? ['--label', answers.label] : []), `--${way}`]
-    return (await child(args, STEP.remote)) ? 'done' : 'stopped'
+    const label = answers.label ? ['--label', answers.label] : []
+    if (!isAlone) {
+      const args = ['start', '--to', answers.to, '--user', answers.user, ...label, `--${way}`]
+      if (!(await child(args, at))) return 'stopped'
+    } else {
+      // start asks only for a new remote: another address or id than the one saved
+      const had = io.saved().forward
+      if (!had || had.url !== normalUrl(answers.to) || had.user !== answers.user) say(ASKS_NEXT)
+      // start's refusals come before it saves anything: the config file as it was says so
+      const before = io.configText()
+      const args = ['start', '--stores', 'off', '--to', answers.to, '--user', answers.user, ...label, '--native']
+      const failed = () => (io.configText() === before ? aloneStopped(at, made && tilde(tokenFile, io.home)) : undefined)
+      if (!(await child(args, at, failed))) return 'stopped'
+    }
+    if (answers.label || labelKept) say(MENU_LATER)
+    return 'done'
   }
 }
 
@@ -748,12 +918,21 @@ export function setupIo(over = {}) {
       const done = writeKey(settingsFile(), value, force)
       return { ...done, copy: done.copy && tilde(done.copy, home) }
     }),
-    savedWay: over.savedWay ?? (() => {
+    // what the config file remembers ({} for none, or one start would refuse itself), and its text
+    // (null for none), which a start that refuses before it saves leaves as it was
+    saved: over.saved ?? (() => {
       try {
         const file = cfg().configFile
-        return existsSync(file) ? readSaved(readFileSync(file, 'utf8'), file).way : undefined
+        return existsSync(file) ? readSaved(readFileSync(file, 'utf8'), file) : {}
       } catch {
-        return undefined
+        return {}
+      }
+    }),
+    configText: over.configText ?? (() => {
+      try {
+        return readFileSync(cfg().configFile, 'utf8')
+      } catch {
+        return null
       }
     }),
     readStatus: over.readStatus ?? (async () => {
@@ -815,9 +994,22 @@ const readOr = file => {
   }
 }
 
+// The stores as the config file remembers them; undefined for none, or a file start would refuse.
+function savedStores() {
+  try {
+    const file = config().configFile
+    return readSaved(readFileSync(file, 'utf8'), file).stores
+  } catch {
+    return undefined
+  }
+}
+
 // `node scripts/grafana.mjs setup`: refuses before anything when it must, then runs.
 export async function setupCmd(words, flags) {
-  const refusal = gate({ words, node: process.version, tty: Boolean(process.stdin.isTTY) }, flags)
+  const tty = Boolean(process.stdin.isTTY)
+  // where the config file has the stores off, the line with no terminal says what --yes starts there
+  const alone = !tty && !flags.yes && savedStores() === 'off'
+  const refusal = gate({ words, node: process.version, tty, alone }, flags)
   if (refusal) throw new Error(refusal)
   // a variable config() cannot take is one line, before anything is asked
   config()

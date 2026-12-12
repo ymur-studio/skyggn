@@ -3,6 +3,7 @@
 import { WORKER } from './agents.mjs'
 import { panelsOf, variablesOf } from './dashboard-files.mjs'
 import { exportKeys } from './grafana.mjs'
+import { MACHINE_SERVICE, gpuBody } from './grafana-gpu.mjs'
 
 // What the fake model names the things it starts, so the records can be found by them.
 export const NAMES = {
@@ -102,7 +103,7 @@ export function newest(records, key) {
 }
 
 // The uid of each store the local stack provisions, by its type (grafana/conf/provisioning/
-// datasources/datasources.yaml; grafana.spec holds that file to these). The check asks its stack
+// datasources/datasources.yaml; grafana-stack.spec holds that file to these). The check asks its stack
 // through them alone, and a dashboard's data source variable of a type resolves to its store here.
 export const LOCAL_UIDS = { prometheus: 'skyggn-prometheus', loki: 'skyggn-loki', tempo: 'skyggn-tempo' }
 
@@ -360,7 +361,7 @@ export const MUST_HAVE_DATA = {
 // one list or the other, so a panel added is placed on purpose.
 export const MAY_BE_EMPTY = {
   // The graphics card's figures come only with start --gpu on, which the checks do not ask for: the
-  // card's poller is proven by the specs against a made-up nvidia-smi, and by hand against the real one.
+  // specs hold the card's poller against a made-up nvidia-smi.
   // Groups sent reads the mark skyggn_share, which the collector sets on a remote's copy alone: the
   // local stores hold none, so here the panel says its words for none.
   'skyggn-overview': [[21, 'GPU'], [22, 'GPU heat and power'], [23, 'Groups sent']],
@@ -369,22 +370,23 @@ export const MAY_BE_EMPTY = {
   'skyggn-session': [[16, 'Asked you']],
   'skyggn-usage': [
     // The fake model's answers carry input and output tokens alone (scripts/lib/fake-model.mjs), so
-    // nothing is read from or written to a cache: whether the engine still sends a cache count of 0,
-    // which these shares need, is not known.
+    // nothing is read from or written to a cache, and the check does not count on the engine sending
+    // a cache count of 0, which these shares need.
     [1, 'Cache reads'], [2, 'Cache writes'], [7, 'Cache writes by who'], [8, 'Writes by session'],
-    // the same answers: an api_request with no cache write may leave its cache fields out, and
-    // whether the PATH build writes the five-minute and one-hour fields at all is not known
+    // the same answers: an api_request with no cache write may leave its cache fields out, and the
+    // PATH build may not write the five-minute and one-hour fields at all
     [9, 'Written: 5 min, 1 h'],
     // the check's claude runs in a terminal, whose main conversation's query_source is taken to be
-    // repl_main_thread and has not been seen
+    // repl_main_thread, and may be another
     [14, 'Main context'],
     // the fake model writes nothing to a cache, so no request reaches 100,000 tokens written: the
     // table has no row, and the count is its zero branch's 0, which shows the records and no write
     [24, 'Big cache writes'], [25, 'Big writes'],
     // each cause needs what the fake model does not make: a main request that writes 100,000 tokens
     // to the cache, a request of an agent that then fails (the failing worker's one request is
-    // refused, so it sends an api_error, not an api_request), a prompt suggestion (not known to be
-    // asked in a terminal): each cause answers its zero branch's 0, which shows the records alone
+    // refused, so it sends an api_error, not an api_request), a prompt suggestion (which the check
+    // does not count on a terminal asking for): each cause answers its zero branch's 0, which shows
+    // the records alone
     [23, 'Avoidable spend'],
   ],
   // words, no query
@@ -443,15 +445,16 @@ export function panelsWrong(uid, answers) {
 // result }), but a target with a variable left in it, which is named and not sent. A dashboard of
 // words alone (no targets) and one the tables do not name are asked nothing and need nothing.
 // `results` keeps each answer whole, by panel id and ref, for a proof that reads what came back.
+// ASKS_AT_ONCE targets are asked at a time, and the answers keep the targets' order.
 export async function askDashboard(dashboard, session, ask) {
+  const targets = targetsOf(dashboard, session)
+  const got = await inOrder(targets, ASKS_AT_ONCE, ({ target }) => (unfilled(target).length ? {} : ask(target)))
   const answers = []
   const results = {}
-  for (const { id, panel, target } of targetsOf(dashboard, session)) {
-    const left = unfilled(target)
-    const got = left.length ? {} : await ask(target)
-    results[`${id} ${target.refId}`] = got.result
-    answers.push({ id, panel, refId: target.refId, error: got.error ?? '', unfilled: left, rows: rowsOf(got.result), sum: sumOf(got.result), alone: answersAlone(target.expr ?? target.query) })
-  }
+  targets.forEach(({ id, panel, target }, i) => {
+    results[`${id} ${target.refId}`] = got[i].result
+    answers.push({ id, panel, refId: target.refId, error: got[i].error ?? '', unfilled: unfilled(target), rows: rowsOf(got[i].result), sum: sumOf(got[i].result), alone: answersAlone(target.expr ?? target.query) })
+  })
   return { answers, results, wrong: panelsWrong(dashboard.name, answers), filled: (MUST_HAVE_DATA[dashboard.name] ?? []).length }
 }
 
@@ -561,6 +564,127 @@ export function machineWrong(series, hostname) {
   const named = name ? list.flatMap(s => Object.entries(s)).filter(([, v]) => String(v).toLowerCase().includes(name)) : []
   if (named.length) return `the machine's series name the host: ${[...new Set(named.map(([k]) => k))].sort().join(', ')}`
   return ''
+}
+
+// --- two machines at a remote ---
+
+const GIB = 1073741824
+const MIB = 1048576
+
+// Two made-up machines, each by its label, with the figures it sends: memory and swap in bytes and
+// the load averages as Alloy's unix exporter names them, and one card in nvidia-smi's units (%, MiB,
+// °C, W). No figure of one equals the other's, nor the two added. A label holds no regex sign, so
+// it fills `$machine` as Grafana writes a value picked.
+export const TWO_MACHINES = {
+  'desk-a': { memTotal: 16 * GIB, memAvailable: 10 * GIB, swapTotal: 2 * GIB, swapFree: 1.5 * GIB, load1: 1.5, load5: 1.25, load15: 0.75, gpu: { utilization: 25, memoryUsed: 2048, memoryTotal: 8192, temperature: 51, power: 70 } },
+  'desk-b': { memTotal: 32 * GIB, memAvailable: 20 * GIB, swapTotal: 4 * GIB, swapFree: 1 * GIB, load1: 3, load5: 2.5, load15: 2, gpu: { utilization: 50, memoryUsed: 6144, memoryTotal: 16384, temperature: 64, power: 150 } },
+}
+
+// What a machine's figures send under each unix exporter name, as a remote's copy carries them.
+const UNIX_NAMES = {
+  node_memory_MemTotal_bytes: f => f.memTotal,
+  node_memory_MemAvailable_bytes: f => f.memAvailable,
+  node_memory_SwapTotal_bytes: f => f.swapTotal,
+  node_memory_SwapFree_bytes: f => f.swapFree,
+  node_load1: f => f.load1,
+  node_load5: f => f.load5,
+  node_load15: f => f.load15,
+}
+
+// The overview's panels of the machine's own figures, by id and title, each target (by ref) with what
+// it reads of one machine's figures.
+export const MACHINE_PANELS = [
+  [19, 'Memory', { A: f => f.memTotal - f.memAvailable, B: f => f.memAvailable, C: f => f.swapTotal - f.swapFree }],
+  [20, 'Load', { A: f => f.load1, B: f => f.load5, C: f => f.load15 }],
+  [21, 'GPU', { A: f => f.gpu.utilization / 100, B: f => f.gpu.memoryUsed * MIB, C: f => f.gpu.memoryTotal * MIB }],
+  [22, 'GPU heat and power', { A: f => f.gpu.temperature, B: f => f.gpu.power }],
+]
+
+// Each Machine the proof picks: every label, then All.
+export const MACHINE_PICKS = [...Object.keys(TWO_MACHINES), ALL_MACHINES.machine]
+
+// The OTLP/JSON body of the machines' figures at each of `times` (ms), as a remote is sent them: one
+// resource a machine, service.name machine and the label as service.instance.id and nothing else (the
+// remote branch keeps service.name alone, then sets the label), the unix exporter's gauges, and the
+// card's figures as the GPU poller sends them (gpuBody).
+export function twoMachinesBody(times, machines = TWO_MACHINES) {
+  const ns = t => String(BigInt(Math.round(t)) * 1000000n)
+  const kv = (key, value) => ({ key, value: { stringValue: value } })
+  return {
+    resourceMetrics: Object.entries(machines).map(([label, f]) => {
+      const cards = times.map(t => gpuBody([{ index: '0', model: 'made-up card', ...f.gpu }], t).resourceMetrics[0].scopeMetrics[0])
+      return {
+        resource: { attributes: [kv('service.name', MACHINE_SERVICE), kv('service.instance.id', label)] },
+        scopeMetrics: [
+          { scope: { name: 'check.machines' }, metrics: Object.entries(UNIX_NAMES).map(([name, figure]) => ({ name, gauge: { dataPoints: times.map(t => ({ timeUnixNano: ns(t), asDouble: figure(f) })) } })) },
+          { ...cards[0], metrics: cards[0].metrics.map((m, i) => ({ ...m, gauge: { dataPoints: cards.flatMap(c => c.metrics[i].gauge.dataPoints) } })) },
+        ],
+      }
+    }),
+  }
+}
+
+// What is wrong with the overview's machine panels as MACHINE_PANELS names them: a panel whose target
+// reads job="machine" that it does not name, and one it names that is gone, titled otherwise or with
+// other targets. One line per thing wrong, none when they agree.
+export function machinePanelsWrong(overview) {
+  const panels = panelsOf(overview)
+  const reads = panels.filter(p => p.queries.some(q => String(q.spec?.expr ?? '').includes('job="machine"')))
+  const wrong = reads.filter(p => !MACHINE_PANELS.some(([id]) => id === p.id)).map(p => `the overview's panel ${p.id} "${p.title}" reads the machine's figures and is not in MACHINE_PANELS`)
+  for (const [id, title, figures] of MACHINE_PANELS) {
+    const p = panels.find(x => x.id === id)
+    const refs = p ? p.queries.map(q => q.refId).sort().join(', ') : ''
+    if (!p) wrong.push(`the overview has no panel ${id} "${title}"`)
+    else if (p.title !== title) wrong.push(`the overview's panel ${id} is titled "${p.title}", not "${title}"`)
+    else if (refs !== Object.keys(figures).sort().join(', ')) wrong.push(`the overview's ${title} has the targets ${refs}, not ${Object.keys(figures).join(', ')}`)
+    else if (!reads.includes(p)) wrong.push(`the overview's ${title} reads no job="machine"`)
+  }
+  return wrong
+}
+
+// The machine panels' targets as the overview sends them with Machine set to `machine` (a label, or
+// All's `.*`), every other variable as it opens.
+export const machineTargets = (overview, machine) =>
+  targetsOf(overview, '', { ...openVars(''), machine }).filter(t => MACHINE_PANELS.some(([id]) => id === t.id))
+
+// The series of a Prometheus answer as Grafana frames it: each frame's labels and its figures.
+export const seriesOf = result => (result?.frames ?? []).map(frame => {
+  const i = frame.schema?.fields?.findIndex(f => f.type === 'number') ?? -1
+  return { labels: i < 0 ? {} : frame.schema.fields[i].labels ?? {}, values: i < 0 ? [] : (frame.data?.values?.[i] ?? []).filter(Number.isFinite) }
+})
+
+// What is wrong with the machine panels' answers with Machine set to `machine`: `answers` holds
+// { id, refId, error, unfilled, series } per target (series as seriesOf reads them). At a label each
+// target answers that machine's one series alone, reading its own figure; at All one series of each
+// machine, each its own figure, beside whatever else the stores hold. One line per thing wrong.
+export function machinesWrong(machine, answers, machines = TWO_MACHINES) {
+  const at = machine === ALL_MACHINES.machine ? 'at All' : `at Machine ${machine}`
+  const wrong = []
+  for (const [id, title, figures] of MACHINE_PANELS) {
+    for (const [ref, figure] of Object.entries(figures)) {
+      const name = `${title} ${ref} ${at}`
+      const a = answers.find(x => x.id === id && x.refId === ref)
+      if (!a) { wrong.push(`${name}: no such target`); continue }
+      if (a.unfilled?.length) { wrong.push(`${name}: ${a.unfilled.join(', ')} left unfilled`); continue }
+      if (a.error) { wrong.push(`${name}: ${a.error}`); continue }
+      const series = a.series ?? []
+      const own = label => {
+        const want = figure(machines[label])
+        const got = series.filter(s => (s.labels?.instance ?? '') === label)
+        if (got.length !== 1) return `${name} answers ${got.length} series of ${label}, not 1`
+        if (!got[0].values.length) return `${name}: the series of ${label} holds no figure`
+        const off = got[0].values.find(v => Math.abs(v - want) > Math.abs(want) * 1e-9)
+        return off === undefined ? '' : `${name} reads ${off} for ${label}, not its own ${want}`
+      }
+      if (machine === ALL_MACHINES.machine) wrong.push(...Object.keys(machines).map(own))
+      else {
+        const others = series.filter(s => (s.labels?.instance ?? '') !== machine)
+        if (others.length) wrong.push(`${name} answers a series of ${others.map(s => `${s.labels?.instance || 'no machine'} reading ${s.values[0]}`).join(', ')}`)
+        wrong.push(own(machine))
+      }
+    }
+  }
+  return wrong.filter(Boolean)
 }
 
 // --- identity in the stores ---
@@ -764,3 +888,78 @@ export function originWrong({ seen, tails = [], cors = [], host, live, grafana }
   else if (live.foreign.status === 101) wrong.push(`Grafana Live took a socket from ${FOREIGN.origin}`)
   return wrong
 }
+
+// --- how long each proof took, and how often a wait asks ---
+
+// How long a wait between two asks of the stores lasts, in the Grafana and Alloy checks' polls. A
+// poll ends at its first good answer, so this sets how late a result is seen, never a bound. The
+// Alloy check's refused-token poll asks every 2 s instead: each pass runs `status` through
+// spawnSync, which holds the event loop and with it the stand-in remotes that must answer.
+export const POLL_MS = 500
+
+// How many targets a pass over the dashboards asks at once, in the Grafana and Alloy checks. Each
+// pass asks every target of every dashboard; a few at a time, it takes about as long as its slowest
+// few, and the stores are never handed the whole pass at one time.
+export const ASKS_AT_ONCE = 4
+
+// `fn(item, index)` for each item, at most `limit` under way at once, each started in the items'
+// order; hands back the results in that order. A rejection rejects the whole.
+export async function inOrder(items, limit, fn) {
+  const list = [...items]
+  const out = new Array(list.length)
+  let next = 0
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++
+      out[i] = await fn(list[i], i)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), list.length) }, worker))
+  return out
+}
+
+// The forward batch's timeout in ms, read off grafana/alloy/forward.base.alloy as it is shipped: what
+// a tick waits at most, once the door took it, before the remote's exporter is handed it.
+export function forwardBatchMs(text) {
+  const block = /otelcol\.processor\.batch "forward" \{([^}]*)\}/.exec(String(text))?.[1] ?? ''
+  const m = /^\s*timeout\s*=\s*"(\d+)(ms|s)"\s*$/m.exec(block)
+  if (!m) throw new Error('the forward batch names no timeout in ms or s')
+  return Number(m[1]) * (m[2] === 's' ? 1000 : 1)
+}
+
+// Whether the collector has tried a remote that is away with everything sent until `at`: a
+// connection to it came at `at` or later (`tries`, the times the stand-in dropped one), and the
+// forward batch (`batchMs`) has had the time to hand on what came last. '' once both hold, else
+// what is still awaited.
+export function triedSince(tries, at, now, batchMs) {
+  const tried = tries.some(t => t >= at)
+  const flushed = now >= at + batchMs
+  if (tried && flushed) return ''
+  return [tried ? '' : 'no try at the remote yet', flushed ? '' : `the forward batch's ${batchMs} ms not passed`].filter(Boolean).join(', ')
+}
+
+// Each proof's time in a check's record. `record(name, entry)` writes the proof into `proofs` with
+// `ms`, the time since the proof before it (the first's since `began`), and hands that back;
+// `afterMs(at)` is the time from the last proof to `at`. A proof written twice adds the second span
+// to its first. So with `at` the instant the record's seconds are taken, the proofs' ms and afterMs
+// add up to the whole run, and seconds is that sum, rounded.
+export function proofClock(proofs, began, now = Date.now) {
+  let last = began
+  return {
+    record(name, entry) {
+      const at = now()
+      const ms = at - last
+      last = at
+      proofs[name] = { ...entry, ms: (proofs[name]?.ms ?? 0) + ms }
+      return ms
+    },
+    afterMs: (at = now()) => at - last,
+  }
+}
+
+// A check's record as it is written at `done`: `seconds`, the whole run since `began` rounded, and,
+// beside proofs, `afterMs`, the time since the last of them, taken at that same instant.
+export const timed = (r, { began, done, clock }) => ({ ...r, seconds: Math.round((done - began) / 1000), ...(r.proofs ? { afterMs: clock.afterMs(done) } : {}) })
+
+// The end of a proof's printed line: its time in whole seconds.
+export const tookSaid = ms => ` (${Math.round(ms / 1000)} s)`

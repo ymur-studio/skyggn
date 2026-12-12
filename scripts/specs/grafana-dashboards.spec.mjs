@@ -130,10 +130,9 @@ const FALLBACK = {
   agent_type: 'agent_type=`{{if .agent_type}}{{.agent_type}}{{else}}type not sent{{end}}`',
 }
 
-// Grafana 13.3.1 provisions each file of the folder, or of a folder under it, whose name ends in
-// .json, and no other (seen on a Grafana 13.3.1 given a .DS_Store, a .txt, an upper-case .JSON, a
-// file with no extension and a .json.bak, each holding a dashboard, and a subfolder's .json: only the
-// last was provisioned). So the set is every such file, at any depth.
+// The stack's Grafana (13.3.1) provisions each file of the folder, or of a folder under it, whose
+// name ends in .json, and no other: not a .DS_Store, a .txt, an upper-case .JSON, a file with no
+// extension or a .json.bak, even one holding a dashboard. So the set is every such file, at any depth.
 const provisioned = () => readdirSync(DIR, { recursive: true, withFileTypes: true })
   .filter(e => e.isFile() && e.name.endsWith('.json'))
   .map(e => relative(fileURLToPath(DIR), joinPath(e.parentPath, e.name)).split(sep).join('/'))
@@ -461,7 +460,9 @@ function promSelectors(expr) {
 // the session: on the overview and usage the session picked (`=~`), on the session dashboard its one
 // session (`=`), in the session picker none (it lists the sessions). The mark (uid 'mark') is read
 // off target_info, which carries no session id: it is asked of no session and with no sample
-// matcher, and one there is refused, since it would only seem to hide the sample.
+// matcher, and one there is refused, since it would only seem to hide the sample. The machine's own
+// figures (uid 'machine') carry none either: each reads job="machine" of the machine picked, and no
+// session.
 function promWrong(expr, uid) {
   const out = []
   const { sels, unselected } = promSelectors(expr)
@@ -474,11 +475,22 @@ function promWrong(expr, uid) {
     if (!ms.some(m => m.label === 'instance' && m.op === '=~' && m.value === '$machine')) out.push(`${shown} without the machine`)
     const sample = ms.some(m => m.label === 'session_id' && m.op === '!~' && m.value === '$sample')
     if (uid === 'mark' && ms.some(m => m.label === 'session_id')) out.push(`${shown} asks a session id, and target_info has none`)
-    if (uid !== 'mark' && !sample) out.push(`${shown} without the sample matcher`)
+    if (uid === 'machine' && ms.some(m => m.label === 'session_id')) out.push(`${shown} asks a session id, and the machine's figures have none`)
+    if (uid === 'machine' && !ms.some(m => m.label === 'job' && m.op === '=' && m.value === 'machine')) out.push(`${shown} without job="machine"`)
+    if (uid !== 'mark' && uid !== 'machine' && !sample) out.push(`${shown} without the sample matcher`)
     if (uid === 'skyggn-session' && !ms.some(m => m.label === 'session_id' && m.op === '=' && m.value === '$session')) out.push(`${shown} without the session`)
     if ((uid === 'skyggn-overview' || uid === 'skyggn-usage') && !ms.some(m => m.label === 'session_id' && m.op === '=~' && m.value === '$session')) out.push(`${shown} without the session`)
   }
   return out
+}
+// Each aggregation of a PromQL query that does not keep machines apart: every sum, max and the like
+// must be by (instance) alone, so at All each machine is a series of its own and two sides of a
+// difference are matched machine to machine. A text with none is fine.
+const AGGREGATION = /\b(sum|max|min|avg|count|group|stddev|stdvar|topk|bottomk|quantile|count_values|limitk|limit_ratio)\s*(?:(by|without)\s*\(([^)]*)\)\s*)?\(/g
+function machinesMixed(expr) {
+  return [...blankQuotes(expr).matchAll(AGGREGATION)]
+    .filter(m => m[2] !== 'by' || m[3].split(',').map(x => x.trim()).join(',') !== 'instance')
+    .map(m => m[0].replace(/\s*\($/, '').replace(/\s+/g, ' '))
 }
 // The sample matcher of a Loki query, placed: right after each selector, in that selector's own
 // pipeline (before its range or the next selector), not counted over the whole text.
@@ -518,12 +530,16 @@ test('every Loki selector holds only what the cloud indexes, the machine, and th
 
 test('every counter and point the engine and skyggn send is asked of the machine picked, and on the overview and usage of the session picked', () => {
   let count = 0
+  let machineCount = 0
   for (const { d } of all()) {
     for (const { p, t } of targets(d).filter(x => storeOf(x.t) === 'prometheus')) {
-      // the machine's own figures are no session's and no forwarding machine's: they read job="machine" alone
+      // the machine's own figures are no session's: they read job="machine" of the machine picked,
+      // each machine apart
       if (isMachine(d, p)) {
-        assert.match(t.spec.expr, /\{job="machine"/)
-        assert.doesNotMatch(t.spec.expr, /\$machine|\$session/)
+        assert.deepEqual(promWrong(t.spec.expr, 'machine'), [], `${p.title} ${t.refId}`)
+        assert.deepEqual(machinesMixed(t.spec.expr), [], `${p.title} ${t.refId}`)
+        assert.doesNotMatch(t.spec.expr, /\$session|\$sample/, `${p.title} ${t.refId}`)
+        machineCount++
         continue
       }
       count++
@@ -537,6 +553,8 @@ test('every counter and point the engine and skyggn send is asked of the machine
     assert.doesNotMatch(variableQuery(machine), /\$machine/)
   }
   assert.ok(count > 10, String(count))
+  // Memory's three, Load's three, GPU's three, GPU heat and power's two
+  assert.equal(machineCount, 11)
   // the traces are asked by the session's id alone: it pins the thread, whatever machine sent it
   const asked = panel('skyggn-session', 'Asked you').queries[0].spec.query
   assert.doesNotMatch(asked, /machine|instance/)
@@ -608,6 +626,25 @@ test('the selector checks refuse what the cloud cannot read, however it is spell
   assert.deepEqual(promWrong(MARK.replace('skyggn_share!=""', `skyggn_share!=""${S}`), 'mark'), ['target_info asks a session id, and target_info has none'])
   assert.deepEqual(promWrong(MARK.replace('skyggn_share!=""', 'skyggn_share!="", session_id=~"$session"'), 'mark'), ['target_info asks a session id, and target_info has none'])
   assert.deepEqual(promWrong(MARK.replace('instance=~"$machine", ', ''), 'mark'), ['target_info without the machine'])
+  // the machine's own figures: valid with job="machine" and the machine picked; planted, no machine,
+  // the machine by equality, no job, a session, the sample matcher
+  const MACHINE_Q = 'max by (instance) (last_over_time(node_load1{instance=~"$machine", job="machine"}[1m]))'
+  assert.deepEqual(promWrong(MACHINE_Q, 'machine'), [])
+  assert.deepEqual(promWrong(MACHINE_Q.replace('instance=~"$machine", ', ''), 'machine'), ['node_load1 without the machine'])
+  assert.deepEqual(promWrong(MACHINE_Q.replace('instance=~', 'instance='), 'machine'), ['node_load1 without the machine'])
+  assert.deepEqual(promWrong(MACHINE_Q.replace(', job="machine"', ''), 'machine'), ['node_load1 without job="machine"'])
+  assert.deepEqual(promWrong(MACHINE_Q.replace('job="machine"', 'job="machine", session_id=~"$session"'), 'machine'), ['node_load1 asks a session id, and the machine\'s figures have none'])
+  assert.deepEqual(promWrong(MACHINE_Q.replace('job="machine"', `job="machine"${S}`), 'machine'), ['node_load1 asks a session id, and the machine\'s figures have none'])
+  // each machine apart: by (instance) on every aggregation, however spaced; planted, an aggregation
+  // over every machine, by another label, by instance and another, without instance
+  assert.deepEqual(machinesMixed(MACHINE_Q), [])
+  assert.deepEqual(machinesMixed('last_over_time(hw_power_watts{instance=~"$machine", job="machine"}[1m])'), [])
+  assert.deepEqual(machinesMixed('sum by(instance)(a) - sum  by ( instance ) (b) or max_over_time(c[1m])'), [])
+  assert.deepEqual(machinesMixed('sum(a) - sum by (instance) (b)'), ['sum'])
+  assert.deepEqual(machinesMixed('max by (job) (a)'), ['max by (job)'])
+  assert.deepEqual(machinesMixed('sum by (instance, state) (a)'), ['sum by (instance, state)'])
+  assert.deepEqual(machinesMixed('sum without (instance) (a)'), ['sum without (instance)'])
+  assert.deepEqual(machinesMixed('label_replace(a, "b", "sum(x)", "c", "(.+)")'), [])
   // Loki: the sample matcher placed after each selector, not counted over the whole text
   const L = '{service_name=~"claude-code.*", service_instance_id=~"$machine"} | event_name="api_request" | session_id=~"$session"'
   const one = `sum(count_over_time(${L} | session_id!~"$sample" [$__range]))`
@@ -628,9 +665,9 @@ test('every query carries the sample matcher, once for each selector', () => {
   for (const { d } of all()) {
     for (const { p, t } of targets(d)) {
       const q = queryOf(t)
-      // the machine is no session's: its figures read job="machine" alone
+      // the machine is no session's: its figures read job="machine" of the machine picked
       if (isMachine(d, p)) {
-        assert.match(q, /\{job="machine"/, `${p.title} ${t.refId}`)
+        assert.match(q, /\{instance=~"\$machine", job="machine"/, `${p.title} ${t.refId}`)
         assert.doesNotMatch(q, /\$sample|claude_code_|session_id/, `${p.title} ${t.refId}`)
         continue
       }
@@ -863,13 +900,15 @@ test('the overview\'s row of the machine: memory and load, the graphics card bes
   assert.ok(panelsOf(d).filter(p => !(p.title in MACHINE) && p.place.y > charts[0].place.y).every(p => p.place.y >= under + 8))
   for (const p of row) {
     assert.equal(p.kind, 'timeseries', p.title)
-    // the variable of its store, and its queries byte for byte as written (they carry no machine filter: job="machine" is the stack's own)
+    // the variable of its store, and its queries byte for byte as written: job="machine" of the machine picked, each label apart by instance
     assert.deepEqual(p.queries.map(t => [t.group, t.datasource]), p.queries.map(() => ['prometheus', { name: SOURCES.prometheus }]), p.title)
     assert.equal(p.fieldConfig.defaults.noValue, MACHINE[p.title], p.title)
     // the dashboard's own time range: none of its own
     assert.equal(p.queryOptions.timeFrom, undefined, p.title)
     assert.equal(p.queryOptions.timeShift, undefined, p.title)
     assert.ok(p.description?.length > 20, p.title)
+    // its (i) says it follows the Machine menu, and that All draws a set of lines for each label
+    assert.match(p.description, /^The machine's own figures every 30 s, of the machine picked \(at All, each label its own lines\): /, p.title)
   }
   const exprs = p => p.queries.map(t => [t.spec.legendFormat, t.spec.expr])
   // memory: used as free says it (in all less available), available, and swap used, in bytes; both
@@ -879,25 +918,27 @@ test('the overview\'s row of the machine: memory and load, the graphics card bes
   const [memory, load, gpu, heat] = row
   assert.equal(memory.fieldConfig.defaults.unit, 'bytes')
   assert.deepEqual(exprs(memory), [
-    ['used', '(sum(last_over_time(system_memory_limit_bytes{job="machine"}[1m])) - sum(last_over_time(system_linux_memory_available_bytes{job="machine"}[1m]))) or (sum(last_over_time(node_memory_MemTotal_bytes{job="machine"}[1m])) - sum(last_over_time(node_memory_MemAvailable_bytes{job="machine"}[1m])))'],
-    ['available', 'sum(last_over_time(system_linux_memory_available_bytes{job="machine"}[1m])) or sum(last_over_time(node_memory_MemAvailable_bytes{job="machine"}[1m]))'],
-    ['swap used', 'sum(last_over_time(system_paging_usage_bytes{job="machine", state="used"}[1m])) or (sum(last_over_time(node_memory_SwapTotal_bytes{job="machine"}[1m])) - sum(last_over_time(node_memory_SwapFree_bytes{job="machine"}[1m])))'],
+    ['used {{instance}}', '(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m]))) or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m])))'],
+    ['available {{instance}}', 'sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m])) or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m]))'],
+    ['swap used {{instance}}', 'sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~"$machine", job="machine", state="used"}[1m])) or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~"$machine", job="machine"}[1m])))'],
   ])
   assert.deepEqual(exprs(load), [
-    ['1 min', 'max(last_over_time(system_cpu_load_average_1m{job="machine"}[1m])) or max(last_over_time(node_load1{job="machine"}[1m]))'],
-    ['5 min', 'max(last_over_time(system_cpu_load_average_5m{job="machine"}[1m])) or max(last_over_time(node_load5{job="machine"}[1m]))'],
-    ['15 min', 'max(last_over_time(system_cpu_load_average_15m{job="machine"}[1m])) or max(last_over_time(node_load15{job="machine"}[1m]))'],
+    ['1 min {{instance}}', 'max by (instance) (last_over_time(system_cpu_load_average_1m{instance=~"$machine", job="machine"}[1m])) or max by (instance) (last_over_time(node_load1{instance=~"$machine", job="machine"}[1m]))'],
+    ['5 min {{instance}}', 'max by (instance) (last_over_time(system_cpu_load_average_5m{instance=~"$machine", job="machine"}[1m])) or max by (instance) (last_over_time(node_load5{instance=~"$machine", job="machine"}[1m]))'],
+    ['15 min {{instance}}', 'max by (instance) (last_over_time(system_cpu_load_average_15m{instance=~"$machine", job="machine"}[1m])) or max by (instance) (last_over_time(node_load15{instance=~"$machine", job="machine"}[1m]))'],
   ])
-  // the card's figures by OpenTelemetry's hardware names, one line a card by its index
+  // the card's figures by OpenTelemetry's hardware names, one line a card by its index, of each machine
   assert.deepEqual(exprs(gpu), [
-    ['use, card {{hw_id}}', 'last_over_time(hw_gpu_utilization_ratio{job="machine"}[1m])'],
-    ['memory used, card {{hw_id}}', 'last_over_time(hw_gpu_memory_usage_bytes{job="machine"}[1m])'],
-    ['memory in all, card {{hw_id}}', 'last_over_time(hw_gpu_memory_limit_bytes{job="machine"}[1m])'],
+    ['use, card {{hw_id}} {{instance}}', 'last_over_time(hw_gpu_utilization_ratio{instance=~"$machine", job="machine"}[1m])'],
+    ['memory used, card {{hw_id}} {{instance}}', 'last_over_time(hw_gpu_memory_usage_bytes{instance=~"$machine", job="machine"}[1m])'],
+    ['memory in all, card {{hw_id}} {{instance}}', 'last_over_time(hw_gpu_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])'],
   ])
   assert.deepEqual(exprs(heat), [
-    ['temperature, card {{hw_id}}', 'last_over_time(hw_temperature_celsius{job="machine", hw_type="gpu"}[1m])'],
-    ['power, card {{hw_id}}', 'last_over_time(hw_power_watts{job="machine", hw_type="gpu"}[1m])'],
+    ['temperature, card {{hw_id}} {{instance}}', 'last_over_time(hw_temperature_celsius{instance=~"$machine", job="machine", hw_type="gpu"}[1m])'],
+    ['power, card {{hw_id}} {{instance}}', 'last_over_time(hw_power_watts{instance=~"$machine", job="machine", hw_type="gpu"}[1m])'],
   ])
+  // each line says its machine, at the end of its name, so a line's name still starts with what it is
+  for (const p of row) for (const t of p.queries) assert.match(t.spec.legendFormat, / \{\{instance\}\}$/, `${p.title} ${t.refId}`)
   // two units in one chart: the second on its own axis, on the right
   assert.equal(gpu.fieldConfig.defaults.unit, 'percentunit')
   assert.equal(heat.fieldConfig.defaults.unit, 'celsius')
@@ -2542,7 +2583,7 @@ test('Cost by model is Cost split by model: the same records and filters, so its
 })
 
 // A bargauge of a Loki instant answer reads every row of its one frame, by its value field; values
-// false with lastNotNull draws one unnamed figure (seen in the cloud draft).
+// false with lastNotNull draws one unnamed figure.
 function gaugeWrong(p) {
   if (p.kind !== 'bargauge' || !p.queries.every(t => storeOf(t) === 'loki' && t.spec.queryType === 'instant')) return []
   const out = []
@@ -3316,7 +3357,7 @@ test('every key a group carries is read by a panel, a picker or the usage report
   assert.deepEqual(falseReasons(c, entries), [])
 })
 
-test('Groups sent is the one panel that reads the mark, says its words where no machine sends it, and says what of it is from Grafana Cloud\'s docs', () => {
+test('Groups sent is the one panel that reads the mark, says its words where no machine sends it, and says that only a remote\'s copy carries the mark', () => {
   const MARK = /\bskyggn_share\b|\bskyggn\.share\b/
   const readers = ds => ds.flatMap(d => [
     ...panelsOf(d).filter(p => p.queries.some(t => MARK.test(queryOf(t)))).map(p => `${d.name} ${p.title}`),
@@ -3340,7 +3381,7 @@ test('Groups sent is the one panel that reads the mark, says its words where no 
   // the local stores never hold the mark, so the words where no machine sends it say so
   assert.equal(mark.fieldConfig.defaults.noValue, "No mark in these stores: a remote's copy carries it, the local stores never do")
   assert.match(mark.description, /^Each forwarding machine's newest list of groups/)
-  assert.match(mark.description, /\bis from its docs\b/)
+  assert.match(mark.description, /\bOnly a remote's copy carries the mark\./)
   // the contract's reason for the mark names this panel
   assert.equal(CONTRACT.mark.reason, `read by the overview's ${MARK_PANEL}`)
   // planted, each alone: a second panel of the mark; another panel's target reading it, spelled as
@@ -3359,6 +3400,4 @@ test('Groups sent is the one panel that reads the mark, says its words where no 
   }
   assert.deepEqual(plant(ds => { panelsOf(ds.find(d => d.name === 'skyggn-session')).find(p => p.title === 'Asked you').queries[0].spec.query += ' && resource.skyggn.share != ""' }), [`skyggn-overview ${MARK_PANEL}`, 'skyggn-session Asked you'])
   assert.deepEqual(plant(ds => { varOf(usage(ds), 'machine').query.spec.query = 'label_values(target_info{skyggn_share!=""}, instance)' }), [`skyggn-overview ${MARK_PANEL}`, 'skyggn-usage $machine'])
-  // planted: the description without what is from the docs
-  assert.doesNotMatch(mark.description.replace('is from its docs', 'is so'), /\bis from its docs\b/)
 })

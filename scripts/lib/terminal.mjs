@@ -7,8 +7,8 @@
 // height the other captures are taken at. The pane is then seated in a box above the prompt.
 export const INLINE = { width: 80, height: 44 }
 
-// The rows that box has: a third of the terminal's, less its frame. Measured on the real
-// terminal at 80 columns: 6 at 24 rows, 10 at 36, 12 at 44, 14 at 50.
+// The rows boxRows takes Claude Code to give that box at INLINE's 80 columns: a third of the
+// terminal's, less its frame (6 at 24 rows, 10 at 36, 12 at 44, 14 at 50; the terminal spec holds them).
 export function boxRows(height) {
   return Math.floor(height / 3) - 2
 }

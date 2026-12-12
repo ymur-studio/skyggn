@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { AFTER, DRAFT, MAIN, NOTE, PING, REPORT, SAID, SESSION_STEPS, WORKER, fakeModel, isRunning, lastCall, launchAgent, launchWorkflow, sayAndReport, wordsOf } from './lib/agents.mjs'
-import { startSession, toolsMissing, wait } from './lib/session.mjs'
+import { SHORT_PRESS_MS, paneOf, startSession, toolsMissing, wait } from './lib/session.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, '.ci')
@@ -20,18 +20,12 @@ const prove = (step, status, why) => {
   proofs[step] = { status, why }
   console.log(`${status.padEnd(7)} ${step}: ${why}`)
 }
-const pane = screen => screen.split('\n').map(line => line.slice(line.indexOf('│') + 1)).join('\n')
+const pane = paneOf
 const left = screen => screen.split('\n').map(line => line.split('│')[0]).join('\n')
 
-// A press can land between redraws, so it is repeated until the screen answers.
-async function pressUntil(s, words, shown, what) {
-  for (let i = 0; i < 5; i++) {
-    await s.clickText(words)
-    await wait(1200)
-    if (shown(s.capture())) return
-  }
-  throw new Error(`pressing ${words} never showed ${what}`)
-}
+// How the pane reads before a press of a row's name, a button or a fold: what a lost press leaves.
+const folded = words => x => pane(x).includes(`▸ ${words}`)
+const button = words => x => pane(x).includes(`[ ${words} ]`)
 
 // One step: its failure is recorded with the screen, and the next step still runs.
 async function step(id, session, body) {
@@ -47,17 +41,16 @@ async function agentSession() {
   const model = fakeModel(launchAgent)
   const s = await startSession(ROOT, model.answer, FLAGS)
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await step('real-band-live', s, async () => {
       const screen = await s.until(x => /fake w/.test(pane(x)) && /◈ 1 agent live/.test(left(x)), 20000, 'the row and the band')
       if (/DEMO/.test(screen)) throw new Error('a real agent showed DEMO')
       return 'a real subagent showed in the band and the pane with no DEMO label'
     })
-    await pressUntil(s, 'fake w', x => /message/.test(pane(x)), 'the open row')
+    await s.press('fake w', x => /message/.test(pane(x)), 'the open row', { lost: folded('fake w') })
     await step('real-message', s, async () => {
-      await pressUntil(s, 'message', x => /send|message to/.test(pane(x)), 'the message box')
+      await s.press('message', x => /send|message to/.test(pane(x)), 'the message box', { lost: button('message') })
       // No click into the box: it must take the keys itself, or this text reaches the main model.
       await wait(600)
       await s.type(PING)
@@ -76,10 +69,9 @@ async function agentSession() {
     await step('real-message-draft', s, async () => {
       // A half-typed prompt: the engine will not hand the pane the keys, so the box must say so.
       s.keys('-l', DRAFT)
-      await wait(600)
-      await pressUntil(s, 'message', x => /click here to type/.test(pane(x)), 'the box saying to click it')
-      await s.clickText('click here to type')
-      await s.until(x => /⏎ send/.test(pane(x)), 6000, 'the box to take the keys')
+      await s.until(x => left(x).includes(DRAFT), 10000, 'the draft in the prompt')
+      await s.press('message', x => /click here to type/.test(pane(x)), 'the box saying to click it', { lost: button('message') })
+      await s.press('click here to type', x => /⏎ send/.test(pane(x)), 'the box to take the keys', { lost: x => /click here to type/.test(pane(x)) })
       await s.type(NOTE)
       const deadline = Date.now() + 15000
       while (!model.state.noted && Date.now() < deadline) await wait(200)
@@ -90,9 +82,8 @@ async function agentSession() {
       return 'with a draft in the prompt the box said to click it, and a click took the keys: the message reached the agent, and the draft stayed in the prompt, unsent'
     })
     await step('real-stop', s, async () => {
-      await pressUntil(s, 'stop', x => /yes, stop/.test(pane(x)), 'the question')
-      await s.clickText('yes, stop')
-      await s.until(x => /finished \(1\)|■/.test(pane(x)), 15000, 'the row to end')
+      await s.press('stop', x => /yes, stop/.test(pane(x)), 'the question', { lost: button('stop') })
+      await s.press('yes, stop', x => /finished \(1\)|■/.test(pane(x)), 'the row to end', { lost: x => /yes, stop/.test(pane(x)), ms: 15000 })
       await wait(3000)
       const before = model.state.workerRequests
       await wait(5000)
@@ -109,16 +100,16 @@ async function wordsSession() {
   const model = fakeModel(launchAgent, { worker: sayAndReport })
   const s = await startSession(ROOT, model.answer, FLAGS)
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await step('real-words', s, async () => {
       await s.until(x => /fake w/.test(pane(x)), 20000, 'the row')
-      await pressUntil(s, 'fake w', x => /asked /.test(pane(x)), 'the open row')
+      // The worker ends within about eight seconds: a lost press is made again well before.
+      await s.press('fake w', x => /asked /.test(pane(x)), 'the open row', { lost: folded('fake w'), ms: SHORT_PRESS_MS })
       const live = await s.until(x => wordsOf(pane(x), 'said').startsWith(SAID), 15000, 'what the worker said')
       if (wordsOf(pane(live), 'asked') !== `${WORKER} work`) throw new Error(`the row did not say what the worker was asked. Screen:\n${live}`)
       await s.until(x => /finished \(1\)/.test(pane(x)), 25000, 'the worker to finish')
-      await pressUntil(s, 'finished (1)', x => /found /.test(pane(x)), 'its report')
+      await s.press('finished (1)', x => /found /.test(pane(x)), 'its report', { lost: folded('finished (1)') })
       const ended = s.capture()
       // The dock cuts the line, not the report.
       if (!wordsOf(pane(ended), 'found').startsWith(`${REPORT} all`)) throw new Error(`the row did not say what the worker found. Screen:\n${ended}`)
@@ -134,15 +125,15 @@ async function workflowSession() {
   const model = fakeModel(launchWorkflow)
   const s = await startSession(ROOT, model.answer, FLAGS)
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await s.until(x => /⟁ fake/.test(pane(x)) && /0\/2/.test(pane(x)), 25000, 'the workflow row')
     await step('real-stop-all', s, async () => {
       // The row's stop all stands under it once it is opened.
-      await pressUntil(s, '⟁ fake', x => /^ +\[ stop all \] *$/m.test(pane(x)), 'the opened row')
-      await pressUntil(s, 'stop all', x => /yes, stop/.test(pane(x)), 'the question')
-      await s.clickText('yes, stop')
+      await s.press('⟁ fake', x => /^ +\[ stop all \] *$/m.test(pane(x)), 'the opened row', { lost: folded('⟁ fake') })
+      await s.press('stop all', x => /yes, stop/.test(pane(x)), 'the question', { lost: button('stop all') })
+      await s.press('yes, stop', x => !/yes, stop/.test(pane(x)), 'the question answered', { lost: x => /yes, stop/.test(pane(x)) })
+      // A request already on its way as the stop landed is let in before the count starts.
       await wait(4000)
       const before = model.state.workerRequests
       await wait(6000)
@@ -162,8 +153,7 @@ async function staleSession() {
   const model = fakeModel(launchWorkflow, { stall: true })
   const s = await startSession(ROOT, model.answer, FLAGS, { pluginConfigs: { skyggn: { options: { staleMinutes: 0.2 } } } })
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await step('real-stale', s, async () => {
       // Alive first: 2/2 means nothing unless they were seen running.
@@ -183,13 +173,13 @@ async function longToolSession() {
   const model = fakeModel(launchAgent, { nap: 24, openAfterTool: 2000 })
   const s = await startSession(ROOT, model.answer, FLAGS, { pluginConfigs: { skyggn: { options: { quietMinutes: 0.1 } } } })
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await step('real-long-tool', s, async () => {
       // The opened row names the call once it has started.
       await s.until(x => /fake w/.test(pane(x)), 20000, 'the row')
-      await pressUntil(s, 'fake w', x => /▸ (?:last|now) /.test(pane(x)), 'the open row')
+      // The watch below must fit inside the 24-second call: a lost press is made again well before.
+      await s.press('fake w', x => /▸ (?:last|now) /.test(pane(x)), 'the open row', { lost: folded('fake w'), ms: SHORT_PRESS_MS })
       await s.until(x => lastCall(pane(x)).startsWith('Bash  sleep'), 25000, 'the worker in its tool call')
       // A call still open says so, with how long it has run.
       if (!/▸ now {2}Bash {2}sleep 24 · \d+s$/m.test(pane(s.capture()))) throw new Error(`the open call did not say how long it had run. Screen:\n${s.capture()}`)
@@ -217,8 +207,7 @@ async function waitingSession() {
   const model = fakeModel(launchAgent, { shell: 20 })
   const s = await startSession(ROOT, model.answer, FLAGS)
   try {
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
     await step('real-waiting', s, async () => {
       // Its second request is the one it answers, with its shell showing as a task.

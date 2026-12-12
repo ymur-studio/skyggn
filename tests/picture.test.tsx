@@ -443,8 +443,9 @@ const marksIn = (span: unknown) => kids(span).filter(el => el.props?.display ===
 // A span's press, and the line it draws.
 const pressIn = (span: unknown) => kids(span).find(el => el.type === 'Button')
 
-// Desktop's cell, as measured, and where a picture's own x falls among the cells of its rail:
-// the hologram drawn as wide as its height allows and centered, the strip filling the band.
+// Desktop's cell as hooks/picture.tsx takes it (CELL_PX), and where a picture's own x falls among
+// the cells of its rail: the hologram drawn as wide as its height allows and centered, the strip
+// filling the band.
 const CELL = 7.55
 const holoCell = (x: number, cols: number) => {
   const drawn = Math.min(cols * CELL, (hologramHeight(cols) * 460) / 210)

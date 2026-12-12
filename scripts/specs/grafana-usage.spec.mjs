@@ -650,9 +650,10 @@ async function fakeStore(answer) {
 // (never 0, a person's own stack), else at one far from a person's stack.
 const GIVEN = /^[1-9]\d*$/.test(process.env.SKYGGN_GRAFANA_OFFSET ?? '') ? process.env.SKYGGN_GRAFANA_OFFSET : ''
 const offsetOf = () => GIVEN || String(30000 + Math.floor(Math.random() * 500) * 10)
-// `cli` another copy of the command, for a tree of the spec's own
-function run(args, ports, cli = CLI) {
+// `cli` another copy of the command, for a tree of the spec's own; `saved` the config file's text
+function run(args, ports, cli = CLI, saved = undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-usage-spec-'))
+  if (saved !== undefined) writeFileSync(join(dir, 'grafana.json'), saved)
   const env = callerEnv({ SKYGGN_GRAFANA_OFFSET: offsetOf(), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'), SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json') })
   for (const [k, v] of Object.entries(ports)) env[PORTS.find(p => p.key === k).env] = String(v)
   return new Promise(done => {
@@ -846,4 +847,32 @@ test('the help names usage and note', async () => {
   const r = await run(['help'], {})
   assert.match(r.out, /\n {2}usage {9}\S.*\n {18}\[hours\] \[session\] /)
   assert.match(r.out, /\n {2}note {10}\S.*\n {18}"<words>" \[--at <time>\] /)
+})
+
+test('with the stores off, usage, note and sample each refuse in one line, asking nothing of a store, of Grafana or of the collector\'s door', async () => {
+  // every store, Grafana and the door answer as a stack does, and count what they are asked
+  const keys = ['prometheus', 'loki', 'tempo', 'grafana', 'otlpHttp', 'otlpGrpc']
+  const fakes = Object.fromEntries(await Promise.all(keys.map(async k => [k, await fakeStore(() => [200, { status: 'success', data: { resultType: 'vector', result: [] } }])])))
+  const ports = Object.fromEntries(keys.map(k => [k, fakes[k].port]))
+  const forward = { url: 'https://otlp.example.test/otlp', user: '42', tokenFile: '/made-up/remote.token', share: ['usage', 'sessions'] }
+  const off = `${JSON.stringify({ collector: 'alloy', forward, stores: 'off' })}\n`
+  try {
+    for (const [args, line] of [
+      [['usage'], 'usage reads the stores, and they are off: your Grafana Cloud\'s usage dashboard shows it'],
+      [['usage', '2', 'abcd1234'], 'usage reads the stores, and they are off: your Grafana Cloud\'s usage dashboard shows it'],
+      [['note', 'landed'], 'note writes to the local Grafana, and it is off: mark the usage dashboard in your Grafana Cloud instead'],
+      [['note', 'landed', '--at', '2026-10-14T09:30Z'], 'note writes to the local Grafana, and it is off: mark the usage dashboard in your Grafana Cloud instead'],
+      [['sample'], 'sample sends a made-up session to the stores, and they are off: start --stores on first (a remote forwarded to gets it too)'],
+    ]) {
+      const r = await run(args, ports, CLI, off)
+      assert.deepEqual([r.code, r.out, r.err], [1, '', `${line}\n`], args.join(' '))
+    }
+    for (const k of keys) assert.deepEqual(fakes[k].asked, [], k)
+    // the stores on, the same file but for the key: usage asks them as it always does
+    const on = await run(['usage'], ports, CLI, `${JSON.stringify({ collector: 'alloy', forward })}\n`)
+    assert.equal(on.code, 0, on.err)
+    assert.ok(fakes.prometheus.asked.length > 0 && fakes.loki.asked.length > 0)
+  } finally {
+    for (const k of keys) await fakes[k].close()
+  }
 })

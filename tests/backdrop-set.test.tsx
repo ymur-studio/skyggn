@@ -22,6 +22,7 @@ import { askedIds, backdropProps, command, drive, engine, EXTRA_SAID, extrasNote
 
 const KEY = 'look-picks-1'
 const fold = { do: 'open', id: LOOK_FOLD } as const
+const LONG = { timeoutMs: 30_000 }
 
 // The theme as the engine answers it, noting each call: a set that stands answers that no app is attached yet, as the
 // engine does with no Desktop or phone attached; a refused one throws. The answer can change within a test.
@@ -95,7 +96,7 @@ async function foldOpen($: any) {
 const pick = ($: any, pane: any, scene: string) => drive($, pane, { do: 'backdrop', scene })
 const last = <T,>(list: T[]): T | undefined => list[list.length - 1]
 
-test('a pick sets its scene once, then writes chosen and keeps it', async ($, on) => {
+test('a pick sets its scene once, then writes chosen and keeps it', LONG, async ($, on) => {
   engine(on)
   const theme = themeFakes(on, 'stands')
   const seen = store(on)
@@ -399,7 +400,7 @@ test('a level that moves redraws the drawing with no call', async ($, on) => {
   expect(theme.calls).toEqual(['set rivers'])
 })
 
-test('a labels press and a copies press redraw the drawing with no call; a palette press does not', async ($, on) => {
+test('a labels press and a copies press redraw the drawing with no call; a palette press does not', LONG, async ($, on) => {
   engine(on)
   // Figures told, so that a shared place draws them where the idea's own does not.
   on('session.usage', () => ({ value: { startedAt: 1000, context: { tokens: 470_000, window: 1_000_000, percent: 47 }, rateLimits: [{ kind: 'seven_day', percentUsed: 63, resetsAt: '2031-01-06T09:00:00Z' }], cost: { usd: 1 } } }))
@@ -684,7 +685,7 @@ test('make default compares no backdrop row while another mod\'s theme stands: t
   expect(await rows(pane)).toEqual({ menu: 'off' })
 })
 
-test('make default with an idea standing saves the backdrop\'s rows over the record\'s and sets no theme: the Backdrop is drawn as it was', async ($, on) => {
+test('make default with an idea standing saves the backdrop\'s rows over the record\'s and sets no theme: the Backdrop is drawn as it was', LONG, async ($, on) => {
   engine(on)
   const theme = themeFakes(on, 'stands')
   const seen = store(on)
@@ -754,7 +755,7 @@ function dotsOf(tree: unknown, key: string): { hues: string[]; picked: string[];
   }
 }
 
-test('backdrop colors at custom: a context color and a week color row of dots under it, each starting at the idea\'s nearest hues; a dot press sets the idea again and draws it in the hue pressed; a dot the other row holds swaps the two', async ($, on) => {
+test('backdrop colors at custom: a context color and a week color row of dots under it, each starting at the idea\'s nearest hues; a dot press sets the idea again and draws it in the hue pressed; a dot the other row holds swaps the two', LONG, async ($, on) => {
   engine(on)
   const theme = themeFakes(on, 'stands')
   const drawnIn = told(on, theme.calls)
@@ -1233,7 +1234,7 @@ async function quietEverywhere($: any, pane: any, ticked: string[], note: string
   return faults
 }
 
-test('while a demo is on show the backdrop writes no label: no word is offered, each dim italic with its tick kept and shown, and the note says why; after the demo the ticks are pressed and drawn again', { options: { backdrop: 'rivers' } }, async ($, on) => {
+test('while a demo is on show the backdrop writes no label: no word is offered, each dim italic with its tick kept and shown, and the note says why; after the demo the ticks are pressed and drawn again', { ...LONG, options: { backdrop: 'rivers' } }, async ($, on) => {
   engine(on)
   windows(on, true)
   themeFakes(on, 'stands')

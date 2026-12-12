@@ -19,7 +19,7 @@ show: all ▾  sort: started ▾
 ✓   └ ▸ Scan indexes      21k tok  1m
   clear finished
 ▸ look
-[ what do these mean? ]  skyggn 0.16.0
+[ what do these mean? ]  skyggn 0.17.0
 [ tour ]
 demo: nested agents ▾  [ next demo ]
 [band]

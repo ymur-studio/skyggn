@@ -35,34 +35,25 @@ const update = process.argv.includes('--update')
 const WIDE = 160
 
 const pane = screen => screen.split('\n').map(line => line.slice(line.indexOf('│') + 1)).join('\n')
+const HINT = /tmux (detected|focus-events)/
 const band = screen => screen.split('\n').filter(line => line.startsWith('◈')).map(line => line.split('│')[0]).join('\n')
 const recorder = (_req, _body, res) => {
   res.writeHead(503, { 'content-type': 'application/json' })
   res.end('{"type":"error","error":{"type":"api_error","message":"recorder"}}')
 }
 
-// A click can land between two draws, so it is sent again, but only once the screen has had
-// time to answer and has not: what it presses may be a toggle.
-async function clickUntil(session, click, shown, what) {
-  for (let tries = 1; ; tries++) {
-    await click()
-    try {
-      return await session.until(shown, 4000, what)
-    } catch (err) {
-      if (tries === 3) throw err
-    }
-  }
-}
-
-// The band is given a moment to settle first: the press is meant for the row as it stands, not
-// for one still being drawn.
-async function pressInBand(session, words, shown, what) {
-  await wait(600)
-  return clickUntil(session, async () => {
-    const at = bandCell(session.capture(), words)
-    if (!at) throw new Error(`the band does not say ${words}. Screen:\n${session.capture()}`)
-    await session.click(at.column, at.row)
-  }, shown, what)
+// The press waits for the whole screen to stand still, band and all: it is meant for the row as it
+// stands, not for one still being drawn. `lost` is how the screen reads while the press has not landed.
+async function pressInBand(session, words, shown, what, lost) {
+  return session.press(words, shown, what, {
+    lost,
+    region: screen => screen,
+    at: async () => {
+      const at = bandCell(session.capture(), words)
+      if (!at) throw new Error(`the band does not say ${words}. Screen:\n${session.capture()}`)
+      await session.click(at.column, at.row)
+    },
+  })
 }
 
 // One session, four captures. Each sets its screen up, and is named after its reference.
@@ -79,8 +70,7 @@ const CAPTURES = [
     setUp: async session => {
       await session.type('/skyggn-demo nested')
       await session.until(s => /Plan the migration/.test(pane(s)) && !/nightly/.test(pane(s)), 15000, 'the nested demo')
-      await wait(1000)
-      await clickUntil(session, () => session.clickText('Plan the migration'), s => /\[ transcript \]/.test(pane(s)), 'the row to open')
+      await session.press('Plan the migration', s => /\[ transcript \]/.test(pane(s)), 'the row to open', { lost: s => /▸ Plan the migration/.test(pane(s)) })
     },
   },
   {
@@ -88,8 +78,7 @@ const CAPTURES = [
     setUp: async session => {
       await session.type('/skyggn-demo mixed')
       await session.until(s => /nightly/.test(pane(s)) && /^▸ look$/m.test(pane(s)), 15000, 'the mixed demo with the look fold shut')
-      await wait(1000)
-      await clickUntil(session, () => session.clickText('▸ look'), s => /pictures are drawn outside a terminal/.test(pane(s)), 'the look fold to open')
+      await session.press('▸ look', s => /pictures are drawn outside a terminal/.test(pane(s)), 'the look fold to open', { lost: s => /^▸ look$/m.test(pane(s)) })
       // Claude Code's own hint about tmux can stand under the band for a few seconds.
       await session.until(s => !/tmux (detected|focus-events)/.test(s), 20000, 'the tmux hint to go')
     },
@@ -103,8 +92,7 @@ const CAPTURES = [
       session.resize(INLINE.width, INLINE.height)
       await session.type('/skyggn-demo mixed')
       await session.until(s => /^╭─+✕─╮$/m.test(s) && /what do these mean\?/.test(pane(s)), 15000, 'the mixed demo in a box above the prompt')
-      await wait(1000)
-      await clickUntil(session, () => session.clickText('what do these mean?'), s => /hide legend/.test(pane(s)), 'the legend\'s toggle to turn')
+      await session.press('what do these mean?', s => /hide legend/.test(pane(s)), 'the legend\'s toggle to turn', { lost: s => /what do these mean\?/.test(pane(s)) })
       await session.until(s => /▁▄█ tokens/.test(pane(s)) && /hide legend/.test(pane(s)), 6000, 'the legend inside the box, not under its last row')
       // Claude Code's own hint about tmux can stand under the band for a few seconds.
       await session.until(s => !/tmux (detected|focus-events)/.test(s), 20000, 'the tmux hint to go')
@@ -144,12 +132,18 @@ try {
   await session.type('/skyggn-demo failed')
   // The band names the failure, then its open button, each in its brackets.
   await session.until(s => /Run test suite failed \] {2}\[ open \]/.test(band(s)) && /Run test suite/.test(pane(s)), 15000, 'the failed demo and its band')
-  await pressInBand(session, 'Run test suite failed', s => /API error/.test(pane(s)), 'the failure the band names to open the failed row')
+  await pressInBand(session, 'Run test suite failed', s => /API error/.test(pane(s)), 'the failure the band names to open the failed row', s => /▸ Run test suite/.test(pane(s)))
 
   const taken = []
   for (const { name, setUp } of CAPTURES) {
     await setUp(session)
     await wait(1500)
+    // Claude Code's own hint about tmux can come up under the band at any moment, and stand there
+    // for a few seconds: the capture is taken once a moment has passed with it gone.
+    while (HINT.test(session.capture())) {
+      await session.until(s => !HINT.test(s), 20000, 'the tmux hint to go')
+      await wait(1500)
+    }
     const raw = session.capture()
     const final = modRegions(raw)
     writeFileSync(join(OUT, `terminal.${name}.actual.txt`), final)
@@ -165,21 +159,21 @@ try {
   // must still count as theirs. In the terminal it opens the pane with its look fold shut.
   session = await startSession(ROOT, recorder)
   await session.until(s => /^◈ skyggn {2}\[ open \]/m.test(band(s)) && !s.includes('│'), 15000, 'the open button alone with no pane up')
-  await pressInBand(session, 'open', s => /No agents yet\./.test(pane(s)) && /^▸ look$/m.test(pane(s)), 'the open button alone to open the pane')
+  await pressInBand(session, 'open', s => /No agents yet\./.test(pane(s)) && /^▸ look$/m.test(pane(s)), 'the open button alone to open the pane', s => /^◈ skyggn {2}\[ open \]/m.test(band(s)) && !s.includes('│'))
   if (/pictures are drawn outside a terminal/.test(pane(session.capture()))) throw new Error(`the open button alone opened the look fold in the terminal. Screen:\n${session.capture()}`)
 
   // The band takes the open button's place beside the docked pane, at the width it stood at: a
   // row no press reaches until it is drawn again would hold the click back here.
   await session.type('/skyggn-demo failed')
   await session.until(s => /Run test suite.* {2}\[ open \]/.test(band(s)) && /Run test suite/.test(pane(s)), 15000, 'the band in the open button\'s place beside the pane')
-  await pressInBand(session, 'open', s => /API error/.test(pane(s)), 'the band\'s open button to open the failed row')
+  await pressInBand(session, 'open', s => /API error/.test(pane(s)), 'the band\'s open button to open the failed row', s => /▸ Run test suite/.test(pane(s)))
 
   // Last, since a resize can bring Claude Code's own tmux hint back over the band for a while:
   // the band's clear, which must forget the finished agents and turn to undo, and that undo.
   session.resize(WIDE, HEIGHT)
   await session.until(s => /\] {2}\[ clear \]/.test(band(s)), 15000, 'the band\'s clear on a wide terminal')
-  await pressInBand(session, 'clear', s => /cleared 2 · \[ undo \]/.test(pane(s)) && !/Run test suite/.test(pane(s)) && /\] {2}\[ undo \]/.test(band(s)), 'the band\'s clear to forget the finished agents')
-  await pressInBand(session, 'undo', s => /Run test suite/.test(pane(s)) && !/cleared \d/.test(pane(s)) && /\] {2}\[ clear \]/.test(band(s)), 'the band\'s undo to bring them back')
+  await pressInBand(session, 'clear', s => /cleared 2 · \[ undo \]/.test(pane(s)) && !/Run test suite/.test(pane(s)) && /\] {2}\[ undo \]/.test(band(s)), 'the band\'s clear to forget the finished agents', s => /\] {2}\[ clear \]/.test(band(s)) && /Run test suite/.test(pane(s)))
+  await pressInBand(session, 'undo', s => /Run test suite/.test(pane(s)) && !/cleared \d/.test(pane(s)) && /\] {2}\[ clear \]/.test(band(s)), 'the band\'s undo to bring them back', s => /\] {2}\[ undo \]/.test(band(s)) && !/Run test suite/.test(pane(s)))
   requests.push(...session.requests)
 
   const modelCalls = requests.filter(r => /\/v1\/messages/.test(r) && !/count_tokens/.test(r))

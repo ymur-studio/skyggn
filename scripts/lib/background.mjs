@@ -24,30 +24,22 @@ export function tasksFold(screen) {
 
 // Opens the tasks' fold with a real press on its line, once it holds `count` ended tasks, and waits
 // until it reads open: a task that ended well stands behind it, so its row is read only after this.
-// The press lands on the tasks' line, not on the agents' one of the same words above it. The pane
-// has just been laid out anew when a task ends, and a press in that moment can fall on nothing (seen
-// on the real engine): so the screen is read again after a pause, and a press that opened nothing
-// is made again, three times at most.
+// The press lands on the tasks' line, not on the agents' one of the same words above it, and is the
+// session's own (`session.press`): made once the pane stands still, since the pane has just been laid
+// out anew when a task ends, and made again only while the fold still reads shut.
 export async function openTasksFold(session, count, ms = 15000) {
-  const held = () => session.until(s => tasksFold(s)?.count === count, ms, `the tasks' fold to hold ${count}`)
-  let screen = await held()
-  for (let tries = 0; tries < 3 && !tasksFold(screen).isOpen; tries++) {
-    await new Promise(done => setTimeout(done, 600))
-    screen = await held()
-    if (tasksFold(screen).isOpen) break
-    const lines = screen.split('\n')
+  const screen = await session.until(s => tasksFold(s)?.count === count, ms, `the tasks' fold to hold ${count}`)
+  if (tasksFold(screen).isOpen) return screen
+  const at = async () => {
+    const lines = session.capture().split('\n')
     const head = lines.findIndex(line => /│\s*background tasks \(\d+\)/.test(line))
-    const words = tasksFold(screen).words
-    const row = lines.findIndex((line, i) => i > head && line.includes('│') && line.indexOf(words, line.indexOf('│') + 1) >= 0)
+    const words = head < 0 ? undefined : tasksFold(lines.join('\n'))?.words
+    const row = words === undefined ? -1 : lines.findIndex((line, i) => i > head && line.includes('│') && line.indexOf(words, line.indexOf('│') + 1) >= 0)
+    if (row < 0) throw new Error(`the pane has no tasks' fold to press. Screen:\n${lines.join('\n')}`)
     const column = lines[row].indexOf(words, lines[row].indexOf('│') + 1)
     await session.click([...lines[row].slice(0, column)].length + 2, row + 1)
-    try {
-      screen = await session.until(s => tasksFold(s)?.isOpen === true, tries < 2 ? 4000 : ms, "the tasks' fold to open at a press")
-    } catch (err) {
-      if (tries === 2) throw err
-    }
   }
-  return screen
+  return session.press(tasksFold(screen).words, s => tasksFold(s)?.isOpen === true, "the tasks' fold to open at a press", { lost: s => tasksFold(s)?.isOpen === false, at })
 }
 
 // What a check's proofs come to: one that failed fails the check, and is the one to read about.

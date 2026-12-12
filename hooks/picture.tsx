@@ -220,11 +220,11 @@ const HOLO_H = 210
 // How tall the pane draws the hologram, so that it fills the pane's width and keeps its shape.
 // Desktop draws an interactive Svg with no height at its markup's own size, however wide the
 // pane, and a width alone does not enlarge it; given a height, and a width past any pane's
-// (it is held to the pane's), it fills the width at that height. The pane tells its width in
-// columns only. One was about 7.55 CSS px in Desktop at the font size measured, and the ratio
-// follows that size. 7.3 errs short on purpose: a frame taller than the drawing leaves empty
-// bands above and below it, a shorter one only margins at the sides. Desktop draws the pane
-// again whenever its width changes, so dragging it wider makes the picture bigger.
+// (FILL_WIDTH; it is held to the pane's), it fills the width at that height. The pane tells its
+// width in columns only, so the height takes a column as PX_PER_COLUMN, which must stay under a
+// column's true width (CELL_PX) at the font size the ratio assumes: a frame taller than the
+// drawing leaves empty bands above and below it, a shorter one only margins at the sides. Desktop
+// draws the pane again whenever its width changes, so dragging it wider makes the picture bigger.
 const FILL_WIDTH = 4000
 const PX_PER_COLUMN = 7.3
 const HOLO_MAX_H = 720
@@ -893,15 +893,16 @@ ${bars}
 // takes both: a span under every agent drawn, which a press acts on, and a mark under it that
 // shows while that agent's hover group is lit, wherever the pointer lights it from.
 
-// What one cell of the pane or the band is across in Desktop, as measured. The hologram's
-// height errs short of this on purpose (PX_PER_COLUMN), so it is drawn narrower than the pane
-// and centered in it: the rail is placed by the true width.
+// What one cell of the pane or the band is taken to be across in Desktop, in CSS px; another
+// font size moves it. The hologram's height errs short of this on purpose (PX_PER_COLUMN), so
+// it is drawn narrower than the pane and centered in it: the rail is placed by the true width.
 const CELL_PX = 7.55
 const RAIL_LINE = '─'
 const RAIL_MARK = '▲'
 // Desktop draws a press as a native button in a proportional face and cuts a label wider than
-// its span with an ellipsis. The line glyph measured near 1.7 cells there, and the button's
-// own padding near 3, so a label is sized at 2 cells a glyph with 4 to spare, erring short.
+// its span with an ellipsis. A label is sized at 2 cells a glyph with 4 to spare, which must stay
+// over the line glyph's width there (near 1.7 cells) and the button's own padding (near 3), so
+// it errs short.
 export const RAIL_FIT = { glyph: 2, spare: 4 }
 
 // A span's line: as many glyphs as its width holds by that estimate, and never none.

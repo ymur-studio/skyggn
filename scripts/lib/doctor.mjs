@@ -28,16 +28,16 @@ import { fileURLToPath } from 'node:url'
 import { atEnd, cleanGcxEnv, run, stopOnSignals } from './child.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from './grafana-cloud.mjs'
 import {
-  DOWNLOAD, VERSIONS, ALLOY, WINDOWS_SIDE, ago, bothLine, claudeAbsent, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
+  ALONE_KEPT, ALONE_SHOWN, DOWNLOAD, VERSIONS, ALLOY, CLONE_HOW, INSTALLED_ID, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
   listWords, managedRead, managedSaid, managedUnreadLine, managedSettingsFile, mb, nativeDataIn, nodeLine, nodeOld, onWindowsSide, othersCan, parseSettings, readSaved, shellPath, startWay, tokenCommand,
-  tokenFileOf, tokenFileRefusal, valueAt, wayNeedsVolumes,
+  storesOf, tokenFileOf, tokenFileRefusal, valueAt, wayNeedsVolumes,
 } from './grafana.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = join(ROOT, 'scripts', 'grafana.mjs')
 
 // The builds the mod's calls are run on before a release, and the first whose engine draws a backdrop.
-export const TESTED = ['2.1.318', '2.1.335', '2.1.337']
+export const TESTED = ['2.1.318', '2.1.335', '2.1.337', '2.1.341']
 export const BACKDROP_FROM = '2.1.330'
 
 // The lines, in the order they print.
@@ -55,11 +55,11 @@ export const VALUES = {
   native: ['ready', 'none', 'some', 'notar', 'elsewhere'],
   docker: ['ok', 'both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'],
   claude: ['tested', 'between', 'older', 'newer', 'unknown', 'none-mac', 'none-desktop', 'none-wsl', 'none'],
-  mod: ['loads', 'absent', 'other', 'unreadable', 'configdir'],
+  mod: ['loads', 'installed', 'both', 'absent', 'other', 'unreadable', 'configdir'],
   options: ['none', 'set', 'wrong'],
   stack: ['native', 'docker', 'other', 'down', 'partial', 'strange', 'slow', 'failed', 'unwanted'],
   export: ['on', 'part', 'elsewhere', 'off-up', 'off-down', 'unknown', 'managed'],
-  records: ['seen', 'none', 'down', 'unknown'],
+  records: ['seen', 'none', 'down', 'unknown', 'remote'],
   remote: ['none', 'set', 'nothing', 'refused', 'silent', 'idle', 'down', 'unknown'],
   'token file': ['none', 'ok', 'refused', 'odd'],
   bin: ['this', 'copy', 'program', 'none'],
@@ -88,13 +88,17 @@ export const FIXES = {
   cloud: ['mode'],
 }
 
-// How long each child is given, in ms: `SKYGGN_DOCTOR_WAIT_MS` shortens every one of them.
-// status --json waits on Docker's answers in turn while a port is held, each within its own limit.
-export const WAITS = { claude: 10000, gcx: 10000, compose: 15000, info: 20000, volumes: 20000, status: 200000 }
+// How long each child is given, in ms: `SKYGGN_DOCTOR_WAIT_MS` shortens every one of them, and
+// SKYGGN_DOCTOR_WAIT_MS_ followed by one child's key in capitals shortens that child's alone (`ioOf`).
+// gcx is gcx --version and gcxConfig its two config calls. status --json waits on Docker's answers in
+// turn while a port is held, each within its own limit.
+export const WAITS = { claude: 10000, gcx: 10000, gcxConfig: 10000, compose: 15000, info: 20000, volumes: 20000, status: 200000 }
 
 // Words a line leans on, each written once.
 const START = 'node scripts/grafana.mjs start'
 const SETUP = 'node scripts/grafana.mjs setup'
+// Run from a copy installed by name, which setup and start refuse: a command is for a clone.
+const inClone = (f, command) => (f.mod?.inside ? `${command} in a clone: ${CLONE_HOW}` : command)
 const PUSH_ONLY = 'needed only to push the dashboards to Grafana Cloud, docs/grafana.md'
 const NOGCX = '–'
 // npm link's own condition, said once on each bin line that names it
@@ -162,9 +166,13 @@ function skyggnAt(fs, dir) {
 function modFacts(io, paths) {
   const { fs, env, home } = io
   const file = paths.settings
-  // the line every command that writes the settings refuses with, or null
-  const out = { file, configDir: configDirRefusal(env), exists: false, error: null, entries: [], options: undefined, text: '' }
   const rootReal = realOf(fs, io.root)
+  // `configDir`: the line every command that writes the settings refuses with, or null; `inside`:
+  // this folder is a copy installed by name; `installed`, `cloneOff`: what enabledPlugins says
+  const out = {
+    file, configDir: configDirRefusal(env), exists: false, error: null, entries: [], options: undefined, installedOptions: undefined, text: '',
+    inside: insideInstalled(rootReal, env, home, p => realOf(fs, p)), installed: false, cloneOff: false,
+  }
   const expand = p => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p)
   const entriesOf = value => String(value).split(delimiter).filter(Boolean).map(p => {
     const at = resolve(expand(p))
@@ -190,8 +198,9 @@ function modFacts(io, paths) {
   }
   const dirs = valueAt(data, ['env', 'CLAUDE_CODE_PLUGIN_DIRS'])
   if (typeof dirs === 'string') out.entries = entriesOf(dirs)
-  const options = valueAt(data, ['pluginConfigs', 'skyggn', 'options'])
-  out.options = options !== null && typeof options === 'object' && !Array.isArray(options) ? options : undefined
+  // the options of each copy: a clone's (`options`) and the one installed by name's
+  const copies = copiesOf(data)
+  Object.assign(out, { options: copies.cloneOptions, installedOptions: copies.installedOptions, installed: copies.installed, cloneOff: copies.cloneOff })
   return out
 }
 
@@ -240,7 +249,7 @@ async function gcxFacts(io, path) {
   } catch (err) {
     const { layers, workdir } = gcxLayers(io)
     const failed = { under, code: err.code ?? 'an error' }
-    return { gcx: { path, version: null, tmpFailed: failed }, config: { layers, workdir, ran: false, paths: null, view: null, ms: io.waits.gcx, mac: io.platform === 'darwin', tmpFailed: failed } }
+    return { gcx: { path, version: null, tmpFailed: failed }, config: { layers, workdir, ran: false, paths: null, view: null, ms: io.waits.gcxConfig, mac: io.platform === 'darwin', tmpFailed: failed } }
   }
   const remove = () => fs.rmSync(tmp, { recursive: true, force: true })
   const drop = atEnd(remove)
@@ -252,8 +261,8 @@ async function gcxFacts(io, path) {
     const gate = io.platform === 'linux' && layers.length > 0
     let paths = null
     let view = null
-    if (gate) [paths, view] = await Promise.all([ask(['config', 'path', '-o', 'json'], io.waits.gcx), ask(['config', 'view', '-o', 'json'], io.waits.gcx)])
-    return { gcx: { path, version, ms: io.waits.gcx }, config: { layers, workdir, ran: gate, paths, view, ms: io.waits.gcx, mac: io.platform === 'darwin' } }
+    if (gate) [paths, view] = await Promise.all([ask(['config', 'path', '-o', 'json'], io.waits.gcxConfig), ask(['config', 'view', '-o', 'json'], io.waits.gcxConfig)])
+    return { gcx: { path, version, ms: io.waits.gcx }, config: { layers, workdir, ran: gate, paths, view, ms: io.waits.gcxConfig, mac: io.platform === 'darwin' } }
   } finally {
     drop()
     remove()
@@ -294,8 +303,10 @@ async function statusFacts(io) {
   } catch {
     return { failed: 'its answer is not JSON' }
   }
-  // the shape this reads: services, settings, last records and the remote
-  const shaped = json?.shape === 1 && Array.isArray(json.services) && json.settings && json.last?.claude && json.last?.skyggn && 'forward' in json
+  // the shape this reads: services, settings, last records and the remote; with the stores off
+  // there are no last records to read
+  const last = json?.stores === 'off' || (json?.last?.claude && json?.last?.skyggn)
+  const shaped = json?.shape === 1 && Array.isArray(json.services) && json.settings && last && 'forward' in json
   return shaped ? { json } : { failed: 'its answer is not the shape doctor reads' }
 }
 
@@ -315,7 +326,7 @@ export function gather(io) {
   let exportToThis = false
   if (cfg && mod.text) {
     try {
-      const s = exportState(mod.text, cfg.ports.otlpHttp)
+      const s = exportState(mod.text, cfg.ports.otlpHttp, { installed: installedLoads(mod) })
       exportToThis = [s.claude, s.skyggn].some(x => x.startsWith('on, to ') && !x.endsWith('(not this stack)'))
     } catch {}
   }
@@ -367,6 +378,8 @@ export function gather(io) {
     optionTypes: optionTypes(fs, io.root),
     wanted: saved.exists || exportToThis,
     way: saved.data.way,
+    // 'off' when the config file keeps the stores off: Alloy alone, natively
+    stores: storesOf(saved.data),
     saved: { forward: fwd ?? null, error: saved.error },
     status,
     token: { file: tokenFile, remote: Boolean(fwd), how: tokenCommand(paths, tokenFile), st: st ? { isFile: st.isFile(), uid: st.uid, mode: st.mode & 0o777, size: st.size } : null },
@@ -435,6 +448,10 @@ const startOf = f => startWay({
   ours: f.ours ?? 0, saved: f.way, nativeHere: f.native.here, verdict: f.docker, nativeData: f.native.data, volumes: f.volumes,
 })
 const allUp = s => Boolean(s.json) && up(s).length === s.json.services.length
+// The stores off, Alloy alone: as the config file keeps it, for the lines before status's answer,
+// and as status says it, for those after.
+const aloneSaved = f => f.stores === 'off'
+const aloneNow = s => s.json?.stores === 'off'
 // What skyggn runs by for an option it cannot take, as hooks/register.tsx reads each: its default
 // (the manifest's, '' as none), but backdropCopies, which takes a count of 1 to 3 as a word or a
 // number. A true or false option of another type is never read: Claude Code does not load skyggn.
@@ -449,19 +466,32 @@ function takes(name, value, t) {
 // What others can do with a file, as othersCan says it, in the order the cloud line names them.
 const OTHERS_CAN = ['can be read and changed by others', 'can be read by others', 'can be changed by others', 'can be run by others']
 
-// The export line where no managed setting is over the export, from what status says.
-function exportOf(s) {
+// The export line where no managed setting is over the export, from what status says, which reads
+// skyggn's half from the copy that loads.
+function exportOf(s, f) {
   if (!s.json) return { kind: 'unknown', text: 'unknown: status gave no answer' }
   const st = s.json.settings
   // skyggn's line says `not sending: ...` where its address is one the mod does not send to: off, as it sends
   const of = x => (x === 'off' || x.startsWith('not sending: ') ? 'off' : x.startsWith('on, to ') ? (x.endsWith('(not this stack)') ? 'other' : 'this') : null)
   const [c, k] = [of(st.claude), of(st.skyggn)]
   if (c === null || k === null) return { kind: 'unknown', text: 'unknown: the settings file cannot be read, as the mod line says' }
-  if (c === 'this' && k === 'this') return { kind: 'on', text: 'Claude Code\'s and skyggn\'s, to this stack' }
-  if (c === 'off' && k === 'off') return allUp(s) ? { kind: 'off-up', text: 'off: node scripts/grafana.mjs on' } : { kind: 'off-down', text: `off: ${START} turns it on with the stack` }
-  const say = (who, x) => `${who} ${x === 'this' ? 'to this stack' : x === 'other' ? 'to another address' : 'off'}`
+  // alone, what takes the export here is alloy
+  const [here, stack] = aloneNow(s) ? ['alloy here', 'alloy'] : ['this stack', 'the stack']
+  if (c === 'this' && k === 'this') return { kind: 'on', text: `Claude Code's and skyggn's, to ${here}` }
+  const on = inClone(f, 'node scripts/grafana.mjs on')
+  // skyggn's half off while the copy installed by name loads, which reads its own options alone
+  const own = k === 'off' && !f.mod?.inside && installedLoads(f.mod) ? '; skyggn\'s own records need this folder loaded, as the mod line says' : ''
+  if (c === 'off' && k === 'off') return allUp(s) ? { kind: 'off-up', text: `off: ${on}${own}` } : { kind: 'off-down', text: `off: ${inClone(f, START)} turns it on with ${stack}${own}` }
+  const say = (who, x) => `${who} ${x === 'this' ? `to ${here}` : x === 'other' ? 'to another address' : 'off'}`
   const kind = c === 'other' || k === 'other' ? 'elsewhere' : 'part'
-  return { kind, text: `${say('Claude Code\'s', c)}, ${say('skyggn\'s', k)}${kind === 'part' ? ': node scripts/grafana.mjs on' : ''}` }
+  return { kind, text: `${say('Claude Code\'s', c)}, ${say('skyggn\'s', k)}${kind === 'part' ? `: ${on}` : ''}${own}` }
+}
+
+// Whether the copy installed by name is the one that loads: doctor runs from it, or the settings turn
+// it on, and no clone is named, or the one named is turned off.
+function installedLoads(m) {
+  const clone = m.entries.some(e => e.isThis || e.other)
+  return m.inside || m.installed ? !clone || m.cloneOff : false
 }
 
 const JUDGE = {
@@ -480,7 +510,14 @@ const JUDGE = {
 
   native(f) {
     const n = f.native
-    if (!n.here) return { kind: 'elsewhere', text: `not on ${systemName(f)}${f.platform === 'linux' ? ` ${archName(f.arch)}` : ''}: the stack runs under Docker` }
+    const system = `${systemName(f)}${f.platform === 'linux' ? ` ${archName(f.arch)}` : ''}`
+    // alone, one program, which unpacks without tar
+    if (aloneSaved(f)) {
+      if (!n.here) return { kind: 'elsewhere', text: `not on ${system}: --stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker` }
+      if (n.alloy) return { kind: 'ready', text: `alloy can run here without Docker: it is in ${tilde(n.cache, f.home)}` }
+      return { kind: 'none', text: `alloy is not in ${tilde(n.cache, f.home)}: the next start downloads it, about ${mb(DOWNLOAD.alloy)} MB` }
+    }
+    if (!n.here) return { kind: 'elsewhere', text: `not on ${system}: the stack runs under Docker` }
     const total = VERSIONS.length
     if (n.have === total) return { kind: 'ready', text: `the stack can run here without Docker: its ${total} programs${n.alloy ? ' and Alloy' : ''} are in ${tilde(n.cache, f.home)}` }
     if (!n.tar) {
@@ -503,6 +540,8 @@ const JUDGE = {
       refused: () => ['refuses this shell', 'log in again after joining the docker group'],
       nodaemon: () => ['its daemon does not answer', 'start Docker'],
     }[v.kind]()
+    // alone, start runs natively whatever Docker says
+    if (aloneSaved(f) && f.native.here) return v.kind === 'ok' ? { kind: 'ok', text: words } : { kind: v.kind, fix: false, text: `${words[0]}: ${ALONE_SHOWN} needs none` }
     if (v.kind === 'ok') {
       // start stops where the stack's data is both natively and in Docker's volumes, with no way remembered
       if (startOf(f).stop === 'both') return { kind: 'both', fix: true, text: `${words}; ${bothLine(tilde(f.native.dataDir, f.home), f.project)}` }
@@ -544,20 +583,41 @@ const JUDGE = {
     const file = tilde(m.file, f.home)
     if (m.configDir) return { kind: 'configdir', text: m.configDir }
     if (m.error) return { kind: 'unreadable', text: `${tilde(m.error, f.home)}: fix it, then run this again` }
+    if (m.inside) {
+      // run from a copy installed by name: a clone named loads in its place, unless turned off; this
+      // copy's own folder named loads as a clone too, until an update removes it
+      const clone = m.entries.find(e => e.other)
+      if (clone && !m.cloneOff) return { kind: 'both', text: `${file} names a clone, ${tilde(clone.path, f.home)}, which loads in this installed copy's place` }
+      if (m.entries.some(e => e.isThis) && !m.cloneOff) return { kind: 'installed', text: `${file} names this folder, skyggn installed by name, which Claude Code removes at an update: ${CLONE_HOW}` }
+      const where = m.installed ? `on in ${file}` : `${m.exists ? `not on in ${file}` : `and ${file} is not there`}; an install for one project is in that project's settings, which doctor does not read`
+      return { kind: 'installed', text: `this folder is skyggn installed by name (${INSTALLED_ID}), ${where}; the stack needs a clone: ${CLONE_HOW}` }
+    }
     const others = m.entries.filter(e => e.other)
     if (others.length) {
       const o = others[0]
       return { kind: 'other', text: `${file} names ${m.entries.some(e => e.isThis) ? 'this folder and ' : ''}another skyggn, ${tilde(o.path, f.home)} (${o.other}): one copy at a time` }
     }
-    if (m.entries.some(e => e.isThis)) return { kind: 'loads', text: `${file} names this folder; /plugin's mods active line tells whether mods load` }
-    if (!m.exists) return { kind: 'absent', text: `${file} is not there: ${SETUP} writes it` }
-    return { kind: 'absent', text: `${file} does not name this folder: ${SETUP} adds it` }
+    const named = m.entries.some(e => e.isThis)
+    // a clone turned off (enabledPlugins): the installed copy loads in this folder's place, or none does
+    if (m.cloneOff && m.installed) return { kind: 'installed', text: cloneOffLine(file, true, named) }
+    if (m.cloneOff && named) return { kind: 'absent', text: cloneOffLine(file, false, true) }
+    if (named) {
+      if (m.installed) return { kind: 'both', text: `${file} names this folder, which loads in place of skyggn installed by name (${INSTALLED_ID})` }
+      return { kind: 'loads', text: `${file} names this folder; /plugin's mods active line tells whether mods load` }
+    }
+    if (m.installed) return { kind: 'installed', text: `skyggn installed by name (${INSTALLED_ID}) loads, by ${file}; ${SETUP} loads this folder in its place, which the stack needs` }
+    const project = 'an install by name for one project is in that project\'s settings, which doctor does not read'
+    if (!m.exists) return { kind: 'absent', text: `${file} is not there: ${SETUP} writes it; ${project}` }
+    return { kind: 'absent', text: `${file} does not name this folder: ${SETUP} adds it; ${project}` }
   },
 
   options(f) {
-    const set = f.mod.options ?? {}
+    // the options of the copy that loads: the one installed by name's own key, or a clone's
+    const installed = installedLoads(f.mod)
+    const set = (installed ? f.mod.installedOptions : f.mod.options) ?? {}
     const names = Object.keys(set)
-    if (!names.length) return { kind: 'none', text: 'none set' }
+    const key = installed ? ` (${INSTALLED_ID})` : ''
+    if (!names.length) return { kind: 'none', text: `none set${key}` }
     const wrong = []
     for (const name of names) {
       const t = f.optionTypes[name]
@@ -571,7 +631,7 @@ const JUDGE = {
       else if (Array.isArray(t.options) && !t.options.includes(value)) wrong.push(`${name} is ${shown}, not one of ${t.options.join(', ')}: ${instead}`)
     }
     if (wrong.length) return { kind: 'wrong', text: wrong.join('; ') }
-    return { kind: 'set', text: `${names.length} set, each of its type` }
+    return { kind: 'set', text: `${names.length} set${key}, each of its type` }
   },
 
   stack(f) {
@@ -580,10 +640,16 @@ const JUDGE = {
     if (s.failed) return { kind: 'failed', text: `status failed: ${s.failed}` }
     const svc = s.json.services
     const ups = up(s)
-    if (!ups.length) return f.wanted ? { kind: 'down', text: `down: ${START}` } : { kind: 'unwanted', text: `not set up (optional): ${SETUP}` }
+    // alone, its one row; down after a reboot is no more to fix than a stack that is down
+    if (aloneNow(s)) {
+      if (!ups.length) return { kind: 'down', text: `${ALONE_SHOWN}, down: what Claude Code sends now is lost; ${inClone(f, START)}` }
+      if (ups[0].whose === 'other') return { kind: 'other', text: `${ALONE_SHOWN}: its port answers, not started by this command: node scripts/grafana.mjs status says which` }
+      return { kind: 'native', text: `${ALONE_SHOWN}, up natively; ${ALONE_KEPT}` }
+    }
+    if (!ups.length) return f.wanted ? { kind: 'down', text: `down: ${inClone(f, START)}` } : { kind: 'unwanted', text: `not set up (optional): ${f.mod?.inside ? CLONE_HOW : SETUP}` }
     if (ups.length < svc.length) {
       return f.wanted
-        ? { kind: 'partial', text: `${ups.length} of ${svc.length} up: ${START}` }
+        ? { kind: 'partial', text: `${ups.length} of ${svc.length} up: ${inClone(f, START)}` }
         : { kind: 'strange', text: `${ups.length} of ${svc.length} of its ports answer, not started by this command: node scripts/grafana.mjs status says which` }
     }
     if (svc.every(x => x.whose === 'docker')) return { kind: 'docker', text: `up under Docker (compose project ${s.json.data?.project})` }
@@ -599,13 +665,14 @@ const JUDGE = {
     // a managed file that is not a JSON object is named, after what the line says
     const unread = f.managed?.unread?.length ? `; ${managedUnreadLine(f.managed.unread)}` : ''
     if (managed) return { kind: 'managed', text: `${managed}${unread}` }
-    const line = exportOf(s)
+    const line = exportOf(s, f)
     return { ...line, text: `${line.text}${unread}` }
   },
 
   records(f) {
     const s = f.status
     if (!s.json) return { kind: 'unknown', text: 'unknown: status gave no answer' }
+    if (aloneNow(s)) return { kind: 'remote', text: `at the remote: ${ALONE_KEPT}` }
     const l = s.json.last
     const word = x => (x.at ? ago(f.now - Date.parse(x.at)) : x.none ? 'none yet' : null)
     if ([l.claude, l.skyggn].every(x => x.unknown === 'Loki is down')) return { kind: 'down', text: 'unknown: the stack is down' }
@@ -625,10 +692,10 @@ const JUDGE = {
     if (!s.json) return { kind: 'unknown', text: `${head}; its answers unknown: status gave no answer` }
     const stackUp = allUp(s)
     if (!w.answers || !w.state) {
-      if (!stackUp) return { kind: 'down', text: `${head}; alloy is down with the stack: ${START}` }
+      if (!stackUp) return { kind: 'down', text: `${head}; alloy is down${aloneNow(s) ? '' : ' with the stack'}: ${inClone(f, START)}` }
       return w.answers
-        ? { kind: 'idle', text: `${head}; alloy on 127.0.0.1:${w.port} has no forwarding running: ${START}` }
-        : { kind: 'silent', text: `${head}; alloy does not answer on 127.0.0.1:${w.port}: ${START}` }
+        ? { kind: 'idle', text: `${head}; alloy on 127.0.0.1:${w.port} has no forwarding running: ${inClone(f, START)}` }
+        : { kind: 'silent', text: `${head}; alloy does not answer on 127.0.0.1:${w.port}: ${inClone(f, START)}` }
     }
     const refused = (w.state.dropped.Unauthenticated ?? 0) + (w.state.dropped.PermissionDenied ?? 0)
     if (refused) return { kind: 'refused', text: `refused: HTTP ${w.state.dropped.Unauthenticated ? '401' : '403'}, ${refused.toLocaleString('en-US')} records dropped: node scripts/grafana.mjs token --yes` }
@@ -655,9 +722,11 @@ const JUDGE = {
 
   bin(f) {
     const b = f.bin
-    if (b.kind === 'none') return { kind: 'none', text: `no skyggn on the PATH (optional): npm link in this folder makes one, ${NPM_LINK}` }
-    if (b.kind === 'this') return { kind: 'this', text: 'skyggn on the PATH runs this folder' }
-    if (b.kind === 'copy') return { kind: 'copy', text: `skyggn on the PATH runs another copy of skyggn, ${tilde(dirname(dirname(b.real)), f.home)}: npm link in this folder takes it over, ${NPM_LINK}` }
+    // a copy installed by name is replaced at an update: npm link is for a clone
+    const at = f.mod?.inside ? 'in a clone' : 'in this folder'
+    if (b.kind === 'none') return { kind: 'none', text: `no skyggn on the PATH (optional): npm link ${at} makes one, ${NPM_LINK}` }
+    if (b.kind === 'this') return { kind: 'this', text: f.mod?.inside ? `skyggn on the PATH runs this folder, which Claude Code replaces at an update: npm link in a clone takes it over, ${NPM_LINK}` : 'skyggn on the PATH runs this folder' }
+    if (b.kind === 'copy') return { kind: 'copy', text: `skyggn on the PATH runs another copy of skyggn, ${tilde(dirname(dirname(b.real)), f.home)}: npm link ${at} takes it over, ${NPM_LINK}` }
     return { kind: 'program', text: `skyggn on the PATH is another program, ${tilde(b.path, f.home)}: npm link here would stop with EEXIST; use node scripts/grafana.mjs` }
   },
 
@@ -701,9 +770,9 @@ const JUDGE = {
     if (!view) {
       return { kind: fixes[0] ?? 'unknown', text: [...out, `gcx config view gave nothing: ${ended(c.view) ? 'its answer is not JSON' : whyNot(c.view, c.ms)}`, ...note].join('; ') }
     }
-    // what was seen with gcx 1.9.1: its config commands look up stats.grafana.org, and
+    // gcx 1.9.1, which the lines below name: its config commands look up stats.grafana.org, and
     // GCX_TELEMETRY=disabled, DO_NOT_TRACK=1, or the key in the user file or in a .gcx.yaml where gcx
-    // runs, stops that; the key in a file given by --config did not
+    // runs, stops that; the key in a file given by --config does not
     if (f.gcxEnv.telemetry === 'disabled') out.push('telemetry disabled by GCX_TELEMETRY')
     else if (f.gcxEnv.dnt === '1') out.push('telemetry disabled by DO_NOT_TRACK')
     else if (f.gcxEnv.config) {
@@ -733,7 +802,7 @@ const JUDGE = {
     const first = e.set[0]
     const kind = { GCX_CONFIG: 'config', GCX_CONTEXT: 'context', GRAFANA_SERVER: 'server', GRAFANA_TOKEN: 'token' }[first] ?? 'override'
     const parts = [refusedHere(e.refusal, e.set.length)]
-    // what gcx 1.9.1 was seen to do with GRAFANA_SERVER, alone and with GRAFANA_TOKEN
+    // what gcx 1.9.1 does with GRAFANA_SERVER, alone and with GRAFANA_TOKEN
     if (e.set.includes('GRAFANA_SERVER')) {
       parts.push(e.set.includes('GRAFANA_TOKEN')
         ? 'with GRAFANA_TOKEN too, gcx 1.9.1 pushes to GRAFANA_SERVER\'s address with that token'
@@ -796,11 +865,13 @@ export async function doctor(io) {
   return lines.some(l => l.fix) ? 1 : 0
 }
 
-// The io of a real run: this process, its environment, and the children's limits, each shortened
-// by SKYGGN_DOCTOR_WAIT_MS when that is set.
+// The io of a real run: this process, its environment, and the children's limits. Both variables are
+// for tests: SKYGGN_DOCTOR_WAIT_MS shortens every child's limit, and SKYGGN_DOCTOR_WAIT_MS_<KEY>
+// (a key of WAITS in capitals, as SKYGGN_DOCTOR_WAIT_MS_STATUS) shortens that child's alone and wins
+// over the first for it, so a test can give one child a short limit and the rest a long one.
 export function ioOf(env = process.env) {
-  const cap = Number(env.SKYGGN_DOCTOR_WAIT_MS)
-  const waits = Object.fromEntries(Object.entries(WAITS).map(([k, ms]) => [k, cap > 0 ? Math.min(ms, cap) : ms]))
+  const capOf = k => [env[`SKYGGN_DOCTOR_WAIT_MS_${k.toUpperCase()}`], env.SKYGGN_DOCTOR_WAIT_MS].map(Number).find(n => n > 0)
+  const waits = Object.fromEntries(Object.entries(WAITS).map(([k, ms]) => [k, Math.min(ms, capOf(k) ?? ms)]))
   return {
     env, platform: process.platform, arch: process.arch, release: release(), node: process.versions.node, cwd: process.cwd(), root: ROOT,
     home: homedir(), uid: process.getuid?.(), fs: realFs, run, readStatus: null, waits, print: line => console.log(line),

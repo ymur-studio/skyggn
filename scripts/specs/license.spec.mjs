@@ -585,7 +585,7 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
   assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, phrase: 'Loki and Tempo' }]), ['NOTICE: Loki and Tempo: allows nothing'])
   assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, why: 'theirs' }]), [`NOTICE: ${entry.phrase}: no why`])
   assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, file: 'NOTICE.md' }]), [`NOTICE.md: ${entry.phrase}: no such file`])
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ file: 'docs/grafana.md', phrase: 'Apache 2.0 license', why: "Alloy's license, which is skyggn's own" }]), ["docs/grafana.md: Apache 2.0 license: allows nothing"])
+  assert.deepEqual(licenseAllowedWrong(FILES, [{ file: 'README.md', phrase: 'Apache-2.0: see [LICENSE]', why: "skyggn's own license" }]), ['README.md: Apache-2.0: see [LICENSE]: allows nothing'])
   // valid: the lock's third-party packages name theirs; the letters inside a longer word; Apache-2.0 under any of its
   // names; BSD alone, a tool's name; a manifest with no license
   assert.ok(FILES.get('package-lock.json').toString('utf8').includes(`"license": "${OTHER}"`))

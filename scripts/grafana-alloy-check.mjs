@@ -6,7 +6,8 @@
 // that holds its data, its config file, its settings file and a made-up token, two stand-ins for a
 // remote of its own and a tee in front of the stack's door, each bound from the start on a loopback
 // port between 39100 and 39199 and held, the stand-ins taking a copy only with that token. Every
-// proof line names the claude build it ran (SKYGGN_CLAUDE, else the PATH's). Then:
+// proof line names the claude build it ran (SKYGGN_CLAUDE, else the PATH's) and ends with the
+// seconds since the proof before it. Then:
 // - Alloy runs from the cache with its usage report off, its HTTP server on loopback, and no
 //   connection that leaves the machine; `status` names it;
 // - the sample session fills every panel of every dashboard that must have data, every target
@@ -89,12 +90,27 @@
 //   what was held reaches the remote once after `up`;
 // - every POST is answered 200 throughout, the tee's included;
 // - a token the remote refuses is seen in `status`;
-// - `down`, then `reset --yes`: nothing is left listening on the stack's ports.
+// - `down`, then `reset --yes`: nothing is left listening on the stack's ports;
+// - Alloy alone (`start --stores off`, its config and settings files new, as a second machine starts
+//   it, sending tools,agents,requests,sessions,usage with label desk): one program runs, the cache's
+//   Alloy, from <data>/conf-alloy/alone.alloy, with profiling and the support bundle off; no store
+//   port listens, the data folder holds no store's, and neither its file nor its environment names a
+//   store, the machine's figures off with machine not shared; every socket is on loopback, every
+//   profiling page answers as a path that does not exist, the support bundle is refused; status
+//   --json is the alone shape, and the queue the one --to has for the same address, user and list
+//   (as Alloy had it with the stores on); the plants, the extras and a tick carrying identity
+//   reach the stand-in as the list carries them, with no identity key or value, no marked word and
+//   nothing of a group not shared, the mark and the label on every resource; the token is in no
+//   printed line, no file of the run but its own, not in Alloy's arguments, environment or any
+//   page of its own; and stop leaves nothing running or listening.
+// `--alone` runs these last proofs alone, with no stack and no claude: only Alloy need be in the cache.
 // The whole run is bounded: past 13 minutes it fails, never skips, at the proof it was at. The stack
 // is stopped and the folder deleted whatever happens, and a stack program the command left running
 // is killed and named. It never downloads: without the stack's binaries and Alloy in the cache it
 // shows as skipped. What it found goes to .ci/grafana-alloy.json, or to the folder given as its
-// argument; on a failure, the stack's logs beside it.
+// argument (with --alone, grafana-alloy-alone.json there, so it never stands in for the whole
+// check's); on a failure, the stack's logs beside it. Each proof there holds `ms`, the time since
+// the proof before it (the first's since the check began), and `afterMs` the time after the last.
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
@@ -107,17 +123,20 @@ import { gunzipSync } from 'node:zlib'
 import { WORKER, asked } from './lib/agents.mjs'
 import { verdict } from './lib/background.mjs'
 import { bashInBackground, sse } from './lib/fake-model.mjs'
-import { ARN, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, STORES_PRESENCE, alikeIn, basic, boundLine, branchesText, branchesWrong, captureLacks, capturedBodies, deliveryWrong, entryNamesIn, extras, familyJudged, familyNamesWrong, gridJudged, gridPoints, gridRequest, gridSums, gridSwing, guardExtras, interrupted, keysByMark, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listJudged, listenOn, literalsWrong, logSaid, marksOf, noneWrong, notJudgedLine, notLanded, outsideAsked, outsideSockets, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairWrong, shapedSignals, shapedTick, skipWhy, stackState, startPlan, storesMarkWrong, storesPresenceTick, strays, sumsOf, sumsWrong, teeRecord, unprovenOf, wordAt, sampleVars } from './lib/grafana-alloy-check.mjs'
+import { ALONE_FILE, ALONE_FLAGS, ARN, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, STORES_PRESENCE, alikeIn, basic, boundLine, branchesText, branchesWrong, captureLacks, capturedBodies, deliveryWrong, entryNamesIn, extras, familyJudged, familyNamesWrong, gridJudged, gridPoints, gridRequest, gridSums, gridSwing, guardExtras, interrupted, keysByMark, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listJudged, listenOn, literalsWrong, logSaid, marksOf, noneWrong, notJudgedLine, notLanded, outsideAsked, outsideSockets, pairWrong, partsWrong, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, heldIn, identityValuesAt, loopbackWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairWrong, shapedSignals, shapedTick, skipWhy, stackState, startPlan, storesMarkWrong, storesPresenceTick, strays, sumsOf, sumsWrong, teeRecord, unprovenOf, wordAt, sampleVars } from './lib/grafana-alloy-check.mjs'
 import { loadBoards } from './lib/dashboard-files.mjs'
-import { MUST_HAVE_DATA, identityWrong, lokiNames, machineWrong, panelsWrong, promNames, rowsOf, settingsFor, sumOf, tempoNames, answersAlone, targetsOf, unfilled } from './lib/grafana-check.mjs'
+import { ASKS_AT_ONCE, MUST_HAVE_DATA, POLL_MS, forwardBatchMs, identityWrong, inOrder, lokiNames, machineWrong, panelsWrong, proofClock, promNames, rowsOf, settingsFor, sumOf, tempoNames, timed, tookSaid, answersAlone, targetsOf, triedSince, unfilled } from './lib/grafana-check.mjs'
 import { demoPayloads } from './lib/grafana-demo.mjs'
-import { ALLOY_CONF, ALLOY_TEMPLATES, FORWARD_BASE, IDENTITY_KEYS, SERVICES, VERSIONS, build, commands, config, groupsOf, identityIn, labelOf, listRefusal, listText, listWords, parseGroups, readContract } from './lib/grafana.mjs'
+import { ALLOY_CONF, ALLOY_TEMPLATES, FORWARD_BASE, IDENTITY_KEYS, SERVICES, VERSIONS, build, commands, config, groupsOf, identityIn, labelOf, listRefusal, listText, listWords, parseGroups, queueDir, readContract } from './lib/grafana.mjs'
 import { expected } from './lib/grafana-model.mjs'
 import { decode, signalOf } from './lib/otlp.mjs'
 import { CLAUDE, startSession, toolsMissing } from './lib/session.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const OUT = process.argv[2] || join(ROOT, '.ci')
+// --alone: the proofs of Alloy alone and no other; any other argument is the folder for the record
+const ALONE_ONLY = process.argv.slice(2).includes('--alone')
+const OUT = process.argv.slice(2).find(a => a !== '--alone') || join(ROOT, '.ci')
+const RECORD = ALONE_ONLY ? 'grafana-alloy-alone.json' : 'grafana-alloy.json'
 const COMMAND = join(ROOT, 'scripts/grafana.mjs')
 mkdirSync(OUT, { recursive: true })
 const wait = ms => new Promise(done => setTimeout(done, ms))
@@ -161,13 +180,16 @@ let ENGINE_VERSION = 'not asked'
 // Everything the command printed, so the token can be looked for in it.
 let printed = ''
 let finishing = false
+// The tear-down's reset runs in a process group of its own (apart), so a stop sent to this check's group
+// never cuts it short.
+let apart = false
 function command(...args) {
-  const r = spawnSync('node', [COMMAND, ...args], { env: env(), encoding: 'utf8', timeout: 240000, stdio: ['ignore', 'pipe', 'pipe'] })
+  const r = spawnSync('node', [COMMAND, ...args], { env: env(), encoding: 'utf8', timeout: 240000, stdio: ['ignore', 'pipe', 'pipe'], detached: apart })
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`
   printed += `$ grafana.mjs ${args.join(' ')}\n${out}`
   // a Ctrl-C reaches the command first: its end is the check's
   if (interrupted(r) && !finishing) finish({ status: 'failed', why: `interrupted during ${args.join(' ')}` })
-  return { code: r.status, out, last: (out.trim() || r.error?.message || `exited ${r.status}`).split('\n').at(-1) }
+  return { code: r.status, out, stdout: r.stdout ?? '', last: (out.trim() || r.error?.message || `exited ${r.status}`).split('\n').at(-1) }
 }
 // share, as the person types it
 const shareTo = (...args) => command('share', ...args)
@@ -183,9 +205,9 @@ let want = ''
 // decoded, with its protobuf bytes (`raw`) for the field walk and the branch it came for (`branch`:
 // the list of the single-group run's path /g/<list>, nogrid <list> for the grid's guard branch at
 // /nogrid/<list>, '' for the remote's own path); in `requests` how many it answered, whatever the
-// answer.
+// answer; in `tried` when each connection it dropped while away came.
 function standIn() {
-  const st = { server: undefined, port: 0, mode: 'ok', got: { logs: [], metrics: [], traces: [] }, keys: [], bodies: [], answers: {}, held: [], requests: 0 }
+  const st = { server: undefined, port: 0, mode: 'ok', got: { logs: [], metrics: [], traces: [] }, keys: [], bodies: [], answers: {}, held: [], requests: 0, tried: [] }
   st.server = createHttp((req, res) => {
     if (st.mode === 'gone') return req.socket.destroy()
     const chunks = []
@@ -218,7 +240,11 @@ function standIn() {
       answer(200)
     })
   })
-  st.server.on('connection', socket => { if (st.mode === 'gone') socket.destroy() })
+  st.server.on('connection', socket => {
+    if (st.mode !== 'gone') return
+    st.tried.push(Date.now())
+    socket.destroy()
+  })
   return st
 }
 // A command holds this process still, and the stand-ins with it: what Alloy sent to one meanwhile
@@ -307,7 +333,9 @@ function cleanUp(failed) {
   if (!work) return []
   if (failed) keepLogs()
   const before = pidsNow()
+  apart = true
   if (existsSync(join(work, 'data'))) command('reset', '--yes')
+  apart = false
   const left = strays(before.filter(p => alive(p.pid)).map(p => ({ ...p, exe: exeOf(p.pid) })), cache)
   for (const p of left) {
     try { process.kill(p.pid, 'SIGKILL') } catch {}
@@ -318,8 +346,9 @@ function cleanUp(failed) {
   work = ''
   return left.map(p => `${p.exe.endsWith(`/${ALLOY.bin}`) ? 'alloy' : p.name} (pid ${p.pid})`)
 }
-// what each proof found, by its name
+// what each proof found, by its name, with the ms it took since the proof before it
 const proofs = {}
+const clock = proofClock(proofs, began)
 // what the lists carry that the capture did not hold: said, never passed
 const unproven = []
 // whether the collector was shown to be Alloy, so its log can be called Alloy's
@@ -334,28 +363,32 @@ function finish(r) {
     r = { ...r, status: 'failed', why: r.status === 'failed' ? `${r.why}; ${said}` : said }
   }
   if (r.status === 'failed' && existsSync(ALLOY_LOG)) r = { ...r, why: `${r.why}${logSaid(ALLOY_LOG, isAlloy())}` }
-  r = { ...r, claude: ENGINE_VERSION, seconds: Math.round((Date.now() - began) / 1000), ...(unproven.length ? { unproven } : {}) }
-  writeFileSync(join(OUT, 'grafana-alloy.json'), JSON.stringify(r, null, 2))
-  console.log(`grafana alloy check: ${r.status}${r.why ? `: ${r.why}` : ''} (claude ${ENGINE_VERSION}, ${r.seconds} s)`)
+  // the proofs' ms and afterMs, the time since the last proof, add up to the run that seconds rounds
+  r = { ...timed({ ...r, claude: ENGINE_VERSION }, { began, done: Date.now(), clock }), ...(unproven.length ? { unproven } : {}) }
+  writeFileSync(join(OUT, RECORD), JSON.stringify(r, null, 2))
+  console.log(`grafana alloy check${ALONE_ONLY ? ' --alone' : ''}: ${r.status}${r.why ? `: ${r.why}` : ''} (claude ${ENGINE_VERSION}, ${r.seconds} s)`)
   process.exit(r.status === 'failed' ? 1 : 0)
 }
 let result
 process.on('uncaughtException', err => finish({ status: 'failed', why: `the check itself broke: ${String(err?.message ?? err)}` }))
 process.on('unhandledRejection', err => finish({ status: 'failed', why: `the check itself broke: ${String(err?.message ?? err)}` }))
-process.on('SIGINT', () => finish({ status: 'failed', why: 'interrupted' }))
-process.on('SIGTERM', () => finish({ status: 'failed', why: 'interrupted' }))
+// a stop of every kind tears the stack down: a Ctrl-C, and the TERM or HUP a run in lanes or a closed
+// terminal sends
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => finish({ status: 'failed', why: 'interrupted' }))
 // finish ends the process
 const end = finish
 // The bound: past it the run fails at the proof it was at, whatever it waits on.
 setTimeout(() => finish({ status: 'failed', why: boundLine(BOUND_MS / 60_000, at), proofs }), BOUND_MS)
 
 if (platform() !== 'linux' || arch() !== 'x64') end({ status: 'skipped', why: `the stack runs on linux x64 only, not ${platform()} ${arch()}` })
-const absent = [...VERSIONS, ALLOY].filter(v => !existsSync(join(cache, v.id, v.bin)))
+// alone needs Alloy and nothing else of the cache
+const absent = [...(ALONE_ONLY ? [] : VERSIONS), ALLOY].filter(v => !existsSync(join(cache, v.id, v.bin)))
 if (absent.length) end({ status: 'skipped', why: skipWhy(absent.map(v => v.id), cache, offset) })
 // the groups' session runs a real claude in tmux: without either that proof alone is left out (the
 // lists are then fed the planted records alone), and the check ends skipped, never passed, naming it
-const noClaude = toolsMissing()
-ENGINE_VERSION = noClaude ? 'none: no claude to ask' : String(spawnSync(CLAUDE, ['--version'], { encoding: 'utf8', timeout: 30000 }).stdout ?? '').trim().split(/\s+/)[0] || 'of unknown version'
+// --alone runs no session, and asks no claude
+const noClaude = ALONE_ONLY ? '' : toolsMissing()
+if (!ALONE_ONLY) ENGINE_VERSION = noClaude ? 'none: no claude to ask' : String(spawnSync(CLAUDE, ['--version'], { encoding: 'utf8', timeout: 30000 }).stdout ?? '').trim().split(/\s+/)[0] || 'of unknown version'
 
 // --- asking the stores and Grafana ---
 
@@ -395,16 +428,17 @@ async function identityNow() {
 }
 // the identity keys the remote got with a run's marks
 const remoteIdentity = run => [...new Set(remote.keys.filter(k => k.mark.startsWith(`${run}-`)).flatMap(k => k.keys).filter(k => IDENTITY_KEYS.test(k)))]
-// Shaped ticks carrying identity; the first and the last carry the run's pair too, its round 0 and 1.
+// Shaped ticks carrying identity, 300 ms apart; the first and the last carry the run's pair too, its
+// round 0 and 1.
 async function identityTicks(run, count) {
   const marks = []
   const t0 = Date.now()
   for (let i = 0; i < count; i++) {
+    if (i) await wait(300)
     const mark = `${run}-${i}`
     marks.push(mark)
     const pair = i === 0 ? { run, round: 0, since: t0 } : i === count - 1 ? { run, round: 1, since: t0 } : undefined
     await Promise.all(Object.entries(shapedIdentityTick(mark, Date.now(), pair)).map(([path, body]) => post(path, body)))
-    await wait(300)
   }
   return marks
 }
@@ -428,13 +462,15 @@ async function localMarks(run) {
   return { logs, metrics, traces }
 }
 
-// Asks until `wrong()` says nothing or the time is up; hands back the last answer.
-async function until(wrong, ms) {
+// Asks until `wrong()` says nothing or the time is up, `every` ms apart; hands back the last answer.
+// A proof of each mark once is judged at the first answer with none missing: a copy that comes
+// after that answer is not seen.
+async function until(wrong, ms, every = POLL_MS) {
   const deadline = Date.now() + ms
   for (;;) {
     const w = await wrong()
     if (!w || Date.now() > deadline) return w
-    await wait(2000)
+    await wait(every)
   }
 }
 
@@ -456,17 +492,27 @@ function post(path, body, { base = OTLP, raw } = {}) {
     req.end(raw ? raw.body : JSON.stringify(body))
   })
 }
-// Shaped ticks, records the contract lists: each a token point, a task and an interaction span.
+// Shaped ticks, records the contract lists: each a token point, a task and an interaction span,
+// `every` ms apart; the last is answered when this hands back its marks. `lastTick` is when the last
+// one was sent.
+let lastTick = 0
 async function ticks(run, from, count, every = 500) {
   const marks = []
   for (let i = from; i < from + count; i++) {
+    if (i > from) await wait(every)
     const mark = `${run}-${i}`
     marks.push(mark)
-    await Promise.all(Object.entries(shapedTick(mark, Date.now())).map(([path, body]) => post(path, body)))
-    await wait(every)
+    lastTick = Date.now()
+    await Promise.all(Object.entries(shapedTick(mark, lastTick)).map(([path, body]) => post(path, body)))
   }
   return marks
 }
+// A remote that is away, tried by Alloy with every tick sent until now: a connection dropped since the
+// last tick, and the forward batch's timeout (grafana/alloy/forward.base.alloy) and one poll's time
+// passed since it, so what came last has been handed to the queue. Asked until 5.5 s after the last
+// tick at most; its answer is not judged, the proof judges what reached the remote.
+const FORWARD_BATCH_MS = forwardBatchMs(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8'))
+const triedAway = st => until(async () => triedSince(st.tried, lastTick, Date.now(), FORWARD_BATCH_MS + POLL_MS), lastTick + 5500 - Date.now())
 // The capture fed to the door again as it was kept, one request at a time: [what was posted, the
 // answers].
 async function replay(captured) {
@@ -483,6 +529,32 @@ function collectorPid() {
   return pid
 }
 const procText = (pid, what) => { try { return readFileSync(`/proc/${pid}/${what}`, 'utf8') } catch { return '' } }
+// A process's environment from /proc's text: { name: value }.
+const envOf = text => Object.fromEntries(text.split('\0').filter(Boolean).map(kv => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]))
+// The queue Alloy had with the stores on, sending tools,agents,requests,sessions,usage to the stand-in
+// as the user: Alloy alone, sending the same to the same, must name it too.
+let fiveQueue = ''
+// The programs of the stack's cache whose command line names `dir`: [{ pid, exe }].
+function programsOf(dir) {
+  const own = `${realpathSync(cache)}/`
+  const out = []
+  for (const p of readdirSync('/proc').filter(x => /^\d+$/.test(x))) {
+    const exe = exeOf(p)
+    if (exe.startsWith(own) && procText(p, 'cmdline').split('\0').some(a => a.includes(dir))) out.push({ pid: Number(p), exe })
+  }
+  return out
+}
+// A process's socket tables (tcp, tcp6, udp, udp6, as /proc shows them) and its sockets' inodes.
+function socketsOf(pid) {
+  const inodes = []
+  try {
+    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+      const m = /^socket:\[(\d+)\]$/.exec((() => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) } catch { return '' } })())
+      if (m) inodes.push(m[1])
+    }
+  } catch {}
+  return { tables: ['tcp', 'tcp6', 'udp', 'udp6'].map(t => procText(pid, `net/${t}`)), inodes }
+}
 function socketsOut(pid) {
   const inodes = []
   try {
@@ -500,21 +572,21 @@ const alloyMetrics = () => fetch(`http://127.0.0.1:${alloyPort}/metrics`, { sign
 
 // a proof left out: said, kept in the result, and the check then ends skipped, never passed
 const skip = (name, why) => {
-  proofs[name] = { status: 'skipped', why: `${name} left out: ${why}` }
-  console.log(`skipped ${name}: ${why} (claude ${ENGINE_VERSION})`)
+  const ms = clock.record(name, { status: 'skipped', why: `${name} left out: ${why}` })
+  console.log(`skipped ${name}: ${why} (claude ${ENGINE_VERSION})${tookSaid(ms)}`)
 }
 // a proof that could not start from the state it needs after an earlier one failed: one line, never
 // passed, never a second fault
 const notJudged = (name, why) => {
-  proofs[name] = { status: 'skipped', why: `${name} ${why}` }
-  console.log(`not judged ${name}: ${why} (claude ${ENGINE_VERSION})`)
+  const ms = clock.record(name, { status: 'skipped', why: `${name} ${why}` })
+  console.log(`not judged ${name}: ${why} (claude ${ENGINE_VERSION})${tookSaid(ms)}`)
 }
-// every line names the claude build the run saw
+// every line names the claude build the run saw, and ends with the time since the proof before it
 const prove = (name, status, why) => {
-  proofs[name] = { status, why }
+  const ms = clock.record(name, { status, why })
   // a failure says where the collector's log is, as it was then
   const log = status === 'failed' ? keepLogs() : ''
-  console.log(`${status.padEnd(7)} ${name}: ${why.split('\n')[0]} (claude ${ENGINE_VERSION})${logSaid(log, isAlloy())}`)
+  console.log(`${status.padEnd(7)} ${name}: ${why.split('\n')[0]} (claude ${ENGINE_VERSION})${logSaid(log, isAlloy())}${tookSaid(ms)}`)
 }
 
 // Both stand-ins' ports and the tee's are bound now and held to the end.
@@ -530,6 +602,26 @@ const TEE = `http://127.0.0.1:${tee.port}`
 setMode(remote, 'gone')
 setMode(second, 'gone')
 work = mkdtempSync(join(tmpdir(), 'skyggn-grafana-alloy-check-'))
+const contract = readContract(ROOT)
+const EVERY = groupsOf(contract).map(g => g.name)
+// a made-up token in a file of mode 600 that ends with a line break, the user beside it
+const token = `alloy-check-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
+const user = '424242'
+const tokenFile = join(work, 'remote.token')
+writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 })
+chmodSync(tokenFile, 0o600)
+const to = address(remote)
+// The word planted in a person's and an agent's words: the folder the session is opened in, a
+// prompt, a task's description, an agent's label, a workflow's name, a report, the API's error text,
+// a tool's parameters. No group sends it.
+const WORD = 'ZQMARKWORD'
+// --alone: the lists held to the contract, then Alloy alone's proofs, and the end
+if (ALONE_ONLY) {
+  const off = literalsWrong(contract, EVERY, [FIVE_LITERAL])
+  if (off) end({ status: 'failed', why: `the check's lists are not the contract's: ${off}`, proofs })
+  await aloneProofs()
+  finish(leftOut(verdict(proofs)))
+}
 
 at = 'up --alloy'
 const up = command('up', '--alloy')
@@ -563,25 +655,27 @@ at = 'dashboards'
   const payloads = demoPayloads({ now: Date.now() })
   const session = JSON.stringify(payloads).match(/"session\.id","value":\{"stringValue":"([^"]+)"/)?.[1] ?? ''
   for (const [kind, path] of [['metrics', '/v1/metrics'], ['traces', '/v1/traces'], ['logs', '/v1/logs']]) for (const body of payloads[kind] ?? []) await post(path, body)
+  // one target of a dashboard, as Grafana is asked for it over the dashboard's own range
+  const askTarget = async (dashboard, { id, panel, target }) => {
+    // a variable still left is named, and the target is not sent
+    const left = unfilled(target)
+    if (left.length) return { id, panel, refId: target.refId, error: '', unfilled: left, rows: 0, sum: 0 }
+    const res = await fetch(`${GRAFANA}/api/ds/query`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ from: dashboard.spec.timeSettings?.from ?? 'now-6h', to: dashboard.spec.timeSettings?.to ?? 'now', queries: [{ intervalMs: 60000, maxDataPoints: 500, ...target }] }),
+    }).catch(err => ({ ok: false, status: String(err.message), json: async () => ({}) }))
+    const body = await res.json().catch(() => ({}))
+    const r = body.results?.[target.refId]
+    return { id, panel, refId: target.refId, error: !res.ok ? r?.error || body.message || `HTTP ${res.status}` : r?.error || '', rows: rowsOf(r), sum: sumOf(r), alone: answersAlone(target.expr ?? target.query) }
+  }
   const pass = async () => {
     const wrong = []
     let count = 0
     for (const dashboard of loadBoards(ROOT)) {
-      const answers = []
-      // every query of every panel the layout places, the sample shown and each store resolved
-      for (const { id, panel, target } of targetsOf(dashboard, session, sampleVars(session))) {
-        // a variable still left is named, and the target is not sent
-        const left = unfilled(target)
-        if (left.length) { answers.push({ id, panel, refId: target.refId, error: '', unfilled: left, rows: 0, sum: 0 }); count++; continue }
-        const res = await fetch(`${GRAFANA}/api/ds/query`, {
-          method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({ from: dashboard.spec.timeSettings?.from ?? 'now-6h', to: dashboard.spec.timeSettings?.to ?? 'now', queries: [{ intervalMs: 60000, maxDataPoints: 500, ...target }] }),
-        }).catch(err => ({ ok: false, status: String(err.message), json: async () => ({}) }))
-        const body = await res.json().catch(() => ({}))
-        const r = body.results?.[target.refId]
-        answers.push({ id, panel, refId: target.refId, error: !res.ok ? r?.error || body.message || `HTTP ${res.status}` : r?.error || '', rows: rowsOf(r), sum: sumOf(r), alone: answersAlone(target.expr ?? target.query) })
-        count++
-      }
+      // every query of every panel the layout places, the sample shown and each store resolved,
+      // ASKS_AT_ONCE at a time, the answers in the targets' order
+      const answers = await inOrder(targetsOf(dashboard, session, sampleVars(session)), ASKS_AT_ONCE, t => askTarget(dashboard, t))
+      count += answers.length
       wrong.push(...panelsWrong(dashboard.name, answers))
     }
     return { wrong, count }
@@ -614,8 +708,6 @@ at = 'machine'
 
 // Forwarding to the stand-in, with a token in a file of mode 600 that ends with a line break, every
 // group sent.
-const contract = readContract(ROOT)
-const EVERY = groupsOf(contract).map(g => g.name)
 // the lists the check runs, as its own literals: the contract and parseGroups must hand back the same,
 // or the model and the rendering would meet on a wrong list and agree
 {
@@ -631,14 +723,8 @@ const EVERY = groupsOf(contract).map(g => g.name)
     end({ status: 'failed', why: off, proofs })
   }
 }
-const token = `alloy-check-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
-const user = '424242'
-const tokenFile = join(work, 'remote.token')
-writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 })
-chmodSync(tokenFile, 0o600)
 want = basic(user, token)
 setMode(remote, 'ok')
-const to = address(remote)
 const forwardTo = st => command('start', '--to', address(st), '--user', user, '--token-file', tokenFile, '--share', listText(EVERY), '--yes')
 // The state a proof starts from, as the saved config file says it (stackState).
 const stateNow = () => stackState((() => { try { return JSON.parse(readFileSync(join(work, 'grafana.json'), 'utf8')) } catch { return {} } })())
@@ -754,10 +840,10 @@ at = 'the label'
   const sendLabeled = async (run, count, instance) => {
     const marks = []
     for (let i = 0; i < count; i++) {
+      if (i) await wait(300)
       const mark = `${run}-${i}`
       marks.push(mark)
       await Promise.all(Object.entries(labelTick(mark, Date.now(), instance)).map(([path, body]) => post(path, body)))
-      await wait(300)
     }
     return marks
   }
@@ -810,8 +896,6 @@ at = 'the label'
     wrong = came || labelWrong(sinceAt(from), KEY, 'desk', { signals: ['metrics', 'logs', 'traces'], services: ['claude-code', 'skyggn', 'machine'] })
     if (wrong) wrong = `at every group with label desk: ${wrong}`
   }
-  if (!wrong) wrong = await until(() => landed(sent.filter(m => m.startsWith('labt-'))), 90000)
-  if (!wrong) wrong = await stores()
   // none set: a sender's own service.instance.id is not kept, and nothing is added
   if (!wrong) {
     const off = command('label', '--none')
@@ -836,7 +920,7 @@ at = 'the label'
       setMode(remote, 'gone')
       const first = await ticks('labq', 0, 4)
       // Alloy has tried the remote and holds what came
-      await wait(5000)
+      await triedAway(remote)
       const pids = storePids()
       const change = command('label', 'desk-2')
       const then = change.code === 0 ? await ticks('labq', 4, 4) : []
@@ -865,16 +949,16 @@ at = 'the label'
     wrong = wrong || labelWrong(sinceAt(from).filter(ofRun), KEY, undefined)
     if (wrong) wrong = `after label --none: ${wrong}`
   }
+  // the stores asked about the label last, once each holds what was sent under desk: the steps above
+  // do not wait on the stores meanwhile
+  if (!wrong) wrong = await until(() => landed(sent.filter(m => m.startsWith('labt-'))), 90000)
+  if (!wrong) wrong = await stores()
   if (wrong) prove('the label', 'failed', wrong)
   else prove('the label', 'passed', `label desk restarted alloy alone: with every group sent every record the remote got carried ${KEY} = desk (Claude Code's metrics, events and spans, skyggn's task, the shaped ticks and the machine's figures), and once the stores held what was sent under it, none answered for it (Prometheus's series and target_info, Loki's service_instance_id, Tempo's resource attribute); with none set, records carrying a sender's own ${KEY} reached the remote without it; ${partsSaid}, and label desk-2 said nothing of a queue left behind; after label --none the remote got no ${KEY}`)
 }
 
 // --- the groups, on a real claude, through the tee ---
 
-// The word planted in a person's and an agent's words: the folder the session is opened in, a
-// prompt, a task's description, an agent's label, a workflow's name, a report, the API's error text,
-// a tool's parameters. No group sends it.
-const WORD = 'ZQMARKWORD'
 const wantEvery = expected(contract, EVERY)
 // what the check posted through the tee beside the sessions, each [what, answer]
 let plantAnswers = []
@@ -995,7 +1079,7 @@ async function entrySession() {
   }
   const id = (await lokiRange(`{service_name="skyggn", event_name="session"} | project="${WORD}-entry"`, '1000')).data?.result?.[0]?.stream?.session_id
   if (!id) throw new Error(`Loki holds no session record of the project ${WORD}-entry`)
-  // Loki refuses a selector of negative matchers alone (from its docs): every name, skyggn's left out after
+  // Loki refuses a selector of negative matchers alone: every name, skyggn's left out after
   const names = await until(async () => (entryNamesIn(await lokiRange(`{service_name=~".+"} | session_id="${id}"`, '1000')).length ? '' : 'not yet'), 30000)
     .then(async () => entryNamesIn(await lokiRange(`{service_name=~".+"} | session_id="${id}"`, '1000')))
   return { id, names, version: ENGINE_VERSION }
@@ -1186,7 +1270,12 @@ async function listRun(typed, { label } = {}) {
   const r = shareTo(typed, '--yes')
   if (r.code !== 0) return `share ${typed} --yes failed: ${r.last}`
   await turn()
-  // the new list in force: a shaped tick reaches the stores, and the remote on each signal the list carries
+  // the queue Alloy is handed with the stores on, for Alloy alone's to be held to
+  if (typed === FIVE_LITERAL[0]) fiveQueue = envOf(procText(collectorPid(), 'environ')).SKYGGN_GRAFANA_FORWARD_QUEUE_DIR ?? ''
+  // the new list in force: a shaped tick reaches the stores, and the remote on each signal the list
+  // carries. The capture is fed again only once the stores hold the tick: fed sooner, it can share
+  // the tick's batch to a store, and a batch the store refuses (Prometheus can answer 400 to one that
+  // holds replayed points) is dropped whole, the tick with it.
   const mark = `glist${++listRuns}`
   const marks = await ticks(mark, 0, 1)
   const signals = shapedSignals(want)
@@ -1221,6 +1310,8 @@ if (!(await readyFor('none', { url: to }))) {
   if (r.code !== 0) wrong = `share none failed: ${r.last}`
   else {
     const marks = await ticks('gnone', 0, 1)
+    // the tick in the stores before the capture is fed again: fed sooner, the capture can share the
+    // tick's batch to a store, and a batch the store refuses is dropped whole, the tick with it
     const ticked = !(await until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000))
     const { answers } = await replay(captured)
     const refused = answers.filter(a => a !== '200')
@@ -1396,7 +1487,7 @@ if (!(await readyFor('a change of list', { list: EVERY, label: undefined, url: t
   setMode(remote, 'gone')
   const queued = await ticks('lvq', 0, 6)
   // Alloy has tried the remote and holds what came
-  await wait(5000)
+  await triedAway(remote)
   const narrow = shareTo('usage,sessions', '--yes')
   const said = narrow.out.split('\n').find(l => l.includes(`for ${to} as ${user} (${listWords(EVERY)}) stays in `) && l.includes(`share ${listText(EVERY)} sends it`)) ?? ''
   // what the Alloy of before sent in its last moment met a remote that was away: it is dropped here,
@@ -1430,7 +1521,7 @@ if (!(await readyFor('two remotes', { url: to }))) {
   setMode(remote, 'gone')
   const forFirst = await ticks('two', 0, 6)
   // Alloy has tried the first and holds what came for it
-  await wait(5000)
+  await triedAway(remote)
   setMode(second, 'ok')
   const move = forwardTo(second)
   const said = move.out.split('\n').find(l => l.includes(`for ${first}`) && l.includes(`start --to ${first}`)) ?? ''
@@ -1506,10 +1597,11 @@ at = 'a refused token'
 {
   want = basic(user, 'not-the-token')
   await ticks('refused', 0, 3)
+  // every 2 s: status runs through spawnSync, which holds the stand-in that must refuse the token
   const shown = await until(async () => {
     const status = command('status')
     return /^ +refused +the token\b/m.test(status.out) ? '' : status.out.trim().split('\n').join(' / ')
-  }, 60000)
+  }, 60000, 2000)
   if (shown) prove('a refused token', 'failed', `status does not show the remote refusing the token after ${remote.answers[401] ?? 0} refusals: ${shown}`)
   else prove('a refused token', 'passed', `the remote refused the token ${remote.answers[401]} times, and status says so`)
 }
@@ -1540,4 +1632,136 @@ at = 'down and reset'
   else prove('down and reset', 'passed', `down stopped the stack and reset --yes deleted its data: none of its ${all.length} ports is listening`)
 }
 
+// Alloy alone, as a second machine starts it: the stack down and its data gone, the check's config and
+// settings files new. Judged only once down and reset passed: before it, the stack may still run here.
+if (proofs['down and reset']?.status === 'passed') {
+  for (const f of ['grafana.json', 'settings.json', 'data']) rmSync(join(work, f), { recursive: true, force: true })
+  await aloneProofs()
+} else notJudged('alone runs', 'down and reset failed before it, so the stack may still run on these ports')
+
 finish(leftOut(verdict(proofs)))
+
+// --- Alloy alone: the stores off ---
+
+// `start --stores off` to the stand-in with tools,agents,requests,sessions,usage and label desk, then
+// four proofs: alone runs (the program, its file, flags, environment, ports, sockets and pages,
+// status --json and the queue), alone sends (what reaches the stand-in), the token alone (the token
+// only in its file) and alone stops. The stack's other programs are never started.
+async function aloneProofs() {
+  const [typed, list] = FIVE_LITERAL
+  const label = 'desk'
+  const data = join(work, 'data')
+  const file = join(data, ALLOY_CONF, ALONE_FILE)
+  const alloy = realpathSync(join(cache, ALLOY.id, ALLOY.bin))
+  const wantAlone = expected(contract, list)
+  // the stand-in takes the token again, whatever an earlier proof left it wanting
+  want = basic(user, token)
+  if (remote.mode !== 'ok') { await turn(); setMode(remote, 'ok') }
+  at = 'alone runs'
+  const start = command('start', '--stores', 'off', '--to', to, '--user', user, '--token-file', tokenFile, '--share', typed, '--label', label, '--yes')
+  const pid = (() => { try { return collectorPid() } catch { return 0 } })()
+  const programs = programsOf(work)
+  for (const p of programs) seenPids.set(p.pid, 'otelcol')
+  if (start.code !== 0 || !pid) {
+    prove('alone runs', 'failed', `start --stores off did not start alloy alone: ${start.last}`)
+    for (const name of ['alone sends', 'the token alone', 'alone stops']) notJudged(name, 'alone runs failed before it: alloy alone did not start')
+    return
+  }
+  const args = procText(pid, 'cmdline').split('\0').filter(Boolean)
+  const vars = envOf(procText(pid, 'environ'))
+  const busy = []
+  for (const [key, port] of Object.entries(cfg.ports)) if (key !== 'otlpHttp' && key !== 'otlpGrpc' && !(await free(port))) busy.push(`${key} ${port}`)
+  const { tables, inodes } = socketsOf(pid)
+  const sockets = loopbackWrong(tables, inodes)
+  const page = async path => {
+    try {
+      const r = await fetch(`http://127.0.0.1:${alloyPort}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
+      return { path, status: r.status, body: Buffer.from(await r.arrayBuffer()) }
+    } catch (err) {
+      return { path, error: err.name }
+    }
+  }
+  const none = await page('/no-such-page-of-the-alloy-check')
+  const profiles = []
+  for (const p of PROFILE_PATHS) profiles.push(await page(p))
+  const support = await page(SUPPORT_PATH)
+  const st = command('status', '--json')
+  const doc = (() => { try { return JSON.parse(st.stdout) } catch { return null } })()
+  const queue = vars.SKYGGN_GRAFANA_FORWARD_QUEUE_DIR ?? ''
+  // with the stores on, Alloy had this queue for the same address, user and list (the lists' proof);
+  // --alone runs no such proof, and holds it to the folder --to names
+  const toQueue = fiveQueue || queueDir({ data }, { url: to, user, share: list })
+  const wrong = aloneRunWrong({
+    programs, pid, alloy, args, file, env: vars, machine: list.includes('machine'), busy, sockets, profiles, none, support, doc, list, label, queue, toQueue, queueHere: existsSync(queue),
+    conf: existsSync(join(data, ALLOY_CONF)) ? readdirSync(join(data, ALLOY_CONF)).sort() : [],
+    entries: existsSync(data) ? readdirSync(data).sort() : [],
+    text: existsSync(file) ? readFileSync(file, 'utf8') : '',
+  })
+  const shown = p => `${p.status}${p.status >= 200 && p.status <= 299 ? ', the page of a path that does not exist' : ''}`
+  if (wrong) prove('alone runs', 'failed', wrong)
+  else prove('alone runs', 'passed', `start --stores off runs one program, ${ALLOY.id} from the cache, from ${file} (the rendered folder's one file, naming no store) with ${ALONE_FLAGS.join(' ')}; no store port listens and the data folder holds no store's (${readdirSync(data).sort().join(', ')}); its environment names no store and says SKYGGN_GRAFANA_MACHINE=off, machine not shared; its ${sockets.count} sockets are on loopback; ${profiles.map(p => p.path).join(', ')} answer ${[...new Set(profiles.map(shown))].join(' and ')}, ${SUPPORT_PATH} answers ${support.status}; status --json reads stores off, one service, alloy alone, up, no store data kept, keeps and last null, nothing unlisted; the queue ${queue} is the one --to has for this address, user and list${fiveQueue ? ', as Alloy had it with the stores on' : ''}`)
+
+  // what the stand-in gets: the plants, the extras and a tick carrying identity, posted to the door
+  at = 'alone sends'
+  {
+    const from = remote.bodies.length
+    const kept = aloneCapture(WORD, Date.now())
+    const keptB = capturedBodies(kept)
+    const { answers } = await replay(kept)
+    const refused = answers.filter(a => a !== '200')
+    // presence first, then a little more for what should not come
+    if (!refused.length) await until(async () => (recordsMissing(sinceAt(from), keptB, wantAlone, contract).length ? 'not yet' : ''), 60000)
+    await wait(5000)
+    const got = sinceAt(from)
+    const lacks = captureLacks(keptB)
+    const values = identityValuesAt(got)
+    const why = refused.length ? `the records posted to alloy alone's door were answered ${[...new Set(refused)].join(', ')}`
+      : lacks.length ? `what was posted lacks what the absences are judged by: ${lacks.join(', ')}`
+        : listJudged(got, { contract, list, want: wantAlone, captured: keptB, label, word: WORD, where: 'alloy alone' }) || (values.length ? `an identity value reached the remote: ${values.slice(0, 4).join('; ')}` : '')
+    const off = EVERY.filter(g => !list.includes(g))
+    if (why) prove('alone sends', 'failed', why)
+    else prove('alone sends', 'passed', `the plants, the extras and a tick carrying identity on every part, ${kept.length} requests posted to alloy alone's door, reached the stand-in as share ${typed} with label desk carries them, field by field: every record and key of them the list carries, and no identity key or value, no marked word, nothing of ${listWords(off)}, which are not shared, nor what the list holds back; ${contract.mark.key} ${wantAlone.mark.value} and ${contract.label.key} desk on every resource`)
+  }
+
+  // the token only in its file: every printed line, every file of the run but its own, Alloy's
+  // arguments and environment, and every page of Alloy's own (its components, each one's, /metrics,
+  // /-/ready and /)
+  at = 'the token alone'
+  {
+    const places = { 'a printed line': printed, "Alloy's arguments": procText(pid, 'cmdline'), "Alloy's environment": procText(pid, 'environ') }
+    const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []))
+    for (const f of walk(work).filter(f => f !== tokenFile && statSync(f).size < 4e6)) places[f.slice(work.length + 1)] = readFileSync(f, 'latin1')
+    let pages = 0
+    let unread = ''
+    try {
+      // each page as alone runs asked it, a page that did not answer the end of the reading
+      const get = async path => { const p = await page(path); if (p.error) throw new Error(`${path} did not answer (${p.error})`); return p.body.toString('utf8') }
+      const listed = await get('/api/v0/web/components')
+      places["Alloy's page /api/v0/web/components"] = listed
+      for (const path of [...JSON.parse(listed).map(c => `/api/v0/web/components/${c.localID}`), '/metrics', '/-/ready', '/']) places[`Alloy's page ${path}`] = await get(path)
+      pages = Object.keys(places).filter(k => k.startsWith("Alloy's page ")).length
+    } catch (err) {
+      unread = err.message
+    }
+    const found = heldIn(places, [token, Buffer.from(`${user}:${token}`).toString('base64')])
+    if (unread || pages < 5) prove('the token alone', 'failed', `Alloy's own pages could not be read: ${unread || `${pages} pages`}`)
+    else if (found.length) prove('the token alone', 'failed', `the token, plain or as the Basic header carries it, is in ${found.join(', ')}`)
+    else prove('the token alone', 'passed', `the token, plain or as the Basic header carries it, is in none of ${Object.keys(places).length} places: every printed line, every file of the run but its own, Alloy's arguments and environment, and ${pages} pages of Alloy's own (its components, each one's, /metrics, /-/ready and /)`)
+  }
+
+  // stop: nothing of the run left running or listening
+  at = 'alone stops'
+  {
+    const t0 = Date.now()
+    const stop = command('stop')
+    const took = Date.now() - t0
+    const left = programsOf(work)
+    const open = []
+    for (const p of [cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort]) if (!(await free(p))) open.push(p)
+    if (stop.code !== 0) prove('alone stops', 'failed', `stop failed: ${stop.last}`)
+    else if (!/^stopped alloy$/m.test(stop.out)) prove('alone stops', 'failed', `stop did not say it stopped alloy: ${stop.out.trim().split('\n').join(' / ')}`)
+    else if (left.length) prove('alone stops', 'failed', `still running after stop: ${left.map(p => `${p.exe} (pid ${p.pid})`).join(', ')}`)
+    else if (open.length) prove('alone stops', 'failed', `still listening after stop: ${open.join(', ')}`)
+    else prove('alone stops', 'passed', `stop stopped alloy in ${(took / 1000).toFixed(1)} s: no program of the cache runs from the run's folder, and the door's ports and Alloy's own (${[cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort].join(', ')}) are free`)
+  }
+}

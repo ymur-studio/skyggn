@@ -9,10 +9,11 @@ export function typesBuild(source) {
 }
 
 // The stage, from the engine's version, its types' and whether tsc found nothing. A clean run
-// against another build's types says nothing of this engine: skipped, never passed.
-export function typeCheckStage({ engine, types, isClean }) {
+// against another build's types says nothing of this engine: skipped, never passed. A failure
+// names `log`, where tsc's words were kept.
+export function typeCheckStage({ engine, types, isClean, log = '.ci/tsc.log' }) {
   const whose = types ? `Claude Code ${types}'s types` : 'types that name no build'
-  if (!isClean) return { status: 'failed', why: `with ${whose}: see .ci/tsc.log` }
+  if (!isClean) return { status: 'failed', why: `with ${whose}: see ${log}` }
   if (types && types === engine) return { status: 'passed', why: `with ${whose}` }
   return { status: 'skipped', why: `clean with ${whose}, but the engine is ${engine || 'unknown'}: run the terminal check, or load the mod once on this build` }
 }

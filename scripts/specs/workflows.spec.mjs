@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { WORKER, asked } from '../lib/agents.mjs'
-import { NAME, OTHER, SESSIONS, STALL_MS, THROTTLED_AFTER_MS, launchOf, outcome, pickedOn, runRow, scriptOf, worker } from '../lib/workflows.mjs'
+import { NAME, OTHER, SESSIONS, STALL_MS, THROTTLED_AFTER_MS, WORKFLOWS, atOnce, inTurns, launchOf, outcome, pickedOn, runRow, scriptOf, worker, workflowsScreen } from '../lib/workflows.mjs'
 
 // A screen as tmux hands it over: Claude Code's own text left of the bar, the pane right of it.
 const screen = (pane, left = []) => pane.map((row, i) => `${(left[i] ?? '').padEnd(70)}│${row}`).join('\n')
@@ -177,6 +177,50 @@ test('the workflow Claude Code\'s own list has picked is read off its own lines,
   assert.equal(pickedOn('❯ SKYGGN-MAIN go\n● ok'), null)
 })
 
+// Two workflows at work and the prompt under them, as a terminal draws it: Claude Code's own text
+// left of the bar, the pane right of it, then the prompt between two rules, holding `held`.
+const PROMPTED = held => [
+  ...screen(['● ▸ ⟁ fake-audit 1/1    0 39s', '● ▸ ⟁ sweep 1/1         0 38s', '', '◈ fake-audit 1/1 · sweep 1/1  [ open ]  [-]'], ['❯ SKYGGN-MAIN go', '', '● Workflow(One fake worker)', '  ⎿  Running in background · /workflows to monitor and save']).split('\n'),
+  '─'.repeat(110),
+  `❯ ${held}`,
+  '─'.repeat(110),
+  '  ⏸ manual mode on · ? for shortcuts',
+  '  ◯ fake-audit  ▱▱▱▱▱▱▱▱▱▱  0/1 · 41s · ↓ 2 tokens',
+].join('\n')
+
+test('what the screen shows once /workflows was typed: the workflows screen open, the line still in the prompt, or an empty prompt and no such screen', () => {
+  assert.equal(WORKFLOWS, '/workflows')
+  // open: the list, a workflow's own screen, and its hint on newer builds
+  assert.equal(workflowsScreen(LISTED), 'open')
+  assert.equal(workflowsScreen(ITS_OWN_SCREEN), 'open')
+  assert.equal(workflowsScreen(ITS_OWN_SCREEN.replace('x stop workflow', 'x to stop workflow')), 'open')
+  // the line still in the prompt, its Enter not taken; with a space after the mark, or none at all
+  assert.equal(workflowsScreen(PROMPTED('/workflows')), 'typed')
+  assert.equal(workflowsScreen(PROMPTED('/workflows').replace('❯ /', '❯ /')), 'typed')
+  // an empty prompt and no workflows screen: the transcript's `/workflows to monitor` is no prompt
+  assert.equal(workflowsScreen(PROMPTED('')), 'gone')
+  assert.equal(workflowsScreen(PROMPTED('').replace('❯ ', '❯')), 'gone')
+  // neither: the prompt holds other words or a part of the line, or no prompt stands under a rule
+  for (const held of ['/workflow', '/workflowss', 'SKYGGN-MAIN go']) assert.equal(workflowsScreen(PROMPTED(held)), null, held)
+  assert.equal(workflowsScreen(PROMPTED('').replace(`${'─'.repeat(110)}\n❯`, '\n❯')), null)
+  assert.equal(workflowsScreen('❯ /workflows\n● ok'), null)
+  // the transcript left of the pane, under a rule of its own, holds the pane's words too: no prompt of the line
+  assert.equal(workflowsScreen(screen(['● ▸ ⟁ sweep 1/1', ''], ['─────', '❯ /workflows'])), null)
+})
+
+test('the check makes the move again only by what the screen plainly shows: Enter for the line in the prompt, the line at an empty prompt', () => {
+  const source = readFileSync(new URL('../workflow-check.mjs', import.meta.url), 'utf8')
+  const opens = /^async function openWorkflows\(s\) \{\n([^]*?)\n\}$/m.exec(source)?.[1] ?? ''
+  for (const line of ["  if (shows === 'typed') s.keys('Enter')", "  else if (shows === 'gone') await s.type(WORKFLOWS)", '  const shows = await plainly(s)']) assert.ok(opens.includes(line), line)
+  // the line is typed at the start and at most once more
+  assert.equal(opens.split('s.type(WORKFLOWS)').length - 1, 2)
+  // two looks agree only on a screen that changed between them: a still screen may be an engine that has not read its keys
+  const looks = /^async function plainly\(s\) \{\n([^]*?)\n\}$/m.exec(source)?.[1] ?? ''
+  assert.ok(looks.includes("    if (now === 'open' || (now === before && next !== shot)) return now"), looks)
+  assert.match(source, /^const SCREEN_MS = 30000$/m)
+  assert.ok(/^async function stopFrom\(s, where, name = NAME\) \{\n[^]*?\n {2}await openWorkflows\(s\)\n/m.test(source))
+})
+
 // A session on the list that the check could not run would end with no result, and one the
 // check runs off the list would never be counted.
 test('the sessions on the list are the ones the check runs', () => {
@@ -209,4 +253,91 @@ test('what several sessions show together is said only when all of them ran', ()
   const some = outcome(passed(['retried', 'screen-shells', 'pane-shells', 'pane-retried'])).why
   assert.match(some, /^4 of 4 sessions, with a fake model: two agents .* ended ✓; each agent's own shell then read □, with its process gone; pane-retried held$/)
   assert.doesNotMatch(some, /■ with clear|script failed/)
+})
+
+test('the check runs as many sessions at a time as the processors less one, at least one and never more than there are', () => {
+  const said = [1, 2, 3, 4, 9, 10, 16, 64].map(processors => [processors, atOnce(processors)])
+  assert.deepEqual(said, [[1, 1], [2, 1], [3, 2], [4, 3], [9, 8], [10, 9], [16, 9], [64, 9]])
+  assert.equal(SESSIONS.length, 9)
+  assert.equal(atOnce(4, 2), 2)
+  // a count that is no whole number: at least one all the same
+  assert.deepEqual([NaN, undefined, 0, 2.5].map(processors => atOnce(processors)), [1, 1, 1, 1])
+  // The check asks node how many processors it may use, which follows a processor mask, and each
+  // session's time limit is set as it starts.
+  const source = readFileSync(new URL('../workflow-check.mjs', import.meta.url), 'utf8')
+  assert.match(source, /^const result = missing \? \{ status: 'skipped', why: missing \} : outcome\(await inTurns\(SESSIONS, atOnce\(availableParallelism\(\)\), apart\)\)$/m)
+  const apart = /^function apart\(name\) \{\n([^]*?)\n\}$/m.exec(source)?.[1] ?? ''
+  assert.ok(apart.includes('}, LIMIT_MS)') && apart.includes('      done(proof)'), apart)
+})
+
+// Lets every promise that can settle settle.
+const settled = () => new Promise(resolve => setImmediate(resolve))
+
+test('sessions in turns: never more than the count at once, the next as soon as one ends, in order, each kept by its name with its seconds', async () => {
+  const names = ['a', 'b', 'c', 'd', 'e']
+  const started = []
+  const end = {}
+  let running = 0
+  let most = 0
+  let clock = 0
+  const run = name => new Promise((resolve, reject) => {
+    started.push(name)
+    most = Math.max(most, ++running)
+    end[name] = (why, thrown = false) => {
+      running--
+      if (thrown) reject(new Error(why))
+      else resolve({ status: why === 'held' ? 'passed' : 'failed', why })
+    }
+  })
+  const all = inTurns(names, 2, run, () => clock)
+  await settled()
+  assert.deepEqual(started, ['a', 'b'])
+  // b fails, and c starts at once while a works on.
+  clock = 3000
+  end.b('b broke')
+  await settled()
+  assert.deepEqual(started, ['a', 'b', 'c'])
+  // c throws, and d starts all the same.
+  clock = 5400
+  end.c('c threw', true)
+  await settled()
+  assert.deepEqual(started, ['a', 'b', 'c', 'd'])
+  clock = 7600
+  end.a('held')
+  await settled()
+  assert.deepEqual(started, names)
+  end.d('held')
+  await settled()
+  clock = 9000
+  end.e('held')
+  const proofs = await all
+  assert.equal(most, 2)
+  assert.deepEqual(Object.keys(proofs), names)
+  assert.deepEqual(proofs, {
+    a: { status: 'passed', why: 'held', seconds: 8 },
+    b: { status: 'failed', why: 'b broke', seconds: 3 },
+    c: { status: 'failed', why: 'c threw', seconds: 2 },
+    d: { status: 'passed', why: 'held', seconds: 2 },
+    e: { status: 'passed', why: 'held', seconds: 1 },
+  })
+  // The check's own outcome takes the seconds beside each proof and names the failed ones.
+  assert.equal(outcome(proofs).why, 'b: b broke; c: c threw')
+})
+
+test('sessions in turns: with room for all, all start at once; with a count below one, or no number, one at a time', async () => {
+  for (const [count, atFirst] of [[9, 3], [64, 3], [0, 1], [NaN, 1]]) {
+    const started = []
+    const end = []
+    const all = inTurns(['x', 'y', 'z'], count, name => new Promise(resolve => {
+      started.push(name)
+      end.push(() => resolve({ status: 'passed', why: name }))
+    }), () => 0)
+    await settled()
+    assert.equal(started.length, atFirst, `count ${count}`)
+    while (end.length) {
+      end.shift()()
+      await settled()
+    }
+    assert.deepEqual(await all, { x: { status: 'passed', why: 'x', seconds: 0 }, y: { status: 'passed', why: 'y', seconds: 0 }, z: { status: 'passed', why: 'z', seconds: 0 } })
+  }
 })

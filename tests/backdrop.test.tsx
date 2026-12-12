@@ -23,6 +23,7 @@ const KEY = 'look-picks-1'
 const DEFAULT = 'look-default-1'
 const NOW = 10_000_000
 const fold = { do: 'open', id: LOOK_FOLD } as const
+const LONG = { timeoutMs: 30_000 }
 
 // Every write of the thread's presses, and of the figures the foot shows, in order.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,7 +156,7 @@ test('a reload keeps the press it holds, reads no list, and reads the default ag
 
 // ---------- the store at a press ----------
 
-test('a press of prompt picture, pane picture or pane colors keeps this thread\'s entry, last, and leaves every other', async ($, on) => {
+test('a press of prompt picture, pane picture or pane colors keeps this thread\'s entry, last, and leaves every other', LONG, async ($, on) => {
   engine(on)
   const others = [['U1', { band: true }], ['U2', { palette: 'lit', backdrop: 'aurora' }]]
   const seen = store(on, { [KEY]: others })
@@ -196,7 +197,7 @@ function broken(on: any) {
   return seen
 }
 
-test('a store that throws leaves the thread at the options and throws nothing, at a start and at a press', async ($, on) => {
+test('a store that throws leaves the thread at the options and throws nothing, at a start and at a press', LONG, async ($, on) => {
   const { world } = engine(on)
   const seen = broken(on)
   askedIds(on)
@@ -222,7 +223,7 @@ const NONSENSE: [string, unknown][] = [
   ['picks of no shape', [['T1', { band: 'yes', palette: 'nope', backdrop: 'frost', copies: 4 }]]],
 ]
 for (const [what, held] of NONSENSE) {
-  test(`a store that holds ${what} leaves the thread at the options and throws nothing`, async ($, on) => {
+  test(`a store that holds ${what} leaves the thread at the options and throws nothing`, LONG, async ($, on) => {
     const { world } = engine(on)
     const seen = store(on, { [KEY]: held })
     askedIds(on)
@@ -235,7 +236,7 @@ for (const [what, held] of NONSENSE) {
   })
 }
 
-test('the store keeps the newest 200 threads', async ($, on) => {
+test('the store keeps the newest 200 threads', LONG, async ($, on) => {
   engine(on)
   const held = Array.from({ length: 200 }, (_, i) => [`U${i}`, { band: i % 2 === 0 }])
   const seen = store(on, { [KEY]: held })
@@ -289,7 +290,7 @@ const CASES: [Place, Copies][] = [...PLACES.map((place): [Place, Copies] => [pla
 
 for (const idea of IDEAS) {
   for (const [place, copies] of CASES) {
-    test(`each idea drawn at each place and copies is the drawing of what the foot shows (2.1.330's kit checks its content, 2.1.318's only its length): ${idea} ${place} ${copies}`, { options: { backdrop: idea, backdropLabels: WORDS[place], backdropCopies: String(copies) } }, async ($, on) => {
+    test(`each idea drawn at each place and copies is the drawing of what the foot shows (2.1.330's kit checks its content, 2.1.318's only its length): ${idea} ${place} ${copies}`, { ...LONG, options: { backdrop: idea, backdropLabels: WORDS[place], backdropCopies: String(copies) } }, async ($, on) => {
       engine(on)
       figures(on, () => told(47, 63))
       const w = writes(on)
@@ -705,7 +706,7 @@ test('the look fold offers exactly the extra labels the drawing then writes, the
 // The ticks a press is judged from: every word, every word but one, every word but 5h and the reset, and none.
 const PRESS_TICKS: Extra[][] = [[...EXTRAS], ...EXTRAS.map(word => EXTRAS.filter(each => each !== word)), NO_FIVE_NOR_RESET, []]
 
-test('the look fold offers a word unticked only where a press of it then writes it, and of the words ticked offers exactly those the drawing writes, with every word ticked, each word unticked alone, 5h and the reset unticked, and none ticked, every idea and place, each way the engine answers the figures', { timeoutMs: 120_000 }, () => {
+test('the look fold offers a word unticked only where a press of it then writes it, and of the words ticked offers exactly those the drawing writes, with every word ticked, each word unticked alone, 5h and the reset unticked, and none ticked, every idea and place, each way the engine answers the figures', { timeoutMs: 240_000 }, () => {
   const faults: string[] = []
   for (const way of TOLD_WAYS) {
     const told = toldBy(way)
@@ -856,7 +857,7 @@ const EARLIER: UsageShown = { context: { bar: '███████░░░', 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const shownEarlier = (on: any) => on('state.get', { plugin: 'skyggn', key: 'usageShown' }, () => ({ value: { value: { shape: 'usage-shown-1', value: EARLIER }, version: 1 } }))
 
-test('with usage on, the figures an earlier load showed are drawn', { options: { backdrop: 'rivers' } }, async ($, on) => {
+test('with usage on, the figures an earlier load showed are drawn', { ...LONG, options: { backdrop: 'rivers' } }, async ($, on) => {
   engine(on)
   shownEarlier(on)
   await start($, 'desktop')

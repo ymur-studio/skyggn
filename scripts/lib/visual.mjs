@@ -14,12 +14,10 @@ export const PIXEL_TOLERANCE = 0.001
 // The backdrop's pictures' rule, the one place it is set: a picture of the backdrop fails when more than this many of
 // its pixels differ from the reference by more than CHANNEL_TOLERANCE in a channel, whatever the picture's size. The
 // share above would let about 964 pixels of a 1396 by 691 picture through, and a whole label changed is fewer.
-// Measured on the twelve (every 50% and every Thu label of each, changed one at a time): one figure of one
-// label (50% to 51% or 57%) moved 32 to 62 pixels by more than 8 in a channel; one letter of the reset word (Thu to
-// Thy) 19 to 255, and the whole word (Thu to Mon) 78 to 320; the largest channel step in each was 87 or more (a label
-// a size rule hides moves none, and is not seen in the picture either). The same
-// line drawn twice, in one process, in two, and from the 2.1.318 and 2.1.330 builds' logs, gave the same bytes: 0
-// pixels. So 4 is under a quarter of the smallest change measured (19), and above the 0 two renders differ by.
+// The bound must stay under the fewest pixels one changed letter of a label moves past CHANNEL_TOLERANCE (19, a
+// letter of the reset word; a figure moves 32 or more, a whole word 78 or more), so that a picture with one letter
+// wrong fails, and above the 0 pixels by which two renders of one line differ (the same line gives the same bytes in
+// one process or in two). 4 is under a quarter of the one and above the other.
 export const BACKDROP_PIXELS = 4
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -46,10 +44,8 @@ export const isBackdrop = name => name.startsWith('backdrop-')
 export const BACKDROP_ZOOM = 0.5
 
 // The largest window a backdrop line may name, in CSS pixels: half again the widest and the tallest window the look
-// library names (WINDOWS: 2440 by 1242.4 CSS pixels at most), so 3660 by 1863.6. A window over it is a named failure,
-// never a render: one of 40000 by 30000 was killed by a 1400M cap before it wrote any result. Measured (rivers,
-// the heaviest idea, alone in a process): the largest window named 1.6 s and 295 MB; at the bound 4.0 s and
-// 539 MB, a picture of 2288 by 1165; at twice the largest window 7.1 s and 801 MB, too near the cap among many.
+// library names (WINDOWS: 2440 by 1242.4 CSS pixels at most), so 3660 by 1863.6: a render at the bound stays well
+// under the 1400M cap a spec runs under, and a window over it is a named failure, refused before it renders.
 const mostOf = side => Math.max(...Object.values(WINDOWS).map(L => L[side])) / POINT
 export const BACKDROP_BOUND = { width: Math.round(1.5 * mostOf('w') * 100) / 100, height: Math.round(1.5 * mostOf('h') * 100) / 100 }
 

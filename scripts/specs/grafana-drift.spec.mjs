@@ -61,8 +61,8 @@ test('status names what the stores hold that the contract does not list, Claude 
     `unlisted     spellings claude_code_session_count_seconds_total, claude_code_token_usage_cache_tokens_total${MAY_BE_SENT}`,
   ])
   // a listed metric sent with another unit or kind is stored under another spelling of its stem
-  // (seen on Prometheus 3.16.0: unit usd, a gauge, unit count): a remote's filter reads the name as
-  // sent, so the line does not say it is not sent
+  // (as the stack's Prometheus (3.16.0) stores one sent with unit usd, as a gauge or with unit count): a
+  // remote's filter reads the name as sent, so the line does not say it is not sent
   assert.deepEqual(lines({ details: { prometheus: [...METRICS, 'claude_code_cost_usage_usd_total', 'claude_code_session_count', 'claude_code_code_edit_tool_decision_count_total'] } }),
     [`unlisted     spellings claude_code_code_edit_tool_decision_count_total, claude_code_cost_usage_usd_total, claude_code_session_count${MAY_BE_SENT}`])
   // a stem's first letters alone are not its stem
@@ -169,8 +169,8 @@ test('a store that does not answer costs one line, and one that is down none', (
       }
     }
   }
-  // Loki asked of names it holds none of answers status success and no data at all: an empty list
-  // (seen on Loki 3.7.10), in each round, and Prometheus's the same way
+  // The stack's Loki (3.7.10), asked of names it holds none of, answers status success and no data
+  // at all: an empty list, in each round, and Prometheus's the same way
   const none = { status: 'success' }
   for (const store of ['loki', 'prometheus']) {
     for (const round of ['names', 'details']) assert.deepEqual(lines({ [round]: { [store]: none } }), [], `${store} ${round}`)

@@ -2402,7 +2402,7 @@ for (const [name, user] of UNREAD) {
 }
 
 // What /skyggn-grafana answers with no address: the pure line, then where to set one.
-const EMPTY = 'not sending: otlpEndpoint is empty. Set it in /config, or run node scripts/grafana.mjs start from skyggn\'s folder, then /reload-plugins here.'
+const EMPTY = 'not sending: otlpEndpoint is empty. Set it in /config, or run node scripts/grafana.mjs start from a clone of skyggn, then /reload-plugins here.'
 const NOT_HTTP = 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]'
 for (const [name, options, says] of [['no option', {}, EMPTY], ['an empty option', { otlpEndpoint: '' }, EMPTY], ['an option of blanks', { otlpEndpoint: '   ' }, EMPTY], ['an address that is not http', { otlpEndpoint: 'ftp://127.0.0.1:4318' }, NOT_HTTP], ['an address with no scheme', { otlpEndpoint: '127.0.0.1:4318' }, NOT_HTTP], ['Grafana\'s address but no OTLP address', { grafanaUrl: GRAFANA, otlpReports: true }, EMPTY]] as const) {
   test(`/skyggn-grafana with ${name} says it is not sending, and asks no session id`, { options, timeoutMs: 30_000 }, async ($, on) => {

@@ -387,7 +387,7 @@ test('a scenario without a menu label is a fixture: it loads by command and by a
   engine(on)
   await start($)
   const ui = await $.ui.mount(paneOn('terminal'))
-  // The five docs/guide.md names: the menu's six cases are every other scenario.
+  // The five docs/guide.md names only by their count, as the fixtures the tests use: the menu's six cases are every other scenario.
   expect(FIXTURES.map(s => s.id).sort()).toEqual(['crowd', 'finished', 'releases', 'silent', 'sorting'])
   for (const fixture of FIXTURES) {
     const answer = await command($, 'skyggn-demo', fixture.id)

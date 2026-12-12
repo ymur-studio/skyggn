@@ -17,6 +17,7 @@
 //   sendsOf(contract)             what each group sends, from the model: its records with their keys,
 //                                 and what it adds to the records of other groups
 //   whatLeaves(contract, needs)   the text of docs/what-leaves.md
+//   PROOFS                        the tests that hold each sentence of the page that claims for every case
 //   usageReads(root)              the usage report's queries
 //
 // The dashboards are boards as scripts/lib/dashboard-files.mjs reads them (loadBoards): each
@@ -947,56 +948,112 @@ const cell = text => String(text).replace(/\|/g, '\\|')
 const keyCell = keys => (keys.length ? keys.map(k => `\`${k.key}\`${k.mask ? ` (${MASK_WORD[k.mask]})` : ''}`).join(', ') : 'none')
 const addWhat = x => ({ record: `the record ${code(x.keys)}`, key: code(x.keys), whole: `${code(x.keys)} whole`, resource: `resource ${code(x.keys)}`, field: `field ${code(x.keys)}` })[x.what] + (x.also.length ? `, with ${code(x.also)} too` : '')
 
+// The groups that need the same groups, said once as the command refuses each alone: `usage and
+// productivity need sessions: their totals add up per session`.
+function needLinesOf(contract) {
+  const by = new Map()
+  for (const [g, need] of Object.entries(contract.needs ?? {})) by.set(JSON.stringify(need), [...(by.get(JSON.stringify(need)) ?? []), g])
+  return [...by.values()].map(gs => {
+    const said = listRefusal(contract, [gs[0]])
+    return gs.length === 1 ? said : `${listed(gs, 'and')} need ${said.slice(`${gs[0]} needs `.length).replace(/: its /, ': their ')}`
+  })
+}
+
+// The panels and pickers of each dashboard that need the same groups, one row each, in the map's
+// order: { board, titles, draw, more }, read off each one's tail.
+function panelRows(needs, contract) {
+  const rows = new Map()
+  for (const [id, n] of Object.entries(needs)) {
+    const [board, title] = [id.slice(0, id.indexOf('/')), id.slice(id.indexOf('/') + 1)]
+    const [draw, more] = needsText(n, contract).replace(/^Needs: /, '').replace(/\.$/, '').split('. More with ')
+    const key = JSON.stringify([board, draw, more])
+    if (!rows.has(key)) rows.set(key, { board, titles: [], draw, more })
+    rows.get(key).titles.push(title)
+  }
+  return rows
+}
+
+// The tests that hold each sentence of the page that claims for every case (never, always, every,
+// none, only, nothing, or no list, group, panel or remote), and a few that carry a mask or a mark, by
+// an id: the words the sentence begins with on the page (a list item's mark taken off), and, by spec
+// file under scripts/specs/, words of the titles of its tests that hold it. The page names none of
+// them: scripts/specs/what-leaves.spec.mjs holds each such sentence to one entry here, each entry to
+// one sentence, and each title to a test of its file. The Alloy check (scripts/grafana-alloy-check.mjs)
+// backs three of them beside these: it runs a remote with no groups, sends a marked word and a
+// prompt's text with every group on and looks for them at its remote, and asks the local stores for
+// the mark.
+export const PROOFS = {
+  'a copy': { begins: 'A copy goes to a remote when one is set', specs: { 'grafana-groups': ['every one of the 1,024 lists'] } },
+  'alloy alone': { begins: 'With Alloy alone (`start --stores off`) no store runs here', specs: { grafana: ['start --stores off runs alloy alone: one program fetched for, started and waited for, no store folder or stack config'] } },
+  'until you pick': { begins: '**Nothing leaves until you pick.**', specs: { grafana: ['a remote with no list runs the local template'] } },
+  'every key read': { begins: 'Every key a group carries is read by', specs: { 'grafana-dashboards': ['every key a group carries is read by a panel, a picker or the usage report, or has its reason'] } },
+  'asked once': { begins: '**You are asked once, and an unattended start keeps your choice.**', specs: { grafana: ['a first start --to asks which groups'], 'grafana-collector': ['an unattended start never changes what goes'] } },
+  'identity and words': { begins: '**Identity and words never go.**', specs: { 'grafana-groups': ['every one of the 1,024 lists', "agent ids need agents and the conversation id sessions too; the API's ids, words and identity never"] } },
+  'share none': { begins: '`share` alone shows the list', specs: { grafana: ['share shows the list and what goes'] } },
+  'names alone': { begins: 'Names alone sends nothing', specs: { 'grafana-groups': ['a masked name goes masked unless names is on; needs and names alone are refused'] } },
+  'every key here': { begins: 'The tables hold every record and key', specs: { 'what-leaves': ['every record and key the model sends'] } },
+  'a record goes': { begins: 'A record goes when its group', specs: { 'grafana-groups': ['a record goes only with its group; a key only when its place lets it'] } },
+  'spans need prompts': { begins: 'Every span needs `prompts`', specs: { 'grafana-contract': ['every span needs prompts, and no trace or span id goes without prompts'], 'grafana-groups': ["without prompts every log's trace id and span id are cleared"] } },
+  'arn mask': { begins: 'A key marked (arn mask)', specs: { 'grafana-groups': ["a model's cloud resource name goes as what follows its last slash, in every list that carries its record, masked before its keep"] } },
+  'as they are': { begins: 'With any record a remote is sent', specs: { 'what-leaves': ['every record and key the model sends'], 'grafana-groups': ["a resource keeps its service's keys for the list: always keys always, machine keys with machine alone", 'a field the contract lets through, no other'] } },
+  'no list sends': { begins: 'No list sends these', specs: { 'what-leaves': ['every record and key the model sends'], 'grafana-groups': ['a field the contract lets through, no other', "every list renders the identity step, the exemplar and link filter and the family's rename"] } },
+  'resource rebuilt': { begins: 'Each resource is rebuilt from its attributes alone', specs: { 'grafana-groups': ['every list rebuilds each resource from its attributes right after the identity filter'] } },
+  'counter grid': { begins: "On the remote's copy, a running total's point", specs: { 'grafana-groups': ['the counter grid stands once in every list', "the counter grid's arithmetic"] } },
+  'the mark': { begins: "The remote's copy says which groups it holds", specs: { 'grafana-groups': ['a field the contract lets through, no other; an unknown statement fails the list; the wiring; the mark'] } },
+  'descriptions': { begins: 'In Grafana, each panel and picker that reads a store', specs: { 'grafana-dashboards': ['every panel and picker that reads a store ends its description with the groups it needs'] } },
+}
+
 // The page: the three principles, a table of the groups, what each group sends, what every list
 // sends and what no list sends, what any group shows besides, and what each panel needs.
 export function whatLeaves(contract, needs) {
   const groups = groupsOf(contract)
   const sends = sendsOf(contract)
-  const named = n => !(n.or && isAnyGroup(n, contract))
-  const needers = g => Object.entries(needs).filter(([, n]) => (n.and ?? []).includes(g) || ((n.or ?? []).includes(g) && named(n))).map(([id]) => id)
-  const showers = g => Object.entries(needs).filter(([, n]) => (n.more ?? []).includes(g)).map(([id]) => id)
-  const proof = (file, ...titles) => `\`scripts/specs/${file}.spec.mjs\`: ${titles.map(t => `"${t}"`).join(', ')}`
-  const needLines = Object.keys(contract.needs ?? {}).map(g => `${listRefusal(contract, [g])}`)
+  // whether a shipped panel or picker reads a group: to draw (a group it needs, or one those need),
+  // to show more alone, or not at all; `any group` names none
+  const draws = closed(Object.values(needs).flatMap(n => [...(n.and ?? []), ...(n.or && !isAnyGroup(n, contract) ? n.or : [])]), contract)
+  const shows = new Set(Object.values(needs).flatMap(n => n.more ?? []))
+  const readBy = g => (draws.has(g) ? 'to draw' : shows.has(g) ? 'to show more' : 'no')
+  const needLines = needLinesOf(contract)
   const aloneLines = (contract.alone ?? []).map(g => listRefusal(contract, [g]))
   const lines = [
     '# What leaves this machine',
     '',
     '<!-- Written by `node scripts/what-leaves.mjs` from `grafana/contract/records.v1.json`, the model of what a list sends in `scripts/lib/grafana-model.mjs` and the panels\' needs in `scripts/lib/what-leaves.mjs`; `scripts/specs/what-leaves.spec.mjs` holds this page equal to them. Do not edit it by hand. -->',
     '',
-    `The local stack keeps what it is sent on this machine. A copy goes to a remote when one is set with \`start --to\`, and it carries only what the groups you pick carry (${proof('grafana-groups', 'every one of the 1,024 lists')}).`,
+    'The local stack keeps what it is sent on this machine. A copy goes to a remote when one is set with `start --to`, and it carries only what the groups you pick carry.',
+    '',
+    'With Alloy alone (`start --stores off`) no store runs here: what those groups carry waits only in Alloy\'s queue on disk until the remote takes it, and the remote alone keeps it.',
     '',
     '## Three principles',
     '',
-    `1. **Nothing leaves until you pick.** A remote with no groups chosen runs the collector of a stack with no remote, so nothing goes to it (${proof('grafana', 'a remote with no list runs the local template')}; the Alloy check's none run). Every key a group carries is read by a shipped panel, a picker or the usage report, or has its reason in the contract (${proof('grafana-dashboards', 'every key a group carries is read by a panel, a picker or the usage report, or has its reason')}).`,
-    `2. **You are asked once, and an unattended start keeps your choice.** A first \`start --to\` on a terminal asks which groups to send; \`--yes\` without \`--share\` keeps the groups saved, or saves none (${proof('grafana', 'a first start --to asks which groups', 'an unattended start never changes what goes')}).`,
-    `3. **Identity and words never go.** The account, email, organization and install keys, prompt text, project names, commands and tool details are in no group (${proof('grafana-groups', 'every one of the 1,024 lists', "agent ids need agents and the conversation id sessions too; the API's ids, words and identity never")}; the Alloy check, which sends a marked word and a prompt's text with every group on and looks for them at the remote).`,
+    '1. **Nothing leaves until you pick.** With no groups picked, a remote gets nothing. Every key a group carries is read by a panel, a picker or the usage report, or has its reason in the contract.',
+    '2. **You are asked once, and an unattended start keeps your choice.** A first `start --to` in a terminal asks which groups to send; `--yes` without `--share` keeps the groups saved, or saves none.',
+    '3. **Identity and words never go.** The account, email, organization and install keys, prompt text, project names, commands and tool details are in no group.',
     '',
     '## The groups',
     '',
-    `\`share\` alone shows the list, \`share <groups>\` sets it, \`share none\` sends nothing (${proof('grafana', 'share shows the list and what goes')}).`,
+    '`share` alone shows the list, `share <groups>` sets it, `share none` sends nothing.',
     '',
-    `${[...needLines, ...aloneLines].map(l => `${l[0].toUpperCase()}${l.slice(1)}`).join('. ')} (${proof('grafana-groups', 'a masked name goes masked unless names is on; needs and names alone are refused')}).`,
-    '',
-    `A record goes when its group, and every group it needs, is on; a key on it goes when its own place lets it, and a key placed with its record goes with it (${proof('grafana-groups', 'a record goes only with its group; a key only when its place lets it')}). Every span needs \`prompts\`, and without \`prompts\` a log's trace and span ids are cleared (${proof('grafana-contract', 'every span needs prompts, and no trace or span id goes without prompts')}; ${proof('grafana-groups', "without prompts every log's trace id and span id are cleared")}).`,
+    `${[...needLines, ...aloneLines].map(l => `${l[0].toUpperCase()}${l.slice(1)}`).join('. ')}.`,
     '',
     'What each group sends is this version\'s: a newer skyggn can add a record or a key to a group you picked.',
     '',
-    'A panel needs a group to draw when it reads that group\'s records, filters on its keys or splits its rows by them; it shows more with a group whose keys fill a column, a link or a name. Each group\'s line is the contract\'s own.',
+    'Each group\'s line is the one `share` and a first `start --to` show. The last column says whether a dashboard reads the group, to draw a panel or to show more in one; [What each panel needs](#what-each-panel-needs) names the panels.',
     '',
-    '| group | what it is | panels and pickers that need it to draw | panels that show more with it |',
-    '|---|---|---|---|',
-  ]
-  for (const g of groups) {
-    const by = needers(g.name)
-    const more = showers(g.name)
-    lines.push(`| \`${g.name}\` | ${cell(g.line)} | ${by.length ? cell(by.join('; ')) : 'no shipped panel'} | ${more.length ? cell(more.join('; ')) : 'none'} |`)
-  }
-  lines.push(
+    '| group | what it is | a dashboard reads it |',
+    '|---|---|---|',
+    ...groups.map(g => `| \`${g.name}\` | ${cell(g.line)} | ${readBy(g.name)} |`),
     '',
     '## What each group sends',
     '',
-    `Every key is here, read off the model of what a list sends (${proof('what-leaves', 'every record and key the model sends')}). A record goes with the groups beside it, the least list that sends it. A key marked (tool mask) goes as a built-in tool's own name, and any other tool as mcp or other, unless \`names\` is on; marked (arn mask), a model named by a cloud provider's resource name (a value that begins \`arn:\`) goes as what follows its last slash, so the account number before it does not go; the local stores keep it whole (${proof('grafana-groups', "a model's cloud resource name goes as what follows its last slash, in every list that carries its record, masked before its keep")}). What a group adds goes on records of the groups named, while they are on.`,
-  )
+    'The tables hold every record and key a remote can be sent. To read them:',
+    '',
+    '- A record goes when its group, and every group it needs, is on (its "goes with" cell, the least list that sends it); a key on it goes when its own place lets it, and a key placed with its record goes with it.',
+    '- What a group adds goes on records of the groups named, while they are on.',
+    '- Every span needs `prompts`, and without `prompts` a log\'s trace and span ids are cleared.',
+    '- A key marked (tool mask) goes as a built-in tool\'s own name, and any other tool as mcp or other, unless `names` is on.',
+    '- A key marked (arn mask): a model named by a cloud provider\'s resource name (a value that begins `arn:`) goes as what follows its last slash, so the account number before it does not go; the local stores keep it whole.',
+  ]
   const recordRow = r => {
     const asks = r.asks.map(a => `; with ${code(a.needs)} too when \`${a.key}\` is ${a.values.map(v => `\`${v}\``).join(' or ')}`).join('')
     const events = r.events.map(e => `; its event \`${e.name}\`${e.keys.length ? `: ${code(e.keys)}` : ''}`).join('')
@@ -1012,37 +1069,37 @@ export function whatLeaves(contract, needs) {
     '',
     '## Outside the groups',
     '',
-    `With any record a remote is sent, these go as they are (${proof('what-leaves', 'every record and key the model sends')}; ${proof('grafana-groups', "a resource keeps its service's keys for the list: always keys always, machine keys with machine alone", 'a field the contract lets through, no other')}):`,
+    'With any record a remote is sent, these go as they are:',
     '',
     '| it sends | on |',
     '|---|---|',
     ...sends.always.map(x => `| ${addWhat({ ...x, also: [] })} | ${x.on.join(', ')} |`),
     '',
-    `No list sends these (${proof('what-leaves', 'every record and key the model sends')}; ${proof('grafana-groups', 'a field the contract lets through, no other', "every list renders the identity step, the exemplar and link filter and the family's rename")}). A resource's entity refs (a type and ids a sender may add beside its attributes) have no path in the collector's statements. So each resource is rebuilt from its attributes alone, which leaves them behind, and the count of attributes the sender dropped with them (${proof('grafana-groups', 'every list rebuilds each resource from its attributes right after the identity filter')}).`,
+    'No list sends these:',
     '',
     '| it never sends | on |',
     '|---|---|',
     ...sends.never.map(x => `| ${addWhat({ ...x, also: [] })} | ${x.on.join(', ')} |`),
     '',
+    'Each resource is rebuilt from its attributes alone, so a sender\'s entity refs (a type and ids beside the attributes) and its count of dropped attributes stay behind.',
+    '',
     '## What any group shows besides',
     '',
     '- Any group with records shows when you worked: each record has its time.',
     '- With `requests`, each request\'s time and duration go, so the gap between one request\'s end and the next one\'s start shows how long each tool call, its permission wait and an answer to a question took.',
-    '- The session id, in `sessions`, is Claude Code\'s own: whether Claude Code also sends it to Anthropic\'s API was not checked.',
+    '- The session id, in `sessions`, is Claude Code\'s own id for the session.',
     `- A label (\`label <name>\`, sent as \`${contract.label.key}\`), or the sender's name and version (\`service.name\`, \`service.version\`), makes the records a person's on a remote that others share.`,
-    `- On the remote's copy, a running total's point below 1,048,576 is rounded to the nearest 2^-30, so it moves by 2^-31 at most. Points added in any order then give one sum, and by that arithmetic the remote reads no false reset, though no remote has been watched holding it over a day (${proof('grafana-groups', 'the counter grid stands once in every list', "the counter grid's arithmetic")}).`,
-    `- The remote's copy says which groups it holds: \`${contract.mark.key}\`, the groups in the contract's order joined by commas, set on every resource sent and never in the local stores (${proof('grafana-groups', 'a field the contract lets through, no other; an unknown statement fails the list; the wiring; the mark')}; the Alloy check, which asks the local stores for it). That Grafana Cloud keeps such a key on \`target_info\` and as log metadata is from its docs; the overview's **Groups sent** reads it there.`,
+    '- On the remote\'s copy, a running total\'s point below 1,048,576 is rounded to the nearest 2^-30, so it moves by 2^-31 at most, and points added in any order give one sum.',
+    `- The remote's copy says which groups it holds: skyggn sets \`${contract.mark.key}\`, the groups in the contract's order joined by commas, on every resource it sends, and never in the local stores. The overview's **Groups sent** reads it.`,
     '',
     '## What each panel needs',
     '',
-    `Each panel and picker that reads a store ends its description with the groups it needs to draw, then those it shows more with (${proof('grafana-dashboards', 'every panel and picker that reads a store ends its description with the groups it needs')}).`,
+    'A panel needs a group to draw when it reads that group\'s records, filters on its keys or splits its rows by them; it shows more with a group whose keys fill a column, a link or a name. ' +
+    'In Grafana, each panel and picker that reads a store ends its description with the groups it needs to draw, then those it shows more with.',
     '',
-    '| panel or picker | needs to draw | more with |',
-    '|---|---|---|',
-    ...Object.entries(needs).map(([id, n]) => {
-      const [draw, more] = needsText(n, contract).replace(/^Needs: /, '').replace(/\.$/, '').split('. More with ')
-      return `| ${cell(id)} | ${draw} | ${more ?? 'none'} |`
-    }),
+    '| dashboard | panels and pickers | need to draw | more with |',
+    '|---|---|---|---|',
+    ...[...panelRows(needs, contract).values()].map(r => `| ${r.board} | ${cell(r.titles.join('; '))} | ${r.draw} | ${r.more ?? 'none'} |`),
     '',
   )
   return lines.join('\n')

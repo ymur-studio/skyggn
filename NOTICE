@@ -13,3 +13,7 @@ Loki, Tempo, Prometheus and the OpenTelemetry Collector (and Alloy when asked)
 from their own releases, or pulls their Docker images; each runs as its own
 program under its own license: Grafana, Loki and Tempo under AGPL-3.0, the
 others under Apache-2.0.
+
+The letters of the skyggn mark (docs/images/skyggn-lockup-dark.svg and
+docs/images/skyggn-lockup-light.svg) are outlines of DejaVu Sans Mono Bold,
+from the DejaVu fonts, which are under their own license.

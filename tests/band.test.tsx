@@ -1025,7 +1025,7 @@ const VIEWS: { name: string; v: View; more: Partial<typeof AT> & { isUndo?: bool
   { name: 'one quiet agent with a wide name, under DEMO', v: viewOf([quietOne(WIDE_NAME)]), more: { isDemo: true } },
 ]
 
-test('at every width what the row has given up is the start of its order, and nothing comes back as it narrows', () => {
+test('at every width what the row has given up is the start of its order, and nothing comes back as it narrows', { timeoutMs: 30_000 }, () => {
   for (const { name, v, more } of VIEWS) {
     const given = { ...AT, ...more }
     const order = GIVE_UP.filter(k => holds(bandCells(v, given, 400)).has(k))

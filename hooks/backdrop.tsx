@@ -44,7 +44,7 @@ let hasNoTheme = false
 // clear is sent, and once the engine asks for another plugin's Backdrop (that plugin's theme then stands).
 let isOursDrawn = false
 // Whether this thread is off, in the module's memory, for a pick's set in flight to read when it answers: an
-// atom read again inside the start's hook does not see an off a command wrote meanwhile (seen in the test kit).
+// atom read again inside the start's hook may not see an off a command wrote meanwhile.
 let isHidden = false
 function markHidden(hidden: boolean): void {
   isHidden = hidden

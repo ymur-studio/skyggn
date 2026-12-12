@@ -246,10 +246,8 @@ export function extrasNoteSays(note: string): { reason: string; words: string[] 
 
 // The session's state kept by the test, beneath every plugin, so it can be reset as the engine resets it at a
 // /clear, a /branch or a resume in the same process: every value unwritten again (read as undefined at version
-// 0), with no start, while the module and its timers run on (a /clear and a /branch, seen on 2.1.318 and 2.1.335;
-// a resume, by Claude Code's docs). A drawing mounted
-// before a reset keeps what it last drew until it is drawn again; the engine draws everything again at a
-// /clear, so a test mounts it again.
+// 0), with no start, while the module and its timers run on. A drawing mounted before a reset keeps what it
+// last drew until it is drawn again; the engine draws everything again at a /clear, so a test mounts it again.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function resettable(on: any) {
   const held = new Map<string, { value: unknown; version: number }>()

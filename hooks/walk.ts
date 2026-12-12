@@ -89,9 +89,9 @@ const ON_AGAIN = 'skyggn on again. '
 // it; `/skyggn-walkthrough off` the tour, the eye checks or the walkthrough) and never turns skyggn on;
 // /skyggn off hides them instead, and they show again at on. A demo or the tour started turns skyggn on
 // again, and says so. The demo's help and a word either does not take read nothing kept and
-// answer at once; nothing else is read before the start's read of the thread's picks. That a read made
-// before it would miss what it loaded was seen in the test kit: /skyggn-demo at a resume kept off, sent
-// before that read answered, kept the thread off.
+// answer at once; nothing else is read before the start's read of the thread's picks. A read made
+// before it would miss what it loads: /skyggn-demo at a resume kept off, sent before that read
+// answers, would keep the thread off.
 export function walkHooks(on: Parameters<Register>[0]): void {
   on('command.run', { command: 'skyggn-demo' }, async ($, e) => {
     const word = e.args.trim()

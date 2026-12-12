@@ -1,0 +1,119 @@
+# CI on GitHub's hosted Ubuntu runner. Each job installs what a run needs, then runs scripts/ci.sh with
+# the same part and settings scripts/ci-builds.sh hands it on a person's machine: the commit part once,
+# and the build part on each tested Claude Code build. The commit job also sets SKYGGN_CI_SPEC_FILES for
+# its runner. No job runs a test of its own.
+# Each action is pinned by its commit, with its tag beside it. A new push stops the run of the commit it
+# replaces on the same branch or tag; a run started by hand and a push's run never stop each other.
+# scripts/specs/ci-builds.spec.mjs holds this file to the driver.
+name: ci
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }} ${{ github.event_name }} ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  commit:
+    name: the commit part (go and the script specs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: the packages in package-lock.json
+        run: npm ci
+      - name: tmux and the DejaVu fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core
+          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi
+          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: go.sum
+      # The one Go step that fetches. A go.sum short of a hash fails here. Its last two lines fail the
+      # step where the go stage would be skipped: no go that names its version, or a go older than
+      # go.mod's line or the SDK not in the module cache, read as the go stage reads them.
+      - name: the SDK into Go's module cache
+        run: |
+          go mod download
+          git diff --exit-code -- go.mod go.sum
+          go version
+          GOPROXY=off GOSUMDB=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local GOWORK=off go mod download
+      # The runner has few processors, and a spec mostly waits on a child or a clock: four spec files run
+      # side by side.
+      - name: scripts/ci.sh, the commit part
+        env:
+          SKYGGN_CI_PART: commit
+          SKYGGN_CI_SPEC_FILES: '4'
+        run: scripts/ci.sh
+      - name: what failed
+        if: failure()
+        run: |
+          grep -n -A25 '^not ok' .ci/specs.log | head -400 || true
+          tail -40 .ci/go.log || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ci-commit
+          path: .ci
+          include-hidden-files: true
+          retention-days: 14
+
+  # Started by hand alone, since each run installs the four tested builds from npm. The stack checks
+  # show as skipped here by their own rule: no shipped command fills the stack's cache without starting
+  # a stack (node scripts/grafana.mjs up fetches the programs and then starts them), and a check never
+  # downloads.
+  build:
+    name: the build part on Claude Code ${{ matrix.claude }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        claude: ['2.1.318', '2.1.335', '2.1.337', '2.1.341']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # No npm cache in this job: it shares the commit job's key, and the build installed below would be
+      # saved into it.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+      - name: the packages in package-lock.json
+        run: npm ci
+      - name: tmux and the DejaVu fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core
+          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi
+          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+      # The package's name and each version's presence on npm are not checked from the repo.
+      - name: Claude Code ${{ matrix.claude }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${{ matrix.claude }}"
+          test "$(claude --version | awk '{print $1}')" = '${{ matrix.claude }}'
+      - name: scripts/ci.sh, the build part
+        env:
+          SKYGGN_CLAUDE: claude
+          SKYGGN_ALT_CLAUDE: none
+          SKYGGN_CI_PART: build
+          SKYGGN_CI_LANES: '1'
+        run: scripts/ci.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ci-${{ matrix.claude }}
+          path: .ci
+          include-hidden-files: true
+          retention-days: 14

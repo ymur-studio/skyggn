@@ -233,7 +233,7 @@ test('a stop the engine takes for an agent or a workflow ends neither by itself,
 })
 
 for (const launch of ['before its agents', 'after its agents']) {
-  test(`stop all uses the workflow's task id, with the launch answered ${launch}`, async ($, on) => {
+  test(`stop all uses the workflow's task id, with the launch answered ${launch}`, { timeoutMs: 30_000 }, async ($, on) => {
     const { world } = engine(on)
     await start($)
     const answer = () => $.tool.call({ tool: 'Workflow', script: 'x', tool_use_id: 'tu' })

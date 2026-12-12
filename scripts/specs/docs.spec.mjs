@@ -1,29 +1,42 @@
 // What a person reads, held to what the code takes: the mod's commands and the words each takes,
 // the stack's commands and flags, the lists of groups, the links and the pointers between files,
-// where WSL is named, what the take-down names, doctor's table, the figures of a download, an image or
+// where WSL is named, what the take-down names, the figures of a download, an image or
 // a program, the Node version named, the groups the Cloud step suggests, the data sources
 // an import asks, the cloud lines quoted and the variables the cloud commands refuse. Each check
 // is a pure function of the texts it is given, run on the files and on planted texts. It reads
 // files, and runs `node scripts/grafana.mjs help` with every path in a scratch folder.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, normalize, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { CASES } from '../../hooks/scenarios.ts'
-import { endpointOf, grafanaOf, grafanaSays, shownAddress } from '../../hooks/export.ts'
+import { WAITING_KEPT, endpointOf, grafanaOf, grafanaSays, shownAddress } from '../../hooks/export.ts'
 import { cleanGcxEnv } from '../lib/child.mjs'
-import { FIXES, LINES, scrub, secretsOf } from '../lib/doctor.mjs'
+import { BLOCKS, madeOf, markersOf } from '../lib/doc-tables.mjs'
+import { shown as shownDefault } from '../lib/doc-tables/settings.mjs'
+import { BACKDROP_FROM, LINES, TESTED, WAITS, scrub, secretsOf } from '../lib/doctor.mjs'
 import { COPY_SUFFIX } from '../lib/setup.mjs'
 import { GCX_SET, GCX_VARIABLES, GRAFANA_OVERRIDES, cloudCommand, contextRefusal, gcxArgs, gcxLine, gcxSecondsOf, gcxVariableRefusal, manifestsFor } from '../lib/grafana-cloud.mjs'
 import {
-  ALLOY, ALLOY_PORT, DOWNLOAD, alloyArgs, HELP_WORDS, NODE_LEAST, NODE_NEEDS, NOT_SENDING, NOT_SENDING_APART, PORTS, VERSIONS, WINDOWS_LINE, bothLine, claudeAbsent, config, configDirRefusal, gb, groupsOf, helpCommands, managedLine, managedOffLine, mb, nodeLine, readContract, startWay, wayNeedsVolumes,
+  ALLOY, ALLOY_PORT, DOWNLOAD, KEEP_DAYS, alloyArgs, HELP_WORDS, NODE_LEAST, PORTS, VERSIONS, WINDOWS_LINE, config, gb, groupsOf, helpCommands, managedLine, mb, readContract,
 } from '../lib/grafana.mjs'
 import { loadBoards, panelsOf as panelsOfBoard } from '../lib/dashboard-files.mjs'
 import { callerEnv } from './fakes.mjs'
+import * as agentsPins from './docs-pins/agents.mjs'
+import * as claudePins from './docs-pins/claude.mjs'
+import * as dashboardsPins from './docs-pins/dashboards.mjs'
+import * as developmentPins from './docs-pins/development.mjs'
+import * as grafanaPins from './docs-pins/grafana.mjs'
+import * as guidePins from './docs-pins/guide.mjs'
+import * as readmePins from './docs-pins/readme.mjs'
+import * as runbookPins from './docs-pins/runbook.mjs'
+import * as securityPins from './docs-pins/security.mjs'
+import * as stillToDoPins from './docs-pins/still-to-do.mjs'
+import * as whatLeavesPins from './docs-pins/what-leaves.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
@@ -32,6 +45,28 @@ const USER = ['README.md', 'SECURITY.md', ...readdirSync(join(ROOT, 'docs')).fil
 const userDocs = () => Object.fromEntries(USER.map(f => [f, read(f)]))
 const RUNBOOK = 'docs/runbook.md'
 const with1 = (docs, file, f) => ({ ...docs, [file]: f(docs[file]) })
+// Each page's pins, one module a page under scripts/specs/docs-pins/, each list joined here in this order: the
+// stack's page first, as the check of a wrapped sentence reads the first of SAYS.
+const PAGES = [grafanaPins, readmePins, securityPins, guidePins, runbookPins, developmentPins, dashboardsPins, whatLeavesPins, stillToDoPins, claudePins, agentsPins]
+const joined = key => PAGES.flatMap(p => p[key])
+const merged = key => Object.assign({}, ...PAGES.map(p => p[key]))
+// The module of each page: each page a person reads, CLAUDE.md, and each page under docs/agents/, which share one
+// module. A module's flags hold for each of its pages.
+const AGENT_PAGES = readdirSync(join(ROOT, 'docs/agents')).filter(f => f.endsWith('.md')).sort().map(f => `docs/agents/${f}`)
+const PAGE_PINS = {
+  'README.md': readmePins, 'SECURITY.md': securityPins, 'docs/guide.md': guidePins, 'docs/runbook.md': runbookPins, 'docs/grafana.md': grafanaPins,
+  'docs/development.md': developmentPins, 'docs/dashboards.md': dashboardsPins, 'docs/what-leaves.md': whatLeavesPins, 'docs/still-to-do.md': stillToDoPins,
+  'CLAUDE.md': claudePins, ...Object.fromEntries(AGENT_PAGES.map(f => [f, agentsPins])),
+}
+// The pages of each module: [[module, [page, ...]], ...], in the order of PAGE_PINS.
+const pagesByModule = (pins = PAGE_PINS) => [...Object.entries(pins).reduce((m, [f, mod]) => m.set(mod, [...(m.get(mod) ?? []), f]), new Map())]
+// A page's text with each block made from the code blanked, markers and all, so each line keeps its number: the words
+// written by hand, which the checks of a page's own words read.
+const handOf = text => {
+  const lines = text.split('\n')
+  for (const b of markersOf(text).blocks) for (let i = b.start; i <= b.end; i++) lines[i] = ''
+  return lines.join('\n')
+}
 // One planted change, which must find its text exactly once.
 const swap = (text, from, to) => {
   assert.equal(text.split(from).length, 2, `the plant's text is not there once: ${from}`)
@@ -102,11 +137,11 @@ function registry(sources, cases = CASES.map(s => s.id)) {
 const hookSources = () => Object.fromEntries(readdirSync(join(ROOT, 'hooks')).filter(f => /\.tsx?$/.test(f)).map(f => [f, read(`hooks/${f}`)]))
 
 // Every command the docs name is registered, and every word after it is one it takes: a word, or in
-// brackets the words of its hint.
+// brackets the words of its hint. A block made from the code is not read: the commands block is held by helpCoversWrong.
 function commandsWrong(docs, reg) {
   const out = []
   for (const [f, text] of Object.entries(docs)) {
-    for (const [, name, word] of text.matchAll(/(?<![\w/.~:-])\/(skyggn(?:-[a-z]+)*)(?: (\[[^\]\s]*\]|[a-z]+))?/g)) {
+    for (const [, name, word] of handOf(text).matchAll(/(?<![\w/.~:-])\/(skyggn(?:-[a-z]+)*)(?: (\[[^\]\s]*\]|[a-z]+))?/g)) {
       const c = reg.get(name)
       if (!c) out.push(`${f}: /${name} is no command`)
       else if (word?.startsWith('[')) {
@@ -117,55 +152,27 @@ function commandsWrong(docs, reg) {
   return out
 }
 
-// The README's commands table: two cells a row, the first one code span; a row for each command
-// (or its hint's row, below), each word it takes, and each word of its hint it does not take as written (`[name]`), that row
-// naming each case; and no other row.
-function tableWrong(readme, reg) {
-  const out = []
-  const section = sectionOf(readme, /^## Commands$/)
-  if (section === null) return ['README.md: no Commands section']
-  const rows = section.split('\n').filter(l => l.startsWith('|')).slice(2)
-  const first = new Map()
-  for (const row of rows) {
-    const cells = row.split('|').slice(1, -1)
-    if (cells.length !== 2) { out.push(`a row of ${cells.length} cells: ${row.slice(0, 60)}`); continue }
-    const cmd = cells[0].trim().match(/^`(\/[^`]+)`$/)?.[1]
-    if (!cmd) out.push(`a row whose first cell is no command: ${cells[0].trim()}`)
-    else first.set(cmd, cells[1])
-  }
-  const need = []
-  for (const [name, c] of reg) {
-    // the command alone, unless a row of its hint's word stands for it (that word may be left out)
-    if (!c.hint.some(h => !c.words.includes(h))) need.push(`/${name}`)
-    for (const w of c.words.filter(w => !c.cases.includes(w))) need.push(`/${name} ${w}`)
-    for (const h of c.hint.filter(h => !c.words.includes(h))) {
-      need.push(`/${name} [${h}]`)
-      for (const k of c.cases) if (first.has(`/${name} [${h}]`) && !first.get(`/${name} [${h}]`).includes(`\`${k}\``)) out.push(`/${name} [${h}]: its row does not name ${k}`)
-    }
-  }
-  for (const n of need) if (!first.has(n)) out.push(`no row for ${n}`)
-  for (const n of first.keys()) if (!need.includes(n)) out.push(`a row for ${n}, which no command takes`)
-  return out
-}
-
 test('every /skyggn command the docs name is registered, and every word after it is one it takes', () => {
   const reg = registry(hookSources())
   assert.deepEqual([...reg.keys()], ['skyggn', 'skyggn-clear', 'skyggn-demo', 'skyggn-walkthrough', 'skyggn-grafana'])
   assert.deepEqual(reg.get('skyggn').words, ['off', 'on', 'help'])
   assert.deepEqual(reg.get('skyggn-demo').cases, CASES.map(s => s.id))
   const docs = userDocs()
-  // presence: the docs name each command and its words, so the check reads them
-  for (const [name, c] of reg) for (const w of c.words.filter(x => !c.cases.includes(x))) assert.ok(docs['README.md'].includes(`\`/${name} ${w}\``), `/${name} ${w}`)
-  for (const name of reg.keys()) assert.ok(docs['README.md'].includes(`\`/${name}`), name)
   assert.deepEqual(commandsWrong(docs, reg), [])
+  // valid: a block made from the code is not read (the commands block is held by helpCoversWrong); the same words
+  // written by hand are
+  const block = '<!-- doc-tables:settings -->\n\n| x | /skyggn opens the pane |\n\n<!-- /doc-tables:settings -->\n'
+  assert.deepEqual(commandsWrong({ 'docs/guide.md': block }, reg), [])
+  assert.deepEqual(commandsWrong({ 'docs/guide.md': `${block}/skyggn opens the pane\n` }, reg), ['docs/guide.md: /skyggn takes no word opens'])
   const plant = (from, to, file = 'docs/guide.md') => commandsWrong(with1(docs, file, t => swap(t, from, to)), reg)
+  const added = (line, file = 'README.md') => commandsWrong(with1(docs, file, t => `${t}\n${line}\n`), reg)
   // planted: a word no command takes, a command that is none, a hint word that is not in the hint
   assert.deepEqual(plant('`/skyggn off` hides skyggn in this thread', '`/skyggn hide` hides skyggn in this thread', RUNBOOK), [`${RUNBOOK}: /skyggn takes no word hide`])
   assert.deepEqual(plant('`/skyggn off` hides skyggn in this thread', '`/skyggn-off` hides skyggn in this thread', RUNBOOK), [`${RUNBOOK}: /skyggn-off is no command`])
-  assert.deepEqual(plant('`/skyggn-demo [name]`', '`/skyggn-demo [name|stop]`', 'README.md'), ['README.md: /skyggn-demo [name|stop]: stop is not in its hint'])
+  assert.deepEqual(added('`/skyggn-demo [name|stop]`'), ['README.md: /skyggn-demo [name|stop]: stop is not in its hint'])
   assert.deepEqual(plant('`/skyggn-demo off`', '/skyggn-demos off', RUNBOOK), [`${RUNBOOK}: /skyggn-demos is no command`])
   // valid: the hint as registered, a case, the command alone before other words, a path that holds the name
-  assert.deepEqual(plant('`/skyggn-demo [name]`', '`/skyggn-demo [name|help|off]`', 'README.md'), [])
+  assert.deepEqual(added('`/skyggn-demo [name|help|off]`'), [])
   assert.deepEqual(plant('`/skyggn-demo off`', '`/skyggn-demo nested`', RUNBOOK), [])
   assert.deepEqual(plant('`/skyggn-demo off`', '/skyggn-demo, then', RUNBOOK), [])
   assert.deepEqual(plant('`/skyggn-demo off`', '`http://127.0.0.1:3000/d/skyggn-overview`', RUNBOOK), [])
@@ -181,18 +188,35 @@ test('the registrations are read whole: a command registered or answered another
   assert.throws(() => registry({ ...src, [walk]: swap(src[walk], "'/skyggn-walkthrough, eyes, all or off'", '`/skyggn-walkthrough, ${MODES}`') }), /cannot read/)
 })
 
-test('the README\'s commands table has one row for each command, each word it takes and its hint, and no other', () => {
+// The block made from /skyggn help (scripts/lib/doc-tables/commands.mjs) names each command, and each word it takes
+// but a demo's name: an item for each command, each word in its words, in its hint's brackets or after a `·`; the help
+// word in the line under the list.
+function helpCoversWrong(md, reg) {
+  const words = new Map()
+  for (const [, name, rest] of md.matchAll(/^- `\/([\w-]+)([^`]*)`: /gm)) words.set(name, [...(words.get(name) ?? []), ...rest.split(/[\s·|[\]]+/).filter(Boolean)])
+  for (const [, name] of md.matchAll(/^`\/([\w-]+) help` prints /gm)) words.set(name, [...(words.get(name) ?? []), 'help'])
+  const out = []
+  for (const [name, c] of reg) {
+    if (!words.has(name)) { out.push(`/${name}: no item`); continue }
+    for (const w of new Set([...c.words.filter(x => !c.cases.includes(x)), ...c.hint])) if (!words.get(name).includes(w)) out.push(`/${name} ${w}: not named`)
+  }
+  for (const name of words.keys()) if (!reg.has(name)) out.push(`/${name}: no such command`)
+  return out
+}
+
+test('the README holds the block made from /skyggn help, which names each command, each word it takes and its hint, and no other', () => {
   const reg = registry(hookSources())
-  const readme = read('README.md')
-  assert.deepEqual(tableWrong(readme, reg), [])
-  const plant = (from, to) => tableWrong(swap(readme, from, to), reg)
-  assert.deepEqual(plant('| `/skyggn-walkthrough off` | Ends whichever is on. |\n', ''), ['no row for /skyggn-walkthrough off'])
-  assert.deepEqual(plant('| `/skyggn on` | Brings skyggn back in this thread. |\n', ''), ['no row for /skyggn on'])
-  assert.deepEqual(plant('| `/skyggn on` |', '| `/skyggn hide` |'), ['no row for /skyggn on', 'a row for /skyggn hide, which no command takes'])
-  assert.deepEqual(plant('`mixed` (the default)', 'the default'), ['/skyggn-demo [name]: its row does not name mixed'])
-  assert.deepEqual(plant('| `/skyggn-demo off` | Removes the fake agents. |', '| `/skyggn-demo off` | Removes the fake agents | the tour too. |'), ['a row of 3 cells: | `/skyggn-demo off` | Removes the fake agents | the tour to', 'no row for /skyggn-demo off'])
-  // valid: another wording of a row's second cell
-  assert.deepEqual(plant('Removes the fake agents.', 'Ends the demo.'), [])
+  // the README holds the block (scripts/specs/doc-tables.spec.mjs holds it equal to what the generator makes), and the
+  // block names every command and word
+  assert.ok(markersOf(read('README.md')).blocks.some(b => b.name === 'commands'))
+  const made = madeOf(ROOT, ['commands']).commands
+  assert.deepEqual(helpCoversWrong(made, reg), [])
+  // planted: an item gone, a word gone from a hint, a hint's own word gone, the help line gone, an item of no command
+  assert.deepEqual(helpCoversWrong(made.replace(/^- `\/skyggn-clear`.*\n/m, ''), reg), ['/skyggn-clear: no item'])
+  assert.deepEqual(helpCoversWrong(made.replace('[eyes|all|off]', '[eyes|off]'), reg), ['/skyggn-walkthrough all: not named'])
+  assert.deepEqual(helpCoversWrong(made.replace('[name|help|off]', '[help|off]'), reg), ['/skyggn-demo name: not named'])
+  assert.deepEqual(helpCoversWrong(made.replace(/^`\/skyggn help`.*$/m, ''), reg), ['/skyggn help: not named'])
+  assert.deepEqual(helpCoversWrong(`${made}\n- \`/skyggn-made-up\`: x.`, reg), ['/skyggn-made-up: no such command'])
 })
 
 // --- the stack's command ---
@@ -218,14 +242,8 @@ function parserOptions(source) {
 }
 
 // The flags a person's docs name alone in code that are not the command's: another tool's, or one
-// the command refuses. Each is named here with whose it is.
-const NOT_ITS = {
-  'no-pictures': 'scripts/look.mjs, in docs/development.md',
-  'disable-reporting': 'Alloy\'s own, in docs/grafana.md and SECURITY.md',
-  token: 'refused: a token is never given on the command line (docs/grafana.md)',
-  'omit-manager-fields': 'gcx\'s own, on the push line cloud files prints, in docs/grafana.md',
-  context: 'gcx\'s own, on the push line cloud files prints, in docs/grafana.md',
-}
+// the command refuses. Each is named in the pins of the page that names it, with whose it is.
+const NOT_ITS = merged('notIts')
 // The command as `npm link` names it, `skyggn <what>`: a command in code that begins with skyggn and a
 // word, read as the script's line. A command begins a span or a block's line, or comes after `$ `,
 // `||` or `|` and a space, or `&&`, `;`, `(` or `)` with or without one, in it; leading `VAR=value`
@@ -242,7 +260,10 @@ const commandsOf = part => part.trim().split(/\s*(?:&&|;|\(|\))\s*|\s*\|\|?\s+/)
 // help, or --help or -h, and every flag in a command's code (one that begins with the script or with
 // skyggn, with a command and a flag, or with a flag alone) is one the parser takes, or --help; a flag
 // alone may be one of NOT_ITS.
-function stackWrong(docs, commands, options, others = NOT_ITS) {
+// The words a flag takes where the help gives them as `--flag a|b`: a flag in a command's code followed by a plain word
+// takes one of them (a placeholder, another flag or a value with other marks is not read).
+const choicesOf = help => Object.fromEntries([...help.matchAll(/(?<![\w-])--([a-z][\w-]*) ([a-z]+(?:\|[a-z]+)+)(?![\w|])/g)].map(m => [m[1], m[2].split('|')]))
+function stackWrong(docs, commands, options, others = NOT_ITS, choices = {}) {
   const out = []
   const flags = new Set([...options, 'help'])
   for (const [f, text] of Object.entries(docs)) {
@@ -258,6 +279,7 @@ function stackWrong(docs, commands, options, others = NOT_ITS) {
       const led = lead !== p || (commands.includes(lead.split(' ')[0]) && / --/.test(lead)) || alone
       if (!led) return
       for (const [, flag] of p.matchAll(/(?<![\w-])--([a-z][\w-]*)/g)) if (!flags.has(flag) && !(alone && Object.hasOwn(others, flag))) out.push(`${f}: --${flag} is no flag of the command: ${shown ?? p}`)
+      for (const [, flag, word] of p.matchAll(/(?<![\w-])--([a-z][\w-]*)[ =]([a-z]+)(?![\w|<>-])/g)) if (choices[flag] && !choices[flag].includes(word)) out.push(`${f}: --${flag} takes ${choices[flag].join(' or ')}, not ${word}: ${shown ?? p}`)
     }
     for (const part of codeParts(text)) {
       const bins = commandsOf(part).map(c => [c, binOf(c)]).filter(([, b]) => b)
@@ -279,7 +301,17 @@ test('every command of the stack the docs name is in its help, and every flag on
   const docs = userDocs()
   // presence: commands and flags the check reads
   assert.ok(Object.values(docs).join('\n').match(/node scripts\/grafana\.mjs \w+/g).length > 20)
-  assert.deepEqual(stackWrong(docs, commands, options), [])
+  const choices = choicesOf(help)
+  assert.deepEqual(stackWrong(docs, commands, options, NOT_ITS, choices), [])
+  // presence: the words of each flag that takes a few, read from the help
+  assert.deepEqual([choices.identity, choices.machine, choices.gpu, choices.stores], [['keep', 'drop'], ['on', 'off'], ['on', 'off'], ['on', 'off']])
+  // planted: a word a flag does not take, in a command's code and alone, and one read as the script's
+  const choice = (file, from, to) => stackWrong(with1(docs, file, t => swap(t, from, to)), commands, options, NOT_ITS, choices)
+  assert.deepEqual(choice(RUNBOOK, '`--identity keep` lets', '`--identity kept` lets'), [`${RUNBOOK}: --identity takes keep or drop, not kept: --identity kept`])
+  assert.deepEqual(choice(RUNBOOK, '`node scripts/grafana.mjs start --stores off --to <endpoint>', '`node scripts/grafana.mjs start --stores none --to <endpoint>').length, 1)
+  // valid: a value given with =, a placeholder, the help's own form
+  assert.deepEqual(choice(RUNBOOK, '`--identity keep` lets', '`--identity=drop` lets'), [])
+  assert.deepEqual(choice(RUNBOOK, '`--identity keep` lets', '`--identity keep|drop` lets'), [])
   // the flags of NOT_ITS: none is the parser's, each is named alone in a person's docs, and without
   // the list each is a wrong flag
   const all = Object.values(docs).join('\n')
@@ -287,7 +319,7 @@ test('every command of the stack the docs name is in its help, and every flag on
     assert.ok(!options.includes(flag), `--${flag} is the parser's: take it out of NOT_ITS`)
     assert.ok(all.includes(`\`--${flag}\``), `--${flag} is in no doc: take it out of NOT_ITS`)
   }
-  assert.deepEqual(stackWrong(docs, commands, options, {}).map(x => x.replace(/: [^:]*$/, '')).sort(), ['SECURITY.md: --disable-reporting is no flag of the command', 'docs/development.md: --no-pictures is no flag of the command', 'docs/grafana.md: --context is no flag of the command', 'docs/grafana.md: --context is no flag of the command', 'docs/grafana.md: --disable-reporting is no flag of the command', 'docs/grafana.md: --omit-manager-fields is no flag of the command', 'docs/grafana.md: --token is no flag of the command'])
+  assert.deepEqual(stackWrong(docs, commands, options, {}).map(x => x.replace(/: [^:]*$/, '')).sort(), ['SECURITY.md: --disable-reporting is no flag of the command', 'docs/development.md: --no-pictures is no flag of the command', 'docs/grafana.md: --disable-reporting is no flag of the command', 'docs/grafana.md: --omit-manager-fields is no flag of the command', 'docs/grafana.md: --token is no flag of the command'])
   const plant = (file, from, to) => stackWrong(with1(docs, file, t => swap(t, from, to)), commands, options)
   // planted: a command that is none, a flag that is none in each kind of code, a flag no longer taken
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`node scripts/grafana.mjs stat` now says'), [`${RUNBOOK}: node scripts/grafana.mjs stat: no such command`])
@@ -296,7 +328,7 @@ test('every command of the stack the docs name is in its help, and every flag on
   assert.deepEqual(plant('docs/grafana.md', 'node scripts/grafana.mjs share none ', 'node scripts/grafana.mjs share --nothing '), ['docs/grafana.md: --nothing is no flag of the command: node scripts/grafana.mjs share --nothing'])
   assert.deepEqual(stackWrong(docs, commands, options.filter(o => o !== 'local')).length > 0, true)
   // a flag alone in a doc other than the README and the runbook, a listed other tool's flag after the script
-  assert.deepEqual(plant('docs/grafana.md', '(a stack started with `--machine off`)', '(a stack started with `--machines off`)'), ['docs/grafana.md: --machines is no flag of the command: --machines off'])
+  assert.deepEqual(plant('docs/grafana.md', '`--machine on` brings it back', '`--machines on` brings it back'), ['docs/grafana.md: --machines is no flag of the command: --machines on'])
   assert.deepEqual(plant('docs/grafana.md', '(`--disable-reporting`)', '(`node scripts/grafana.mjs start --disable-reporting`)'), ['docs/grafana.md: --disable-reporting is no flag of the command: node scripts/grafana.mjs start --disable-reporting'])
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`node scripts/grafana.mjs --helps` now says'), [`${RUNBOOK}: node scripts/grafana.mjs --helps: no such command`, `${RUNBOOK}: --helps is no flag of the command: node scripts/grafana.mjs --helps`])
   // valid: a flag with its value after =, --help, a flag in a shell comment, another tool's flag
@@ -307,12 +339,13 @@ test('every command of the stack the docs name is in its help, and every flag on
   // valid: the help asked for with --help or -h as the word after the script
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`node scripts/grafana.mjs --help` now says'), [])
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`node scripts/grafana.mjs -h` now says'), [])
-  // the command as npm link names it: `skyggn <what>` in the README, and a command after skyggn read
-  // as the script's, inline, in a block indented under a list item, and with two spaces before it
-  assert.ok(docs['README.md'].includes('`skyggn <what>`'))
-  assert.ok(codeParts(docs['README.md']).includes('node scripts/grafana.mjs setup'))
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn stat` from'), ['README.md: skyggn stat: no such command'])
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn setup --sharing` from'), ['README.md: --sharing is no flag of the command: skyggn setup --sharing'])
+  // the command as npm link names it (the help's `skyggn <what>`), and a command after skyggn read as the script's,
+  // inline, in a block indented under a list item, and with two spaces before it
+  assert.ok(codeParts(docs['README.md']).includes(readmePins.STACK.setup))
+  const linked = code => stackWrong(with1(docs, 'README.md', t => `${t}\nAfter npm link, run it as \`${code}\` from any folder.\n`), commands, options)
+  assert.deepEqual(linked('skyggn <what>'), [])
+  assert.deepEqual(linked('skyggn stat'), ['README.md: skyggn stat: no such command'])
+  assert.deepEqual(linked('skyggn setup --sharing'), ['README.md: --sharing is no flag of the command: skyggn setup --sharing'])
   assert.deepEqual(plant('README.md', '   node scripts/grafana.mjs setup\n', '   skyggn stat\n'), ['README.md: skyggn stat: no such command'])
   assert.deepEqual(plant('README.md', '   node scripts/grafana.mjs setup\n', '   skyggn setup --sharing\n'), ['README.md: --sharing is no flag of the command: skyggn setup --sharing'])
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`skyggn  stat` now says'), [`${RUNBOOK}: skyggn stat: no such command`])
@@ -337,11 +370,8 @@ test('every command of the stack the docs name is in its help, and every flag on
     assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', `\`${lead}skyggn status --json${lead.includes('(') ? ')' : ''}\` now says`), [], lead)
   }
   // valid: a command and its flags after skyggn, the help, the mod's own lines quoted, skyggn inside other code
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn status --json` from'), [])
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn --help` from'), [])
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn is off in this thread` from'), [])
-  assert.deepEqual(plant('README.md', 'as `skyggn <what>` from', 'as `skyggn on again.` from'), [])
-  assert.ok(docs['README.md'].includes('`◈ skyggn  [ open ]`') && docs[RUNBOOK].includes('`pluginConfigs.skyggn`') && docs['README.md'].includes('`/skyggn off`'))
+  for (const valid of ['skyggn status --json', 'skyggn --help', 'skyggn is off in this thread', 'skyggn on again.']) assert.deepEqual(linked(valid), [], valid)
+  assert.ok(readmePins.STACK.quoted.every(q => docs['README.md'].includes(q)) && runbookPins.STACK.quoted.every(q => docs[RUNBOOK].includes(q)))
 })
 
 // --- the groups ---
@@ -371,7 +401,7 @@ function groupsWrong(docs, contract) {
 test('every list of groups the docs give is of the contract\'s groups, each once and with what it needs', () => {
   const contract = readContract(ROOT)
   const docs = userDocs()
-  assert.ok(codeParts(docs[RUNBOOK]).includes('usage,sessions,requests,agents,tools'))
+  assert.ok(codeParts(docs[RUNBOOK]).includes(runbookPins.GROUPS_LIST))
   assert.deepEqual(groupsWrong(docs, contract), [])
   const plant = (file, from, to) => groupsWrong(with1(docs, file, t => swap(t, from, to)), contract)
   assert.deepEqual(plant(RUNBOOK, '`usage,sessions,requests,agents,tools`', '`usage,sessions,requests,everything`'), [`${RUNBOOK}: everything is no group: usage,sessions,requests,everything`])
@@ -398,16 +428,23 @@ function anchorsOf(text) {
 }
 // A markdown link's target, with or without a title after it: [text](target "title").
 const LINK = /\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
-// Every relative link, and every anchor, in the markdown given resolves: `files` maps a path to its text.
+// A file of raw HTML in the markdown, `src="…"` or `srcset="…"` (each candidate's address, its size after a space dropped).
+const HTML_SRC = /\s(?:src|srcset)="([^"]*)"/g
+const sourcesOf = text => [...text.matchAll(HTML_SRC)].flatMap(m => m[1].split(',').map(c => c.trim().split(/\s+/)[0]).filter(Boolean))
+// A file of the repository there by its exact case, on a disk that folds case too.
+const thereAsNamed = to => existsSync(join(ROOT, to)) && readdirSync(join(ROOT, dirname(to))).includes(basename(to))
+// Every relative link, every file a page's raw HTML draws, and every anchor, in the markdown given resolves: `files`
+// maps a path to its text.
 function linksWrong(files) {
   const out = []
   for (const [f, text] of Object.entries(files)) {
     if (!f.endsWith('.md')) continue
-    for (const [, target] of text.replace(/^```[\s\S]*?^```$/gm, '').replace(/`[^`\n]*`/g, '').matchAll(LINK)) {
+    const prose = text.replace(/^```[\s\S]*?^```$/gm, '').replace(/`[^`\n]*`/g, '')
+    for (const target of [...[...prose.matchAll(LINK)].map(m => m[1]), ...sourcesOf(prose)]) {
       if (/^(?:https?|mailto):/.test(target)) continue
       const [path, anchor] = target.split('#')
       const to = path ? normalize(join(dirname(f), path)) : f
-      const body = files[to] ?? (existsSync(join(ROOT, to)) ? (to.endsWith('.md') ? read(to) : '') : null)
+      const body = files[to] ?? (thereAsNamed(to) ? (to.endsWith('.md') ? read(to) : '') : null)
       if (body === null) out.push(`${f}: no file ${target}`)
       else if (anchor !== undefined && !anchorsOf(body).includes(anchor)) out.push(`${f}: no heading ${target}`)
     }
@@ -435,22 +472,40 @@ test('every relative link and anchor in the markdown that ships resolves', () =>
   const files = shippedTexts()
   const md = Object.fromEntries(Object.entries(files).filter(([f]) => f.endsWith('.md')))
   assert.ok(md['README.md'] && md[RUNBOOK] && md['docs/agents/collector.md'])
-  // the README's line of known limits links each page's section
-  for (const to of ['docs/guide.md#known-limits', 'docs/grafana.md#known-limits', 'docs/development.md#what-no-check-proves']) assert.ok(md['README.md'].includes(`](${to})`), to)
-  assert.ok(md['README.md'].includes('](docs/images/mixed.png)') && md['docs/guide.md'].includes('](#off-in-one-thread)'))
+  // the README links each page's known limits and, in Tested builds, the page of what is still to do
+  for (const to of readmePins.LINKS.limits) assert.ok(md['README.md'].includes(`](${to})`), to)
+  assert.ok(md['README.md'].includes(readmePins.LINKS.picture) && md['docs/guide.md'].includes(guidePins.LINKS.off))
+  // the mark: the dark lockup for a dark page, the light one as the img's own src, named skyggn
+  for (const m of readmePins.LINKS.mark) assert.ok(md['README.md'].includes(m), m)
   // the dashboards' runbook is read, and linked from the README's list and from Changing a dashboard
-  assert.ok(md['docs/dashboards.md'].includes('](#add-a-query-text-two-dashboards-share)'))
-  assert.ok(md['README.md'].includes('](docs/dashboards.md)') && sectionOf(md['docs/grafana.md'], /^### Changing a dashboard$/).includes('](dashboards.md)'))
+  assert.ok(md['docs/dashboards.md'].includes(dashboardsPins.LINKS.shared))
+  assert.ok(md['README.md'].includes(readmePins.LINKS.dashboards) && sectionOf(md['docs/grafana.md'], grafanaPins.LINKS.changing).includes(grafanaPins.LINKS.dashboards))
   assert.deepEqual(linksWrong(md), [])
   const plant = (file, from, to) => linksWrong(with1(md, file, t => swap(t, from, to)))
-  // planted: a heading renamed, an anchor misspelled, a file misspelled, a picture moved
-  assert.deepEqual(plant('docs/grafana.md', '### The dashboards in Grafana Cloud', '### Importing the dashboards'), [`${RUNBOOK}: no heading grafana.md#the-dashboards-in-grafana-cloud`, `${RUNBOOK}: no heading grafana.md#the-dashboards-in-grafana-cloud`])
+  // each link in the shipped markdown to a heading of a page, as the link check words its failure once the heading is gone
+  const linksTo = (page, anchor) => Object.entries(md).flatMap(([f, t]) => [...t.replace(/^```[\s\S]*?^```$/gm, '').replace(/`[^`\n]*`/g, '').matchAll(LINK)]
+    .map(m => m[1]).filter(to => to.endsWith(`#${anchor}`) && (to.startsWith('#') ? f === page : normalize(join(dirname(f), to.split('#')[0])) === page)).map(to => `${f}: no heading ${to}`))
+  // planted: a heading renamed (every link to it fails, the runbook's among them), an anchor misspelled, a file
+  // misspelled, a picture moved
+  const toCloud = linksTo('docs/grafana.md', 'the-dashboards-in-grafana-cloud')
+  assert.ok(toCloud.includes(`${RUNBOOK}: no heading grafana.md#the-dashboards-in-grafana-cloud`), toCloud.join())
+  assert.deepEqual(plant('docs/grafana.md', '### The dashboards in Grafana Cloud', '### Importing the dashboards').sort(), toCloud.sort())
   assert.deepEqual(plant('README.md', '(docs/guide.md#off-in-one-thread)', '(docs/guide.md#off-in-a-thread)'), ['README.md: no heading docs/guide.md#off-in-a-thread'])
   assert.deepEqual(plant('README.md', '(docs/runbook.md): from nothing', '(docs/run-book.md): from nothing'), ['README.md: no file docs/run-book.md'])
   assert.deepEqual(plant('README.md', '](docs/images/mixed.png)', '](images/mixed.png)'), ['README.md: no file images/mixed.png'])
-  // a link to a file that is not there, and the mod's known limits renamed under the three links to them
+  // a file the raw HTML draws misspelled, or named in another case, as a srcset and as an img's src
+  assert.deepEqual(plant('README.md', 'srcset="docs/images/skyggn-lockup-dark.svg"', 'srcset="docs/images/skyggn-lockup-drak.svg"'), ['README.md: no file docs/images/skyggn-lockup-drak.svg'])
+  assert.deepEqual(plant('README.md', 'srcset="docs/images/skyggn-lockup-dark.svg"', 'srcset="docs/images/Skyggn-lockup-dark.svg 2x"'), ['README.md: no file docs/images/Skyggn-lockup-dark.svg'])
+  assert.deepEqual(plant('README.md', 'src="docs/images/skyggn-lockup-light.svg"', 'src="images/skyggn-lockup-light.svg"'), ['README.md: no file images/skyggn-lockup-light.svg'])
+  // a link to a file that is not there
   assert.deepEqual(plant('README.md', '- Known limits: [the mod', '- [What is not done](NOTES.md).\n- Known limits: [the mod'), ['README.md: no file NOTES.md'])
-  assert.deepEqual(plant('docs/guide.md', '\n## Known limits\n', '\n## Limits\n').sort(), ['README.md: no heading docs/guide.md#known-limits', 'README.md: no heading docs/guide.md#known-limits', 'README.md: no heading docs/guide.md#known-limits', 'SECURITY.md: no heading docs/guide.md#known-limits', 'docs/development.md: no heading guide.md#known-limits', 'docs/grafana.md: no heading guide.md#known-limits', 'docs/grafana.md: no heading guide.md#known-limits', 'docs/guide.md: no heading #known-limits', 'docs/guide.md: no heading #known-limits', 'docs/guide.md: no heading #known-limits', 'docs/runbook.md: no heading guide.md#known-limits'])
+  // every link to the mod's known limits fails with it: the pages that must link it (the README's redirect and its line
+  // of known limits, SECURITY.md's redirect, the runbook's troubleshooting, the guide's address items and the stack's
+  // Known limits) and any other page's
+  const toLimits = linksTo('docs/guide.md', 'known-limits')
+  for (const f of ['README.md', 'SECURITY.md', RUNBOOK, 'docs/guide.md', 'docs/grafana.md']) assert.ok(toLimits.some(x => x.startsWith(`${f}: `)), f)
+  assert.ok(toLimits.filter(x => x.startsWith('README.md: ')).length >= 2)
+  assert.deepEqual(plant('docs/guide.md', '\n## Known limits\n', '\n## Limits\n').sort(), toLimits.sort())
   assert.deepEqual(plant(RUNBOOK, '[What leaves this machine](what-leaves.md) says', '[What leaves this machine](what-leave.md "the page") says'), [`${RUNBOOK}: no file what-leave.md`])
   assert.deepEqual(plant('docs/grafana.md', "[Working on the dashboards' Go](dashboards.md)", "[Working on the dashboards' Go](dashboard.md)"), ['docs/grafana.md: no file dashboard.md'])
   assert.deepEqual(plant('docs/dashboards.md', '### Add a query text two dashboards share', '### Share a query text'), ['docs/dashboards.md: no heading #add-a-query-text-two-dashboards-share'])
@@ -459,64 +514,41 @@ test('every relative link and anchor in the markdown that ships resolves', () =>
   assert.deepEqual(linksWrong({ 'docs/a.md': '## Steps\n\n## Steps\n\n[the second](#steps-1), `[not a link](#none)`\n' }), [])
   assert.deepEqual(plant(RUNBOOK, '[What leaves this machine](what-leaves.md) says', '[What leaves this machine](what-leaves.md "the page") says'), [])
   assert.deepEqual(linksWrong({ 'docs/a.md': '## Steps\n\n[the third](#steps-2)\n' }), ['docs/a.md: no heading #steps-2'])
+  // valid: an address out, a src in code
+  assert.deepEqual(linksWrong({ 'docs/a.md': '<img src="https://example.com/a.svg">\n\n`<img src="none.svg">`\n' }), [])
+})
+
+// What an svg the README draws holds: outlines alone, so it runs nothing, fetches nothing and draws in no face of the
+// viewer's. Each refused thing with its name.
+const SVG_REFUSED = [[/<script\b/i, 'a script'], [/<image\b/i, 'an image'], [/<text\b/i, 'text'], [/<foreignObject\b/i, 'a foreignObject'],
+  [/<style\b/i, 'a style element'], [/[\s:]href\s*=/i, 'an href'], [/\sstyle\s*=/i, 'a style attribute'], [/\son[a-z]+\s*=/i, 'an on… attribute'],
+  [/http(?!:\/\/www\.w3\.org\/2000\/svg")/i, 'an address but the svg namespace']]
+const svgWrong = (f, text) => SVG_REFUSED.filter(([re]) => re.test(text)).map(([, what]) => `${f}: ${what}`)
+
+test('the svg files the README draws are the two lockups, and hold outlines alone', () => {
+  const drawn = [...new Set(sourcesOf(read('README.md')).filter(s => s.endsWith('.svg')))].sort()
+  assert.deepEqual(drawn, [...new Set(sourcesOf(readmePins.LINKS.mark.join(' ')))].sort())
+  for (const f of drawn) assert.deepEqual(svgWrong(f, read(f)), [], f)
+  // planted in the dark lockup: a script, a picture fetched from an address, words in a face, a style and a handler, a
+  // part used by its address
+  const [dark] = drawn
+  const plant = (from, to) => svgWrong(dark, swap(read(dark), from, to))
+  assert.deepEqual(plant('<defs>', '<script>alert(1)</script><defs>'), [`${dark}: a script`])
+  assert.deepEqual(plant('<defs>', '<image href="https://example.com/a.png"/><defs>'), [`${dark}: an image`, `${dark}: an href`, `${dark}: an address but the svg namespace`])
+  assert.deepEqual(plant('<defs>', '<text x="0" y="20">skyggn</text><defs>'), [`${dark}: text`])
+  assert.deepEqual(plant('<svg ', '<svg style="font-family: serif" onload="go()" '), [`${dark}: a style attribute`, `${dark}: an on… attribute`])
+  assert.deepEqual(plant('<defs>', '<defs><use xlink:href="#above-a"/>'), [`${dark}: an href`])
+  // valid: the svg namespace alone
+  assert.deepEqual(svgWrong('a.svg', '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'), [])
 })
 
 // The pointers in a shipped file to the docs in words, not links: "README", or a page under docs/
 // by its path, an agents' page among them (CLAUDE.md's to the agents' pages are the agent-docs
-// spec's, which holds each to be there). Each is listed here with the file it is in, words of its line, the file it points at
-// and words that file must hold (a heading where it names one): the text it points at. A pointer not
-// listed fails, so a new one is said here with what it points at. A quoted heading right after a
+// spec's, which holds each to be there). Each is listed in the pins of the page it points at, with the file it is in, words of its
+// line, the file it points at and words that file must hold (a heading where it names one): the text it points at. A pointer not
+// listed fails, so a new one is said there with what it points at. A quoted heading right after a
 // pointer, ("..."), must be a heading of that file.
-const POINTERS = [
-  { file: 'CLAUDE.md', near: 'The README says what it is and how to install it', to: 'README.md', holds: '## Install' },
-  { file: 'CLAUDE.md', near: '`docs/runbook.md` takes a person through it', to: RUNBOOK, holds: '## 2. Install the mod' },
-  { file: 'CLAUDE.md', near: '`docs/guide.md` and `docs/grafana.md` are the references', to: 'docs/guide.md', holds: '## Above the prompt and in the pane' },
-  { file: 'CLAUDE.md', near: '`docs/guide.md` and `docs/grafana.md` are the references', to: 'docs/grafana.md', holds: '## The local stack' },
-  { file: 'CLAUDE.md', near: '`docs/development.md` covers the tests', to: 'docs/development.md', holds: '## Testing' },
-  { file: 'CLAUDE.md', near: 'Update the README or the doc it links', to: 'README.md', holds: '## Read more' },
-  { file: 'CLAUDE.md', near: '(`docs/what-leaves.md`, panel needs)', to: 'docs/what-leaves.md', holds: '## What each panel needs' },
-  { file: 'CLAUDE.md', near: 'A person\'s runbook for this code, `docs/dashboards.md`', to: 'docs/dashboards.md', holds: '## Recipes' },
-  { file: 'CLAUDE.md', near: 'Known limits: `docs/guide.md` for the mod', to: 'docs/guide.md', holds: '## Known limits' },
-  { file: 'CLAUDE.md', near: 'and `docs/grafana.md` for the stack, each in its section of that name', to: 'docs/grafana.md', holds: '### Known limits' },
-  { file: 'CLAUDE.md', near: 'what no check proves: `docs/development.md`', to: 'docs/development.md', holds: '## What no check proves' },
-  { file: 'docs/grafana.md', near: 'What it proves, and where it has passed, is in `docs/agents/collector.md`', to: 'docs/agents/collector.md', holds: 'it passed on skyggn 0.16.0, on Claude Code 2.1.318, 2.1.335 and 2.1.337' },
-  { file: 'docs/grafana.md', near: 'The rest of the command\'s rules are in its help and in `docs/agents/collector.md`', to: 'docs/agents/collector.md', holds: '## Its rules' },
-  { file: 'docs/agents/collector.md', near: '- `docs/what-leaves.md`: what leaves this machine, group by group', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
-  { file: 'docs/agents/collector.md', near: 'a jump, left as it is, and said in `docs/grafana.md`', to: 'docs/grafana.md', holds: 'It happens on each start that changes `--identity` while sessions are at work' },
-  { file: 'docs/agents/collector.md', near: 'What `docs/grafana.md` points to for forwarding\'s proofs', to: 'docs/grafana.md', holds: 'What it proves, and where it has passed, is in `docs/agents/collector.md`' },
-  { file: 'docs/agents/stack.md', near: 'the import by hand is in `docs/grafana.md`', to: 'docs/grafana.md', holds: '### The dashboards in Grafana Cloud' },
-  { file: 'docs/agents/stack.md', near: 'so a push or an import carries neither: `docs/grafana.md` says how to set them in Grafana Cloud', to: 'docs/grafana.md', holds: 'A link from a log line to its trace, and from a span to its logs, is a setting of the data source' },
-  { file: 'docs/agents/stack.md', near: 'quoting the messages the checks give for it, are in `docs/dashboards.md`', to: 'docs/dashboards.md', holds: '### When a check fails' },
-  { file: 'docs/agents/pane.md', near: 'not held, and said in `docs/guide.md` ("Known limits")', to: 'docs/guide.md', holds: 'Two picks, or a pick and an off, whose answers come back out of order can leave the menu and the idea that stands apart' },
-  { file: 'docs/agents/telemetry.md', near: 'with `detail` on (`docs/what-leaves.md`)', to: 'docs/what-leaves.md', holds: '### `detail`' },
-  { file: 'docs/agents/telemetry.md', near: 'what each group sends in `docs/what-leaves.md`', to: 'docs/what-leaves.md', holds: '## What each group sends' },
-  { file: 'docs/agents/testing.md', near: '`words-picture` (the words `docs/guide.md` says of the picture', to: 'docs/guide.md', holds: 'behind the pillars stand up to three dashed lines' },
-  { file: 'docs/agents/testing.md', near: '`scripts/specs/docs.spec.mjs` holds a person\'s docs', to: 'README.md', holds: '## Commands' },
-  { file: 'docs/agents/testing.md', near: 'and the README\'s last section pointing at LICENSE and NOTICE', to: 'README.md', holds: 'Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).' },
-  { file: 'docs/dashboards.md', near: 'the line on the export labels in `docs/agents/stack.md`', to: 'docs/agents/stack.md', holds: '`start.json` asks none' },
-  { file: 'docs/dashboards.md', near: '`docs` fails `docs/grafana.md: tools.json said 0 times`', to: 'docs/grafana.md', holds: '#### Imported by hand' },
-  { file: 'docs/agents/testing.md', near: 'every path, spec, constant and command `docs/dashboards.md` names to the tree', to: 'docs/dashboards.md', holds: '## Recipes' },
-  { file: 'grafana/dashboards/start.json', near: 'is in docs/grafana.md of skyggn\'s repository', to: 'docs/grafana.md', holds: '### The dashboards in Grafana Cloud' },
-  { file: 'internal/dashboards/start.go', near: 'is in docs/grafana.md of skyggn\'s repository', to: 'docs/grafana.md', holds: '### The dashboards in Grafana Cloud' },
-  { file: 'scripts/lib/grafana-cloud.mjs', near: 'The push of the push folder, as `docs/grafana.md` gives it', to: 'docs/grafana.md', holds: 'gcx --context=<context> resources push -p ' },
-  { file: 'scripts/lib/grafana.mjs', near: 'and one on the Windows side reads its own (docs/runbook.md, 1)', to: RUNBOOK, holds: 'Where doctor\'s `claude` line says `none in the Linux side`, install Claude Code in the Linux side' },
-  { file: 'scripts/lib/doctor.mjs', near: 'needed only to push the dashboards to Grafana Cloud, docs/grafana.md', to: 'docs/grafana.md', holds: '### The dashboards in Grafana Cloud' },
-  { file: 'scripts/lib/grafana-usage.mjs', near: 'as the help and docs/grafana.md name them', to: 'docs/grafana.md', holds: 'or with `Z` or `+hh:mm` / `-hh:mm` after it' },
-  { file: 'scripts/lib/setup.mjs', near: 'or add it by hand (docs/runbook.md, 2)', to: RUNBOOK, holds: '## 2. Install the mod' },
-  { file: 'scripts/lib/setup.mjs', near: '--label <name> (docs/runbook.md, 6)', to: RUNBOOK, holds: '## 6. A remote: Grafana Cloud' },
-  { file: 'scripts/lib/setup.mjs', near: 'traces:write (docs/runbook.md, 6)', to: RUNBOOK, holds: '## 6. A remote: Grafana Cloud' },
-  { file: 'scripts/lib/setup.mjs', near: 'the dashboards in Grafana Cloud: docs/grafana.md', to: 'docs/grafana.md', holds: '### The dashboards in Grafana Cloud' },
-  { file: 'scripts/lib/what-leaves.mjs', near: 'and the page docs/what-leaves.md', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
-  { file: 'scripts/lib/what-leaves.mjs', near: 'the text of docs/what-leaves.md', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
-  { file: 'scripts/what-leaves.mjs', near: 'Writes docs/what-leaves.md', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
-  { file: 'scripts/what-leaves.mjs', near: 'writes docs/what-leaves.md', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
-  { file: 'tests/demo.test.tsx', near: 'The five docs/guide.md names', to: 'docs/guide.md', holds: 'five fixtures the tests use' },
-  { file: 'tests/words-picture.test.tsx', near: 'What docs/guide.md says of the pane\'s picture', to: 'docs/guide.md', holds: 'behind the pillars stand up to three dashed lines' },
-  { file: 'tests/words-picture.test.tsx', near: 'as docs/guide.md writes it', to: 'docs/guide.md', holds: 'behind the pillars stand up to three dashed lines' },
-  { file: 'tests/words-picture.test.tsx', near: 'figures in docs/guide.md are the ones drawn', to: 'docs/guide.md', holds: 'behind the pillars stand up to three dashed lines' },
-  // a made-up finding of one of the sample session's agents, no pointer
-  { file: 'scripts/lib/grafana-demo.mjs', near: 'The README still names the old config file', to: null },
-]
+const POINTERS = joined('pointers')
 // Each pointer in the texts: its file, line, the file it names and the line's text. Markdown links
 // are the link check's, and a page that names itself points nowhere.
 function pointersIn(files) {
@@ -545,7 +577,11 @@ function pointersWrong(files, list = POINTERS) {
     if (e.to === null) continue
     const target = files[e.to]
     if (target === undefined) { out.push(`${p.file}:${p.line}: ${e.to} is not there`); continue }
+    // a pointer to a numbered step of the runbook, (docs/runbook.md, N): what it points at stands in that step, or is its heading
+    const step = e.to === RUNBOOK ? p.text.match(/\(docs\/runbook\.md, (\d+)\)/)?.[1] : undefined
+    const inStep = step === undefined ? target : /^#+ /.test(e.holds) ? (e.holds.startsWith(`## ${step}. `) ? target : '') : (sectionOf(target, new RegExp(`^## ${step}\\. `)) ?? '')
     if (!holdsText(target, e.holds)) out.push(`${p.file}:${p.line}: ${e.to} does not hold ${e.holds}`)
+    else if (!holdsText(inStep, e.holds)) out.push(`${p.file}:${p.line}: ${e.to} holds ${e.holds} outside step ${step}`)
     // a heading quoted right after the pointer
     const quoted = p.text.slice(p.at).match(/^[^.;:]{0,40}?\(\\?"([^"\\]+)\\?"\)/)?.[1]
     if (quoted && !target.split('\n').some(l => /^#{1,6} /.test(l) && l.replace(/^#+ /, '') === quoted)) out.push(`${p.file}:${p.line}: ${e.to} has no heading "${quoted}"`)
@@ -566,21 +602,24 @@ test('every pointer in words to README or a docs page names a file that holds wh
   const stackLine = files['docs/agents/stack.md'].split('\n').findIndex(l => l.includes('the import by hand is in')) + 1
   assert.deepEqual(plant('docs/agents/stack.md', '("The dashboards in Grafana Cloud")', '("Importing")'), [`docs/agents/stack.md:${stackLine}: docs/grafana.md has no heading "Importing"`])
   // the pointer to the dashboards' runbook: moved to a page that is none, and the section it names gone
-  const runbookLine = files['docs/agents/stack.md'].split('\n').findIndex(l => l.includes('are in `docs/dashboards.md`')) + 1
+  const recipes = POINTERS.filter(e => e.file === 'docs/agents/stack.md' && e.to === 'docs/dashboards.md' && e.holds === '### When a check fails')
+  assert.equal(recipes.length, 1)
+  const runbookLine = files['docs/agents/stack.md'].split('\n').findIndex(l => l.includes(recipes[0].near)) + 1
   assert.deepEqual(plant('docs/agents/stack.md', 'are in `docs/dashboards.md`', 'are in `docs/dashboard.md`'),
-    [`docs/agents/stack.md:${runbookLine}: a pointer to docs/dashboard.md not listed here`, 'docs/agents/stack.md: no pointer to docs/dashboards.md near "quoting the messages the checks give for it, are in `docs/dashboards.md`"'])
+    [`docs/agents/stack.md:${runbookLine}: a pointer to docs/dashboard.md not listed here`, `docs/agents/stack.md: no pointer to docs/dashboards.md near "${recipes[0].near}"`])
   assert.deepEqual(plant('docs/dashboards.md', '### When a check fails', '### When it fails'), [`docs/agents/stack.md:${runbookLine}: docs/dashboards.md does not hold ### When a check fails`])
   const startLine = files['grafana/dashboards/start.json'].split('\n').findIndex(l => l.includes('of skyggn\'s repository')) + 1
   assert.deepEqual(plant('grafana/dashboards/start.json', '(\\"The dashboards in Grafana Cloud\\")', '(\\"Importing\\")'), [`grafana/dashboards/start.json:${startLine}: docs/grafana.md has no heading "Importing"`])
-  // the known limits CLAUDE.md and the pane's page point at: a section renamed, the text pointed at gone
+  // the known limits CLAUDE.md points at: a section renamed (the pointer read from the pins, so its words may change)
   const lineOf = (file, needle) => files[file].split('\n').findIndex(l => l.includes(needle)) + 1
-  const limitsLine = lineOf('CLAUDE.md', 'Known limits: `docs/guide.md` for the mod')
-  const paneLine = lineOf('docs/agents/pane.md', 'not held, and said in `docs/guide.md`')
-  assert.ok(limitsLine > 0 && paneLine > 0)
-  assert.deepEqual(plant('docs/guide.md', '\n## Known limits\n', '\n## Limits\n').sort(), [`CLAUDE.md:${limitsLine}: docs/guide.md does not hold ## Known limits`, `docs/agents/pane.md:${paneLine}: docs/guide.md has no heading "Known limits"`])
-  assert.deepEqual(plant('docs/grafana.md', '\n### Known limits\n', '\n### Limits\n'), [`CLAUDE.md:${limitsLine}: docs/grafana.md does not hold ### Known limits`])
-  assert.deepEqual(plant('docs/development.md', '\n## What no check proves\n', '\n## Unproven\n'), [`CLAUDE.md:${limitsLine}: docs/development.md does not hold ## What no check proves`])
-  assert.deepEqual(plant('docs/guide.md', 'can leave the menu and the idea that stands apart', 'can leave them apart'), [`docs/agents/pane.md:${paneLine}: docs/guide.md does not hold Two picks, or a pick and an off, whose answers come back out of order can leave the menu and the idea that stands apart`])
+  const limitsAt = (to, holds) => POINTERS.filter(e => e.file === 'CLAUDE.md' && e.to === to && e.holds === holds).map(e => lineOf('CLAUDE.md', e.near))
+  const [guideLimits, grafanaLimits] = [limitsAt('docs/guide.md', '## Known limits'), limitsAt('docs/grafana.md', '### Known limits')]
+  assert.ok(guideLimits.length === 1 && guideLimits[0] > 0 && grafanaLimits.length === 1 && grafanaLimits[0] > 0, `${guideLimits} ${grafanaLimits}`)
+  assert.deepEqual(plant('docs/guide.md', '\n## Known limits\n', '\n## Limits\n').sort(), [`CLAUDE.md:${guideLimits[0]}: docs/guide.md does not hold ## Known limits`])
+  assert.deepEqual(plant('docs/grafana.md', '\n### Known limits\n', '\n### Limits\n'), [`CLAUDE.md:${grafanaLimits[0]}: docs/grafana.md does not hold ### Known limits`])
+  // planted: an agents' page that tells a person's page holds a race the guide does not list
+  const paneLine = lineOf('docs/agents/pane.md', 'can still end with the menu and what stands apart')
+  assert.deepEqual(plant('docs/agents/pane.md', 'can still end with the menu and what stands apart', 'can still end with the menu and what stands apart, as `docs/guide.md` ("Known limits") says'), [`docs/agents/pane.md:${paneLine}: a pointer to docs/guide.md not listed here`])
   assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under hooks/ share state', '\nThe README says it too.\n\n## How the files under hooks/ share state').map(x => x.replace(/:\d+:/, ':')), ['docs/agents/engine.md: a pointer to README.md not listed here'])
   assert.deepEqual(plant('grafana/dashboards/start.json', 'is in docs/grafana.md of skyggn\'s repository', 'is in the README of skyggn\'s repository'),
     [`grafana/dashboards/start.json:${startLine}: a pointer to README.md not listed here`, 'grafana/dashboards/start.json: no pointer to docs/grafana.md near "is in docs/grafana.md of skyggn\'s repository"'])
@@ -591,23 +630,26 @@ test('every pointer in words to README or a docs page names a file that holds wh
     [`internal/dashboards/start.go:${goLine}: a pointer to README.md not listed here`, 'internal/dashboards/start.go: no pointer to docs/grafana.md near "is in docs/grafana.md of skyggn\'s repository"'])
   assert.deepEqual(plant('internal/dashboards/start.go', '(\\"The dashboards in Grafana Cloud\\")', '(\\"Importing\\")'), [`internal/dashboards/start.go:${goLine}: docs/grafana.md has no heading "Importing"`])
   // an agents' page named by a person's doc: a page that is not there, a pointer moved to a page
-  // that is none, the text pointed at gone from the agents' page
-  const grafanaLine = needle => files['docs/grafana.md'].split('\n').findIndex(l => l.includes(needle)) + 1
+  // that is none, the heading pointed at gone from the agents' page
+  const rulesLine = lineOf('docs/grafana.md', 'The rest of the command\'s rules are in')
   const { 'docs/agents/collector.md': _gone, ...noCollector } = files
   // (its own pointers, listed here, go with it)
-  assert.deepEqual(pointersWrong(noCollector).filter(x => !x.startsWith('docs/agents/collector.md: ')).sort(),
-    [grafanaLine('and where it has passed, is in'), grafanaLine('The rest of the command\'s rules are in')].map(n => `docs/grafana.md:${n}: docs/agents/collector.md is not there`).sort())
-  assert.deepEqual(plant('docs/grafana.md', 'and where it has passed, is in `docs/agents/collector.md`', 'and where it has passed, is in `docs/agents/passes.md`'),
-    [`docs/agents/collector.md:${files['docs/agents/collector.md'].split('\n').findIndex(l => l.includes('What `docs/grafana.md` points to for forwarding')) + 1}: docs/grafana.md does not hold What it proves, and where it has passed, is in \`docs/agents/collector.md\``,
-      `docs/grafana.md:${grafanaLine('and where it has passed, is in')}: a pointer to docs/agents/passes.md not listed here`, 'docs/grafana.md: no pointer to docs/agents/collector.md near "What it proves, and where it has passed, is in `docs/agents/collector.md`"'])
+  assert.deepEqual(pointersWrong(noCollector).filter(x => !x.startsWith('docs/agents/collector.md: ')), [`docs/grafana.md:${rulesLine}: docs/agents/collector.md is not there`])
   assert.deepEqual(plant('docs/grafana.md', 'and in `docs/agents/collector.md`.', 'and in `docs/agents/rules.md`.'),
-    [`docs/grafana.md:${grafanaLine('The rest of the command\'s rules are in')}: a pointer to docs/agents/rules.md not listed here`, 'docs/grafana.md: no pointer to docs/agents/collector.md near "The rest of the command\'s rules are in its help and in `docs/agents/collector.md`"'])
-  assert.deepEqual(plant('docs/agents/collector.md', 'it passed on skyggn 0.16.0, on Claude Code', 'it passed on Claude Code'), [`docs/grafana.md:${grafanaLine('and where it has passed, is in')}: docs/agents/collector.md does not hold it passed on skyggn 0.16.0, on Claude Code 2.1.318, 2.1.335 and 2.1.337`])
+    [`docs/grafana.md:${rulesLine}: a pointer to docs/agents/rules.md not listed here`, 'docs/grafana.md: no pointer to docs/agents/collector.md near "The rest of the command\'s rules are in its help and in `docs/agents/collector.md`"'])
+  assert.deepEqual(plant('docs/agents/collector.md', '\n## Its rules\n', '\n## The rules\n'), [`docs/grafana.md:${rulesLine}: docs/agents/collector.md does not hold ## Its rules`])
   // the pointer doctor's and setup's claude line gives: the next step it leads to gone from section 1
   const claudeLine = files['scripts/lib/grafana.mjs'].split('\n').findIndex(l => l.includes('reads its own (docs/runbook.md, 1)')) + 1
   assert.ok(claudeLine > 0)
   assert.deepEqual(plant(RUNBOOK, ', install Claude Code in the Linux side as on Ubuntu', ', see Claude Code\'s own pages'),
     [`scripts/lib/grafana.mjs:${claudeLine}: ${RUNBOOK} does not hold Where doctor's \`claude\` line says \`none in the Linux side\`, install Claude Code in the Linux side`])
+  // planted: that sentence moved out of section 1, to section 8; a step's pointer whose heading moved to another number
+  const moved = " Where doctor's `claude` line says `none in the Linux side`, install Claude Code in the Linux side as on Ubuntu, then run setup there."
+  const away = with1(files, RUNBOOK, t => swap(swap(t, moved, ''), '\n## 9. Taking it down', `\n-${moved}\n\n## 9. Taking it down`))
+  assert.deepEqual(pointersWrong(away), [`scripts/lib/grafana.mjs:${claudeLine}: ${RUNBOOK} holds Where doctor's \`claude\` line says \`none in the Linux side\`, install Claude Code in the Linux side outside step 1`])
+  const third = POINTERS.map(e => (e.near === 'or add it by hand (docs/runbook.md, 2)' ? { ...e, near: 'or add it by hand (docs/runbook.md, 3)' } : e))
+  const stepThree = pointersWrong(with1(files, 'scripts/lib/setup.mjs', t => t.replaceAll('or add it by hand (docs/runbook.md, 2)', 'or add it by hand (docs/runbook.md, 3)')), third)
+  assert.ok(stepThree.length === 2 && stepThree.every(x => x.endsWith(`${RUNBOOK} holds ## 2. Install the mod outside step 3`)), stepThree.join('\n'))
   // valid: a link (the link check's), a page that names itself, a pointer worded another way around
   // its listed words, CLAUDE.md naming an agents' page (the agent-docs spec's)
   assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under hooks/ share state', '\n[The README](../../README.md) says it too.\n\n## How the files under hooks/ share state'), [])
@@ -618,44 +660,36 @@ test('every pointer in words to README or a docs page names a file that holds wh
 
 // --- WSL ---
 
-// In a person's docs WSL is named in three places alone: the key wsl.version on the page of what
-// leaves, the runbook's Windows line, and the command's refusal on Windows, quoted once in the
-// runbook's troubleshooting. WSL with a number after it, and its name spelled out, count as WSL.
-function wslWrong(docs, line = WINDOWS_LINE) {
+// A person's docs name Windows, Ubuntu and macOS, and on Windows the Linux side, never WSL: the one mention is the key
+// wsl.version on the page of what leaves. The command's refusal on Windows, which names WSL, is printed where it is met
+// and quoted on no page. WSL with a number after it, and its name spelled out, count as WSL.
+function wslWrong(docs) {
   const out = []
   for (const [f, text] of Object.entries(docs)) {
-    let t = text
-    if (f === 'docs/what-leaves.md') t = t.replaceAll('wsl.version', '')
-    if (f === RUNBOOK) {
-      const quoted = t.split(line).length - 1
-      const trouble = sectionOf(t, /^## \d+\. Troubleshooting$/) ?? ''
-      if (quoted !== 1 || !trouble.includes(line)) out.push(`${f}: the refusal on Windows quoted ${quoted} times, ${trouble.includes(line) ? '' : 'not '}in troubleshooting`)
-      t = t.replace(line, '')
-      const before = sectionOf(t, /^## 1\. Before you start$/) ?? ''
-      const windows = before.split('\n').find(l => l.startsWith('- **Windows:**')) ?? ''
-      if ((windows.match(/\bWSL\b/g) ?? []).length !== 1) out.push(`${f}: the Windows line names WSL ${(windows.match(/\bWSL\b/g) ?? []).length} times`)
-      t = t.replace(windows, windows.replace(/\bWSL\b/, ''))
-    }
+    const t = f === 'docs/what-leaves.md' ? text.replaceAll(whatLeavesPins.WSL_KEY, '') : text
     t.split('\n').forEach((l, i) => { for (const m of l.matchAll(/\bwsl\d*\b|windows subsystem for linux/gi)) out.push(`${f}:${i + 1}: ${m[0]}`) })
   }
   return out
 }
 
-test('a person\'s docs name WSL only in the runbook\'s Windows line, its quoted refusal and the key wsl.version', () => {
+test('a person\'s docs name WSL only in the key wsl.version, the refusal on Windows quoted on no page', () => {
   const docs = userDocs()
   assert.equal(WINDOWS_LINE, 'on Windows, run this in the Linux side (WSL): it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on the Windows side reads its own settings')
-  assert.ok(docs['docs/what-leaves.md'].includes('wsl.version'))
+  assert.ok(docs['docs/what-leaves.md'].includes(whatLeavesPins.WSL_KEY))
   assert.deepEqual(wslWrong(docs), [])
   const plant = (file, from, to) => wslWrong(with1(docs, file, t => swap(t, from, to)))
-  const guideLine = docs['docs/guide.md'].split('\n').findIndex(l => l.includes('Each Desktop thread keeps its own backdrop')) + 1
+  const lineOf = (file, needle) => docs[file].split('\n').findIndex(l => l.includes(needle)) + 1
+  const guideLine = lineOf('docs/guide.md', 'Each Desktop thread keeps its own backdrop')
+  const windowsLine = lineOf(RUNBOOK, 'run every command below there, as on Ubuntu')
+  assert.ok(guideLine > 0 && windowsLine > 0)
   assert.deepEqual(plant('docs/guide.md', 'Each Desktop thread keeps its own backdrop', 'Each Desktop thread, under WSL too, keeps its own backdrop'), [`docs/guide.md:${guideLine}: WSL`])
   assert.deepEqual(plant(RUNBOOK, '- **Ubuntu:** Claude Code.', '- **Ubuntu:** Claude Code, or Ubuntu under wsl.').map(x => x.replace(/:\d+:/, ':')), [`${RUNBOOK}: wsl`])
   assert.deepEqual(plant('docs/guide.md', 'Each Desktop thread keeps its own backdrop', 'Each Desktop thread, under WSL2 too, keeps its own backdrop'), [`docs/guide.md:${guideLine}: WSL2`])
   assert.deepEqual(plant('docs/guide.md', 'Each Desktop thread keeps its own backdrop', 'Each Desktop thread, under the Windows Subsystem for Linux too, keeps its own backdrop'), [`docs/guide.md:${guideLine}: Windows Subsystem for Linux`])
-  assert.deepEqual(plant(RUNBOOK, 'all in the Linux side (WSL)', 'all in the Linux side'), [`${RUNBOOK}: the Windows line names WSL 0 times`])
-  assert.deepEqual(plant(RUNBOOK, 'all in the Linux side (WSL)', 'all in the Linux side (WSL, WSL 2)'), [`${RUNBOOK}: the Windows line names WSL 2 times`, `${RUNBOOK}:7: WSL`])
-  assert.deepEqual(plant(RUNBOOK, '## 9. Taking it down\n', `## 9. Taking it down\n\n${WINDOWS_LINE}\n`), [`${RUNBOOK}: the refusal on Windows quoted 2 times, in troubleshooting`, `${RUNBOOK}:${docs[RUNBOOK].split('\n').findIndex(l => l.startsWith('## 9. Taking it down')) + 3}: WSL`])
-  assert.deepEqual(plant(RUNBOOK, `\`${WINDOWS_LINE}\``, 'the refusal'), [`${RUNBOOK}: the refusal on Windows quoted 0 times, not in troubleshooting`])
+  assert.deepEqual(plant(RUNBOOK, 'run every command below there, as on Ubuntu', 'run every command below there (WSL), as on Ubuntu'), [`${RUNBOOK}:${windowsLine}: WSL`])
+  // planted: the printed refusal quoted, in the runbook's troubleshooting and on any other page
+  assert.deepEqual(plant(RUNBOOK, '\n## 9. Taking it down\n', `\n- On Windows it says \`${WINDOWS_LINE}\`.\n\n## 9. Taking it down\n`), [`${RUNBOOK}:${lineOf(RUNBOOK, '## 9. Taking it down')}: WSL`])
+  for (const page of USER) assert.ok(wslWrong(with1(docs, page, t => `${t}\nIt says \`${WINDOWS_LINE}\`.\n`)).some(m => m.startsWith(`${page}:`) && m.endsWith(': WSL')), page)
   assert.deepEqual(plant('docs/what-leaves.md', 'wsl.version', 'wsl.distro').length, 1)
   // valid: Windows, Ubuntu and macOS named as often as wanted; the Linux side without WSL
   assert.deepEqual(plant('docs/guide.md', 'Each Desktop thread keeps its own backdrop', 'On Windows, Ubuntu and macOS, each Desktop thread in the Linux side keeps its own backdrop'), [])
@@ -669,11 +703,13 @@ test('a person\'s docs name WSL only in the runbook\'s Windows line, its quoted 
 // every compose file, since that route also writes into the data folder.
 function takeDownWrong(runbook, places) {
   const out = []
-  const section = sectionOf(runbook, /^## \d+\. Taking it down$/)
+  const section = sectionOf(runbook, runbookPins.TAKE_DOWN.heading)
   if (section === null) return ['no section Taking it down']
   for (const p of [places.cache, places.data, places.configDir, places.copy, places.mark, places.setupCopy]) if (!section.includes(`\`${p}\``)) out.push(`${p} not named`)
+  const flat = section.replace(/\s+/g, ' ')
+  for (const k of runbookPins.TAKE_DOWN.keys) if (!flat.includes(k)) out.push(`${k} not said`)
   const mark = section.split(/(?<=\.)\s/).find(s => s.includes(places.mark)) ?? ''
-  if (mark && !/\bif there\b/.test(mark)) out.push(`${places.mark} named without "if there"`)
+  if (mark && !runbookPins.TAKE_DOWN.ifThere.test(mark)) out.push(`${places.mark} named without "if there"`)
   const docker = itemsOf(section).flatMap(i => i.split('\n')).find(l => /\bdown -v\b/.test(l))
   if (!docker) out.push('no down -v')
   else {
@@ -705,126 +741,23 @@ test('the take-down names every folder and file the command writes, and reset --
   const runbook = read(RUNBOOK)
   assert.deepEqual(takeDownWrong(runbook, places), [])
   const plant = (from, to) => takeDownWrong(swap(runbook, from, to), places)
-  assert.deepEqual(plant('natively the cache, `~/.cache/skyggn/grafana` (about 3 GB), by hand; under', 'under'), ['~/.cache/skyggn/grafana not named'])
+  assert.deepEqual(plant('natively the cache, `~/.cache/skyggn/grafana`, by hand; under', 'under'), ['~/.cache/skyggn/grafana not named'])
   assert.deepEqual(plant(' Then `node scripts/grafana.mjs reset --yes` deletes what `start` wrote into the data folder.', ''), ['no reset --yes after down -v'])
   assert.deepEqual(plant(', and its mark, `settings.json.made-by-skyggn-grafana`, if there', ''), ['settings.json.made-by-skyggn-grafana not named'])
   assert.deepEqual(plant('`settings.json.made-by-skyggn-grafana`, if there', '`settings.json.made-by-skyggn-grafana`'), ['settings.json.made-by-skyggn-grafana named without "if there"'])
   assert.deepEqual(plant(' Setup\'s copy, `settings.json.before-skyggn-setup`, goes too, if there.', ''), ['settings.json.before-skyggn-setup not named'])
   assert.deepEqual(plant(' -f grafana/docker-compose.alloy.yml down -v', ' down -v'), ['down -v without grafana/docker-compose.alloy.yml'])
   assert.deepEqual(plant('6. **Delete the stack\'s choices and the token:** `~/.config/skyggn/`, by hand.', '6. **Delete the token:** `token --remove`.'), ['~/.config/skyggn/ not named'])
+  // planted: each step that takes skyggn's keys out of the settings gone
+  assert.deepEqual(plant('`node scripts/grafana.mjs stop` takes its keys out of the settings, then stops the stack.', '`node scripts/grafana.mjs stop` stops the stack.'), ['`node scripts/grafana.mjs stop` takes its keys out of the settings not said'])
+  assert.deepEqual(plant('A clone: take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file, with', 'A clone: take'), ['take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file not said'])
+  assert.deepEqual(plant('with `pluginConfigs.skyggn`, ', 'with '), ['`pluginConfigs.skyggn` not said'])
+  assert.deepEqual(plant('`pluginConfigs."skyggn@inline"` and, if you set it', 'and, if you set it'), ['`pluginConfigs."skyggn@inline"` not said'])
   // the places follow the command: another copy's name is looked for
   assert.deepEqual(takeDownWrong(runbook, { ...places, copy: 'settings.json.kept-by-skyggn' }), ['settings.json.kept-by-skyggn not named'])
   assert.throws(() => placesOf(read('scripts/grafana.mjs').replace('const copyOf = file =>', 'const copyOf = (file) =>')), /not read/)
   // valid: the steps worded another way
   assert.deepEqual(plant('deletes what `start` wrote into the data folder', 'deletes the rest'), [])
-})
-
-// --- doctor's lines ---
-
-// The words of each value of a doctor line that is to fix, as the runbook's table quotes them in code:
-// one list for each value FIXES names. `<k>` stands for a count the line prints.
-const REFUSED = 'cloud learn and cloud files refuse while'
-const FIX_WORDS = {
-  node: { old: [`run on ${NODE_NEEDS}`] },
-  system: { 'windows-side': ['this folder is on the Windows side'] },
-  native: { notar: ['no tar on the PATH'] },
-  docker: { both: ['start --native or start --docker says which to start'], absent: ['no docker command'], stopped: ['is not running', 'is a link to a path that is not there'], nocompose: ['docker compose does not answer'], refused: ['refuses this shell'], nodaemon: ['its daemon does not answer'] },
-  claude: { 'none-wsl': ['none in the Linux side'], none: ['install Claude Code'] },
-  mod: { absent: ['does not name this folder', 'is not there'], other: ['one copy at a time'], unreadable: ['fix it, then run this again'], configdir: ['CLAUDE_CONFIG_DIR is set'] },
-  options: { wrong: ['Claude Code will not load skyggn with it', 'not a number', 'not a string', 'not one of'] },
-  stack: { partial: ['<k> of 5 up'], slow: ['status gave no answer in'], failed: ['status failed'] },
-  export: { managed: ['Claude Code\'s managed settings win over yours'] },
-  remote: { refused: ['records dropped'], silent: ['alloy does not answer on 127.0.0.1'], idle: ['has no forwarding running'] },
-  'token file': { refused: ['no token file at', 'is not a plain file', 'is not yours', 'can be read by others', 'can be changed by others', 'can be read and changed by others', 'can be run by others', 'is empty', 'cannot be read by you'] },
-  'gcx config': { telemetry: ['telemetry on', 'GCX_CONFIG is set'], mode: ['chmod 600'], local: ['overrides the user file at a push'] },
-  'gcx env': { config: [REFUSED], context: [REFUSED], server: [REFUSED, 'refuses your context\'s token'], token: [REFUSED], override: [REFUSED] },
-  cloud: { mode: ['can be read by others', 'can be changed by others', 'can be read and changed by others', 'can be run by others'] },
-}
-// The lines doctor's lib builds from values, each built here with made-up ones: words quoted from
-// them are doctor's own, as are the words of its source and the lib's.
-const builtLines = () => [
-  nodeLine('0.0.0'), bothLine('<data>', '<project>'), managedLine('<file>', ['OTEL_A', 'OTEL_B']), managedOffLine('<file>'), configDirRefusal({ CLAUDE_CONFIG_DIR: '/x' }),
-  ...['linux', 'darwin'].flatMap(platform => [true, false].map(wsl => claudeAbsent({ platform, wsl, desktop: false }).text)),
-].join('\n')
-// Each word of `words` that is in none of `sources` (a count left out): `label: word`.
-const wordsNotDoctors = (words, sources) => Object.entries(words).flatMap(([label, kinds]) => Object.values(kinds).flat().filter(w => !w.includes('<') && !sources.includes(w)).map(w => `${label}: ${w}`))
-// The table of doctor's lines in the runbook's troubleshooting: a row for each of `lines`, in their
-// order, and no other; its last cell starts `never` exactly where `fixes` names no value of the line,
-// and else names in code the words of each value that is to fix.
-function doctorTableWrong(runbook, lines = LINES, fixes = FIXES, words = FIX_WORDS) {
-  const out = []
-  const section = sectionOf(runbook, /^## \d+\. Troubleshooting$/)
-  if (section === null) return ['no section Troubleshooting']
-  const rows = section.split('\n').filter(l => /^\|\s*`/.test(l))
-  const seen = []
-  for (const row of rows) {
-    const cells = row.split('|').slice(1, -1).map(c => c.trim())
-    const label = cells[0].match(/^`([^`]+)`$/)?.[1]
-    if (cells.length !== 4 || !label) { out.push(`a row that is not a line of four cells: ${row.slice(0, 60)}`); continue }
-    if (seen.includes(label)) out.push(`two rows for ${label}`)
-    seen.push(label)
-    if (!lines.includes(label)) { out.push(`a row for ${label}, which doctor does not print`); continue }
-    const fix = cells[3]
-    const kinds = fixes[label] ?? []
-    const never = /^never\b/.test(fix)
-    if (never && kinds.length) out.push(`${label}: never, and ${kinds.join(', ')} is to fix`)
-    if (!never && !kinds.length) out.push(`${label}: to fix in its cell, and doctor never makes it so`)
-    const spans = [...fix.matchAll(/`([^`]+)`/g)].map(m => m[1])
-    for (const kind of kinds) {
-      if (!words[label]?.[kind]) { out.push(`${label}: no words here for ${kind}`); continue }
-      for (const w of words[label][kind]) if (!spans.includes(w)) out.push(`${label}: its cell does not name \`${w}\``)
-    }
-    for (const kind of Object.keys(words[label] ?? {})) if (!kinds.includes(kind)) out.push(`${label}: words for ${kind}, which is not to fix`)
-  }
-  for (const l of lines) if (!seen.includes(l)) out.push(`no row for ${l}`)
-  if (!out.length && seen.join() !== lines.join()) out.push(`the rows are not in doctor's order: ${seen.join(', ')}`)
-  return out
-}
-
-test('the runbook\'s table of doctor\'s lines has a row for each line in its order, and its fix cell names each value that is to fix', () => {
-  const runbook = read(RUNBOOK)
-  assert.equal(LINES.length, 17)
-  assert.deepEqual(doctorTableWrong(runbook), [])
-  // the words quoted are doctor's own: each is in its source or the lib's (an escaped quote read as
-  // the quote), or in a line the lib builds
-  const own = rel => read(rel).replaceAll('\\\'', '\'')
-  const sources = [own('scripts/lib/doctor.mjs'), own('scripts/lib/grafana.mjs'), builtLines()].join('\n')
-  assert.deepEqual(wordsNotDoctors(FIX_WORDS, sources), [])
-  assert.ok(builtLines().includes(`run on Node ${NODE_LEAST} or later`) && !read('scripts/lib/grafana.mjs').includes(`run on Node ${NODE_LEAST} or later`))
-  // planted: words doctor does not print, in its source, in a built line, a count's words kept out
-  assert.deepEqual(wordsNotDoctors({ node: { old: ['run on Node 21 or later'] }, docker: { both: ['start --native or --docker'] } }, sources), ['node: run on Node 21 or later', 'docker: start --native or --docker'])
-  assert.deepEqual(wordsNotDoctors(FIX_WORDS, [own('scripts/lib/doctor.mjs'), own('scripts/lib/grafana.mjs')].join('\n')), [`node: run on ${NODE_NEEDS}`])
-  assert.deepEqual(wordsNotDoctors({ 'gcx env': { server: ['refuses your context\'s token'] } }, [read('scripts/lib/doctor.mjs')].join('\n')), ['gcx env: refuses your context\'s token'])
-  assert.deepEqual(wordsNotDoctors({ stack: { partial: ['<k> of 9 up'] } }, sources), [])
-  const plant = (from, to) => doctorTableWrong(swap(runbook, from, to))
-  const rowOf = label => runbook.split('\n').find(l => l.startsWith(`| \`${label}\` |`))
-  // planted: a row dropped, a row added, a row with its label not in code, two rows swapped
-  assert.deepEqual(plant(`${rowOf('bin')}\n`, ''), ['no row for bin'])
-  assert.deepEqual(plant(`${rowOf('bin')}\n`, `${rowOf('bin')}\n| \`gpu\` | the card | nothing | never. |\n`), ['a row for gpu, which doctor does not print'])
-  assert.deepEqual(plant('| `bin` |', '| bin |'), ['no row for bin'])
-  assert.deepEqual(plant(`${rowOf('gcx')}\n${rowOf('gcx config')}`, `${rowOf('gcx config')}\n${rowOf('gcx')}`), [`the rows are not in doctor's order: ${[...LINES.slice(0, 13), 'gcx config', 'gcx', ...LINES.slice(15)].join(', ')}`])
-  // planted: a fix mark moved from one row to another, a fix said where doctor makes none, a value's words left out
-  const records = rowOf('records')
-  const gcxEnv = rowOf('gcx env')
-  const moved = swap(swap(runbook, records, records.replace('| never. |', `| \`${REFUSED}\`, with gcx on the PATH. |`)), gcxEnv, gcxEnv.replace(/\| [^|]*\|$/, '| never. |'))
-  const unnamed = FIXES['gcx env'].flatMap(k => FIX_WORDS['gcx env'][k]).map(w => `gcx env: its cell does not name \`${w}\``)
-  assert.deepEqual(doctorTableWrong(moved), ['records: to fix in its cell, and doctor never makes it so', `gcx env: never, and ${FIXES['gcx env'].join(', ')} is to fix`, ...unnamed])
-  assert.ok(unnamed.length === 6 && unnamed.includes('gcx env: its cell does not name `refuses your context\'s token`'))
-  // planted: the managed settings' words, and the docker line's both, left out of their cells
-  assert.deepEqual(plant('`Claude Code\'s managed settings win over yours`, as', 'Claude Code\'s managed settings win over yours, as'), ['export: its cell does not name `Claude Code\'s managed settings win over yours`'])
-  assert.deepEqual(plant('`start --native or start --docker says which to start`: the stack', 'the stack'), ['docker: its cell does not name `start --native or start --docker says which to start`'])
-  assert.deepEqual(plant('| never. It says which folder', '| when it runs another copy. It says which folder'), ['bin: to fix in its cell, and doctor never makes it so'])
-  assert.deepEqual(plant(', `refuses this shell` (log in again', ' (log in again'), ['docker: its cell does not name `refuses this shell`'])
-  // planted: a value made to fix in doctor, a value no longer to fix, with the table as it is
-  assert.deepEqual(doctorTableWrong(runbook, LINES, { ...FIXES, bin: ['copy'] }), ['bin: never, and copy is to fix', 'bin: no words here for copy'])
-  assert.deepEqual(doctorTableWrong(runbook, LINES, { ...FIXES, cloud: [] }), ['cloud: to fix in its cell, and doctor never makes it so', 'cloud: words for mode, which is not to fix'])
-  assert.deepEqual(doctorTableWrong(runbook, [...LINES, 'gpu']), ['no row for gpu'])
-  // planted: the words of what others can do to a file, each left out of its cell
-  assert.deepEqual(plant('`is not yours`, `can be read by others`, `can be changed by others`,', '`is not yours`, `can be read by others`,'), ['token file: its cell does not name `can be changed by others`'])
-  assert.deepEqual(plant(' or `can be run by others`, each it finds', ', each it finds'), ['cloud: its cell does not name `can be run by others`'])
-  // valid: a fix cell worded otherwise around its words, a cell with more said after never
-  assert.deepEqual(plant('`can be read by others`, `can be changed by others`, `can be read and changed by others` or `can be run by others`, each it finds with how many files: a target file another user can read, change or run; `chmod 600` them.', 'a target file that `can be read by others`, `can be changed by others`, `can be read and changed by others` or `can be run by others`, which `chmod 600` puts right.'), [])
-  assert.deepEqual(plant('| never. It says which folder', '| never: it says which folder'), [])
 })
 
 // --- the downloads ---
@@ -904,9 +837,9 @@ test('every figure of a download, an image or a program in the docs is the one t
   const docs = userDocs()
   assert.deepEqual([mb(DOWNLOAD.native), mb(DOWNLOAD.alloy), gb(DOWNLOAD.images), gb(DOWNLOAD.alloyImage), gb(DOWNLOAD.images + DOWNLOAD.alloyImage)], [768, 181, '3.0', '1.0', '4.0'])
   // presence: the runbook and the stack's page give each figure
-  assert.ok(docs[RUNBOOK].includes('downloads about 768 MB') && docs[RUNBOOK].includes('about 3.0 GB on disk') && docs[RUNBOOK].includes('about 1.0 GB more on disk') && docs[RUNBOOK].includes('about 181 MB to download'))
-  assert.ok(docs['README.md'].includes('first start downloads about 768 MB, and 181 MB more with Alloy') && docs['README.md'].includes('images take about 3.0 GB on disk, and Alloy\'s about 1.0 GB more'))
-  assert.ok(docs['docs/grafana.md'].includes('about 768 MB to download') && docs['docs/grafana.md'].includes('a 181 MB download') && docs['docs/grafana.md'].includes('which take about 3.0 GB on disk'))
+  assert.ok(runbookPins.DOWNLOADS.every(p => docs[RUNBOOK].includes(p)))
+  assert.ok(readmePins.DOWNLOADS.every(p => docs['README.md'].includes(p)))
+  assert.ok(grafanaPins.DOWNLOADS.every(p => docs['docs/grafana.md'].includes(p)))
   assert.deepEqual(downloadsWrong(docs), [])
   const plant = (file, from, to) => downloadsWrong(with1(docs, file, t => swap(t, from, to)))
   // planted: the figure before it was computed, in each spelling, and one program's
@@ -1002,7 +935,7 @@ test('every Node version a person\'s docs name is the one the command, doctor an
   assert.deepEqual(nodeWrong(docs), [])
   const plant = (file, from, to) => nodeWrong(with1(docs, file, t => swap(t, from, to)))
   assert.deepEqual(plant('README.md', `Node ${NODE_LEAST} or later runs`, 'Node 22 runs'), ['README.md: Node 22: the command runs on Node 22.18 or later'])
-  assert.deepEqual(plant(RUNBOOK, `Node ${NODE_LEAST} or later (tested with 22.23)`, 'Node 22.17 or later (tested with 22.23)'), [`${RUNBOOK}: Node 22.17: the command runs on Node 22.18 or later`])
+  assert.deepEqual(plant(RUNBOOK, `Node ${NODE_LEAST} or later, from nodejs.org or nvm`, 'Node 22.17 or later, from nodejs.org or nvm'), [`${RUNBOOK}: Node 22.17: the command runs on Node 22.18 or later`])
   assert.deepEqual(plant('docs/development.md', `Node ${NODE_LEAST} or later`, 'Node 20.1.0 or later'), ['docs/development.md: Node 20.1: the command runs on Node 22.18 or later'])
   // planted: the other ways a version is written
   assert.deepEqual(plant('README.md', `Node ${NODE_LEAST} or later runs`, 'Node.js 22 or later runs'), ['README.md: Node.js 22: the command runs on Node 22.18 or later'])
@@ -1045,8 +978,8 @@ const NUMBERS = { two: 2, three: 3, four: 4 }
 // dashboards in the Cloud section (`the four dashboards`, in words or figures) is how many there are.
 function cloudWrong(runbook, dashboards, contract) {
   const out = []
-  const section = sectionOf(runbook, /^## \d+\. A remote: Grafana Cloud$/) ?? ''
-  const step = itemsOf(section).find(i => i.includes('send which?'))
+  const section = sectionOf(runbook, runbookPins.CLOUD.heading) ?? ''
+  const step = itemsOf(section).find(i => i.includes(runbookPins.CLOUD.step))
   if (!step) return ['no step that answers send which?']
   const list = step.match(/Type `([a-z,]+)`/)?.[1]?.split(',')
   if (!list) return ['no list typed at send which?']
@@ -1111,7 +1044,7 @@ test('the Cloud step\'s groups draw every panel but the ones it names, and each 
   assert.deepEqual(plant(`every panel of the ${word} dashboards`, 'every panel of the two dashboards'), [`the two dashboards: there are ${n}`])
   // every other count of the dashboards in the section, step 7's among them, in words or figures
   const step7 = `7. Put the ${word} dashboards into`
-  assert.ok(sectionOf(runbook, /^## \d+\. A remote: Grafana Cloud$/).includes(step7))
+  assert.ok(sectionOf(runbook, runbookPins.CLOUD.heading).includes(step7))
   assert.deepEqual(plant(step7, '7. Put the two dashboards into'), [`the two dashboards: there are ${n}`])
   assert.deepEqual(plant(step7, '7. Put The Two dashboards into'), [`the Two dashboards: there are ${n}`])
   assert.deepEqual(plant(step7, `7. Put the ${n + 1} dashboards into`), [`the ${n + 1} dashboards: there are ${n}`])
@@ -1240,7 +1173,7 @@ test('every sentence that says how many data sources an import asks says each da
   assert.deepEqual(added('At import the dashboards keep their pickers (metrics, logs and traces).'), [])
   assert.deepEqual(added('The dashboards read metrics, logs and traces.'), [])
   assert.deepEqual(added('It is important that the dashboards read metrics, logs and traces from the right stores.'), [])
-  const asking = docs['docs/agents/stack.md'].split('\n').filter(l => l.startsWith('- The three dashboards that ask stores'))
+  const asking = docs['docs/agents/stack.md'].split('\n').filter(l => l.startsWith(agentsPins.ASKING))
   assert.ok(asking.length === 1 && /\bimport\b/.test(asking[0]) && LABEL_WORDS.every(w => w.test(asking[0])))
   assert.deepEqual(importAsksWrong({ 'docs/agents/stack.md': asking[0] }, labelsByFile), [])
 })
@@ -1264,41 +1197,14 @@ const PLACEHOLDER = /<(?:context|file|folder|name|names|n|text)>/g
 const VALUE = '\uE000'
 const HOLE = '\uE001'
 const ASIDE = 'Q9wild'
-const NOT_PRINTED = {
-  'gcx config path': 'a command the person types',
-  'chmod 600': 'a command the person types',
-  'gcx agent skills get setup-gcx': 'a command the person types',
-  'gcx config set': 'a command the person types',
-  'telemetry: disabled': "a key of gcx's config",
-  'GCX_NO_UPDATE_NOTIFIER=1 gcx config check': 'a command the person types',
-  'missing stacks.<context>.grafana.org-id or stacks.<context>.grafana.stack-id': "gcx's words",
-  "'my stack'": 'a value, as the commands print it',
-  'grafanacloud-<your stack>-prom': "a data source's name",
-  'go generate ./...': 'a command the person types',
-  'gcx --context=<context> …': 'a command the person types',
-  'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources validate -p <the folder cloud files named>': 'a command the person types',
-  'No errors found.': "gcx's words",
-  '5 resources pushed, 0 errors': "gcx's words",
-  '4 resources pushed, 1 errors': "gcx's words",
-  'warn: 1 resource(s) failed to push': "gcx's words",
-  'err="403 : "': "gcx's words",
-  '-o json': "gcx's flag",
-  'Please select a data source': "Grafana's words",
-  "Dashboard named '…' in folder '…' has the same UID": "Grafana's words",
-  'A dashboard or a folder with the same name already exists': "Grafana's words",
-  'label <name>': 'a command of the stack',
-  'start --label <name>': 'a command of the stack',
-  'No machine figures': "a panel's words",
-  'No GPU figures': "a panel's words",
-  '{service_name="${__span.tags["service.name"]}"} | trace_id="${__span.traceId}"': 'a query of Grafana',
-  '--keep <days>': 'a flag of the stack',
-  "{text: '', value: <uid>}": 'what cloud files writes into a dashboard, not a line it prints',
-}
+const NOT_PRINTED = merged('notPrinted')
 
 // The string and template literals of a source, each `${...}` a VALUE (or cloudCommand and gcxLine
-// written out), every template inside one taken too. Comments and regular expressions are skipped.
+// written out, and a name the source binds to one quoted string, `const NAME = '…'` on a line of its own, read as that
+// string), every template inside one taken too. Comments and regular expressions are skipped.
 function codeStrings(src) {
   const found = []
+  const named = new Map([...src.matchAll(/^(?:export )?const ([A-Za-z_$][\w$]*) = (?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)")$/gm)].map(m => [m[1], (m[2] ?? m[3]).replace(/\\(.)/g, '$1')]))
   const regexAt = k => {
     let b = k - 1
     while (b >= 0 && /\s/.test(src[b])) b--
@@ -1318,14 +1224,14 @@ function codeStrings(src) {
   const quoted = k => {
     const q = src[k]
     let out = ''
-    for (k += 1; src[k] !== q; k++) out += src[k] === '\\' ? src[++k] : src[k]
+    for (k += 1; k < src.length && src[k] !== q; k++) out += src[k] === '\\' ? src[++k] : src[k]
     return [out, k + 1]
   }
   const expansion = expr => {
     const cmd = expr.match(/^(?:lib\.)?cloudCommand\('(\w+)', \w+\)$/)
     if (cmd) return cloudCommand(cmd[1], ASIDE).replaceAll(ASIDE, VALUE)
     if (/^(?:lib\.)?gcxLine\(\w+, \w+\)$/.test(expr)) return gcxLine(ASIDE, ASIDE).replaceAll(ASIDE, VALUE)
-    return VALUE
+    return named.get(expr) ?? VALUE
   }
   // an expression from k to its closing brace (or the end): its strings taken, its end given
   const expression = (k, closing) => {
@@ -1345,7 +1251,7 @@ function codeStrings(src) {
   }
   const template = k => {
     let out = ''
-    for (k += 1; src[k] !== '`'; k++) {
+    for (k += 1; k < src.length && src[k] !== '`'; k++) {
       if (src[k] === '\\') out += src[++k]
       else if (src[k] === '$' && src[k + 1] === '{') {
         const end = expression(k + 2, true)
@@ -1443,7 +1349,7 @@ function cloudQuotesWrong(texts, lines = cloudLines(), notPrinted = NOT_PRINTED)
   return out
 }
 const cloudTexts = () => ({
-  'docs/grafana.md': sectionOf(read('docs/grafana.md'), /^### The dashboards in Grafana Cloud$/),
+  'docs/grafana.md': sectionOf(read('docs/grafana.md'), grafanaPins.CLOUD_SECTION),
   'docs/agents/stack.md': read('docs/agents/stack.md').split('\n').filter(l => /^- /.test(l) && /`cloud (?:learn|files)\b/.test(l)).join('\n'),
 })
 
@@ -1453,7 +1359,7 @@ test('every cloud learn and cloud files line the docs quote is one the code prin
   assert.deepEqual(cloudQuotesWrong(texts, lines), [])
   // presence: the texts quote the lines, and the code's lines are read
   const quotes = cloudQuotes(texts).map(q => q.quote)
-  for (const q of ['keep these for context <context> in <file>? [y/N]', 'no terminal to ask on: run node scripts/grafana.mjs cloud learn <context> in your own terminal; nothing written', 'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources push -p ~/.cache/skyggn/push/<context> --omit-manager-fields']) assert.ok(quotes.includes(q), q)
+  for (const q of grafanaPins.CLOUD_QUOTES) assert.ok(quotes.includes(q), q)
   assert.ok(lines.includes(`keep these for context ${VALUE} in ${VALUE}? [y/N] `))
   assert.ok(lines.includes(`no terminal to ask on: run node scripts/grafana.mjs cloud learn ${VALUE} in your own terminal; nothing written`))
   const plant = (file, from, to) => cloudQuotesWrong(with1(texts, file, x => swap(x, from, to)), lines)
@@ -1461,15 +1367,16 @@ test('every cloud learn and cloud files line the docs quote is one the code prin
   // reason changed, the agents' page's quote changed, a value's placeholder where the code prints words
   assert.deepEqual(plant('docs/grafana.md', 'in <file>? [y/N]`', 'in <file>? (y/N)`'), ['docs/grafana.md: no line of cloud learn or cloud files prints keep these for context <context> in <file>? (y/N)'])
   const which = x => x.replace(/ prints .*$/s, ' prints')
-  assert.deepEqual(plant('docs/grafana.md', 'pushes the whole folder: remove it, then run', 'pushes the whole folder: delete it, then run').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
-  assert.deepEqual(plant('docs/grafana.md', 'both read the same context; nothing written`', 'both read one context; nothing written`').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
+  const quoted = line => cloudQuotesWrong(with1(texts, 'docs/grafana.md', x => `${x}\nIt says \`${line}\`.`), lines)
+  assert.deepEqual(quoted('<folder> holds <name>, which cloud files does not write, and the gcx line pushes the whole folder: delete it, then run node scripts/grafana.mjs cloud files <context> again; nothing written').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
+  assert.deepEqual(quoted('GRAFANA_STACK_ID is set: unset it (unset GRAFANA_STACK_ID) and run this again, so cloud learn and the gcx line cloud files prints both read one context; nothing written').map(which), ['docs/grafana.md: no line of cloud learn or cloud files prints'])
   assert.deepEqual(plant('docs/agents/stack.md', '(it has <n> s to answer)', '(it has <n> seconds to answer)').map(which), ['docs/agents/stack.md: no line of cloud learn or cloud files prints'])
-  assert.deepEqual(plant('docs/grafana.md', '`the only one`', '`the only <name>`'), ['docs/grafana.md: no line of cloud learn or cloud files prints the only <name>'])
-  assert.deepEqual(plant('docs/grafana.md', '`Enter takes 1`', '`Enter takes 1` (`done, nothing else to do`)'), ['docs/grafana.md: no line of cloud learn or cloud files prints done, nothing else to do'])
+  assert.deepEqual(quoted('the only <name>'), ['docs/grafana.md: no line of cloud learn or cloud files prints the only <name>'])
+  assert.deepEqual(quoted('done, nothing else to do'), ['docs/grafana.md: no line of cloud learn or cloud files prints done, nothing else to do'])
   // valid: a placeholder for a value, a value for a placeholder, a part of a line
-  assert.deepEqual(plant('docs/grafana.md', '(it has 60 s to answer)', '(it has <n> s to answer)'), [])
+  assert.deepEqual(quoted('asking gcx for the data sources of context <context> (it has <n> s to answer)'), [])
   assert.deepEqual(plant('docs/agents/stack.md', '(it has <n> s to answer)', '(it has 60 s to answer)'), [])
-  assert.deepEqual(plant('docs/grafana.md', '`remove them`', '`remove them, then run node scripts/grafana.mjs cloud files <context> again`'), [])
+  assert.deepEqual(quoted('remove them, then run node scripts/grafana.mjs cloud files <context> again'), [])
   // valid: the refusal for several variables of each kind, and its placeholder forms, each quoted in
   // the Cloud section; planted, each alone: such a line with a word changed, its names in another
   // order, a reason left out, or a name given another kind's reason
@@ -1543,10 +1450,10 @@ test('the docs name each variable cloud learn and cloud files refuse, gcx\'s run
 // is a spec file, and each command is a script there, `node scripts/grafana.mjs <command>` and
 // `cloud <verb>` ones the command takes. The names the fifth-dashboard recipe makes up, the folders
 // of the API and the uids are not paths of the tree; a run's own log is written by the run.
-const MADE_UP = ['internal/dashboards/tools.go', 'tools.json', 'skyggn-tools', '.ci/go.log']
+const MADE_UP = dashboardsPins.MADE_UP
 const BARE_IN = ['', 'internal/dashboards', 'internal/queries', 'cmd/skyggn-dashboards', 'grafana/dashboards', 'grafana/folders', 'scripts', 'scripts/lib', 'scripts/specs']
 // the words of a message the runbook quotes that read as a constant, and the variables of the environment
-const NOT_CONSTANTS = ['SHOULD', 'HAPPEN']
+const NOT_CONSTANTS = dashboardsPins.NOT_CONSTANTS
 const ENVIRONMENT = /^(?:PATH|HOME|SKYGGN_[A-Z_]+|GCX_[A-Z_]+)$/
 function dashboardsNamesWrong(text, root, help) {
   const out = []
@@ -1602,8 +1509,8 @@ test('every path, spec, constant and command docs/dashboards.md names is in the 
   const help = stackHelp()
   assert.deepEqual(dashboardsNamesWrong(text, ROOT, help), [])
   // presence: the runbook names paths, specs, constants said in their files, and commands of each kind
-  for (const name of ['internal/dashboards/layout.go', 'files_test.go', 'grafana-dashboards', 'what-leaves', 'PANEL_NEEDS', 'PICKER_KEYS', 'NUMBERS', 'SKYGGN_WANT_GO=1', 'cloud files', 'node scripts/grafana.mjs usage', 'node scripts/go-check.mjs']) assert.ok(text.includes(`\`${name}\``), name)
-  assert.ok(text.includes('`PICKER_KEYS` in `scripts/lib/what-leaves.mjs`') && text.includes('`FROM_DASHBOARD`, `scripts/lib/grafana-usage.mjs`'))
+  for (const name of dashboardsPins.NAMED) assert.ok(text.includes(`\`${name}\``), name)
+  assert.ok(dashboardsPins.SAID_IN.every(s => text.includes(s)))
   const plant = (from, to) => dashboardsNamesWrong(swap(text, from, to), ROOT, help)
   // planted, each alone: a misspelled path, bare file and spec; a renamed constant, one said in
   // another file, one said beside another; a script that is none, a command and a verb not taken
@@ -1628,17 +1535,91 @@ test('every path, spec, constant and command docs/dashboards.md names is in the 
   assert.deepEqual(plant('what `cloud files` writes', 'what `cloud learn` writes'), [])
 })
 
+// The quick set: the loop of docs/dashboards.md's recipes runs the specs CLAUDE.md's quick set names, in its order.
+const quickLoopOf = text => text.match(/^for s in ([\w -]+); do node --test scripts\/specs\/\$s\.spec\.mjs/m)?.[1].trim().split(/\s+/) ?? []
+const quickSetOf = text => [...(text.match(/^- Then the quick set of the specs that read the files, one at a time: ([^;\n]+);/m)?.[1] ?? '').matchAll(/`([\w-]+)`/g)].map(m => m[1])
+function quickSetWrong(dashboards, claude) {
+  const loop = quickLoopOf(dashboards)
+  const set = quickSetOf(claude)
+  if (!loop.length || !set.length) return [`no quick set read: ${loop.length ? 'CLAUDE.md' : 'docs/dashboards.md'}`]
+  return JSON.stringify(loop) === JSON.stringify(set) ? [] : [`docs/dashboards.md's quick set runs ${loop.join(' ')}, and CLAUDE.md's names ${set.join(' ')}`]
+}
+
+test('the quick set docs/dashboards.md runs is the one CLAUDE.md names, spec for spec and in its order', () => {
+  const [dashboards, claude] = [read('docs/dashboards.md'), read('CLAUDE.md')]
+  assert.deepEqual(quickSetWrong(dashboards, claude), [])
+  // presence: both read, the generator's spec among them
+  assert.ok(quickLoopOf(dashboards).includes('doc-tables') && quickSetOf(claude).length === quickLoopOf(dashboards).length)
+  // planted: a spec left out of the loop; one left out of CLAUDE.md's; the loop's order changed
+  assert.deepEqual(quickSetWrong(swap(dashboards, ' dashboard-files doc-tables ', ' dashboard-files '), claude).length, 1)
+  assert.deepEqual(quickSetWrong(dashboards, swap(claude, '`dashboard-files`, `doc-tables`, ', '`dashboard-files`, ')).length, 1)
+  assert.deepEqual(quickSetWrong(swap(dashboards, 'what-leaves docs ', 'docs what-leaves '), claude).length, 1)
+  assert.deepEqual(quickSetWrong('no loop', claude), ['no quick set read: docs/dashboards.md'])
+})
+
+// docs/agents/testing.md lists each block scripts/doc-tables.mjs writes, by its name, once, and no other.
+const blocksListed = text => [...text.matchAll(/^ {2}- `([\w-]+)` in \[/gm)].map(m => m[1])
+function blocksListWrong(testing, blocks = Object.keys(BLOCKS)) {
+  const listed = blocksListed(testing)
+  return [
+    ...blocks.filter(b => !listed.includes(b)).map(b => `docs/agents/testing.md does not list the block ${b}`),
+    ...listed.filter((b, i) => !blocks.includes(b) || listed.indexOf(b) !== i).map(b => `docs/agents/testing.md lists ${b}, ${blocks.includes(b) ? 'twice' : 'which is no block of scripts/doc-tables.mjs'}`),
+  ]
+}
+
+test('docs/agents/testing.md lists each block scripts/doc-tables.mjs writes, and no other', () => {
+  const testing = read('docs/agents/testing.md')
+  assert.deepEqual(blocksListWrong(testing), [])
+  assert.equal(blocksListed(testing).length, Object.keys(BLOCKS).length)
+  // planted: a block's line taken out; a block listed that the generator does not write; one listed twice
+  const line = testing.split('\n').find(l => l.startsWith('  - `gcx-variables` in ['))
+  assert.deepEqual(blocksListWrong(swap(testing, `${line}\n`, '')), ['docs/agents/testing.md does not list the block gcx-variables'])
+  assert.deepEqual(blocksListWrong(swap(testing, `${line}\n`, `${line}\n  - \`ports\` in [SECURITY.md](../../SECURITY.md), from the compose files.\n`)), ['docs/agents/testing.md lists ports, which is no block of scripts/doc-tables.mjs'])
+  assert.deepEqual(blocksListWrong(swap(testing, `${line}\n`, `${line}\n${line}\n`)), ['docs/agents/testing.md lists gcx-variables, twice'])
+})
+
+// Every SKYGGN_ variable a person's page names is read by a shipped file that is no page, spec or test: a script, the
+// mod, a compose file or a config (as env.NAME, env['NAME'], $NAME, ${NAME or NAME=).
+const READERS = ['scripts', 'hooks', 'grafana', '.github']
+function readerTexts() {
+  return Object.fromEntries(READERS.flatMap(d => readdirSync(join(ROOT, d), { recursive: true }).map(f => `${d}/${String(f).split('\\').join('/')}`))
+    .filter(f => !/^scripts\/specs\/|^grafana\/dashboards\/|\.(?:md|png|json)$/.test(f) && statSync(join(ROOT, f)).isFile()).map(f => [f, read(f)]))
+}
+function variablesWrong(docs, texts) {
+  const out = []
+  for (const [f, text] of Object.entries(docs)) {
+    for (const name of new Set([...text.matchAll(/\bSKYGGN_[A-Z0-9_]*[A-Z0-9]\b/g)].map(m => m[0]))) {
+      const reads = new RegExp(`(?:env\\.|env\\[['"]|\\$\\{?)${name}\\b|\\b${name}=`)
+      if (!Object.values(texts).some(t => reads.test(t))) out.push(`${f}: ${name}: no script, compose file or config reads it`)
+    }
+  }
+  return out
+}
+
+test('every SKYGGN_ variable a person\'s page names is one a script, a compose file or a config reads', () => {
+  const docs = userDocs()
+  const texts = readerTexts()
+  assert.ok('scripts/run-tests.sh' in texts && 'grafana/docker-compose.yml' in texts && !Object.keys(texts).some(f => f.startsWith('scripts/specs/')))
+  assert.deepEqual(variablesWrong(docs, texts), [])
+  // presence: the names are read on the page on development, the runbook and grafana.md
+  for (const [f, name] of [['docs/development.md', 'SKYGGN_TEST_UNCAPPED'], [RUNBOOK, 'SKYGGN_GRAFANA_OFFSET'], ['docs/grafana.md', 'SKYGGN_GRAFANA_RETENTION_DAYS']]) assert.ok(docs[f].includes(name), name)
+  // planted: a variable renamed in the script that reads it, and a page naming one nothing reads
+  const renamed = { ...texts, 'scripts/run-tests.sh': texts['scripts/run-tests.sh'].replaceAll('SKYGGN_TEST_UNCAPPED', 'SKYGGN_TESTS_UNCAPPED') }
+  assert.deepEqual(variablesWrong(docs, renamed), ['docs/development.md: SKYGGN_TEST_UNCAPPED: no script, compose file or config reads it'])
+  assert.deepEqual(variablesWrong({ 'README.md': 'Set `SKYGGN_MADE_UP=1`.' }, texts), ['README.md: SKYGGN_MADE_UP: no script, compose file or config reads it'])
+})
+
 // --- what the pages say they rest on ---
 
 // The page on development names the license's spec where the specs are listed, and every spec it names is there; the
-// stack's page says whose memory the machine's figures are on macOS, from Docker's docs.
+// stack's page says whose memory the machine's figures are on macOS.
 function restsWrong(docs, exists = f => existsSync(join(ROOT, f))) {
   const out = []
   const dev = docs['docs/development.md']
-  for (const spec of ['scripts/specs/license.spec.mjs']) if (!(sectionOf(dev, /^## Testing$/) ?? '').includes(`\`${spec}\``)) out.push(`docs/development.md: Testing does not name ${spec}`)
+  for (const spec of developmentPins.TESTING.specs) if (!(sectionOf(dev, developmentPins.TESTING.heading) ?? '').includes(`\`${spec}\``)) out.push(`docs/development.md: Testing does not name ${spec}`)
   for (const m of dev.matchAll(/`(scripts\/specs\/[\w.-]+\.spec\.mjs)`/g)) if (!exists(m[1])) out.push(`docs/development.md: ${m[1]} is not there`)
-  const figures = sectionOf(docs['docs/grafana.md'], /^### The machine's own figures$/) ?? ''
-  if (!figures.includes("on macOS, where the stack runs under Docker, the figures of Docker Desktop's Linux virtual machine, by Docker's docs: not run there")) out.push("docs/grafana.md: The machine's own figures does not say whose they are on macOS")
+  const figures = sectionOf(docs['docs/grafana.md'], grafanaPins.FIGURES.heading) ?? ''
+  if (!figures.includes(grafanaPins.FIGURES.macOS)) out.push("docs/grafana.md: The machine's own figures does not say whose they are on macOS")
   return out
 }
 
@@ -1648,7 +1629,7 @@ test('the page on development names the license spec, every spec it names is the
   const plant = (file, from, to) => restsWrong(with1(docs, file, t => swap(t, from, to)))
   // planted: a spec unnamed, a spec misnamed, the macOS clause gone
   assert.deepEqual(plant('docs/development.md', '`scripts/specs/license.spec.mjs` holds', '`scripts/specs/licenses.spec.mjs` holds'), ['docs/development.md: Testing does not name scripts/specs/license.spec.mjs', 'docs/development.md: scripts/specs/licenses.spec.mjs is not there'])
-  assert.deepEqual(plant('docs/grafana.md', "; on macOS, where the stack runs under Docker, the figures of Docker Desktop's Linux virtual machine, by Docker's docs: not run there", ''), ["docs/grafana.md: The machine's own figures does not say whose they are on macOS"])
+  assert.deepEqual(plant('docs/grafana.md', `; ${grafanaPins.FIGURES.macOS}`, ''), ["docs/grafana.md: The machine's own figures does not say whose they are on macOS"])
   // valid: another spec named beside them
   assert.deepEqual(plant('docs/development.md', '`scripts/specs/license.spec.mjs` holds', '`scripts/specs/docs.spec.mjs` and `scripts/specs/license.spec.mjs` hold'), [])
 })
@@ -1658,35 +1639,33 @@ test('the page on development names the license spec, every spec it names is the
 // Imported here, beside the one check that reads it.
 import { exportKeys } from '../lib/grafana.mjs'
 
-const BESIDE = /^### Beside Grafana's own Claude Code tools$/
-// Words that would sell rather than say.
-const PITCH = /\b(better|best|easier|easiest|simpler|faster|unlike|superior|instead of Grafana|recommended?)\b/i
-
 // The note in docs/grafana.md: both of Grafana's tools named; the one address Claude Code's export goes
 // to, by the endpoint key `on` writes; a copy forwarded with `start --to`, linked to its section; a
 // managed key winning over what `on` writes, which on, start and doctor say in a line naming the file
 // and the key; and no word that sells.
-// The managed keys Claude Code's monitoring page gives a removal for, as the note and the runbook name them.
-const REMOVING = "`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL` or credential key (`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, or one signal's own)"
+// The managed keys Claude Code's monitoring page gives a removal for, as a page names them.
+const REMOVING = grafanaPins.REMOVING
+const BESIDE = grafanaPins.BESIDE
 function besideWrong(docs, managed = managedLine) {
-  const note = sectionOf(docs['docs/grafana.md'], BESIDE)
+  const note = sectionOf(docs['docs/grafana.md'], BESIDE.heading)
   if (note === null) return ["docs/grafana.md: no section Beside Grafana's own Claude Code tools"]
   const flat = note.replace(/\s+/g, ' ')
   const out = []
-  for (const tool of ["**Grafana Cloud's Claude Code integration**", '**agento11y**']) if (!flat.includes(tool)) out.push(`the note does not name ${tool}`)
+  for (const tool of BESIDE.tools) if (!flat.includes(tool)) out.push(`the note does not name ${tool}`)
   const endpoint = 'OTEL_EXPORTER_OTLP_ENDPOINT'
   if (!exportKeys(4318).some(k => k.path.join('.') === `env.${endpoint}`)) out.push(`on does not write ${endpoint}`)
-  if (!flat.includes(`Claude Code's export goes to the one address its \`${endpoint}\` names`)) out.push('the note does not say the export goes to one address')
-  if (!flat.includes('`start --to` ([Forwarding to a remote](#forwarding-to-a-remote))')) out.push('the note does not point to start --to')
-  if (!flat.includes("A key in Claude Code's managed settings wins over what `on` writes")) out.push('the note does not say a managed key wins')
-  if (!flat.includes('naming the managed settings file and each `OTEL_` key it sets, and so does `node scripts/grafana.mjs doctor`')) out.push('the note does not say on, start and doctor name the managed key')
+  if (!flat.includes(BESIDE.oneAddress(endpoint))) out.push('the note does not say the export goes to one address')
+  if (!flat.includes(BESIDE.startTo)) out.push('the note does not point to start --to')
+  if (!flat.includes(BESIDE.managedWins)) out.push('the note does not say a managed key wins')
+  if (!flat.includes(BESIDE.managedNamed)) out.push('the note does not say on, start and doctor name the managed key')
   const line = managed('/etc/claude-code/managed-settings.json', [endpoint])
   if (!line.includes('/etc/claude-code/managed-settings.json') || !line.includes(endpoint)) out.push('the managed line does not name the file and the key')
   // what a managed key removes, in the managed line's own words, and no wider: for the keys Claude
   // Code's monitoring page gives a removal for, so the line of an exporter selector, a signal's own
-  // endpoint or the temporality preference says none, and the note and the runbook's export row
-  // name those keys, each the keys the line says it of
-  const removes = line.match(/removes the developer-set keys that conflict with it, by Claude Code's rules/)?.[0]
+  // endpoint or the temporality preference says none, and the note, and any other page that says a removal,
+  // name those keys, each the keys the line says it of. The line also says whose rules they are; a page says
+  // what happens, with or without that clause.
+  const removes = line.match(/removes the developer-set keys that conflict with it\b/)?.[0]
   if (!removes) out.push('the managed line does not say what a managed key removes')
   else if (!flat.includes(removes)) out.push('the note does not say what a managed key removes in the managed line\'s words')
   if (/\bremoves\b/.test(managed('/etc/claude-code/managed-settings.json', ['OTEL_LOGS_EXPORTER']))) out.push('the managed line says a selector removes keys')
@@ -1694,16 +1673,19 @@ function besideWrong(docs, managed = managedLine) {
   const unsaid = keys => keys.every(k => !/\bremoves\b/.test(managed('/etc/claude-code/managed-settings.json', [k])))
   if (removes && (!said([...REMOVING.matchAll(/`(\w+)`/g)].map(m => m[1])) || !said(['OTEL_EXPORTER_OTLP_LOGS_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY', 'OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE'])
     || !unsaid(['OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', 'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', 'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL']))) out.push('the managed line says the removal of other keys than the docs name')
-  if (removes && !flat.includes(`for a managed ${REMOVING}, Claude Code ${removes}`)) out.push('the note does not bound what a managed key removes to the keys the page names')
-  const runbook = (docs[RUNBOOK] ?? '').replace(/\s+/g, ' ')
-  if (removes && !runbook.includes(`for an ${REMOVING}, Claude Code ${removes}`)) out.push('the runbook does not bound what a managed key removes to the keys the page names')
+  if (removes && !flat.includes(BESIDE.bound(REMOVING, removes))) out.push('the note does not bound what a managed key removes to the keys the page names')
+  for (const [f, text] of Object.entries(docs)) {
+    if (f === 'docs/grafana.md' || !removes) continue
+    const page = text.replace(/\s+/g, ' ')
+    if (page.split('Claude Code removes').length > page.split(`${REMOVING}, Claude Code ${removes}`).length) out.push(`${f} does not bound what a managed key removes to the keys the page names`)
+  }
   // the integration's headers key, which on neither writes nor removes, taken out before on --force
   if (exportKeys(4318).some(k => /HEADERS/.test(k.path.join('.')))) out.push('on writes a headers key')
-  if (!flat.includes('which `on` neither writes nor removes: take it out of the settings before `on --force`') || !flat.includes("`start --to` sends the copy with skyggn's own token file")) out.push("the note does not say to take the integration's headers key out before on --force")
+  if (!BESIDE.headers.every(h => flat.includes(h))) out.push("the note does not say to take the integration's headers key out before on --force")
   // agento11y's local mode as its own page words it: no Grafana Cloud credentials, no claim about the network
-  if (!flat.includes('in its local mode (**Local only**), keeps them on the machine in its local app, which needs no Grafana Cloud credentials')) out.push("the note does not say agento11y's local mode as its page does")
-  if (/network access/i.test(flat)) out.push('the note says what agento11y needs of the network')
-  const pitch = flat.match(PITCH)
+  if (!flat.includes(BESIDE.localMode)) out.push("the note does not say agento11y's local mode as its page does")
+  if (BESIDE.network.test(flat)) out.push('the note says what agento11y needs of the network')
+  const pitch = flat.match(BESIDE.pitch)
   if (pitch) out.push(`the note sells: ${pitch[0]}`)
   return out
 }
@@ -1717,18 +1699,22 @@ test('the note beside Grafana\'s own Claude Code tools names both, the one addre
   assert.deepEqual(plant('- **agento11y**, Grafana Labs', '- Grafana Labs'), ['the note does not name **agento11y**'])
   assert.deepEqual(plant("Claude Code's export goes to the one address", "Claude Code's export goes to an address"), ['the note does not say the export goes to one address'])
   assert.deepEqual(plant('with `start --to` ([Forwarding', 'with `start` ([Forwarding'), ['the note does not point to start --to'])
-  assert.deepEqual(plant("A key in Claude Code's managed settings wins over what `on` writes", 'A managed key matters'), ['the note does not say a managed key wins'])
+  assert.deepEqual(plant(BESIDE.managedWins, 'A managed key matters'), ['the note does not say a managed key wins'])
   assert.deepEqual(plant(', and so does `node scripts/grafana.mjs doctor`', ''), ['the note does not say on, start and doctor name the managed key'])
   assert.deepEqual(plant('four dashboards in a Grafana Cloud stack', 'four dashboards, better ones, in a Grafana Cloud stack'), ['the note sells: better'])
   assert.deepEqual(besideWrong(docs, file => `${file} sets a key`), ['the managed line does not name the file and the key', 'the managed line does not say what a managed key removes'])
-  // planted: the removal said of a selector, the runbook's bound gone; valid: the runbook's row wrapped
+  // planted: the removal said of a selector; a removal said on the runbook, and on the README, without the keys the
+  // page names or with more; valid: said with them, wrapped, with or without whose rules they are
   assert.deepEqual(besideWrong(docs, (file, keys) => `${file} sets ${keys}: so Claude Code's own export takes this, and removes the developer-set keys that conflict with it, by Claude Code's rules`), ['the managed line says a selector removes keys', 'the managed line says the removal of other keys than the docs name'])
-  const runbookPlant = (from, to) => besideWrong(with1(docs, RUNBOOK, t => swap(t, from, to)))
-  const bound = ['the runbook does not bound what a managed key removes to the keys the page names']
-  assert.deepEqual(runbookPlant(`and, for an ${REMOVING}, Claude Code removes`, 'and Claude Code removes'), bound)
-  assert.deepEqual(runbookPlant(`and, for an ${REMOVING}, Claude Code removes`, 'and, for an `OTEL_EXPORTER_OTLP_*` key, Claude Code removes'), bound)
-  assert.deepEqual(runbookPlant("`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, or one signal's own), Claude Code removes", '`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, or one signal\'s own, or the temporality preference), Claude Code removes'), bound)
-  assert.deepEqual(runbookPlant(`and, for an ${REMOVING}, Claude Code removes`, `and, for an ${REMOVING.replace(', `OTEL_EXPORTER_OTLP_CLIENT_KEY`, ', ',\n`OTEL_EXPORTER_OTLP_CLIENT_KEY`, ')}, Claude Code removes`), [])
+  const said = (file, sentence) => besideWrong(with1(docs, file, t => `${t}\n${sentence}\n`))
+  const bound = file => [`${file} does not bound what a managed key removes to the keys the page names`]
+  const removal = 'Claude Code removes the developer-set keys that conflict with it'
+  assert.deepEqual(said(RUNBOOK, `A managed key wins, and ${removal}.`), bound(RUNBOOK))
+  assert.deepEqual(said('README.md', `A managed key wins, and ${removal}.`), bound('README.md'))
+  assert.deepEqual(said(RUNBOOK, `A managed key wins, and, for an \`OTEL_EXPORTER_OTLP_*\` key, ${removal}.`), bound(RUNBOOK))
+  assert.deepEqual(said(RUNBOOK, `A managed key wins, and, for an ${REMOVING.replace("or one signal's own)", "or one signal's own, or the temporality preference)")}, ${removal}.`), bound(RUNBOOK))
+  assert.deepEqual(said(RUNBOOK, `A managed key wins, and, for an ${REMOVING}, ${removal}.`), [])
+  assert.deepEqual(said(RUNBOOK, `A managed key wins, and, for an ${REMOVING.replace(', `OTEL_EXPORTER_OTLP_CLIENT_KEY`, ', ',\n`OTEL_EXPORTER_OTLP_CLIENT_KEY`, ')}, ${removal}, by Claude Code's rules.`), [])
   // planted: the note's bound widened to every OTEL_EXPORTER_OTLP_ key, a key the page gives no removal for named;
   // the managed line saying the removal of the temporality preference, or of a signal's own endpoint
   assert.deepEqual(plant(`for a managed ${REMOVING}, Claude`, 'for a managed `OTEL_EXPORTER_OTLP_*` key Claude'), ['the note does not bound what a managed key removes to the keys the page names'])
@@ -1738,26 +1724,24 @@ test('the note beside Grafana\'s own Claude Code tools names both, the one addre
   }
   assert.deepEqual(besideWrong(docs, (file, keys) => managedLine(file, keys[0] === 'OTEL_EXPORTER_OTLP_LOGS_HEADERS' ? ['OTEL_LOGS_EXPORTER'] : keys)), ['the managed line says the removal of other keys than the docs name'])
   // planted: the wider claim of what a managed key removes, the headers key unsaid, agento11y said wider than its page
-  assert.deepEqual(plant("Claude Code removes the developer-set keys that conflict with it, by Claude Code's rules", 'Claude Code removes the ones set elsewhere'), ["the note does not say what a managed key removes in the managed line's words", 'the note does not bound what a managed key removes to the keys the page names'])
+  assert.deepEqual(plant('Claude Code removes the developer-set keys that conflict with it', 'Claude Code removes the ones set elsewhere'), ["the note does not say what a managed key removes in the managed line's words", 'the note does not bound what a managed key removes to the keys the page names'])
   assert.deepEqual(plant('which `on` neither writes nor removes: take it out of the settings before `on --force`, or', 'which `on` leaves; so'), ["the note does not say to take the integration's headers key out before on --force"])
   assert.deepEqual(plant('which needs no Grafana Cloud credentials', 'which needs no account or network access'), ["the note does not say agento11y's local mode as its page does", 'the note says what agento11y needs of the network'])
-  // valid: the note's lines wrapped elsewhere
+  // valid: the note's lines wrapped elsewhere; the note's removal said with whose rules they are too
   assert.deepEqual(plant("Claude Code's export goes to the one address", "Claude Code's export goes\nto the one address"), [])
+  assert.deepEqual(plant('conflict with it at startup', "conflict with it, by Claude Code's rules, at startup"), [])
 })
 
 // The runbook's step for the dashboards in Grafana Cloud gives both ways: pushed with gcx (cloud learn, then
 // cloud files, which prints the gcx line) and imported by hand, each linked to its section of docs/grafana.md.
 function pushStepWrong(docs) {
-  const section = sectionOf(docs[RUNBOOK], /^## \d+\. A remote: Grafana Cloud$/) ?? ''
-  const step = section.split('\n').find(l => /^7\. Put the \w+ dashboards into your Grafana Cloud stack/.test(l))
+  const section = sectionOf(docs[RUNBOOK], runbookPins.CLOUD.heading) ?? ''
+  const step = section.split('\n').find(l => runbookPins.PUSH_STEP.step.test(l))
   if (!step) return ['the runbook has no step 7 for the dashboards in Grafana Cloud']
-  const want = [
-    '](grafana.md#the-dashboards-in-grafana-cloud)', '`node scripts/grafana.mjs cloud learn <context>`', '`node scripts/grafana.mjs cloud files <context>`',
-    'prints the gcx line that pushes them', '](grafana.md#pushed-with-gcx)', "Grafana's **Import** page", '](grafana.md#imported-by-hand)',
-  ]
+  const want = runbookPins.PUSH_STEP.want
   const out = want.filter(w => !step.includes(w)).map(w => `step 7 does not give ${w}`)
   const headings = docs['docs/grafana.md'].split('\n').filter(l => /^#+ /.test(l)).map(l => l.replace(/^#+ /, ''))
-  for (const h of ['The dashboards in Grafana Cloud', 'Pushed with gcx', 'Imported by hand']) if (!headings.includes(h)) out.push(`docs/grafana.md has no section ${h}`)
+  for (const h of grafanaPins.PUSH_HEADINGS) if (!headings.includes(h)) out.push(`docs/grafana.md has no section ${h}`)
   return out
 }
 
@@ -1779,11 +1763,11 @@ test('the runbook\'s step for the dashboards in Grafana Cloud gives the gcx push
 
 // docs/dashboards.md says what a recipe does as an example, never as a run told after the fact, and says
 // that the checks do not run the recipe that needs the network.
-const TOLD = /\bTried:|\b(?:was|were) (?:run|tried|seen|used|taken)\b|\bthe run\b|\bWhat was run\b/
+const TOLD = dashboardsPins.TOLD
 function recipesWrong(docs) {
   const text = docs['docs/dashboards.md']
   const out = text.split('\n').flatMap((l, i) => (TOLD.test(l) ? [`docs/dashboards.md:${i + 1}: ${l.match(TOLD)[0]}`] : []))
-  if (!text.includes('The checks do not run this recipe: it needs the network.')) out.push('docs/dashboards.md does not say the checks do not run the recipe that needs the network')
+  if (!text.includes(dashboardsPins.NO_NETWORK)) out.push('docs/dashboards.md does not say the checks do not run the recipe that needs the network')
   return out
 }
 
@@ -1791,255 +1775,31 @@ test('docs/dashboards.md gives each recipe as an example, never as a run told af
   const docs = userDocs()
   assert.deepEqual(recipesWrong(docs), [])
   const plant = (from, to) => recipesWrong(with1(docs, 'docs/dashboards.md', t => swap(t, from, to)))
-  const at = docs['docs/dashboards.md'].split('\n').findIndex(l => l.startsWith('The checks do not run this recipe')) + 1
+  const NO_NETWORK = dashboardsPins.NO_NETWORK
+  const at = docs['docs/dashboards.md'].split('\n').findIndex(l => l.includes(NO_NETWORK)) + 1
+  assert.ok(at > 0)
   // planted: the download line as a run, a recipe told as tried
-  assert.deepEqual(plant('The checks do not run this recipe: it needs the network.', 'This recipe was run with the network.'),
+  assert.deepEqual(plant(NO_NETWORK, 'This recipe was run with the network.'),
     [`docs/dashboards.md:${at}: was run`, 'docs/dashboards.md does not say the checks do not run the recipe that needs the network'])
-  assert.deepEqual(plant('The checks do not run this recipe: it needs the network.', 'The checks do not run this recipe: it needs the network. Tried: it worked.'), [`docs/dashboards.md:${at}: Tried:`])
+  assert.deepEqual(plant(NO_NETWORK, `${NO_NETWORK} Tried: it worked.`), [`docs/dashboards.md:${at}: Tried:`])
   // valid: a run of a command named as what a person does
-  assert.deepEqual(plant('The checks do not run this recipe: it needs the network.', 'The checks do not run this recipe: it needs the network. Run it on a machine with the network.'), [])
+  assert.deepEqual(plant(NO_NETWORK, `${NO_NETWORK} Run it on a machine with the network.`), [])
 })
 
-// --- what has run, and what others' pages say, in bounded words ---
+// --- the sentences held in their bounded words ---
 
 // Every Markdown file that ships: a person's docs, CLAUDE.md and the agents' pages.
 const allDocs = () => ({ ...userDocs(), 'CLAUDE.md': read('CLAUDE.md'), ...Object.fromEntries(readdirSync(join(ROOT, 'docs/agents')).filter(f => f.endsWith('.md')).map(f => [`docs/agents/${f}`, read(`docs/agents/${f}`)])) })
-// What the managed line says a managed key removes, in its own words: the runbook's export row says the same.
-const REMOVES = managedLine('<file>', ['OTEL_EXPORTER_OTLP_ENDPOINT']).match(/removes the developer-set keys that conflict with it, by Claude Code's rules/)?.[0] ?? 'the managed line says nothing of what it removes'
-// What /skyggn-grafana says for an otlpEndpoint a reader and a URL parser read apart, and, while it sends, its grafanaUrl
-// line for one that is empty, one of that form and any other that does not count: the mod's own words.
-const SAYS_SENT = { ok: true, at: 1 }
-const APART_SAID = grafanaSays({ endpoint: '', given: 'apart', reports: false, grafana: '', sent: SAYS_SENT, sessionId: '' })
-// The first line /skyggn-grafana says once the address answered with a redirect.
-const REDIRECT_SAID = grafanaSays({ endpoint: 'https://otel.example.com', reports: false, grafana: '', sent: SAYS_SENT, sessionId: '', redirected: true }).split('\n')[0]
-const grafanaLine = grafanaGiven => grafanaSays({ endpoint: 'https://otel.example.com', reports: false, grafana: '', grafanaGiven, sent: SAYS_SENT, sessionId: '' }).split('\n').pop()
-// The sentences each held to its bounded words, the file that says them (lines joined, so a wrap does not matter):
-// where it has run, what a check rests on, and what Claude Code's pages say of its managed settings.
-const SAYS = [
-  { file: 'docs/grafana.md', says: 'What the terminal holds is read for a moment (200 ms) after the Enter and dropped; a line that comes later goes to the shell.', why: 'the token: a line that comes later is not refused' },
-  { file: 'docs/agents/collector.md', says: "so a line pasted with it in that time never reaches the shell (`more` refuses it), and a line that comes later is the shell's", why: 'the token: what the moment after Enter covers' },
-  { file: 'docs/grafana.md', says: 'It all runs in a terminal on Ubuntu, and on Windows in the Linux side', why: 'the gcx way: not run on macOS' },
-  { file: 'docs/grafana.md', says: "- **The gcx way on macOS** (`cloud learn`, `cloud files` and doctor's gcx lines) has not been run: whether gcx asks the keychain there, and shows a prompt, is not known.", why: 'the gcx way on macOS, in Known limits' },
-  { file: 'docs/guide.md', says: '- **`/skyggn-grafana`** has run in the tests alone, not in a real session or in the Desktop app', why: "the command's reply: seen in the tests alone" },
-  { file: RUNBOOK, says: "and the link to this session's dashboard, as the tests show it ([Known limits](guide.md#known-limits))", why: "the command's reply in the runbook: as the tests show it" },
-  { file: 'docs/grafana.md', says: 'though no remote has been watched holding it over a day', why: 'the counter grid: no remote watched over a day' },
-  { file: 'docs/what-leaves.md', says: 'though no remote has been watched holding it over a day', why: 'the counter grid: no remote watched over a day' },
-  { file: 'docs/grafana.md', says: "Where the integration's setup put it in the shell profile instead, as an `export` line, take that line out too, for the same reason, and start Claude Code from a new terminal, as a shell already open still holds the key.", why: "the integration's headers key in the shell profile" },
-  { file: 'docs/grafana.md', says: 'Its guards, turned on by `AGENTO11Y_GUARDS_ENABLED=true`, check a tool call before it runs', why: "agento11y's guards, as its README turns them on" },
-  { file: 'README.md', says: "never the identity keys Claude Code sends (within [the stack's Known limits](docs/grafana.md#known-limits))", why: 'identity: the keys the door reads, within its limits' },
-  { file: 'docs/grafana.md', says: "wherever such a key sits among the attributes of a resource, a scope, a point, a log record, a span or a span's event (not a key inside a value that is itself a list of keys)", why: 'identity: where the door reads a key' },
-  { file: 'docs/grafana.md', says: 'The identity keys the collector holds back ([Who you are stays out](#who-you-are-stays-out), within its [Known limits](#known-limits)) never go', why: 'identity: what never goes, within its limits' },
-  { file: 'docs/development.md', says: 'no other license named but where its allow list says why', why: "the license spec's allow list" },
-  { file: 'docs/grafana.md', says: "one made-up session through each gave the same in all three stores and in the dashboards' queries that were compared", why: 'the two collectors: what that run compared' },
-  { file: 'CLAUDE.md', says: "each but the newer SDK's worked through an example change", why: "the dashboards' recipes: worked through, not run" },
-  { file: RUNBOOK, says: 'What has run: Ubuntu in the Linux side of Windows, as above; nothing has run on Ubuntu on its own machine.', why: 'where it has run: Ubuntu in the Linux side of Windows' },
-  { file: 'docs/development.md', says: 'tested with 1.26.10 on Ubuntu in the Linux side of Windows', why: 'where it has run: Ubuntu in the Linux side of Windows' },
-  { file: 'docs/development.md', says: 'The stack has run on Ubuntu alone, in the Linux side of Windows', why: 'where it has run: Ubuntu in the Linux side of Windows' },
-  { file: 'docs/development.md', says: 'with the DejaVu fonts of one Ubuntu release, in the Linux side of Windows', why: 'where it has run: Ubuntu in the Linux side of Windows' },
-  { file: 'docs/grafana.md', says: 'That check has run on Ubuntu in the Linux side of Windows, and has not been run on macOS.', why: 'where it has run: Ubuntu in the Linux side of Windows' },
-  { file: 'docs/grafana.md', says: '- **Where it has run:** natively and under Docker Desktop, on Ubuntu in the Linux side of Windows alone: not on macOS, not on an ARM machine.', why: "where the stack has run, in its Known limits: Ubuntu in the Linux side of Windows" },
-  { file: 'docs/development.md', says: '`scripts/ci.sh`, the specs and the Go have run on Ubuntu alone, in the Linux side of Windows: not on macOS, and not on Windows itself.', why: 'where the dev checks have run: Ubuntu in the Linux side of Windows' },
-  { file: RUNBOOK, says: REMOVES, why: "what a managed key removes, in the managed line's words" },
-  { file: RUNBOOK, says: "a file there whose text is not a JSON object is named: by Claude Code's managed settings page, Claude Code refuses to start while it is there, and an empty one counts as `{}`", why: 'a managed file that is not a JSON object, and an empty one' },
-  { file: RUNBOOK, says: 'the Windows file and its `managed-settings.d` in `C:\\Program Files\\ClaudeCode\\`', why: 'the Windows managed file and folder, not read' },
-  { file: RUNBOOK, says: "once `wslInheritsWindowsSettings` is on in the machine's (HKLM) registry or that Windows file, Claude Code reads the Windows chain, and `/etc/claude-code/` only when no Windows admin document is there", why: 'the Windows chain read from the Linux side' },
-  { file: RUNBOOK, says: '`/status` in Claude Code names the managed source it selected on its `Setting sources` line; an `env` variable can still come from a lower one, these files among them', why: "/status: the source selected, and env from a lower one" },
-  { file: 'docs/agents/testing.md', says: 'so a clause runs on past `, about <figure>`', why: "the download check's clause" },
-  { file: 'docs/grafana.md', says: '| there is no `docker` command, on Linux x86_64 | natively |', why: "start's way: the native stack on Linux x86_64 alone" },
-  { file: "README.md", says: "A `/clear` or a `/branch` does not start a new one.", why: "the thread: a /clear or a /branch does not start a new one" },
-  { file: "README.md", says: "Claude Code's pages say [what a mod can reach](https://code.claude.com/docs/en/plugins/mods/overview#what-a-mod-can-reach).", why: "what it can reach: Claude Code's page on it" },
-  { file: "README.md", says: "It takes `http://` on this machine alone (a host a URL parser reads as `127.0.0.1`, `localhost` or `[::1]`), and `https://` to any host.", why: "what it can reach: the addresses it sends to" },
-  { file: "README.md", says: "Where each part has been looked at: [Known limits](docs/guide.md#known-limits).", why: "the pane: where each part has been looked at" },
-  { file: "README.md", says: "Mods are on by default from 2.1.287 in the terminal and 2.1.286 in the Desktop app", why: "mods on by default, by build" },
-  { file: "README.md", says: "Claude Code's mods API gains events and methods from release to release, so a build newer than the tested ones may behave differently.", why: "a build newer than the tested ones" },
-  { file: "README.md", says: "git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn", why: "the repository's address" },
-  { file: RUNBOOK, says: "`git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn`", why: "the repository's address" },
-  { file: "README.md", says: "`node scripts/grafana.mjs doctor` says what works here and what to fix.", why: "doctor, in one short sentence beside the install" },
-  { file: "README.md", says: "Report a security problem privately, as [SECURITY.md](SECURITY.md) says, not in an issue.", why: "a security problem: reported privately" },
-  { file: "SECURITY.md", says: "Report it privately, through GitHub's private vulnerability reporting", why: "a security problem: through private vulnerability reporting" },
-  { file: "SECURITY.md", says: "`max_concurrent_tail_requests` is 0, so every live tail is refused", why: "Loki's guard: no live tail" },
-  { file: "SECURITY.md", says: "| 9096, 9097, 4417, 7946 | natively only:", why: "the native stack's inner ports" },
-  { file: RUNBOOK, says: "skyggn loaded and drew in such Desktop threads on 2.1.334 and 2.1.335, loaded through `CLAUDE_CODE_PLUGIN_DIRS` in the Linux side's settings file", why: "Windows: what was seen in the Desktop app's threads in the Linux side" },
-  { file: RUNBOOK, says: "where `disableAllHooks` in your settings or an organization's policy turns them off", why: "nothing shows: hooks turned off by a setting or a policy" },
-  { file: RUNBOOK, says: "whether this folder's trust prompt was accepted when it was first opened, and whether the session was started as `claude --safe-mode`.", why: "nothing shows: the trust prompt and safe mode" },
-  { file: RUNBOOK, says: "**A background task or a workflow run keeps reading as running after it ended**", why: "the built-in guard: a task or a run that keeps reading as running" },
-  { file: RUNBOOK, says: "## 10. What to look after", why: "what to look after" },
-  { file: "docs/guide.md", says: "it passes over skyggn's hook on `classic.Stop`", why: "the built-in guard, in Known limits" },
-  { file: "docs/guide.md", says: "In the Desktop app on 2.1.334 and 2.1.335, the hologram in its three layers, the band's picture, the hover readouts and tips, the look fold's rows of hue dots and its extra labels' row, and a backdrop in a palette or in picked hues have been looked at.", why: "what has been looked at in the Desktop app, and on which builds" },
-  { file: "docs/guide.md", says: "A reload, a `/clear`, a `/branch` and a resume of the thread keep it off, with its presses", why: "off in one thread: what keeps it" },
-  { file: "docs/grafana.md", says: "Grafana opens with no login, for anyone on this machine:", why: "Grafana's open door: anyone on this machine" },
-  { file: "docs/grafana.md", says: "- **The stores have no login.**", why: "the stores with no login, in Known limits" },
-  { file: "docs/grafana.md", says: "Explore's **Live** button does not stream on this stack: its road, through Grafana Live, answers `streaming is not supported` (asked on Grafana Live's socket; the button has not been pressed in a browser)", why: "Explore's Live: does not stream on this stack, as asked on its socket" },
-  { file: "docs/grafana.md", says: "- **The images are pinned by tag:** under Docker each of the six images is named by its tag, and a tag can be moved to other bytes; the native archives are pinned by their sha256.", why: "the images pinned by tag, the archives by hash" },
-  { file: "docs/grafana.md", says: "the usage dashboard has been looked at in a browser on the local stack, and a draft of a dashboard in a Grafana Cloud stack", why: "the dashboards: which has been looked at in a browser" },
-  { file: "docs/grafana.md", says: "a push with gcx, or an import by hand, of the four files into Grafana Cloud has not been run", why: "the dashboards: no push or import into Grafana Cloud run" },
-  { file: "docs/grafana.md", says: "| When | The way |", why: "start's way, as a table" },
-  { file: "docs/development.md", says: "The specs under `scripts/specs/` need Node and `npm install`, and `scripts/specs/visual.spec.mjs` needs the DejaVu fonts too, at their path in [What it needs](#what-it-needs)", why: "which checks run with Node alone, and the one that needs the fonts" },
-  { file: "docs/development.md", says: "CI runs `claude plugin validate .`, not `claude plugin validate --strict .`", why: "validate without its strict form" },
-  { file: "docs/development.md", says: "These four fail open on purpose", why: "the gating hooks that fail open" },
-  { file: "CLAUDE.md", says: "Keep each process under 1.5 GB, and run one heavy job at a time", why: "the memory caps: each process, and one heavy job at a time" },
-  { file: "CLAUDE.md", says: "A public version is tagged with `claude plugin tag`", why: "the version's tag" },
-  { file: "docs/agents/engine.md", says: "The options in `.claude-plugin/plugin.json` carry no `min` or `max`", why: "the options: no min or max" },
-  { file: "docs/agents/engine.md", says: "a value below this load's own time is such a reset", why: "the poller: a reset read from loadedAt" },
-  { file: "docs/agents/engine.md", says: "Seen with a probe mod and a fake model on 2.1.318 and 2.1.335: a `/clear` and a `/branch` reset the atoms, fire no `session.start` and move the session's id, and the module's clock (`$.clock.every`) ticks on over them; a `/resume` in the same process has not been run.", why: "the poller's clock over a /clear and a /branch: what the probe saw" },
-  { file: "docs/agents/engine.md", says: "A `/resume` of a conversation the store holds nothing for cannot be told from a `/clear` without another hook, so it takes this thread's.", why: "the poller: a /resume of a conversation with no entry" },
-  { file: "docs/agents/engine.md", says: "skyggn sees the reset in the poller instead, since where Claude Code's built-in guard loads, no `classic` hook of a user's mod runs", why: "the poller and not classic.SessionStart, which the guard passes over" },
-  { file: "docs/agents/engine.md", says: "`hooks/options.ts` holds `refreshSeconds` to 1 to 60 (`refreshEvery`), and takes skyggn's default for a value that is not a number, or for minutes below 0 (`minutes`).", why: "the options: how a number is read" },
-  { file: "docs/guide.md", says: "A `/resume` of a conversation skyggn kept nothing for takes this thread's off and presses", why: "a /resume of a conversation with no entry, in Known limits" },
-  { file: "docs/guide.md", says: "a `/clear` and a `/branch` while off have run on Claude Code 2.1.318 and 2.1.335 with a scripted fake model; a reload while off, and a `/resume`, have run in the tests alone", why: "off in one thread: what has run, in Known limits" },
-  { file: "docs/guide.md", says: "In the terminal, Claude Code writes `skyggn: ` before each reply.", why: "the replies' prefix: seen in the terminal" },
-  { file: "docs/guide.md", says: "An `http://` or `https://` address may name any host; empty gives no link", why: "grafanaUrl: any host, by http or https" },
-  { file: RUNBOOK, says: "a hooks module it refused leaves a line there that starts with `hooks module`, the mod's name and `not loaded:`; the words after `not loaded:` are under [Refusal messages](https://code.claude.com/docs/en/plugins/mods/troubleshoot#refusal-messages)", why: "nothing shows: the debug log's line to look for" },
-  { file: RUNBOOK, says: "an update that changes a native service's arguments restarts that service once at the next `up` or `start` (the collector too where that service is a store), with its data kept", why: "updating: a native service's arguments changed, and the collector with a store" },
-  { file: "README.md", says: "A new thread starts on, and a `/clear` or a `/branch` keeps it off.", why: "the off row: a /clear or a /branch keeps it off" },
-  { file: "README.md", says: "as CI's `hologram images` check draws it with resvg, outside the app", why: "the README's picture: drawn by the check CI names" },
-  { file: "README.md", says: "doctor prints none of a remote's address, id or label", why: "sending a change: what doctor prints of a remote" },
-  { file: "docs/agents/stack.md", says: "`another site` plays a web page of another site", why: "the Grafana check's another site proof" },
-  { file: "docs/guide.md", says: "In the terminal each press of the foot is in brackets, and only the version, and `sending ✓` beside it, are dim.", why: "the foot in the terminal: what is dim" },
-  { file: "docs/guide.md", says: "it reads `No agents.` in the terminal and with the picture off, and the hologram's `no agents · they appear here as they spawn` on Desktop with the picture", why: "the empty pane after a clear, by surface" },
-  { file: "docs/guide.md", says: "with no agent left to list, in the terminal and with the picture off, it stands in place of `No agents.`, and on Desktop with the picture it stays the list's first line, under the hologram", why: "the undo line with no agent left, by surface" },
-  { file: "docs/agents/pane.md", says: "shows a sample of each but the accent in two pieces kept whole", why: "the bars' key: no sample of the accent" },
-  { file: "docs/agents/pictures.md", says: "`LEGEND_TOP` stands beside the key (`leg-key`) in the wrapping Box `leg-bars` while the line ends with `max`", why: "the bars' max beside the key" },
-  { file: "docs/agents/engine.md", says: "lets a poller see that a newer load took over and stop, and, below its own time, that the state was reset under it (above)", why: "loadedAt: a newer load, and a reset" },
-  { file: RUNBOOK, says: "A no keeps the other copy, and setup says the settings still name it and that Claude Code loads one copy at a time.", why: "setup after a no: the settings still name the other copy" },
-  { file: RUNBOOK, says: "skyggn's `not sending:` line from `status`, for an `otlpEndpoint` the mod does not send to, counts as off.", why: "doctor's export line: skyggn not sending counts as off" },
-  { file: "docs/grafana.md", says: `skyggn's line reads \`on, to <address>\` only where the mod sends to its \`otlpEndpoint\`; for an address it does not send to, it reads the line \`/skyggn-grafana\` gives, \`${NOT_SENDING}\`, or for one that holds a \`\\\`, or an \`@\` after the first \`/\` past \`//\`, \`${NOT_SENDING_APART}\`, and, with \`otlpReports\` at \`true\`, the reports line reads \`off (otlpReports is set, but skyggn sends nothing)\`.`, why: "status: skyggn's line where the mod does not send" },
-  { file: "docs/grafana.md", says: "If that stack is its own and was started with other configs or arguments than it would be started with now", why: "start: a native service's arguments changed restart it too" },
-  { file: "docs/agents/stack.md", says: "a sum of the rendered configs that service reads (`grafana.ini` and `provisioning/` for Grafana, its own file for each other) and of its argument list (`nativeSumsOf`)", why: "the native sum: configs and arguments" },
-  { file: "docs/agents/stack.md", says: "A service started before the sum was written is judged by the rendered configs in the data folder and the arguments it would be started with now.", why: "the native sum of a service started before it was written" },
-  { file: "docs/agents/stack.md", says: "(each tail from two minutes before the session started, read for 3 s; one that opens counts only where Loki closes it with its limit on tails)", why: "another site: each tail's start, its wait and its close" },
-  { file: "docs/agents/stack.md", says: "Each tail and each ask of a port carries that page's Origin, and each preflight its method and headers too (`originAsks`).", why: "another site: the Origin on each ask" },
-  { file: "docs/guide.md", says: "While the walkthrough or an eye check runs, an empty pane is drawn as in a fresh session, even after a clear.", why: "the empty pane in the walkthrough and the eye checks" },
-  { file: "docs/guide.md", says: "or one a URL parser cannot read, such as one with a port past 65535: write a `/`, `\\` or `@` in a name or password as `%2F`, `%5C` or `%40`. An `https://` address may name any host", why: "otlpEndpoint: an address a URL parser cannot read" },
-  { file: "docs/agents/engine.md", says: "It then holds every turn off or on (`holdTurns`, at most 3 s), marks the picks owed and puts the thread's presses and off, as this load last held them, into the state at once, with what the state holds since over them (`owePicks`, then `lend` in `hooks/picks.ts`), so they hold while the reset's read is out, refused or never answers, and then writes this load's time back.", why: "the poller: the turns held and the picks lent at once, before this load's time is written back" },
-  { file: "docs/agents/engine.md", says: "written under the new id where they hold anything or the store held an entry there, unless that entry is all they hold, with nothing pressed or turned since the reset", why: "the poller: when a reset's picks are written under the new id" },
-  { file: "docs/agents/engine.md", says: "Every ask of the store or of the session's id in `hooks/picks.ts` is given up at 3 s on the module's clock (`inTime`, whose give-up is a `NoAnswer`, which `givenUp` tells from a refusal) and counts then as refused: a start's reads and its id, each keeping's id (a turn's own, asked before its write, and a press's, asked as it is made: `askTurnId`), read and write, the follow's id, the default's read and write, and a reset's id and read, where the reset then stays owed, the lent picks stay in the state, and a later tick asks again.", why: "picks.ts: every ask of the store or the id bounded, its give-up told from a refusal, a press's id asked as it is made, and a reset's one refused" },
-  { file: "docs/agents/engine.md", says: "Keepings read and write the list one after another, in the order each read the thread's picks (`listed`), each once every earlier keeping's write is taken, refused or given up, so every keeping not refused or given up, and that meets no reset (below), writes its own id's entry over the list as the earlier ones left it; a write given up on may still be taken by the store later, and where another write of the list was taken while it was out, it may have landed over that one, so the thread's entry is then kept again, by a fresh keeping as any other, while one taken late with nothing taken meanwhile is final (`listWrite`, `lateWrite`).", why: "picks.ts: the keepings one after another, each writing its own entry where it meets no reset, and a late write kept again only where another was taken while it was out" },
-  { file: "docs/agents/engine.md", says: "A turn's off or on goes into the module's memory as `turnSkyggn` begins, before it awaits anything (`turnTyped`), and a look fold press as it is written into the state, once any reset that landed is seen, before its keeping awaits anything (`pressed` in `hooks/acts.ts`, then `pressMade`), so a reset at any later point lends either; a turn asks the session's id before its write, and a press at once (`askTurnId`). A keeping looks for a reset as it begins, again once its id is in and once the state is read: where one is owed, or was counted since its turn's or press's id was asked (one owed as that id was asked is not), or landed meanwhile, it writes nothing of what the state holds, and a turn or a press whose id was asked before that reset writes its entry under that id, with the thread's picks as this load held them when the first reset counted after that ask was first owed (`keptAtReset`); it writes nothing where that id is one that reset's load or a later one's loaded under, or is the session's id asked again then (at the same bound, a give-up or a refusal writing nothing): an answer given as the session was after the move, or a `/resume` back to the conversation it was made in, which then loads its own entry without it.", why: "a turn and a press: each the thread's before its keeping awaits, and a reset met by a keeping or counted since its id was asked" },
-  { file: "docs/agents/engine.md", says: "The theme's set where skyggn puts its idea back (`restore`) and its clear (`turnOff`) in `hooks/backdrop.tsx`, `/skyggn-grafana`'s ask of the id, the sweep's ask of the agent list (one given up skips the list for that tick, and one refused fails the rest of that tick's sweep, which the next tick, a second later, makes again; a reset's load and the follow of a moved id begin before the list is asked, so a refused list holds neither) and the ask of the usage figures (`keepUsage`, where it counts as a failed one) are given up at the same bound, a set that answers later still counting as drawn; the sending's ask of the id and a start's ask of the session's folder (`askRoot`, where `session.start`'s `cwd` then names the project) are given up at 3 s and the sending's POST at 35 s (`answerBy` in `hooks/records.ts`); each command's register at a start, and the pane's open in `reveal` (at `/skyggn` and at a press) and at `/skyggn-demo` and `/skyggn-walkthrough`, are waited for at most 3 s (`within` in `hooks/acts.ts`, which then goes on).", why: "every other bound: the theme's, the command's id, the sweep's list, the figures, the sending's, the folder's, the registers and the pane's open" },
-  { file: "docs/agents/engine.md", says: "The access spec holds every other awaited call on the engine in `hooks/` to one of these bounds (`inTime`, `answerBy`, `within`), and names each one left without a bound, with why: the clock, which every bound runs by (`clock.now`, and `clock.every`, never awaited); a redraw, a toast and a drawing's parts (`ui.invalidate`, `ui.toast`, `ui.resolve`), never awaited; the state, read and written through `read` and `update` alone, which every path reads as it goes; the session's id (`askId`) and its figures (`askUsage`), which every caller bounds; a set at a press of an idea (`pickIdea`, which `restore` bounds), the stop at a press of yes (`stopTask`'s `tool.call`), the message box's open (`perform`'s `ui.open` with `focus`), a message sent (`session.send`), and an agent's transcript and the way back (`ui.view`), each waited for by its press alone; the agent list at `turn.complete` (`listedAs`), waited for by that hook and by every `turn.complete` hook after skyggn's; and the point's fetch (`sendPoints`), never awaited.", why: "the access spec: every awaited call bounded, each exception named with why, the agent list at turn.complete held by every later hook" },
-  { file: "docs/agents/engine.md", says: "(`pickUp` merges them into the state as it stands at its write, so a press or a turn made while its read of the state is out stands too)", why: "pickUp: written into the state as it stands" },
-  { file: "docs/agents/engine.md", says: "When a reset's read answers, only what differs from the thread's picks as this load held them before the reset's first lend counts as pressed since, so a resumed conversation's own still loads.", why: "the poller: what a reset's read reads presses against" },
-  { file: "docs/agents/engine.md", says: "with what was pressed since the reset, and the off or on of a turn made since, over them", why: "the poller: what was pressed and turned since a reset stands over the loaded picks" },
-  { file: "docs/agents/engine.md", says: "(a reset seen there is owed, and the picks lent, at once)", why: "a turn that sees a reset first: the picks lent at once" },
-  { file: "docs/agents/engine.md", says: "under the same 3 s bound (`within` in `hooks/acts.ts`): where the store does not answer, the turn goes on with what the thread holds, and a read that answers later keeps that turn's off or on (`noteTurn` in `hooks/picks.ts`)", why: "a turn after a reset: its bound, and a late read" },
-  { file: "docs/grafana.md", says: "A name and password in an address are hidden: `***` stands for everything from `//` to the last `@`", why: "/skyggn-grafana: a name and password hidden, to the last @" },
-  { file: "docs/grafana.md", says: "An address that holds a `\\`, or an `@` after the first `/` past `//`, counts for neither option", why: "/skyggn-grafana: a backslash, or an @ in the path, counts for neither option" },
-  { file: "docs/grafana.md", says: "Write a `/`, `\\` or `@` in a name or password as `%2F`, `%5C` or `%40`", why: "/skyggn-grafana: a name or password percent-encoded" },
-  { file: "docs/grafana.md", says: "A `grafanaUrl` that a URL parser cannot read gives no link either.", why: "/skyggn-grafana: a grafanaUrl the parser cannot read" },
-  { file: "docs/grafana.md", says: "A name and password in an address, and its query string, are printed as `***`: everything from `//` to the last `@` where the value is an address, and to the last `@` before a blank or a double quote where an address stands inside other text", why: "the command: what it prints of an address" },
-  { file: "docs/agents/telemetry.md", says: "and shows an address with everything from `//` to its last `@`, the name and password it may hold, as `***` (`shownAddress` in `hooks/export.ts`): an address that counts holds no `\\` and no `@` after its first `/` past `//` (`addressOf`), so what follows that `@` is the host a URL parser reads.", why: "/skyggn-grafana: the address shown, for the agents" },
-  { file: "docs/agents/telemetry.md", says: "or after a reset of the state, to load the thread's presses again (`keepAtMove`)", why: "the id asked after a reset of the state" },
-  { file: "docs/agents/engine.md", says: "Then `pickedUp` clears an idea of skyggn's that stands where the loaded picks hold off, as `/skyggn off` does, owing it back to on (`turnOff`)", why: "the poller: an idea of skyggn's cleared at a reset into a conversation kept off" },
-  { file: "docs/agents/engine.md", says: "or where they draw no idea, as a press of backdrop `off` does, with nothing owed", why: "the poller: an idea of skyggn's cleared at a reset into picks that draw none" },
-  { file: "docs/agents/engine.md", says: "and puts the backdrop back where an idea of skyggn's stood before the reset or one is owed (`restoreAgain` in `hooks/backdrop.tsx`), so a reset leaves another mod's theme standing where none of skyggn's stood or was owed; none is owed once a set of the idea has answered (`pickIdea`; one the engine refuses leaves what was owed), or once Claude Code asks for another mod's backdrop.", why: "the poller: the backdrop put back after a reset only where skyggn's idea stood or one is owed" },
-  { file: "docs/agents/engine.md", says: "once a keeping at a move already under way has ended (`followed`) and while the reset is still owed", why: "a turn after a reset: the keeping under way waited for" },
-  { file: "docs/guide.md", says: "and again after a `/clear`, a `/branch` or a `/resume` (a `/resume` by Claude Code's docs; run in the tests alone) that leaves the thread on, only where an idea skyggn set stood before it or the thread was owed one (off took it away, or a start kept off put none back)", why: "the theme after a /clear, a /branch or a /resume" },
-  { file: "docs/guide.md", says: "turn skyggn off in the thread (`/skyggn off`, `turn off here`) or `/resume` a conversation kept off or whose backdrop is `off`, while an idea skyggn set stands", why: "the theme cleared at a /resume of a conversation kept off or whose backdrop is off" },
-  { file: "docs/guide.md", says: "set again when skyggn is turned on where off, or a `/resume` of a conversation kept off, took the idea away", why: "the theme set again at on after a /resume of a conversation kept off" },
-  { file: "docs/guide.md", says: "Where the off clears a backdrop skyggn set, it reads `off in this thread, its backdrop too.` first (a backdrop whose set is still on its way at the off is cleared once that set answers, and the reply does not name it)", why: "the off reply: the backdrop named where this off cleared one" },
-  { file: "docs/guide.md", says: "and where `otlpEndpoint` sends skyggn's records and no redirect has stopped the sending, `Its records are still sent.` stands before the last sentence.", why: "the off reply: the records said sent only while no redirect stopped them" },
-  { file: "docs/guide.md", says: "and still sends its records where `otlpEndpoint` is set and no redirect has stopped the sending.", why: "off: the records still sent, unless a redirect stopped them" },
-  { file: "docs/guide.md", says: "a `/resume` of another conversation (by Claude Code's docs; run in the tests alone) brings back that conversation's own", why: "off kept: a /resume of another conversation, from Claude Code's docs and the tests" },
-  { file: "docs/guide.md", says: "skyggn gives up each ask of the store 3 seconds after it is asked, at a start and later, as if the store had refused it, and keeps the presses one keeping after another. Where Claude Code stops answering skyggn's asks of the store, of the session's id or of the theme, `/skyggn off` or `on` waits up to 3 seconds for each it waits on: the presses read again after a `/clear` or a `/branch`, the session's id, the backdrop's clear at off or its put-back at on, and the store's asks for its own keeping and for each keeping still ahead of it (where the store alone stops answering, 6 seconds in all for an `on` typed while skyggn tries again to keep an off the store did not take). skyggn's reads and writes of the thread's state in Claude Code have no such bound: where those stop answering, `/skyggn off` or `on` waits for them as long as they take. A resume of a thread kept off whose store answers the read later than 3 seconds starts on, as one whose store refuses the read does.", why: "off at a start and later: each call a turn waits on bounded, the theme's among them, a turn behind the keepings ahead of it, and the state's reads and writes unbounded" },
-  { file: "docs/grafana.md", says: `when the setting holds anything else, but \`${APART_SAID}\` for an \`http://\` or \`https://\` address that holds a \`\\\`, or an \`@\` after the first \`/\` past \`//\`.`, why: "/skyggn-grafana: why an otlpEndpoint read apart does not count, one reply for each address" },
-  { file: "docs/grafana.md", says: `Once the address has answered with a redirect, it says \`${REDIRECT_SAID}\`: skyggn sends nothing more to it until the mod is loaded again (Claude Code 2.1.318 follows a redirect itself, so there this line does not come: [Known limits](guide.md#known-limits)).`, why: "/skyggn-grafana: the redirect line, and 2.1.318 following one" },
-  { file: "docs/grafana.md", says: `With \`grafanaUrl\` empty or holding blanks alone it says \`${grafanaLine(false)}\`; with an address of that form, \`${grafanaLine('apart')}\`; and with any other that does not count, \`${grafanaLine(true)}\`.`, why: "/skyggn-grafana: the grafanaUrl line, empty, read apart, or not counted" },
-  { file: "docs/agents/stack.md", says: "A name and password in an address, its query string and its fragment are printed as `***` everywhere (change, clash, kept and status lines; `hideSecrets`): for the name and password, everything from `//` to the last `@` where the value is an address (they may hold an `@`, a `/` or a `\\`), and to the last `@` before a blank or a double quote where an address stands inside other text.", why: "the command: what it prints of an address, for the agents" },
-  { file: "docs/guide.md", says: "and after a `/clear`, a `/branch` or a `/resume` for the thread's presses", why: "the store read after a reset" },
-  { file: "docs/guide.md", says: "and after a `/clear`, a `/branch` or a `/resume` under the session's id, where the thread holds presses or off or the store held an entry there, unless that entry is all the thread holds, with nothing pressed or turned off or on since", why: "the store written after a reset" },
-  { file: "docs/guide.md", says: "from then on `off`, `on`, a `/clear`, a `/branch`, a `/resume`, `backdrop colors` and `pane colors` set and clear nothing until you pick an idea again", why: "another mod's theme: nothing set over it, at on or a reset" },
-  { file: "docs/grafana.md", says: "An `otlpEndpoint` that is empty or holds blanks alone reads `off`, as the mod reads it, and the reports line then `off (otlpReports is set, but no otlpEndpoint)`.", why: "status: an otlpEndpoint of blanks alone" },
-  { file: "CLAUDE.md", says: "The put-back after a reset is only where an idea of skyggn's stood or one is owed (`restoreAgain` in `hooks/backdrop.tsx`); a turn after a reset first waits for a keeping at a move under way (`followed` in `hooks/picks.ts`).", why: "the map: the put-back after a reset, and the keeping a turn waits for" },
-  { file: "CLAUDE.md", says: "It is cleared after a reset into a conversation kept off, as off clears it, or into one whose picks draw no idea, with nothing owed (`pickedUp` in `hooks/acts.ts`)", why: "the map: the backdrop cleared at a reset into a conversation kept off or drawing no idea" },
-  { file: "CLAUDE.md", says: "and the backdrop cleared or put back after a reset (`pickedUp`)", why: "the map: acts.ts clears or puts back the backdrop after a reset" },
-  { file: "CLAUDE.md", says: "and put back after a reset too, only where an idea of skyggn's stood or one is owed (`restoreAgain`); none is owed once a set of it has answered (`pickIdea`), or once the engine asks for another plugin's Backdrop.", why: "the map: restoreAgain, and nothing owed once a set has answered" },
-  { file: "CLAUDE.md", says: "A turn after a reset first waits for a keeping at a move under way (`followed`).", why: "the map: followed, after a reset" },
-  { file: "CLAUDE.md", says: "Where a reset is first seen, the thread's picks are put into the state at once (`owePicks`, `lend`), the reset owed until a read answers.", why: "the map: lend at once" },
-  { file: "CLAUDE.md", says: "Every ask of the store or of the session's id in this file is given up at `PICKS_WAIT_MS`, set here, and counts as refused (`inTime`); the give-up is a `NoAnswer`, which a caller outside this file can tell from a refusal (`givenUp`). Keepings read and write the list one after another (`listed`), each once every earlier one's write is taken, refused or given up, so each keeping not refused or given up writes its own id's entry, unless it meets a reset, or one landed since its turn's or press's id was asked: then it writes only that turn's or press's entry, under the id asked before the reset (`keptAtReset`). That entry holds the thread's picks as at the first reset after the ask, and is not written where that id is one that reset or a later one loaded under, or the session's id asked again. A write given up but taken late, once another write of its key was taken while it was out, is followed by a fresh keeping, or for the default by the default as it stands (`lateWrite`).", why: "the map: every ask of picks.ts bounded, its give-up told from a refusal, the keepings one after another, a reset met, the entry then written or not, and a late write" },
-  { file: "CLAUDE.md", says: "The sending's id ask and POST are each given up at a bound (`answerBy`), and a redirect answered to a POST or a point stops it for the load (`out.redirected`).", why: "the map: the sending's asks bounded, and a redirect stopping it" },
-  { file: "CLAUDE.md", says: "so a late answer keeps that turn's off or on", why: "the map: noteTurn" },
-  { file: "docs/guide.md", says: "skyggn's own strip has been looked at in the Desktop app, as [Known limits](#known-limits) says", why: "the band's picture: looked at in the Desktop app, as Known limits says" },
-  { file: "docs/guide.md", says: "It has been looked at in the Desktop app in its three layers; the phone and the editor have not ([Known limits](#known-limits)).", why: "the pane's picture: looked at in the Desktop app, as Known limits says" },
-  { file: "SECURITY.md", says: "and holds identity back before any store, unless `start --identity keep` or `up --identity keep` was given", why: "the collector: identity held back unless kept" },
-  { file: "SECURITY.md", says: "- **gcx**, only with `cloud learn <context>`, asks the Grafana Cloud stack of that context for its data sources, with gcx's telemetry and update check turned off; `cloud files` writes files and prints the gcx line that pushes them, and runs nothing.", why: "outbound: gcx at cloud learn" },
-  { file: "SECURITY.md", says: "doctor runs gcx only for its version and, on Linux where gcx's config file is there, `config path` and `config view`, with the same two turned off.", why: "outbound: doctor's gcx" },
-  { file: "SECURITY.md", says: "- **Loki, Tempo and Alloy** send no usage report", why: "outbound: the stores' and Alloy's usage reports" },
-  { file: RUNBOOK, says: "A new version of skyggn may move them", why: "the pins: a new version may move them" },
-  { file: "README.md", says: "The option is empty until you set it, or until `on`, or `start` with your yes, writes it.", why: "what it can reach: who writes otlpEndpoint" },
-  { file: "README.md", says: "the specs run with Node and `npm install`, one of them with the DejaVu fonts too", why: "sending a change: what the specs need" },
-  { file: RUNBOOK, says: "`one copy at a time`: it names another skyggn", why: "doctor's mod line: the settings name another skyggn" },
-  { file: RUNBOOK, says: "the settings name another skyggn", why: "setup --yes: the settings name another skyggn" },
-  { file: "docs/development.md", says: "One that gives none fails it.", why: "CI's engine row: an engine that gives no version fails" },
-  { file: "docs/development.md", says: "A new one fails CI, though validate passes.", why: "CI's validate warnings row: a new warning fails" },
-  { file: "docs/development.md", says: "Shows as skipped when none is found, with `SKYGGN_ALT_CLAUDE=none`, or when the build found is the same version as the first.", why: "CI's second engine row: when it shows as skipped" },
-  { file: "docs/grafana.md", says: "on a stack already up it applies configs or arguments changed since it started", why: "up: configs or arguments changed" },
-  { file: "docs/agents/stack.md", says: "`up` and `start` apply configs and arguments changed since the stack started", why: "up and start: configs and arguments changed" },
-  { file: "docs/guide.md", says: "an `http://` one counts only where a URL parser reads its host as `127.0.0.1`, `localhost` or `[::1]`, as for `start --to`", why: "otlpEndpoint: the http rule" },
-  { file: "README.md", says: "A redirect that address answers with is not followed: it stops skyggn's sending until the mod is loaded again (seen on Claude Code 2.1.335). Claude Code 2.1.318 follows one whatever skyggn asks, so there the records and the point go where the redirect points ([Known limits](docs/guide.md#known-limits)).", why: "what it can reach: a redirect not followed, as seen, and 2.1.318 following one" },
-  { file: "SECURITY.md", says: "and calls no other host itself ([What it can reach, and how to check](README.md#what-it-can-reach-and-how-to-check)). A redirect that address answers with is not followed, and stops the mod's sending (seen on Claude Code 2.1.335); Claude Code 2.1.318 follows one whatever the mod asks, so there its records go where the redirect points ([Known limits](docs/guide.md#known-limits)).", why: "outbound: the mod's one address, a redirect not followed, and 2.1.318 following one" },
-  { file: "docs/guide.md", says: "A redirect the address answers with is not followed, and stops skyggn's sending until the mod is loaded again; Claude Code 2.1.318 follows one ([Known limits](#known-limits)).", why: "the otlpEndpoint row: a redirect not followed" },
-  { file: "docs/guide.md", says: "While sending fails, for any reason but a redirect, they wait, about 2,000 at most, and go in order once it works again.", why: "the otlpEndpoint row: records wait and go again, but not after a redirect" },
-  { file: RUNBOOK, says: "About 2,000 records wait, and go once it answers, but not after a redirect, which `/skyggn-grafana` names: that stops the sending until the mod is loaded again.", why: "sending fails in the runbook: records wait and go again, but not after a redirect" },
-  { file: "docs/grafana.md", says: "When the stack is down, or a send fails for any reason but a redirect (which stops the sending until the mod is loaded again), skyggn's records wait in order,", why: "while sending fails: records wait, but not after a redirect" },
-  { file: "docs/guide.md", says: "- **A redirect on Claude Code 2.1.318:** skyggn asks Claude Code not to follow a redirect `otlpEndpoint` answers with, and stops its sending at one (seen on 2.1.335). 2.1.318 follows it all the same and hands skyggn the other host's answer, with nothing in it that tells a redirect, so there the records and the point go where the redirect points, a host `otlpEndpoint` could not name among them, and an answer of 200 there counts them sent (seen with a probe whose address on this machine answered 307 or 308).", why: "Known limits: a redirect on 2.1.318" },
-  { file: "docs/agents/telemetry.md", says: "skyggn's sending gives a POST up at 35 s on the module's clock (`POST_WAIT_MS` in `hooks/records.ts`), past the engine's own 30 s, so one that never settles counts as failed and frees the sending. Every fetch in `hooks/` passes `redirect: 'manual'` (the access spec pins it; its init is written `as HttpInit`, since 2.1.318's types have no `redirect`): 2.1.335 then answers with the 3xx itself and follows none, and 2.1.318 follows the redirect all the same and answers with the other host's answer, whose keys are `status`, `ok`, `headers` and `text` alone, so nothing tells a redirect there (both seen with a probe whose allowed address answered 307 or 308 to a host the address rule refuses).", why: "the fetch: a POST's bound, redirect manual, and what each build does" },
-  { file: "docs/agents/telemetry.md", says: "never awaited, its answer read for a redirect alone, which stops the sending as one answered to a POST of records does (below); any other answer touches nothing", why: "the point: its answer read for a redirect alone" },
-  { file: "docs/agents/telemetry.md", says: "each ask given up at 3 s (`ID_WAIT_MS`, `answerBy`) and asked again at the next tick, or, for a point's, a minute on unless records come to wait sooner (`askedAt`); `/skyggn-grafana` calls it only with an outbox and `grafanaUrl` set, given up at 3 s (`inTime`), the outbox's last id (`out.sessionId`) then standing in its place;", why: "the id's asks: the sending's and the command's bounded" },
-  { file: "docs/agents/telemetry.md", says: "A redirect, answered to a POST of records or to a point, is a failure that stops the sending until the mod is loaded again (`out.redirected`): nothing more is sent, not tried again and no point, its flip is said as a failure's is (`flipped`), and `/skyggn-grafana` says `" + REDIRECT_SAID + "` (`export.test.tsx`).", why: "the flip: a redirect stops the sending, and the command says so" },
-  { file: "docs/agents/telemetry.md", says: "A POST that was out at the redirect and is answered later flips nothing: a 2xx still marks its records delivered, but neither the foot nor a toast says the sending goes again.", why: "the flip: a POST out at the redirect flips nothing" },
-  { file: "docs/agents/telemetry.md", says: "When the call fails, gives nothing or has no answer in 3 s (`answerBy`, `ID_WAIT_MS`), the last segment of `session.start`'s `cwd` applies", why: "the folder's ask: bounded, the cwd then" },
-  { file: "docs/agents/usage.md", says: "A failed call, or one with no answer in 3 s (`inTime`), keeps what was kept and says nothing, and lets the next ask go.", why: "the figures' ask: bounded, and what was kept stands" },
-  { file: "docs/agents/testing.md", says: "`close()` in `scripts/lib/session.mjs` reaches tmux with the same environment as its start, so it stops the server it started whatever `TMUX_TMPDIR` says (`session.spec.mjs`).", why: "a session's close: its tmux reached as it was started" },
-  { file: "docs/agents/pane.md", says: "Each of the store's gets at a start and at a reload that loads the mod again, and the session's id asked there, is given up at 3 s (`inTime` in `hooks/picks.ts`), so a get that does not answer holds that start or reload, and every hook after skyggn's, at most 3 s for each (the default's, then at a start the thread's list; seen in the test kit with a read of the picks that never answers, at a start: tests `off`, `off-theme`)", why: "the start's gets: each bounded" },
-  { file: "docs/agents/pane.md", says: "the start waits for that set at most 3 s (`inTime`), and one that answers later asks for the redraw then", why: "the start's put-back: its set bounded" },
-  { file: "docs/agents/engine.md", says: "Each of these bounds (`inTime`, `answerBy`, `within`) changes only what happens when no answer comes: a refusal goes through it as it came, so a refused open fails the command or the press that asked for it, and a refused register ends the start there, with no command after it registered.", why: "the bounds: a refusal goes through each as it came, a refused open and a refused register" },
-  { file: "docs/agents/engine.md", says: "the sweep's ask of the agent list (one given up skips the list for that tick, and one refused fails the rest of that tick's sweep, which the next tick, a second later, makes again; a reset's load and the follow of a moved id begin before the list is asked, so a refused list holds neither)", why: "the sweep's list: a give-up skips it, a refusal fails the rest of the sweep, a reset's load and the follow begun before it" },
-  { file: "docs/agents/engine.md", says: "A write of the default given up on and taken late is followed so too, by the default as it stands: the newest asked of its writes the store has taken (`keepDefault`). The follow of a moved id asks no keeping under an id a write of the list is still out under, neither taken nor refused, for 9 s at most (`outUnder`, `OUT_LAPSE_MS`, three times the 3 s bound), so a write the store never answers holds the follow under its id no longer; the next write under that id is out until the store answers one (`lapsedUnder`), so while the store answers none the follow writes there once more at most.", why: "picks.ts: a late write of the default followed by the default as it stands, and no follow under an id a write is out under, for 9 s at most" },
-  { file: "docs/agents/engine.md", says: "- Two cases of a reset are not held, each in the guide's Known limits. A turn's or a press's id ask (`askTurnId`) that Claude Code answers once a `/clear`, a `/branch` or a `/resume` has moved the id gives the new id, counted with the resets seen as it was asked, so its keeping writes nothing (`keptAtReset`): after a `/clear` or a `/branch` the reset's load gives the thread's picks, the turn or the press among them, to the new conversation (`pickUp`), and the one it was made in does not keep it; after a `/resume` the resumed conversation loads its own, and the turn or the press is kept for neither. One answered, or kept (a turn's keeping waits on the theme's clear first), only once a `/clear` or a `/branch` and then a `/resume` back to the conversation it was made in have both loaded writes nothing there either, so that conversation, where the store holds an entry for it, comes back without it. And `/skyggn off` or `on` asks its id only after `turnSkyggn`'s wait on a reset's read (`within`), so where a second `/clear` or `/branch` lands in that wait its entry goes under the second's conversation, and the first's keeping (`pickUp`) meets the second reset and writes nothing. A write of the list given up and taken late, once another was taken while it was out (`lateWrite`), is followed by a keeping under the session's id as it is then (`keepPicks`), not under an earlier id a `keptAtReset` write took meanwhile, so the late write stands over that one.", why: "the two cases of a reset not held, by their code places" },
-  { file: "docs/guide.md", says: "- **A press or a turn as the conversation changes:** a look fold press, or `/skyggn off` or `on`, made in the same moment as a `/clear`, a `/branch` or a `/resume` lands can be kept for a conversation other than the one it was made in, or for none. Where Claude Code answers skyggn's ask for the session's id as the session is once the `/clear`, `/branch` or `/resume` has landed (the tests answer so; how Claude Code answers there has not been seen): after a `/clear` or a `/branch`, the new conversation shows it and keeps it, and a later `/resume` of the one it was made in comes back without it where skyggn kept its presses or its off before; after a `/resume`, the resumed conversation comes back with its own presses and its own off or on, and the press, off or on is kept for neither. Where that answer, or skyggn's saving of it, comes only once a `/clear` or a `/branch` and then a `/resume` back to the one it was made in have both landed, that one comes back without it where skyggn kept its presses or its off before, and the conversation the `/clear` or `/branch` began keeps it. And where `/skyggn off` or `on` is typed while skyggn loads the presses again after a `/clear` or a `/branch`, and a second one lands in that wait, it is kept for the second's conversation, not the one it was typed in.", why: "Known limits: a press or a turn kept for another conversation or for none, across a /clear, a /branch or a /resume" },
-  { file: "docs/guide.md", says: "And where a `/resume` and then a `/clear` or a `/branch` land within the same second, the resumed conversation can be kept with this one's look, the press, off or on among it, in place of its own.", why: "Known limits: a resume and a clear in the same second can keep this look for the resumed conversation" },
-  { file: "docs/agents/engine.md", says: "Two resets that land before one tick loads the first are counted as one, so an answer naming the id that lived only between them, a `/resume`'s, passes both of `keptAtReset`'s checks, and the thread's picks are written under it.", why: "the code place of that limit: two resets counted as one" },
-  { file: "docs/guide.md", says: "- **A slow store and a `/clear`:** where Claude Code's plugin store takes more than 3 seconds to keep a look fold press, an off or an on, skyggn stops waiting for it, and the store can still keep it later. Where a `/clear`, a `/branch` or a `/resume` lands before then, and a newer press, off or on made in the same conversation just before it is kept as it lands, the late save can land over the newer one: a later `/resume` of that conversation comes back without the newer one.", why: "Known limits: a late save over a newer one kept as a /clear, a /branch or a /resume lands" },
-  { file: "CLAUDE.md", says: "A look fold press is written into the state by `pressed`.", why: "the map: acts.ts writes a press" },
-  { file: "CLAUDE.md", says: "`within` also bounds each command's register at a start and the pane's open, and lets a refusal through.", why: "the map: within, on the registers and the pane's open, a refusal let through" },
-  { file: "CLAUDE.md", says: "A turn off or on, as `turnSkyggn` begins, and a look fold press, as it is written into the state, go into the thread's picks in the module's memory before their keeping awaits anything (`turnTyped`, `pressMade`), and each asks the id its entry goes under, the turn before its write and the press at once (`askTurnId`).", why: "the map: a turn and a press the thread's before their keeping awaits, each asking its id" },
-  { file: "CLAUDE.md", says: "(`askId`, asked for the outbox and for the look fold's keeping, `loadPicks`, `askTurnId`, `keepPicks`, `keptAtReset` and,", why: "the map: askId's callers, askTurnId and keptAtReset among them" },
-]
+// What the managed line says a managed key removes, in its own words (whose rules they are left out): a page that says
+// it says these words.
+const REMOVES = managedLine('<file>', ['OTEL_EXPORTER_OTLP_ENDPOINT']).match(/removes the developer-set keys that conflict with it\b/)?.[0] ?? 'the managed line says nothing of what it removes'
+// The first line /skyggn-grafana says once the address answered with a redirect: the mod's own words.
+const REDIRECT_SAID = grafanaSays({ endpoint: 'https://otel.example.com', reports: false, grafana: '', sent: { ok: true, at: 1 }, sessionId: '', redirected: true }).split('\n')[0]
+// The sentences each held to its bounded words, the file that says them (lines joined, so a wrap does not matter): a
+// limit, a source linked on the words that state another product's behavior, a claim kept no wider than it is true.
+const SAYS = PAGES.flatMap(p => p.says({ REMOVES, REDIRECT_SAID }))
 // The wider claims, refused in every Markdown file that ships, each named by what it would claim.
-const NOT_SAID = [
-  { re: /\(a second line, a `Basic/, why: 'a second line refused, whenever it comes' },
-  { re: /a line pasted with it never reaches the shell \(/, why: 'a pasted line never reaching the shell, whenever it comes' },
-  { re: /needs no account or network access/, why: "agento11y's local app said wider than its page" },
-  { re: /remove the ones set elsewhere/, why: 'a managed key removing every other one' },
-  { re: /\bon Ubuntu or macOS\b/, why: 'a run on macOS' },
-  { re: /\b(?:sees|reads) no false reset\b(?![^.]*\bwatched\b)/, why: 'no false reset at a remote, as seen' },
-  { re: /\bnever who you are\b|\bwho you are never goes\b/i, why: 'identity, with no limits' },
-  { re: /\), wherever it sits, /, why: 'identity read wherever a key sits' },
-  { re: /\bevery (?:target|query|panel) of both dashboards\b/i, why: 'two dashboards, of four' },
-  { re: /\bguards?\b(?:\b(?:e\.g|i\.e)\.|[^.]|\.(?=\S))*?\boff by default\b|\boff by default\b(?:\b(?:e\.g|i\.e)\.|[^.]|\.(?=\S))*?\bguards?\b/i, why: "agento11y's guards with a default its README does not give" },
-  { re: /each but the newer SDK's run\b/, why: 'the recipes as run' },
-  { re: /no other license named\)/, why: "the license spec, its allow list unsaid" },
-  { re: /has run on Ubuntu alone, natively|tested with [\d.]+ on Ubuntu\)|proven on Ubuntu and in the Linux side/, why: 'Ubuntu on its own machine, as run' },
-  { re: /names the one in force on its `Setting sources` line/, why: "/status naming the source of every env key" },
-  { re: /and natively if there is no `docker` command/, why: 'the native stack off Linux x86_64' },
-  { re: /or a key an older version stored/, why: 'a key an older version stored, read on purpose' },
-  { re: /\bfrom a copy sent without the grid\b/i, why: 'the counter grid: a series held from a copy sent without it' },
-  { re: /(?<!\bvariables?\b[^.]*)\bearly[\s-]+access\b(?![^.]*\bvariables?\b)/i, why: "mods as early access, with no build they are on by default from" },
-  { re: /(?<!\/branch`?\b[^.]*)\/clear`?(?![^.]*\/branch)[^.]*\b(?:keeps? (?:it|skyggn|the thread|this thread) off|stays off)\b/i, why: "a /clear keeping off, with no /branch beside it" },
-  { re: /\b(?:\/clear|\/branch|reset)\b[^.]*\b(?:off|presses|picks)\b[^.]*\b(?:without the store|whatever the store does|even (?:where|when|if) the store (?:refuses|fails|does not answer))\b/i, why: "off kept over a /clear without the store" },
-  { re: /\btimer stops only when the module is loaded again\b/i, why: "a timer that stops only at a load, which the pages do not say" },
-  { re: /\bthe image check\b/i, why: "the image check, under a name CI does not print" },
-  { re: /\bthe terminal's bars and (?:its )?`top`/, why: "the line of bars ending with top, which it does not draw" },
-  { re: /\bThe same address rules as `otlpEndpoint`/, why: "grafanaUrl under otlpEndpoint's loopback rule" },
-  { re: /\b(?:streams nothing|no longer streams?)\b/i, why: "Explore's Live as stopped by the tail's limit" },
-  { re: /Access-Control-Allow-Origin(?::\s*\*|[^.]*`\*`)/, why: "Prometheus sending *, where it sent the Origin back" },
-  { re: /github\.com\/ymur-dev\/skyggn/, why: "the repository under the author's handle" },
-  { re: /\bit has not been seen in either form\b/, why: "the pane's picture as never seen in the Desktop app" },
-  { re: /Each command reads its word with any case\. A word it does not take gets one line/, why: "the commands' word rule said again under the README's table" },
-  { re: /\bstays? loaded\b/i, why: "setup's no as keeping the other copy loaded, which it does not see" },
-  { re: /\b(?:loaded|loads?) (?:in (?:its|this folder's) place|another (?:copy of )?skyggn)\b|\b(?:another (?:copy|skyggn)|the other copy)\b[^.;:]*\b(?:is|are|still|remains?|left) loaded\b|\b(?:another (?:copy(?: of skyggn)?|skyggn)|the other copy) (?:still )?loaded\b|\b(?:is|are|still|remains?|left) loaded\b[^.;:]*\b(?:another (?:copy|skyggn)|the other copy)\b/i, why: "another copy as loaded, where setup and doctor say the settings name it" },
-]
+const NOT_SAID = joined('notSaid')
 function saidWrong(docs, says = SAYS, notSaid = NOT_SAID) {
   const flat = Object.fromEntries(Object.entries(docs).map(([f, text]) => [f, text.replace(/\s+/g, ' ')]))
   const out = says.filter(s => !(flat[s.file] ?? '').includes(s.says)).map(s => `${s.file} does not say ${s.why}`)
@@ -2047,48 +1807,14 @@ function saidWrong(docs, says = SAYS, notSaid = NOT_SAID) {
   return out
 }
 
-test('where it has run, what a check rests on and what Claude Code\'s pages say are said in their bounded words, and the wider claims are refused', () => {
+test('the sentences held in their bounded words are said in them, and the wider claims are refused', () => {
   const docs = allDocs()
   for (const f of ['README.md', 'CLAUDE.md', RUNBOOK, 'docs/agents/testing.md', 'docs/agents/collector.md']) assert.ok(f in docs, f)
   assert.ok(REMOVES.startsWith('removes the developer-set keys'), REMOVES)
   assert.deepEqual(saidWrong(docs), [])
   // planted: each sentence gone, and each wider claim put back in the file it was in
   for (const s of SAYS) assert.deepEqual(saidWrong({ ...docs, [s.file]: docs[s.file].replace(/\s+/g, ' ').replace(s.says, '') }, [s], []), [`${s.file} does not say ${s.why}`], s.says)
-  const back = [
-    ['docs/grafana.md', 'anything else (a second line, a `Basic …` header, the id) is refused'], ['docs/agents/collector.md', 'so a line pasted with it never reaches the shell (`more` refuses it)'],
-    ['docs/grafana.md', 'a local app that needs no account or network access'], ['docs/grafana.md', 'makes it remove the ones set elsewhere at startup'],
-    ['docs/grafana.md', 'It all runs in a terminal on Ubuntu or macOS.'], ['docs/what-leaves.md', 'and the remote reads no false reset (a spec).'], ['docs/grafana.md', 'and the remote sees no false reset.'],
-    ['README.md', 'only the groups you pick, never who you are.'], ['docs/grafana.md', 'Who you are never goes, in any group.'], ['docs/grafana.md', '(`user`, `enduser_id`), wherever it sits, so a key'],
-    ['docs/grafana.md', 'in every target of both dashboards.'], ['docs/grafana.md', 'Its guards, off by default, check a tool call.'],
-    ['docs/grafana.md', 'Every target of both dashboards answered.'], ['docs/grafana.md', 'The run compared every query of both dashboards.'],
-    ['docs/grafana.md', 'Its guards are off by default.'], ['docs/grafana.md', 'Off by default, its Guards check a tool call.'], ['docs/grafana.md', 'The guards (off by default) check a tool call.'],
-    ['docs/grafana.md', 'The guards in its config.toml are off by default.'], ['docs/grafana.md', 'Its guards (e.g. a pattern) are off by default.'],
-    ['CLAUDE.md', "recipes, each but the newer SDK's run, with what each check says."], ['docs/development.md', '(LICENSE, no other license named)'],
-    ['docs/development.md', 'The stack has run on Ubuntu alone, natively and under Docker Desktop.'], ['docs/development.md', 'Go 1.26 (tested with 1.26.10 on Ubuntu)'], ['docs/grafana.md', 'That check is proven on Ubuntu and in the Linux side on Windows.'],
-    [RUNBOOK, '`/status` in Claude Code names the one in force on its `Setting sources` line'], ['docs/grafana.md', 'with Docker, and natively if there is no `docker` command.'],
-    ['docs/agents/testing.md', 'a form outside skyggn or a key an older version stored, each on its list'],
-    ['docs/what-leaves.md', 'a series the remote already holds from a copy sent without the grid can read one more reset, once'],
-    ["README.md", "Mods are early access, so events and methods can change between releases."],
-    ["README.md", "Mods are still Early-Access, so events and methods can change between releases."],
-    ["README.md", "A new thread starts on, and a `/clear` keeps it off."],
-    ["docs/guide.md", "After a `/clear` the conversation stays off: its entry follows the session's new id."],
-    ["docs/guide.md", "A `/branch` or a reset keeps the thread's presses, even where the store fails."],
-    ["docs/agents/engine.md", "by those pages a timer stops only when the module is loaded again, so the poller goes on."],
-    ["README.md", "The hologram of the mixed demo, as the image check draws it."],
-    ["docs/guide.md", "the terminal's bars and its `top` leave cache reads out."],
-    ["docs/guide.md", "The same address rules as `otlpEndpoint`; empty gives no link."],
-    ["docs/grafana.md", "so Explore's **Live** button streams nothing."],
-    ["docs/grafana.md", "Prometheus answers any origin with `Access-Control-Allow-Origin: *`."],
-    ["README.md", "git clone https://github.com/ymur-dev/skyggn ~/tools/skyggn"],
-    ["README.md", "it has not been seen in either form, and the phone and the editor have not been looked at."],
-    ["README.md", "Each command reads its word with any case. A word it does not take gets one line, and nothing else happens."],
-    [RUNBOOK, "A no keeps the other copy, and setup says it stays loaded."],
-    [RUNBOOK, "the mod not loaded, another copy loaded in its place, or no Claude Code here yet."],
-    [RUNBOOK, "`one copy at a time`: another skyggn is loaded there"],
-    [RUNBOOK, "It exits 1 where the settings have another skyggn loaded."],
-    ["README.md", "A no at setup leaves the other copy still loaded."],
-    [RUNBOOK, "Setup's last line says the mod is still loaded from another copy."],
-  ]
+  const back = joined('notSaidBack')
   for (const n of NOT_SAID) assert.ok(back.some(([, line]) => n.re.test(line)), n.why)
   for (const [file, line] of back) assert.deepEqual(saidWrong({ ...docs, [file]: `${docs[file]}\n${line}\n` }), NOT_SAID.filter(n => n.re.test(line)).map(n => `${file}: ${n.why}`), line)
   for (const [, line] of back) assert.equal(NOT_SAID.filter(n => n.re.test(line)).length, 1, line)
@@ -2103,82 +1829,42 @@ test('where it has run, what a check rests on and what Claude Code\'s pages say 
   assert.deepEqual(saidWrong({ ...docs, 'docs/guide.md': `${docs['docs/guide.md']}\nA variable set during early access does nothing on these builds.\nA \`/branch\` or a \`/clear\` keeps it off.\nA \`/clear\` or a \`/branch\` keeps it off, with the store.\nThe top line is the first round figure. The \`hologram images\` check draws it.\n` }), [])
 })
 
-// --- what start decides, in its table ---
+// --- the install by name ---
 
-// The table's rows in docs/grafana.md, each its two cells, under the line that says the first that applies wins.
-function startRows(text) {
-  const at = text.indexOf('`start` brings the stack up the first way that applies, in this order:')
-  if (at < 0) return null
-  const lines = text.slice(at).split('\n').slice(1)
-  const first = lines.findIndex(l => l.startsWith('|'))
-  if (first < 0) return null
-  const table = lines.slice(first, first + lines.slice(first).findIndex(l => !l.startsWith('|')))
-  return table.slice(2).map(row => row.split('|').slice(1, -1).map(c => c.trim()))
-}
-// Each row as startWay reads it: the case it is (`when`, over startWay's facts) and what start then does (`gives`:
-// the way, or the stop it names). The first row whose case holds is the one that decides, as in the table.
-const ok = f => f.verdict?.ok === true
-const START_ROWS = [
-  { cells: ['`--native` is given', 'natively on Linux x86_64; elsewhere it stops, saying to leave out `--native` to use Docker'], when: f => f.native, gives: f => (f.nativeHere ? ['native'] : ['native', 'native-only']) },
-  { cells: ['`--docker` is given', 'with Docker; while Docker does not answer, it stops, saying why'], when: f => f.docker, gives: f => (ok(f) ? ['docker'] : ['docker', 'docker']) },
-  { cells: ['its native stack is partly up', 'natively, to finish it'], when: f => f.ours > 0, gives: () => ['native'] },
-  { cells: ['it keeps `"way": "docker"` in `~/.config/skyggn/grafana.json`, the way it last ran', 'with Docker; while Docker does not answer, it stops, saying so and, on Linux x86_64, that `start --native` runs the native stack with its own data'], when: f => f.saved === 'docker', gives: f => (ok(f) ? ['docker'] : ['docker', 'docker']) },
-  { cells: ['it keeps `"way": "native"`, on Linux x86_64', 'natively'], when: f => f.saved === 'native' && f.nativeHere, gives: () => ['native'] },
-  { cells: ["no way is kept, the data folder holds the native stores' data on Linux x86_64, this command's Docker volumes are there, and Docker answers", 'neither: it stops, naming `start --native` and `start --docker`'], when: f => f.saved === undefined && f.nativeHere && f.nativeData && f.volumes === true && ok(f), gives: () => [null, 'both'] },
-  { cells: ["no way is kept, and the data folder holds the native stores' data on Linux x86_64", 'natively'], when: f => f.saved === undefined && f.nativeHere && f.nativeData, gives: () => ['native'] },
-  { cells: ["no way is kept, this command's Docker volumes are there, and Docker answers", 'with Docker'], when: f => f.saved === undefined && f.volumes === true && ok(f), gives: () => ['docker'] },
-  { cells: ['no way is kept, on Linux x86_64, and a `docker` command is there and does not answer', 'neither: it stops, saying what gets Docker answering and that `start --native` runs the stack natively (which is then remembered)'], when: f => f.saved === undefined && f.nativeHere && !ok(f) && f.verdict?.kind !== 'absent', gives: () => [null, 'docker'] },
-  { cells: ['Docker answers', 'with Docker'], when: ok, gives: () => ['docker'] },
-  { cells: ['there is no `docker` command, on Linux x86_64', 'natively'], when: f => f.nativeHere && f.verdict?.kind === 'absent', gives: () => ['native'] },
-  { cells: ['none of these', 'neither: it stops, saying why Docker does not answer, that the native stack runs on Linux x86_64 only, and what gets Docker answering'], when: () => true, gives: () => ['docker', 'none'] },
-]
-// Every set of facts startWay reads, as start gathers them: the volumes asked only where the answer turns on them.
-function* startFacts() {
-  for (const native of [false, true]) for (const docker of [false, true]) for (const ours of [0, 2]) for (const saved of [undefined, 'native', 'docker'])
-    for (const nativeHere of [false, true]) for (const nativeData of [false, true]) for (const verdict of [{ ok: true }, { ok: false, kind: 'down' }, { ok: false, kind: 'absent' }])
-      for (const volumes of [true, false]) {
-        const f = { native, docker, ours, saved, nativeHere, nativeData, verdict }
-        if (wayNeedsVolumes(f)) f.volumes = volumes
-        else if (!volumes) continue
-        yield f
-      }
-}
-// Where the table and startWay part: the rows' words against START_ROWS in order, and for every set of facts the
-// first row whose case holds against what startWay decides.
-function startTableWrong(text, rows = START_ROWS, decide = startWay) {
-  const got = startRows(text)
-  if (!got) return ['docs/grafana.md: no table of what start decides']
+// The line that installs skyggn by name, built from the marketplace file's plugin and the manifest's repository, and where
+// each page that gives it misses it: the README in a text block under `### The mod alone` and its shell form, the runbook and CLAUDE.md.
+function installMisses(docs, plugin = JSON.parse(read('.claude-plugin/plugin.json')), market = JSON.parse(read('.claude-plugin/marketplace.json'))) {
+  const repo = String(plugin.repository ?? '').match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/)?.[1]
+  if (!repo) return [`plugin.json's repository is not a GitHub repository: ${plugin.repository}`]
   const out = []
-  const want = rows.map(r => r.cells)
-  for (let i = 0; i < Math.max(got.length, want.length); i++) {
-    if (JSON.stringify(got[i]) !== JSON.stringify(want[i])) out.push(`row ${i + 1}: ${got[i] ? got[i].join(' | ') : 'none'}, where the code's order has ${want[i] ? want[i].join(' | ') : 'none'}`)
-  }
-  for (const f of startFacts()) {
-    const row = rows.find(r => r.when(f))
-    const j = decide(f)
-    const said = row.gives(f)
-    if (j.way !== said[0] || (j.stop ?? undefined) !== said[1]) { out.push(`${JSON.stringify(f)}: the table's row "${row.cells[0]}" says ${said.join(', ')}, start decides ${j.way}, ${j.stop ?? 'no stop'}`); break }
-  }
+  if (market.owner?.name !== repo.split('/')[0]) out.push(`marketplace.json's owner is not ${repo.split('/')[0]}`)
+  const listed = market.plugins?.find(p => p.name === plugin.name)
+  if (!listed) return [...out, `marketplace.json does not list ${plugin.name}`]
+  const line = `/plugin install ${plugin.name} --marketplace ${repo}`
+  const id = `${plugin.name}@${market.name}`
+  const alone = (docs['README.md'].split(readmePins.MOD_ALONE)[1] ?? '').split(/^#{2,3} /m)[0]
+  if (!alone.includes(`\`\`\`text\n${line}\n\`\`\``)) out.push(`README.md: no text block under ### The mod alone that holds ${line}`)
+  if (!alone.includes(`\`claude plugin install ${plugin.name} --marketplace ${repo}\``)) out.push(`README.md: no shell form of ${line} under ### The mod alone`)
+  for (const cmd of ['update', 'uninstall']) if (!alone.includes(`\`claude plugin ${cmd} ${id}\``)) out.push(`README.md: no claude plugin ${cmd} ${id}`)
+  for (const f of [RUNBOOK, 'CLAUDE.md']) if (!docs[f].includes(`\`${line}\``)) out.push(`${f}: does not give ${line}`)
   return out
 }
 
-test('the table of what start decides has a row for each case in the order the code decides it, and each row says what start then does', () => {
-  const text = read('docs/grafana.md')
-  assert.deepEqual(startTableWrong(text), [])
-  const both = `| ${START_ROWS[5].cells.join(' | ')} |\n`
-  const native = `| ${START_ROWS[6].cells.join(' | ')} |\n`
-  // planted: the both row gone, the native data row put above it, a row's words changed
-  assert.deepEqual(startTableWrong(swap(text, both, '')).length > 0, true)
-  assert.match(startTableWrong(swap(text, both + native, native + both))[0], /^row 6: no way is kept, and the data folder/)
-  assert.match(startTableWrong(swap(text, '| Docker answers | with Docker |', '| Docker answers | natively |'))[0], /^row 10: /)
-  // planted: the rows' cases in another order, or a row that says another way, against startWay itself
-  const swapped = [...START_ROWS]
-  ;[swapped[5], swapped[6]] = [swapped[6], swapped[5]]
-  assert.match(startTableWrong(swap(text, both + native, native + both), swapped).join(), /says native, start decides null, both/)
-  assert.match(startTableWrong(text, START_ROWS, f => (f.ours > 0 ? { way: 'docker', by: 'partly up' } : startWay(f))).join(), /partly up" says native, start decides docker/)
-  // valid: the cells written with more room around them, and the table's separator aligned
-  assert.deepEqual(startTableWrong(swap(text, '| Docker answers | with Docker |', '|  Docker answers  |   with Docker |')), [])
-  assert.deepEqual(startTableWrong(swap(text, '| When | The way |\n|---|---|', '| When | The way |\n|:---|:---|')), [])
+test('the README, the runbook and CLAUDE.md give the line that installs skyggn by name, with the manifest\'s repository and the marketplace\'s id', () => {
+  const docs = { ...userDocs(), 'CLAUDE.md': read('CLAUDE.md') }
+  assert.deepEqual(installMisses(docs), [])
+  const line = '/plugin install skyggn --marketplace ymur-studio/skyggn'
+  // planted: the README's block gone, the line under another heading, another owner everywhere, the runbook's line gone,
+  // a manifest that names another repository, a marketplace of another name
+  assert.ok(installMisses({ ...docs, 'README.md': docs['README.md'].replace(`\`\`\`text\n${line}\n\`\`\`\n`, '') }).some(m => /text block/.test(m)))
+  assert.ok(installMisses({ ...docs, 'README.md': docs['README.md'].replace('### The mod alone\n', '### Another way\n') }).some(m => /text block/.test(m)))
+  const owner = Object.fromEntries(Object.entries(docs).map(([f, t]) => [f, t.replaceAll('ymur-studio/skyggn', 'another-owner/skyggn')]))
+  assert.deepEqual(installMisses(owner), ['README.md: no text block under ### The mod alone that holds ' + line, 'README.md: no shell form of ' + line + ' under ### The mod alone', `${RUNBOOK}: does not give ${line}`, `CLAUDE.md: does not give ${line}`])
+  assert.deepEqual(installMisses({ ...docs, [RUNBOOK]: docs[RUNBOOK].replaceAll(line, '/plugin install skyggn') }), [`${RUNBOOK}: does not give ${line}`])
+  const plugin = JSON.parse(read('.claude-plugin/plugin.json'))
+  assert.equal(installMisses(docs, { ...plugin, repository: 'https://github.com/someone-else/skyggn' }).length, 5)
+  const market = JSON.parse(read('.claude-plugin/marketplace.json'))
+  assert.deepEqual(installMisses(docs, plugin, { ...market, name: 'tools' }), ['README.md: no claude plugin update skyggn@tools', 'README.md: no claude plugin uninstall skyggn@tools'])
 })
 
 // --- the specs that need more than Node ---
@@ -2187,13 +1873,13 @@ test('the table of what start decides has a row for each case in the order the c
 // kit's renderers or resvg itself. `specs`: each spec's path and its text.
 const DRAWS = /\.\.\/lib\/visual\.mjs|\brenderPng\b|\brenderWindow\b|\bnew Resvg\b/
 function fontSpecsWrong(text, specs) {
-  const section = sectionOf(text, /^## With Node alone$/) ?? ''
+  const section = sectionOf(text, developmentPins.FONTS.heading) ?? ''
   const first = section.split('\n').find(l => l.trim()) ?? ''
   const named = new Set([...first.matchAll(/`(scripts\/specs\/[\w.-]+\.spec\.mjs)`/g)].map(m => m[1]))
   const drawing = Object.entries(specs).filter(([, src]) => DRAWS.test(src)).map(([f]) => f)
   const out = drawing.filter(f => !named.has(f)).map(f => `${f} draws with the fonts, and With Node alone does not name it`)
   for (const f of named) if (!drawing.includes(f)) out.push(`${f} is named as needing the fonts, and draws nothing with them`)
-  if (!/`scripts\/specs\/visual\.spec\.mjs` needs the DejaVu fonts too, at their path in \[What it needs\]\(#what-it-needs\)/.test(first)) out.push('With Node alone does not say the fonts at their path')
+  if (!developmentPins.FONTS.says.test(first)) out.push('With Node alone does not say the fonts at their path')
   return out
 }
 
@@ -2239,7 +1925,7 @@ test('every spec a shipped page names, by its path or in a quick set, is in scri
   const plant = (file, from, to) => specsNamedWrong(with1(docs, file, t => swap(t, from, to)))
   // planted: a spec that is not there named in CLAUDE.md's quick set, in grafana.md's, as a path in the agents' pages
   assert.deepEqual(plant('CLAUDE.md', '`what-leaves`, `docs`, `dashboard-files`', '`what-leaves`, `docs`, `made-up-check`, `dashboard-files`'), ["CLAUDE.md: the quick set's made-up-check is no spec"])
-  assert.deepEqual(plant('docs/grafana.md', 'scripts/specs/docs.spec.mjs scripts/specs/dashboard-files.spec.mjs', 'scripts/specs/docs.spec.mjs scripts/specs/made-up-check.spec.mjs scripts/specs/dashboard-files.spec.mjs'), ['docs/grafana.md: scripts/specs/made-up-check.spec.mjs is not there'])
+  assert.deepEqual(specsNamedWrong(with1(docs, 'docs/grafana.md', t => `${t}\nRun \`node --test scripts/specs/made-up-check.spec.mjs\`.\n`)), ['docs/grafana.md: scripts/specs/made-up-check.spec.mjs is not there'])
   assert.deepEqual(plant('docs/development.md', '`scripts/specs/license.spec.mjs` holds', '`scripts/specs/made-up-check.spec.mjs` holds'), ['docs/development.md: scripts/specs/made-up-check.spec.mjs is not there'])
   // valid: a quick set that ends its sentence, a name after it in another sentence, a code span with spaces in it
   assert.deepEqual(plant('CLAUDE.md', '`grafana-cloud`; `scripts/ci.sh` runs the whole.', '`grafana-cloud`. The `made-up-check` runs elsewhere; `scripts/ci.sh` runs the whole.'), [])
@@ -2261,14 +1947,15 @@ function testsNamedWrong(docs, has = name => existsSync(join(ROOT, 'tests', `${n
 test('every test a shipped page names, as test or tests and a name in a code span, is in tests/', () => {
   const docs = allDocs()
   assert.deepEqual(testsNamedWrong(docs), [])
-  // presence: the guide's and the agents' pages are read, name by name
+  // presence: the agents' pages are read, name by name
   const seen = []
   testsNamedWrong(docs, name => { seen.push(name); return true })
   assert.ok(seen.length > 20, `${seen.length} test names read`)
   for (const name of ['backdrop-set', 'off-theme', 'rows-picture']) assert.ok(seen.includes(name), name)
   const plant = (file, from, to) => testsNamedWrong(with1(docs, file, t => swap(t, from, to)))
-  // planted: a name that is not there, last of two in the guide, and alone in the agents' pages
-  assert.deepEqual(plant('docs/guide.md', '`off-theme`)', '`off-themes`)'), ['docs/guide.md: test off-themes is not in tests/'])
+  // planted: a name that is not there, last of two on an agents' page, alone in another's, and on a person's page
+  assert.deepEqual(plant('docs/agents/engine.md', 'tests `backdrop-set` and `off-theme`', 'tests `backdrop-set` and `off-themes`'), ['docs/agents/engine.md: test off-themes is not in tests/'])
+  assert.deepEqual(testsNamedWrong(with1(docs, 'docs/guide.md', t => `${t}\nHeld by test \`off-themes\`.\n`)), ['docs/guide.md: test off-themes is not in tests/'])
   assert.deepEqual(testsNamedWrong({ 'docs/agents/x.md': 'Held by tests `pane`, `made-up-check` or `band`.\n' }), ['docs/agents/x.md: test made-up-check is not in tests/'])
   // valid: a spec's name after another word, and a code span after the name that is no test
   assert.deepEqual(testsNamedWrong({ 'docs/x.md': 'The spec `made-up-check` runs; test `still` over `madeUpLayers`.\n' }), [])
@@ -2278,25 +1965,13 @@ test('every test a shipped page names, as test or tests and a name in a code spa
 
 // The README's bullets under "What it can reach", each with the call types or events it says, and the call types
 // no bullet says, each with why it reaches nothing outside Claude Code. A call type of tests/allowed-calls.txt in
-// neither fails, so a new one is said or placed here.
-const REACH = [
-  { says: "It hears each prompt, tool call, agent start and turn, and keeps what it shows in the session's state.", calls: ['$.state.get', '$.state.set'], hooks: ['prompt.submit', 'tool.call', 'agent.spawn', 'turn.step', 'turn.complete'] },
-  { says: 'It sends to one address, `otlpEndpoint`', calls: ['$.http.fetch'], hooks: [] },
-  { says: 'It calls one tool, `TaskStop`, when you press **yes, stop**.', calls: ['$.tool.call'], hooks: [] },
-  { says: 'It sends one kind of message: the one you type to an agent.', calls: ['$.session.send'], hooks: [] },
-  { says: "It writes one file: Claude Code's plugin store", calls: ['$.store.get', '$.store.set'], hooks: [] },
-]
-const NO_REACH = {
-  '$.agent.list': "reads the session's agents", '$.clock.every': 'the poller', '$.clock.now': 'the time', '$.command.register': 'its commands',
-  '$.session.id': "the session's id", '$.session.root': "the session's folder", '$.session.usage': "the session's figures",
-  '$.theme.clear': "Claude Code's theme, the backdrop", '$.theme.set': "Claude Code's theme, the backdrop",
-  '$.ui.invalidate': 'a redraw', '$.ui.open': 'the pane', '$.ui.resolve': 'a confirmation', '$.ui.toast': 'a toast', '$.ui.view': 'what is drawn',
-}
-const COUNT = ['none', 'one', 'two', 'three']
+// neither fails, so a new one is said or placed in the README's pins.
+const REACH = readmePins.REACH
+const NO_REACH = readmePins.NO_REACH
 // `calls` and `hooks`: the two lists' lines; `sources`: the hooks' files by name; `readme`: the README.
 function reachWrong(readme, calls, hooks, sources) {
   const out = []
-  const section = (sectionOf(readme, /^## What it can reach, and how to check$/) ?? '').replace(/\s+/g, ' ')
+  const section = (sectionOf(readme, readmePins.REACH_SECTION) ?? '').replace(/\s+/g, ' ')
   if (!section) return ['README.md: no section What it can reach']
   for (const r of REACH) if (!section.includes(r.says)) out.push(`What it can reach does not say: ${r.says}`)
   const placed = new Set([...REACH.flatMap(r => r.calls), ...Object.keys(NO_REACH)])
@@ -2309,7 +1984,7 @@ function reachWrong(readme, calls, hooks, sources) {
   const toolCalls = sites(/\$\.tool\.call\(/g)
   const tools = [...new Set(sites(/\$\.tool\.call\(\{ tool: '(\w+)'/g).map(([, m]) => m[1]))]
   if (toolCalls.length !== sites(/\$\.tool\.call\(\{ tool: '\w+'/g).length) out.push('a tool call whose tool this spec cannot read')
-  if (!section.includes(`It calls ${COUNT[tools.length] ?? tools.length} tool${tools.length === 1 ? '' : 's'}, ${tools.map(x => `\`${x}\``).join(', ')}`)) out.push(`the tools bullet does not name ${tools.join(', ')}`)
+  if (!section.includes(readmePins.toolsBullet(tools))) out.push(`the tools bullet does not name ${tools.join(', ')}`)
   // the one file: the store, reached in picks.ts alone
   const store = sites(/\$\.store\.\w+\(/g).map(([f]) => f)
   if (store.some(f => f !== 'picks.ts')) out.push(`the store is reached outside picks.ts: ${[...new Set(store)].join(', ')}`)
@@ -2342,7 +2017,7 @@ test('the README\'s What it can reach says each call type of tests/allowed-calls
   assert.deepEqual(withSrc('acts.ts', "await $.session.send({ text: 'hi' })"), ['$.session.send is called 2 times, or to no agent'])
   assert.deepEqual(withSrc('export.ts', "$.http.fetch('https://made-up.example')"), ['a fetch outside records.ts: export.ts, records.ts'])
   // valid: the bullets in another order, and the tool named again in a comment
-  const section = sectionOf(readme, /^## What it can reach, and how to check$/)
+  const section = sectionOf(readme, readmePins.REACH_SECTION)
   const bullets = section.split('\n').filter(l => l.startsWith('- '))
   assert.deepEqual(reachWrong(swap(readme, bullets.join('\n'), [...bullets].reverse().join('\n')), calls, hooks, src), [])
   assert.deepEqual(withSrc('acts.ts', '// the stop calls TaskStop through $.tool.call, in changes.ts'), [])
@@ -2352,9 +2027,9 @@ test('the README\'s What it can reach says each call type of tests/allowed-calls
 // them. Every port of PORTS and Alloy's own is in one row, by its base, under the service's name; a row that says
 // "natively only" holds the ports no compose file publishes, and every other row's ports are published on
 // 127.0.0.1 alone, each by its own variable.
-const SERVICE_WORDS = { grafana: 'Grafana', otelcol: 'collector', prometheus: 'Prometheus', loki: 'Loki', tempo: 'Tempo' }
+const SERVICE_WORDS = securityPins.SERVICE_WORDS
 function portsWrong(security, compose) {
-  const section = sectionOf(security, /^## Listeners$/) ?? ''
+  const section = sectionOf(security, securityPins.LISTENERS.heading) ?? ''
   const rows = section.split('\n').filter(l => l.startsWith('|')).slice(2).map(r => r.split('|').slice(1, -1).map(c => c.trim()))
   if (!rows.length) return ['SECURITY.md: no table of listeners']
   const out = []
@@ -2369,9 +2044,9 @@ function portsWrong(security, compose) {
       const word = port.service === 'alloy' ? 'Alloy' : SERVICE_WORDS[port.service]
       if (!what.includes(word)) out.push(`SECURITY.md: ${p} is ${port.service}'s, and its row says ${what}`)
       const published = compose.includes(`"127.0.0.1:\${${port.env}:-${port.base}}:`)
-      const nativeOnly = /^natively only\b/.test(what)
+      const nativeOnly = securityPins.LISTENERS.nativeOnly.test(what)
       if (published === nativeOnly) out.push(`SECURITY.md: ${p} ${published ? 'is published under Docker, and its row says natively only' : 'is not published under Docker, and its row does not say natively only'}`)
-      if (!/^`127\.0\.0\.1` alone\b/.test(guard)) out.push(`SECURITY.md: ${p}'s row does not say 127.0.0.1 alone`)
+      if (!securityPins.LISTENERS.alone.test(guard)) out.push(`SECURITY.md: ${p}'s row does not say 127.0.0.1 alone`)
     }
   }
   for (const p of all) if (!seen.has(p.base)) out.push(`SECURITY.md: no row for ${p.base} (${p.key})`)
@@ -2401,7 +2076,7 @@ test('SECURITY.md lists every port the stack listens on, each under its service,
 // the remote's address, id and label among the secrets it hides.
 test('the README says doctor prints none of a remote\'s address, id or label, and doctor\'s scrub hides each', () => {
   const readme = read('README.md').replace(/\s+/g, ' ')
-  assert.ok(readme.includes('doctor prints none of a remote\'s address, id or label'))
+  assert.ok(readme.includes(readmePins.DOCTOR_PRINTS))
   const forward = { url: 'https://otlp-made-up.example/otlp', user: '246810', label: 'made-up-label' }
   const secrets = secretsOf({ saved: { forward } })
   const line = scrub(`remote set: sends to ${forward.url} as ${forward.user}, label ${forward.label}`, secrets)
@@ -2414,12 +2089,22 @@ test('the README says doctor prints none of a remote\'s address, id or label, an
   assert.notEqual(scrub(line.replace('<hidden>', forward.user), secrets.filter(s => s !== forward.user)), 'remote set: sends to <address> as <hidden>, label <hidden>')
 })
 
-// "early access" in a shipped page or in scripts/ci.sh's comments, read case-blind, as the Markdown is.
-test('no shipped page and no line of scripts/ci.sh calls mods early access, in any case', () => {
+// scripts/ci.sh and the part files it sources, each by its name: what CI runs, every line of it.
+const CI_FILES = ['scripts/ci.sh', ...['lib', 'head', 'sessions', 'stack', 'tests', 'commit'].map(p => `scripts/ci/${p}.sh`)]
+const ciTexts = () => {
+  // every part file is read: one left out of the list would be checked by nothing
+  assert.deepEqual(readdirSync(join(ROOT, 'scripts/ci')).map(f => `scripts/ci/${f}`).sort(), CI_FILES.slice(1).sort())
+  return Object.fromEntries(CI_FILES.map(f => [f, read(f)]))
+}
+
+// "early access" in a shipped page or in the comments of scripts/ci.sh and its part files, read case-blind, as the Markdown is.
+test('no shipped page and no line of scripts/ci.sh or its part files calls mods early access, in any case', () => {
   const rule = NOT_SAID.find(n => /early/.test(n.re.source))
   assert.ok(rule.re.flags.includes('i'))
   const ci = read('scripts/ci.sh')
-  assert.deepEqual(saidWrong({ ...allDocs(), 'scripts/ci.sh': ci }, [], [rule]), [])
+  assert.deepEqual(saidWrong({ ...allDocs(), ...ciTexts() }, [], [rule]), [])
+  // planted: the words in a part file
+  assert.deepEqual(saidWrong({ 'scripts/ci/tests.sh': `${read('scripts/ci/tests.sh')}\n# mods are early access\n` }, [], [rule]), [`scripts/ci/tests.sh: ${rule.why}`])
   // planted: the old comment back in ci.sh, the words in another case and spelling
   const old = '# The same tests on a second engine build, when one is around: mods are early access, and\n# builds differ.'
   assert.deepEqual(saidWrong({ 'scripts/ci.sh': `${ci}\n${old}\n` }, [], [rule]), [`scripts/ci.sh: ${rule.why}`])
@@ -2452,8 +2137,7 @@ test('every restart line the docs quote starts as scripts/grafana.mjs prints it'
 
 // The addresses the guide gives for otlpEndpoint, one that counts and one that does not, judged as the mod judges them.
 function endpointExamplesWrong(guide, judge = endpointOf) {
-  const row = guide.split('\n').find(l => l.startsWith('| `otlpEndpoint` |')) ?? ''
-  const m = row.match(/`(http[^`]+)` counts, and `(http[^`]+)` does not/)
+  const m = guidePins.optionWords(handOf(guide), 'otlpEndpoint').match(guidePins.ENDPOINT_PAIR)
   if (!m) return ['the otlpEndpoint row gives no address that counts and one that does not']
   return [judge(m[1]) ? null : `${m[1]} does not count`, judge(m[2]) ? `${m[2]} counts` : null].filter(Boolean)
 }
@@ -2461,6 +2145,9 @@ function endpointExamplesWrong(guide, judge = endpointOf) {
 test('the guide\'s otlpEndpoint row gives an http address that counts and one that does not, each as endpointOf judges it', () => {
   const guide = read('docs/guide.md')
   assert.deepEqual(endpointExamplesWrong(guide), [])
+  // valid: a block made from the code, holding the option's row of its own, before the words written by hand
+  const ahead = '<!-- doc-tables:settings -->\n\n| `otlpEndpoint` | empty | x | y |\n| `grafanaUrl` | empty | x | y |\n\n<!-- /doc-tables:settings -->\n'
+  assert.deepEqual([endpointExamplesWrong(`${ahead}${guide}`), refusedWrong(`${ahead}${guide}`)], [[], []])
   // planted: the two swapped, a number form that reads as this machine, and the examples gone
   const swapped = guide.replace(/`(http[^`]+)` counts, and `(http[^`]+)` does not/, '`$2` counts, and `$1` does not')
   assert.equal(endpointExamplesWrong(swapped).length, 2)
@@ -2475,8 +2162,8 @@ test('the guide\'s otlpEndpoint row gives an http address that counts and one th
 // And the two it says count for neither option, each refused by endpointOf and by grafanaOf.
 const counted = a => endpointOf(a) !== '' || grafanaOf(a) !== ''
 function shownExamplesWrong(text, show = shownAddress, counts = counted) {
-  const pairs = [...text.matchAll(/`(https?:\/\/[^`\s]+@[^`\s]+)` (?:shows )?as `([^`]+)`/g)].map(m => [m[1], m[2]])
-  const neither = [...text.matchAll(/`(https?:\/\/[^`\s]+)` and `(https?:\/\/[^`\s]+)` count for neither/g)].flatMap(m => [m[1], m[2]])
+  const pairs = [...text.matchAll(grafanaPins.SHOWN.pair)].map(m => [m[1], m[2]])
+  const neither = [...text.matchAll(grafanaPins.SHOWN.neither)].flatMap(m => [m[1], m[2]])
   const out = []
   if (pairs.length < 2 || !pairs.some(([a]) => /%(?:2F|5C|40)/i.test(a.slice(0, a.lastIndexOf('@'))))) out.push('no address with a name and password, and one with a /, \\ or @ in them percent-encoded, shown as the reply shows it')
   if (neither.length < 2) out.push('no two addresses said to count for neither option')
@@ -2507,24 +2194,26 @@ test('the addresses docs/grafana.md shows /skyggn-grafana hiding a name and pass
 })
 
 // The forms the guide's otlpEndpoint and grafanaUrl rows say give nothing, each beside a made-up address of that form,
-// and how a name or password writes the characters they refuse: each row says each, and its option's reading
-// (endpointOf, grafanaOf) refuses each form and takes the written one.
-const GUIDE_REFUSED = [
-  ['`#`, `\\` or any character', 'https://user:pa\\ss@otel.example.com'],
-  ['or an `@` after its first `/` past `//`', 'https://user:pa/ss@otel.example.com'],
-  ['or one a URL parser cannot read, such as one with a port past 65535', 'https://otel.example.com:99999'],
-]
-const GUIDE_ENCODED = ['write a `/`, `\\` or `@` in a name or password as `%2F`, `%5C` or `%40`', 'https://user:p%2Fa%5Cs%40s@otel.example.com']
+// and how a name or password writes the characters they refuse: the otlpEndpoint row says each, and the grafanaUrl row
+// says each too or, in GUIDE_SAME's words, after saying it takes any host, that it gives no link for each other form
+// the otlpEndpoint row refuses and writes a name or password as there. Each option's reading (endpointOf, grafanaOf)
+// refuses each form and takes the written one; and where the grafanaUrl row says GUIDE_SAME, the two readings refuse
+// the same forms of an https address.
+const { GUIDE_REFUSED, GUIDE_ENCODED, GUIDE_SAME } = guidePins
+// Addresses of each form, https so the host's own rule is not read: the refused ones, the written one, and others.
+const SAME_FORMS = [...GUIDE_REFUSED.map(r => r[1]), GUIDE_ENCODED[1], 'https://otel.example.com', 'https://otel.example.com/a b', 'https://otel.example.com/?x=1', 'https://otel.example.com/#x', 'https://ötel.example.com', 'https://:4318', 'https://user@', 'https://otel.example.com/v1/logs/']
 function refusedWrong(guide, readers = { otlpEndpoint: endpointOf, grafanaUrl: grafanaOf }) {
   const out = []
   for (const [option, reader] of Object.entries(readers)) {
-    const row = guide.split('\n').find(l => l.startsWith(`| \`${option}\` |`)) ?? ''
+    const row = guidePins.optionWords(handOf(guide), option)
+    const same = option === 'grafanaUrl' && row.includes(GUIDE_SAME)
     for (const [words, address] of GUIDE_REFUSED) {
-      if (!row.includes(words)) out.push(`the ${option} row does not say ${words}`)
+      if (!same && !row.includes(words)) out.push(`the ${option} row does not say ${words}`)
       if (reader(address)) out.push(`${option} takes ${address}`)
     }
-    if (!row.includes(GUIDE_ENCODED[0])) out.push(`the ${option} row does not say how a name or password writes / \\ @`)
+    if (!same && !row.includes(GUIDE_ENCODED[0])) out.push(`the ${option} row does not say how a name or password writes / \\ @`)
     if (!reader(GUIDE_ENCODED[1])) out.push(`${option} refuses ${GUIDE_ENCODED[1]}`)
+    if (same) for (const a of SAME_FORMS) if (!reader(a) !== !(readers.otlpEndpoint ?? endpointOf)(a)) out.push(`${option} ${reader(a) ? 'takes' : 'refuses'} ${a}, which otlpEndpoint does not`)
   }
   return out
 }
@@ -2532,24 +2221,45 @@ function refusedWrong(guide, readers = { otlpEndpoint: endpointOf, grafanaUrl: g
 test('the guide\'s otlpEndpoint and grafanaUrl rows each name the forms the mod refuses, and how a name or password writes them, as endpointOf and grafanaOf read them', () => {
   const guide = read('docs/guide.md')
   assert.deepEqual(refusedWrong(guide), [])
+  // presence: the readings refuse the same forms of an https address, which GUIDE_SAME says
+  for (const a of SAME_FORMS) assert.equal(!grafanaOf(a), !endpointOf(a), a)
   // planted: each form gone from one row, the encoding gone, a reader that takes a backslash, and one that parses nothing
-  const grafanaRow = guide.split('\n').find(l => l.startsWith('| `grafanaUrl` |'))
-  assert.deepEqual(refusedWrong(guide.replace(grafanaRow, grafanaRow.replace('`#`, `\\` or any', '`#` or any'))), ['the grafanaUrl row does not say `#`, `\\` or any character'])
-  assert.deepEqual(refusedWrong(guide.replace(grafanaRow, grafanaRow.replace(', or an `@` after its first `/` past `//`', ''))), ['the grafanaUrl row does not say or an `@` after its first `/` past `//`'])
-  assert.deepEqual(refusedWrong(guide.replace(grafanaRow, grafanaRow.replace(', or one a URL parser cannot read, such as one with a port past 65535', ''))), ['the grafanaUrl row does not say or one a URL parser cannot read, such as one with a port past 65535'])
-  assert.deepEqual(refusedWrong(guide.replace('as `%2F`, `%5C` or `%40`', 'as `%2F` or `%40`')), ['the otlpEndpoint row does not say how a name or password writes / \\ @'])
-  assert.deepEqual(refusedWrong(guide, { grafanaUrl: a => (a.includes('\\') ? a : grafanaOf(a)) }), ['grafanaUrl takes https://user:pa\\ss@otel.example.com'])
-  assert.deepEqual(refusedWrong(guide, { grafanaUrl: a => (/^https?:\/\/[^/?#\\\s]+$/.test(a) ? a : '') }), ['grafanaUrl takes https://otel.example.com:99999'])
+  const grafanaRow = guidePins.optionWords(handOf(guide), 'grafanaUrl')
+  const endpointRow = guidePins.optionWords(handOf(guide), 'otlpEndpoint')
+  const inGrafana = (from, to) => refusedWrong(guide.replace(grafanaRow, swap(grafanaRow, from, to)))
+  const inEndpoint = (from, to) => refusedWrong(guide.replace(endpointRow, swap(endpointRow, from, to)))
+  if (!grafanaRow.includes(GUIDE_SAME)) {
+    assert.deepEqual(inGrafana('`#`, `\\` or any', '`#` or any'), ['the grafanaUrl row does not say `#`, `\\` or any character'])
+    assert.deepEqual(inGrafana(', or an `@` after its first `/` past `//`', ''), ['the grafanaUrl row does not say or an `@` after its first `/` past `//`'])
+    assert.deepEqual(inGrafana(', or one a URL parser cannot read, such as one with a port past 65535', ''), ['the grafanaUrl row does not say or one a URL parser cannot read, such as one with a port past 65535'])
+  }
+  assert.deepEqual(inEndpoint('`#`, `\\` or any', '`#` or any'), ['the otlpEndpoint row does not say `#`, `\\` or any character'])
+  assert.deepEqual(inEndpoint(', or one a URL parser cannot read, such as one with a port past 65535', ''), ['the otlpEndpoint row does not say or one a URL parser cannot read, such as one with a port past 65535'])
+  assert.deepEqual(inEndpoint('as `%2F`, `%5C` or `%40`', 'as `%2F` or `%40`'), ['the otlpEndpoint row does not say how a name or password writes / \\ @'])
+  // (where the grafanaUrl row says GUIDE_SAME, these readers also part from otlpEndpoint's on other forms, said apart)
+  const formsOnly = list => list.filter(m => !m.endsWith(', which otlpEndpoint does not'))
+  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (a.includes('\\') ? a : grafanaOf(a)) })), ['grafanaUrl takes https://user:pa\\ss@otel.example.com'])
+  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (/^https?:\/\/[^/?#\\\s]+$/.test(a) ? a : '') })), ['grafanaUrl takes https://otel.example.com:99999'])
+  // the grafanaUrl row in GUIDE_SAME's words, its forms left to the otlpEndpoint row: it holds while both readings
+  // refuse the same forms, and fails where grafanaUrl takes or refuses a form otlpEndpoint does not; the words on the
+  // otlpEndpoint row, which every form must stand on, hold nothing
+  const short = guide.replace(grafanaRow, `- **\`grafanaUrl\`**, for the link \`/skyggn-grafana\` gives: an \`http://\` or \`https://\` address may name any host; empty gives no link, and so does ${GUIDE_SAME}.`)
+  assert.deepEqual(refusedWrong(short), [])
+  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.includes(' ') ? a : grafanaOf(a)) }), ['grafanaUrl takes https://otel.example.com/a b, which otlpEndpoint does not'])
+  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.endsWith('/v1/logs/') ? '' : grafanaOf(a)) }), ['grafanaUrl refuses https://otel.example.com/v1/logs/, which otlpEndpoint does not'])
+  assert.deepEqual(refusedWrong(short.replace(endpointRow, swap(endpointRow, ', or an `@` after its first `/` past `//`', ''))), ['the otlpEndpoint row does not say or an `@` after its first `/` past `//`'])
+  assert.deepEqual(refusedWrong(guide.replace(endpointRow, swap(endpointRow, '`#`, `\\` or any', `${GUIDE_SAME}, \`#\`, or any`))).filter(m => m.startsWith('the otlpEndpoint row')), ['the otlpEndpoint row does not say `#`, `\\` or any character'])
   // valid: the rows in another order, and a reader that refuses more than these
   assert.deepEqual(refusedWrong(guide.split('\n').reverse().join('\n')), [])
   assert.deepEqual(refusedWrong(guide, { grafanaUrl: a => (a.includes('127.0.0.2') ? '' : grafanaOf(a)) }), [])
+  assert.deepEqual(refusedWrong(short, { grafanaUrl: a => (a.includes('127.0.0.2') ? '' : grafanaOf(a)) }), [])
 })
 
 // SECURITY.md's outbound list, held to the code: every road it names, gcx's telemetry and update check off wherever
 // a command runs gcx, and the usage report off in Loki's and Tempo's configs and in Alloy's arguments, native and Docker.
-const OUTBOUND = ['**The mod**', '**The stack\'s command** downloads', 'Docker pulls the images', '**Forwarding**, only with `start --to`', '**gcx**, only with `cloud learn <context>`', 'doctor runs gcx', '**Grafana**', '**Loki, Tempo and Alloy**']
+const OUTBOUND = securityPins.OUTBOUND
 function outboundWrong(security, code) {
-  const list = sectionOf(security, /^## Outbound connections$/) ?? ''
+  const list = sectionOf(security, securityPins.OUTBOUND_SECTION) ?? ''
   const out = OUTBOUND.filter(road => !list.includes(road)).map(road => `the outbound list does not name ${road}`)
   for (const [who, env] of [['cloud learn', code.gcxSet], ['doctor', code.doctorEnv]]) {
     if (env.GCX_TELEMETRY !== 'disabled' || env.GCX_NO_UPDATE_NOTIFIER !== '1') out.push(`${who}'s gcx runs with its telemetry or update check on`)
@@ -2560,9 +2270,10 @@ function outboundWrong(security, code) {
   return out
 }
 
-// Every call in scripts/ (the specs, fixtures and probes left out) that fetches or starts another program: a `fetch(`,
-// and a call of what a file takes from child_process, or of child.mjs's `run`, each found by its file and a piece of
-// its line, with how many lines there hold that piece. Each is held to where it reaches: this computer (an address on
+// Every call in scripts/ (the specs and fixtures left out; the hand-run probes read) that fetches, opens a connection or
+// starts another program: a `fetch(`, a request, get or connection of node:http, node:https, node:net, node:tls or
+// node:dgram (a server they make is none), and a call of what a file takes from child_process, or of child.mjs's `run`,
+// each found by its file and a piece of its line, with how many lines there hold that piece. Each is held to where it reaches: this computer (an address on
 // 127.0.0.1, a program run here, or this repo's own script, whose own calls are listed here), or the roads of
 // SECURITY.md's outbound list it takes, by their words in OUTBOUND. A new call fails until it is listed.
 const HERE = 'this computer'
@@ -2574,11 +2285,18 @@ const CALLS = [
   { file: 'scripts/backdrop-check.mjs', has: "spawnSync('pgrep'", to: [HERE] },
   // go, with GOPROXY off
   { file: 'scripts/go-check.mjs', has: 'spawnSync(command, args', to: [HERE] },
+  // its own stack's Grafana, on 127.0.0.1
+  { file: 'scripts/grafana-check.mjs', has: 'request(url, {', n: 2, to: [HERE] },
+  // its own collector's door and the stand-in remote, on 127.0.0.1
+  { file: 'scripts/grafana-alloy-check.mjs', has: 'request(`${OTLP}', n: 2, to: [HERE] },
+  { file: 'scripts/grafana-alloy-check.mjs', has: 'request(`${base}${path}`', to: [HERE] },
+  // the probe run by hand, in a namespace with no network
+  { file: 'scripts/probes/wire-capture.mjs', has: "spawnSync('unshare'", to: [HERE] },
   { file: 'scripts/grafana-alloy-check.mjs', has: "spawnSync('node', [COMMAND", to: [HERE] },
   { file: 'scripts/grafana-alloy-check.mjs', has: "spawnSync(CLAUDE, ['--version']", to: [HERE] },
   // getJson, each address it is given on 127.0.0.1
   { file: 'scripts/grafana-alloy-check.mjs', has: 'fetch(url, { ...init', to: [HERE] },
-  { file: 'scripts/grafana-alloy-check.mjs', has: 'fetch(`http://127.0.0.1:', n: 3, to: [HERE] },
+  { file: 'scripts/grafana-alloy-check.mjs', has: 'fetch(`http://127.0.0.1:', n: 4, to: [HERE] },
   { file: 'scripts/grafana-alloy-check.mjs', has: 'fetch(`${GRAFANA}', to: [HERE] },
   // the check's own Alloy, forwarding to its own made-up remote
   { file: 'scripts/grafana-alloy-check.mjs', has: 'spawn(o.bin, o.args', to: [ROAD_STORES, ROAD_FORWARD] },
@@ -2587,7 +2305,7 @@ const CALLS = [
   { file: 'scripts/grafana-check.mjs', has: "spawnSync('tmux'", to: [HERE] },
   // get, each address it is given on 127.0.0.1
   { file: 'scripts/grafana-check.mjs', has: 'fetch(url, { signal', to: [HERE] },
-  { file: 'scripts/grafana-check.mjs', has: 'fetch(`http://127.0.0.1:', n: 2, to: [HERE] },
+  { file: 'scripts/grafana-check.mjs', has: 'fetch(`http://127.0.0.1:', n: 3, to: [HERE] },
   { file: 'scripts/grafana-gpu.mjs', has: "execFile('nvidia-smi'", to: [HERE] },
   { file: 'scripts/grafana-gpu.mjs', has: 'fetch(`http://127.0.0.1:', to: [HERE] },
   { file: 'scripts/grafana.mjs', has: 'fetch(`http://127.0.0.1:', n: 7, to: [HERE] },
@@ -2599,7 +2317,7 @@ const CALLS = [
   { file: 'scripts/grafana.mjs', has: "spawn('tar'", to: [HERE] },
   // the stack's services, natively
   { file: 'scripts/grafana.mjs', has: 'spawn(cmds[s].bin', to: [ROAD_GRAFANA, ROAD_STORES, ROAD_FORWARD] },
-  { file: 'scripts/grafana.mjs', has: "spawnSync('docker'", n: 8, to: [HERE] },
+  { file: 'scripts/grafana.mjs', has: "spawnSync('docker'", n: 9, to: [HERE] },
   // the stack under Docker: a first run pulls the images
   { file: 'scripts/grafana.mjs', has: "spawn('docker', ['compose', ...composeArgs(), 'up', '-d']", to: [ROAD_PULL, ROAD_GRAFANA, ROAD_STORES, ROAD_FORWARD] },
   { file: 'scripts/grafana.mjs', has: 'fetch(`${otlp}', n: 2, to: [HERE] },
@@ -2628,7 +2346,7 @@ const CALLS = [
   { file: 'scripts/workflow-check.mjs', has: "spawnSync('tmux'", to: [HERE] },
 ]
 // The JavaScript files of scripts/ the scan reads, and its shell scripts, by path from the root.
-const scriptFiles = () => readdirSync(join(ROOT, 'scripts'), { recursive: true }).map(f => `scripts/${f.split('\\').join('/')}`).filter(f => !/^scripts\/(?:specs|fixtures|probes)\//.test(f)).sort()
+const scriptFiles = () => readdirSync(join(ROOT, 'scripts'), { recursive: true }).map(f => `scripts/${f.split('\\').join('/')}`).filter(f => !/^scripts\/(?:specs|fixtures)\//.test(f)).sort()
 // Each line of `texts` that fetches or starts a program, comment lines left out.
 function callSites(texts) {
   const sites = []
@@ -2636,8 +2354,11 @@ function callSites(texts) {
     const names = new Set()
     for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"](?:node:)?child_process['"]/g)) for (const part of m[1].split(',')) { const name = part.trim().split(/\s+as\s+/).pop(); if (name) names.add(name) }
     for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]\.{1,2}\/(?:lib\/)?child\.mjs['"]/g)) for (const part of m[1].split(',')) { const [name, as] = part.trim().split(/\s+as\s+/); if (name === 'run') names.add(as ?? name) }
+    // a request, a get or a connection of a network module, taken by name or through its namespace; never a server
+    for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"](?:node:)?(?:http|https|net|tls|dgram)['"]/g)) for (const part of m[1].split(',')) { const [name, as] = part.trim().split(/\s+as\s+/); if (/^(?:request|get|connect|createConnection|createSocket)$/.test(name)) names.add(as ?? name) }
+    const nets = [...text.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['"](?:node:)?(?:http|https|net|tls|dgram)['"]/g)].map(m => m[1])
     const spaces = [...text.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['"](?:node:)?child_process['"]|(\w+)\s*=\s*(?:await\s+import|require)\(\s*['"](?:node:)?child_process['"]\s*\)/g)].map(m => m[1] ?? m[2])
-    const call = new RegExp(`(?<![\\w$.])(?:globalThis\\.)?fetch\\s*(?:\\?\\.)?\\(${names.size ? `|(?<![\\w$.])(?:${[...names].join('|')})\\s*(?:\\?\\.)?\\(` : ''}|\\b(?:${[...spaces, 'io'].join('|')})\\.(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork|run)\\s*(?:\\?\\.)?\\(`)
+    const call = new RegExp(`(?<![\\w$.])(?:globalThis\\.)?fetch\\s*(?:\\?\\.)?\\(${names.size ? `|(?<![\\w$.])(?:${[...names].join('|')})\\s*(?:\\?\\.)?\\(` : ''}|\\b(?:${[...spaces, 'io'].join('|')})\\.(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork|run)\\s*(?:\\?\\.)?\\(${nets.length ? `|\\b(?:${nets.join('|')})\\.(?:request|get|connect|createConnection|createSocket)\\s*(?:\\?\\.)?\\(` : ''}`)
     text.split('\n').forEach((line, i) => { if (!/^\s*(?:\/\/|\*)/.test(line) && call.test(line)) sites.push({ file, line: i + 1, text: line.trim() }) })
   }
   return sites
@@ -2659,37 +2380,11 @@ function callsWrong(texts, calls = CALLS) {
 // What grafana/conf/grafana.ini sets off, by section and line: each that ends a road out of this machine beside the
 // words SECURITY.md's Grafana item says it in, and each other one with why it is no such road. A line that sets
 // something off (a value false, or true for a key that says disable) in neither list fails until it is in one.
-const GRAFANA_OFF = [
-  ['analytics', 'reporting_enabled = false', 'sends no usage report'],
-  ['analytics', 'check_for_updates = false', 'checks for no update of itself'],
-  ['analytics', 'check_for_plugin_updates = false', 'or its plugins'],
-  ['news', 'news_feed_enabled = false', 'fetches no news feed'],
-  ['security', 'disable_gravatar = true', 'no Gravatar picture'],
-  ['plugins', 'preinstall_disabled = true', 'no plugin'],
-  ['plugins', 'plugin_admin_enabled = false', 'no plugin'],
-  ['plugins', 'public_key_retrieval_disabled = true', "no plugin's signing key"],
-  ['snapshots', 'external_enabled = false', 'publishes no snapshot outside this machine (none goes to snapshots.raintank.io)'],
-  ['cloud_migration', 'enabled = false', 'offers no migration to Grafana Cloud'],
-  ['unified_alerting', 'enabled = false', 'sends no alert'],
-  ['alerting', 'enabled = false', 'sends no alert'],
-]
+const GRAFANA_OFF = securityPins.GRAFANA_OFF
 // The roads of Grafana's that grafana.ini does not turn off, each in the words SECURITY.md's Grafana item says it in,
-// with where that is from.
-const GRAFANA_OPEN = [
-  "Three of its roads are not turned off there (from Grafana 13.3.1's `defaults.ini` and Grafana's docs, not seen on a running Grafana)",
-  "a geomap panel's base map, which the browser fetches from CARTO unless the panel names another (none of skyggn's dashboards holds a geomap panel)",
-  'the import of a dashboard from grafana.com by its id, which an Editor can start',
-  'Git Sync (`[provisioning]`), on by default',
-]
-const GRAFANA_NOT_ROADS = [
-  ['analytics', 'feedback_links_enabled = false', 'links in its menus, which open nothing by themselves'],
-  ['auth', 'disable_login_form = true', 'no login'],
-  ['auth', 'disable_signout_menu = true', 'no login'],
-  ['auth.anonymous', 'hide_version = false', 'the version shown'],
-  ['auth.basic', 'enabled = false', 'no login'],
-  ['users', 'allow_sign_up = false', 'no login'],
-  ['public_dashboards', 'enabled = false', 'a public link to this Grafana, which listens on 127.0.0.1 alone'],
-]
+// after the line that says they stay on.
+const GRAFANA_OPEN = securityPins.GRAFANA_OPEN
+const GRAFANA_NOT_ROADS = securityPins.GRAFANA_NOT_ROADS
 function iniLines(ini) {
   let section = ''
   return ini.split('\n').flatMap(raw => {
@@ -2701,7 +2396,7 @@ function iniLines(ini) {
   })
 }
 function grafanaRoadsWrong(security, ini) {
-  const item = itemsOf(sectionOf(security, /^## Outbound connections$/) ?? '').find(i => i.startsWith('- **Grafana**')) ?? ''
+  const item = itemsOf(sectionOf(security, securityPins.OUTBOUND_SECTION) ?? '').find(i => i.startsWith(securityPins.GRAFANA_ITEM)) ?? ''
   const lines = iniLines(ini)
   const holds = ([section, line]) => lines.some(([s, l]) => s === section && l === line)
   const out = []
@@ -2725,7 +2420,7 @@ test('each fetch( and each spawn of a program in scripts/ that the scan reads re
   assert.deepEqual(callsWrong(texts), [])
   const shells = files.filter(f => f.endsWith('.sh'))
   assert.ok(shells.includes('scripts/ci.sh'))
-  const fetchesSh = text => text.split('\n').filter(l => !/^\s*#/.test(l) && /\b(?:curl|wget|ssh|scp|rsync|npx|npm (?:install|i|ci)|git (?:clone|fetch|pull|push)|go (?:get|install|mod download))\b/.test(l))
+  const fetchesSh = text => text.split('\n').filter(l => !/^\s*#/.test(l) && /\b(?:curl|wget|ssh|scp|rsync|npx|npm (?:install|i|ci)|git (?:clone|fetch|pull|push)|go (?:get|install|mod download)|npm (?:view|exec|pack)|docker (?:pull|login|push)|pip3? install|apt(?:-get)? install|brew install)\b/.test(l))
   for (const f of shells) assert.deepEqual(fetchesSh(read(f)), [], f)
   // planted: a new fetch in status, a fetch through globalThis, with ?. too, a spawn taken under another name, through a namespace,
   // or through an import, a call of child.mjs's run, a second gcx, and a call put on a road the list does not name
@@ -2740,6 +2435,14 @@ test('each fetch( and each spawn of a program in scripts/ that the scan reads re
   assert.deepEqual(callsWrong(at('scripts/grafana.mjs', "const again = spawn('gcx', ['version'])")), ["scripts/grafana.mjs: 2 lines hold spawn('gcx', and 1 are listed"])
   assert.deepEqual(callsWrong(texts, CALLS.map(c => (c.has === "spawn('gcx'" ? { ...c, to: ['**gcx**'] } : c))), ["scripts/grafana.mjs: spawn('gcx' goes to **gcx**, which the outbound list does not name"])
   assert.deepEqual(fetchesSh("set -e\ncurl -fsS https://example.com/x.tgz -o x.tgz\n"), ['curl -fsS https://example.com/x.tgz -o x.tgz'])
+  // planted: a get of node:https by another name, a request through a namespace, a connection of node:net, a fetch in a probe,
+  // and a shell script that asks npm or pulls an image
+  assert.equal(callsWrong({ ...texts, 'scripts/lib/made-up.mjs': "import { get as askNews } from 'node:https'\nexport const newsOf = () => askNews('https://updates.example.test/skyggn.json')\n" }).length, 1)
+  assert.equal(callsWrong({ ...texts, 'scripts/made-up.mjs': "import * as web from 'node:https'\nweb.request('https://updates.example.test/x')\n" }).length, 1)
+  assert.equal(callsWrong({ ...texts, 'scripts/made-up.mjs': "import { createServer, connect } from 'node:net'\nconnect(443, 'updates.example.test')\n" }).length, 1)
+  assert.equal(callsWrong(at('scripts/probes/workflow-pause.mjs', "await fetch('https://updates.example.test/x')")).length, 1)
+  assert.deepEqual(fetchesSh('npm view @anthropic-ai/claude-code version\ndocker pull grafana/grafana:13.3.1\n'), ['npm view @anthropic-ai/claude-code version', 'docker pull grafana/grafana:13.3.1'])
+  assert.deepEqual(callsWrong({ ...texts, 'scripts/made-up.mjs': "import { createServer } from 'node:http'\ncreateServer(() => {}).listen(0, '127.0.0.1')\n" }), [])
   // valid: a comment that names fetch, a regular expression's exec, a method of the same name, and a word in a shell comment
   assert.deepEqual(callsWrong(at('scripts/grafana.mjs', '  // fetch() says only "fetch failed"')), [])
   assert.deepEqual(callsWrong(at('scripts/grafana.mjs', '  const m = /^a$/.exec(line)')), [])
@@ -2762,9 +2465,9 @@ test('SECURITY.md names each road out of this machine that grafana.ini turns off
   assert.deepEqual(grafanaRoadsWrong(security, `${ini}\n[made_up]\nreach_enabled = false\n`), ['grafana.ini sets [made_up] reach_enabled = false, in neither list'])
   assert.deepEqual(grafanaRoadsWrong(security, `${ini}\n[made_up]\ndisable_reach = true\n`), ['grafana.ini sets [made_up] disable_reach = true, in neither list'])
   assert.equal(grafanaRoadsWrong(security.replace('- **Grafana**', '- Grafana'), ini).length, GRAFANA_OFF.length + GRAFANA_OPEN.length)
-  // planted: a road not turned off gone, and the three said without where that is from
+  // planted: a road not turned off gone, and the line that says the three stay on
   assert.deepEqual(grafanaRoadsWrong(security.replace('Git Sync (`[provisioning]`), on by default', 'Git Sync'), ini), ["SECURITY.md's Grafana item does not say Git Sync (`[provisioning]`), on by default"])
-  assert.deepEqual(grafanaRoadsWrong(security.replace(" (from Grafana 13.3.1's `defaults.ini` and Grafana's docs, not seen on a running Grafana)", ''), ini), [`SECURITY.md's Grafana item does not say ${GRAFANA_OPEN[0]}`])
+  assert.deepEqual(grafanaRoadsWrong(swap(security, GRAFANA_OPEN[0], 'Three of its roads:'), ini), [`SECURITY.md's Grafana item does not say ${GRAFANA_OPEN[0]}`])
   // valid: the ini with other spacing and comments, its sections in another order
   const spaced = ini.replace('external_enabled = false', 'external_enabled=false').replace('[news]\n', '[news]\n; the feed\n')
   assert.deepEqual(grafanaRoadsWrong(security, spaced), [])
@@ -2790,7 +2493,7 @@ test('SECURITY.md lists every outbound road, and the code turns off what it says
   assert.deepEqual(outboundWrong(security, { ...code, alloyArgs: code.alloyArgs.filter(a => a !== '--disable-reporting') }), ['Alloy runs with its usage report on'])
   assert.deepEqual(outboundWrong(security, { ...code, compose: code.compose.replace('- --disable-reporting', '- --stability.level=generally-available') }), ['Alloy runs with its usage report on'])
   // valid: the list in another order
-  const items = itemsOf(sectionOf(security, /^## Outbound connections$/))
+  const items = itemsOf(sectionOf(security, securityPins.OUTBOUND_SECTION))
   assert.deepEqual(outboundWrong(`## Outbound connections\n\n${[...items].reverse().join('\n')}\n`, code), [])
 })
 
@@ -2810,18 +2513,49 @@ function bashCode(line) {
   }
   return line
 }
-function ciTableWrong(dev, ci) {
+// The lines the summary adds for the build part's steps: each name scripts/ci-summary.mjs pushes onto its stages, and the
+// agents' stage's, which scripts/lib/summary.mjs names; a push the pattern does not read fails here.
+function summaryNames(summary = read('scripts/ci-summary.mjs'), lib = read('scripts/lib/summary.mjs')) {
+  const names = [...summary.matchAll(/\bstages\.push\(\{\s*name: '([^']+)'/g)].map(m => m[1])
+  const agents = (summary.match(/\bstages\.push\(agentsStage\(/g) ?? []).length
+  if (names.length + agents !== (summary.match(/\bstages\.push\(/g) ?? []).length) throw new Error('a stage the summary pushes that this spec does not read')
+  if (agents) names.push(lib.match(/^export function agentsStage\b[^\n]*\n\s*const name = '([^']+)'/m)?.[1] ?? 'the agents stage, not read')
+  return names
+}
+// The rows of the table whose head is `| Check | What it checks |`: the lines that begin with | around it, head and rule out.
+function stageRows(dev) {
+  const lines = dev.split('\n')
+  const head = lines.findIndex(l => /^\| Check \| What it checks \|$/.test(l))
+  if (head < 0) return []
+  let [from, to] = [head, head]
+  while (from > 0 && lines[from - 1].startsWith('|')) from--
+  while (to < lines.length - 1 && lines[to + 1].startsWith('|')) to++
+  return lines.slice(from, to + 1).filter((l, i) => from + i !== head && /^\| [^|]+ \| /.test(l)).map(ciCell)
+}
+function ciTableWrong(dev, ci, summary = summaryNames()) {
   const rows = new Set(dev.split('\n').filter(l => /^\| [^|]+ \| /.test(l)).map(ciCell))
   // a comment line, and a comment after code, are not read
   const code = ci.split('\n').map(bashCode).join('\n')
-  const named = [...new Set([...code.matchAll(/\bstage\s+(?:'([^']+)'|"([^"$]+)"|([a-z][\w-]*))\s/g)].map(m => m[1] ?? m[2] ?? m[3]))]
-  return named.filter(s => !rows.has(s))
+  const named = [...new Set([...code.matchAll(/\bstage\s+(?:'([^']+)'|"([^"$]+)"|([a-z][\w-]*))\s/g)].map(m => m[1] ?? m[2] ?? m[3])), ...summary]
+  // and the other way: a row of the stages' table that no stage and no summary line names promises a check CI does not make
+  return [...named.filter(s => !rows.has(s)), ...stageRows(dev).filter(r => !named.includes(r)).map(r => `a row for ${r}, which no stage or summary line names`)]
 }
 
-test('the page on development has a row in CI\'s table for each stage scripts/ci.sh names', () => {
+test('the page on development has a row in CI\'s table for each stage scripts/ci.sh and its part files name, and each line the summary adds', () => {
   const dev = read('docs/development.md')
-  const ci = read('scripts/ci.sh')
+  const ci = Object.values(ciTexts()).join('\n')
   assert.deepEqual(ciTableWrong(dev, ci), [])
+  // the summary's own lines, each read: the agents' stage's from the lib
+  const summary = summaryNames()
+  assert.deepEqual(summary, ['all tests', 'hologram images', 'real terminal', 'background tasks on the real engine', 'workflows on the real engine', 'backdrop on the real engine', 'grafana on the real engine', 'grafana through alloy', 'agents on the real engine'])
+  // planted: a summary line's row gone, a summary line renamed, a push the pattern does not read
+  assert.deepEqual(ciTableWrong(dev.split('\n').filter(l => !(l.startsWith('|') && ciCell(l) === 'real terminal')).join('\n'), ci), ['real terminal'])
+  assert.deepEqual(ciTableWrong(dev, ci, summaryNames(read('scripts/ci-summary.mjs').replace("name: 'grafana through alloy'", "name: 'grafana by alloy'"))), ['grafana by alloy', 'a row for grafana through alloy, which no stage or summary line names'])
+  assert.deepEqual(ciTableWrong(dev, ci, summaryNames(undefined, read('scripts/lib/summary.mjs').replace("const name = 'agents on the real engine'", "const name = 'subagents on the real engine'"))), ['subagents on the real engine', 'a row for agents on the real engine, which no stage or summary line names'])
+  // planted: a row for a check CI does not make, above go
+  assert.deepEqual(ciTableWrong(swap(dev, '\n| go | ', '\n| docker images | Each image of the compose files is pulled and its digest held to the file. |\n| go | '), ci), ['a row for docker images, which no stage or summary line names'])
+  assert.equal(stageRows(dev).length, 18)
+  assert.throws(() => summaryNames(read('scripts/ci-summary.mjs').replace("stages.push({ name: 'real terminal'", "stages.push({ status: 'x', name: 'real terminal'")), /does not read/)
   for (const s of ['engine', 'validate warnings', 'tests on a second engine', 'go', 'script specs']) assert.ok(ci.includes(`stage ${/ /.test(s) ? `'${s}'` : s} `), s)
   // planted: each of the three rows gone, and a new stage in ci.sh
   for (const s of ['engine', 'validate warnings', 'tests on a second engine']) {
@@ -2839,4 +2573,589 @@ test('the page on development has a row in CI\'s table for each stage scripts/ci
   assert.deepEqual(ciTableWrong(dev, `${ci}\n  # stage made-up would need its row\n`), [])
   assert.deepEqual(ciTableWrong(dev, `${ci}\ntrue # a stage 'made up' would need a row\n`), [])
   assert.deepEqual(ciTableWrong(dev, `${ci}\ntrue #stage 'made up' would need a row\n`), [])
+})
+
+// --- facts read from the code, the blocks made from it, and the rules a page opts into ---
+
+// The flags a page's module may set in `flags` (scripts/specs/docs-pins/<page>.mjs), each off until set, each holding for
+// every page of the module (PAGE_PINS: one page each, but agents.mjs, whose flags hold for every page of docs/agents/):
+//   oneList   true: the page says none of the not-checked family (NOT_CHECKED in docs-pins/still-to-do.mjs) outside its
+//             code, docs/still-to-do.md too, the one list of what is still to do, which the page links at most once and
+//             with no anchor (oneListWrong)
+//   quoted    true: each line the page quotes as printed output is one the code can print (quotedWrong)
+//   blockCap  true: no paragraph, list item or table cell of the page is over CAP words, outside blocks and code (capWrong)
+//   blocks    the names of the blocks (scripts/lib/doc-tables.mjs) the page holds: each one the page holds is named here,
+//             and each named here the page holds (scripts/specs/doc-tables.spec.mjs holds each block to what it makes).
+const FLAGS = { oneList: 'boolean', quoted: 'boolean', blockCap: 'boolean', blocks: 'list' }
+const CAP = 90
+const NOT_CHECKED = stillToDoPins.NOT_CHECKED
+const lineAt = (text, at) => text.slice(0, at).split('\n').length
+
+// Each flag a module sets that the spec does not read, of another type, or a block no module of scripts/lib/doc-tables/ makes.
+function flagsWrong(pins = PAGE_PINS) {
+  const out = []
+  for (const [mod, files] of pagesByModule(pins)) {
+    const file = files.join(', ')
+    for (const [k, v] of Object.entries(mod.flags ?? {})) {
+      if (!(k in FLAGS)) { out.push(`${file}: no flag ${k}`); continue }
+      if (FLAGS[k] === 'list' ? !Array.isArray(v) : typeof v !== FLAGS[k]) out.push(`${file}: ${k} is not a ${FLAGS[k]}`)
+    }
+    for (const b of Array.isArray(mod.flags?.blocks) ? mod.flags.blocks : []) if (!(b in BLOCKS)) out.push(`${file}: no block is named ${b}`)
+  }
+  return out
+}
+// Each block a page holds that its module does not name in flags.blocks, and each it names that no page of the module
+// holds. A page with no module names none.
+function declaredWrong(docs, pins = PAGE_PINS) {
+  const out = []
+  const groups = new Map()
+  for (const file of Object.keys(docs)) groups.set(pins[file] ?? file, [...(groups.get(pins[file] ?? file) ?? []), file])
+  for (const [mod, files] of groups) {
+    const named = mod?.flags?.blocks ?? []
+    const held = new Set()
+    for (const file of files) {
+      const own = markersOf(docs[file]).blocks.map(b => b.name)
+      for (const b of own) held.add(b)
+      for (const b of own.filter(b => !named.includes(b))) out.push(`${file}: holds the block ${b}, which its module's flags.blocks does not name`)
+    }
+    for (const b of named.filter(b => !held.has(b))) out.push(`${files.join(', ')}: its module's flags.blocks names ${b}, which ${files.length > 1 ? 'none of the pages holds' : 'the page does not hold'}`)
+  }
+  return out
+}
+// The pages a rule reads: each page of pins, in docs, whose module sets the rule's flag.
+const ruledPages = (flag, docs, pins = PAGE_PINS) => Object.keys(pins).filter(f => pins[f].flags?.[flag] === true && docs[f] !== undefined)
+
+// A page's lines with what is not its prose blanked, so each keeps its number: the blocks made from the code with their
+// markers, fenced code, and comments.
+function proseLines(text) {
+  const lines = text.split('\n')
+  for (const b of markersOf(text).blocks) for (let i = b.start; i <= b.end; i++) lines[i] = ''
+  let fence = null
+  return lines.map(l => {
+    const f = l.match(/^ *(```+|~~~+)/)
+    if (f) { if (!fence) fence = f[1]; else if (l.trim().startsWith(fence)) fence = null; return '' }
+    return fence ? '' : l.replace(/<!--.*?-->/g, '')
+  })
+}
+
+// oneList: each line of the page, docs/still-to-do.md among them, that says a word of the not-checked family, its code
+// spans taken out (the words of a link are read like any other); and each link to docs/still-to-do.md past the page's
+// first, or with an anchor, as the list is linked whole, once a page.
+const TO_DO_LINK = /\]\((?:[^)\s]*\/)?still-to-do\.md(#[^)\s]*)?(?:\s+"[^"]*")?\)/g
+function oneListWrong(file, text, family = NOT_CHECKED) {
+  const lines = proseLines(text)
+  const said = lines.flatMap((l, i) => {
+    const t = l.replace(/`[^`\n]*`/g, '``')
+    return family.filter(f => f.re.test(t)).map(f => `${file}:${i + 1}: ${t.match(f.re)[0].trim()} (${f.what}): say what is still to do as a plain item in ${stillToDoPins.PAGE}`)
+  })
+  const links = lines.flatMap((l, i) => [...l.replace(/`[^`\n]*`/g, '``').matchAll(TO_DO_LINK)].map(m => ({ line: i + 1, anchor: m[1] })))
+  return [
+    ...said,
+    ...links.filter(k => k.anchor).map(k => `${file}:${k.line}: a link to ${stillToDoPins.PAGE}${k.anchor}: link the list whole, with no anchor`),
+    ...links.slice(1).map(k => `${file}:${k.line}: a second link to ${stillToDoPins.PAGE}: a page links it once`),
+  ]
+}
+const oneListPagesWrong = (docs, pins = PAGE_PINS) => ruledPages('oneList', docs, pins).flatMap(f => oneListWrong(f, docs[f]))
+
+// quoted: what a page quotes as printed output. A code span right after says, prints, answers, replies, ending or ends
+// with (and their other forms, with only, at once, then, first or again, and a colon, between), or after reads where a
+// line, a row, a cell, a column, a figure or a panel reads, with the spans that follow it joined by a comma, or, and or
+// then; and each line of a fenced block marked `output`. Each quote is read trimmed. A placeholder in angle brackets,
+// or …, stands for any value.
+const QUOTING = /\b(?:says|say|said|prints|print|printed|answers|answer|replies|reply|ending|ends with|(?:line|row|cell|column|figure|panel)s? reads?)(?: only| at once| then| first| again)?:? (?=`)/g
+function quotesOf(text) {
+  const out = []
+  proseLines(text).forEach((l, i) => {
+    for (const m of l.matchAll(QUOTING)) {
+      let rest = l.slice(m.index + m[0].length)
+      for (;;) {
+        const span = rest.match(/^`([^`\n]+)`/)
+        if (!span) break
+        if (span[1].trim()) out.push({ line: i + 1, quote: span[1].trim() })
+        rest = rest.slice(span[0].length)
+        const joint = rest.match(/^(?:,? (?:or|and|then)|,) (?=`)/)
+        if (!joint) break
+        rest = rest.slice(joint[0].length)
+      }
+    }
+  })
+  const lines = text.split('\n')
+  const inBlock = new Set(markersOf(text).blocks.flatMap(b => Array.from({ length: b.end - b.start + 1 }, (_, k) => b.start + k)))
+  let fence = null
+  lines.forEach((l, i) => {
+    if (inBlock.has(i)) return
+    const f = l.match(/^ *(```+|~~~+)\s*(\S*)/)
+    if (f && !fence) { fence = { mark: f[1], output: f[2] === 'output' }; return }
+    if (f && fence && l.trim().startsWith(fence.mark)) { fence = null; return }
+    if (fence?.output && l.trim()) out.push({ line: i + 1, quote: l.trim() })
+  })
+  return out
+}
+// The lines the code can print: every string of scripts/grafana.mjs, scripts/lib/*.mjs and hooks/*.ts(x), a value of a
+// template as VALUE, and every string of the dashboard files (what Grafana shows of them), each split at its line ends.
+let printable = null
+function printableLines() {
+  if (printable) return printable
+  const files = ['scripts/grafana.mjs', ...readdirSync(join(ROOT, 'scripts/lib')).filter(f => f.endsWith('.mjs')).map(f => `scripts/lib/${f}`), ...readdirSync(join(ROOT, 'hooks')).filter(f => /\.tsx?$/.test(f)).map(f => `hooks/${f}`)]
+  const strings = json => (typeof json === 'string' ? [json] : json && typeof json === 'object' ? Object.values(json).flatMap(strings) : [])
+  const boards = readdirSync(join(ROOT, 'grafana/dashboards')).filter(f => f.endsWith('.json')).flatMap(f => strings(JSON.parse(read(`grafana/dashboards/${f}`))))
+  const all = [...new Set([...files.flatMap(f => codeStrings(read(f))), ...boards].flatMap(s => s.split('\n')))]
+  printable = all.filter(s => /[\p{L}\p{N}]/u.test(s))
+  marks = all.filter(s => !/[\p{L}\p{N}]/u.test(s))
+  return printable
+}
+// The lines of the code with no letter or figure (a mark such as ■ alone): a quote of marks alone is one of them, or a part.
+let marks = null
+const printableMarks = () => (printableLines(), marks)
+const ANY_VALUE = /<[a-z][\w .-]*>|…/gi
+// Whether `quote` is the line, or the line from some place to its end, with each VALUE of the line standing for any run
+// of the quote, spaces and all (a list of words, a command, another line's words), where at least LOOSE_OWN letters or
+// figures of the quote are the line's own.
+const LOOSE_OWN = 8
+function looseOf(quote, line) {
+  const seen = new Map()
+  const go = (i, j, own) => {
+    if (i === quote.length) return own >= LOOSE_OWN && j === line.length
+    if (j === line.length) return false
+    const key = `${i},${j},${own}`
+    if (seen.has(key)) return seen.get(key)
+    let ok = false
+    if (line[j] === VALUE) for (let e = i; e <= quote.length && !ok; e++) ok = go(e, j + 1, own)
+    else if (quote[i] === line[j]) ok = go(i + 1, j + 1, Math.min(LOOSE_OWN, own + (/[\p{L}\p{N}]/u.test(quote[i]) ? 1 : 0)))
+    seen.set(key, ok)
+    return ok
+  }
+  for (let j = 0; j < line.length; j++) if (go(0, j, 0)) return true
+  return false
+}
+// Whether a line of the code can print the quote: the quote is the whole or a part of one, a placeholder of the quote
+// standing for a value of the line, or the quote as written (a line may hold a placeholder of its own); or the quote runs
+// to the line's end, a value of the line holding spaces (looseOf). A quote of marks alone, with no letter or figure, is
+// a part of a line of marks.
+// A quote of one word of letters alone is a whole word of a line, never a piece of a longer one (`now` is not in `unknown`).
+function printedBy(quote, lines) {
+  if (!/[\p{L}\p{N}]/u.test(quote)) return printableMarks().some(line => line.includes(quote))
+  if (/^\p{L}+$/u.test(quote)) {
+    const word = new RegExp(`(?<![\\p{L}\\p{N}_-])${quote}(?![\\p{L}\\p{N}_-])`, 'u')
+    return lines.some(line => word.test(line))
+  }
+  const holed = quote.replace(ANY_VALUE, HOLE)
+  const words = quote.replace(ANY_VALUE, ' ').match(/\p{L}{3,}/gu) ?? []
+  const near = lines.filter(line => !(words.length > 1 ? !words.some(w => line.includes(w)) : words.length === 1 && !line.includes(words[0]) && !line.includes(VALUE)))
+  return near.some(line => partOf(quote, line) || partOf(holed, line)) || near.some(line => line.includes(VALUE) && (looseOf(holed, line) || looseOf(quote, line)))
+}
+// Each quote of the page no line of the code prints, but those of others (quotedFrom: another program's lines); and,
+// with unquoted, each line of others the page does not quote.
+function quotedWrong(file, text, lines = printableLines(), others = {}, unquoted = true) {
+  const quotes = quotesOf(text)
+  const out = quotes.filter(q => !(q.quote in others) && !printedBy(q.quote, lines)).map(q => `${file}:${q.line}: no line of the code prints ${q.quote}`)
+  if (unquoted) for (const q of Object.keys(others)) if (!quotes.some(x => x.quote === q)) out.push(`${file}: quotedFrom holds ${q}, which the page does not quote`)
+  return out
+}
+// quoted on each page whose module sets it; each line of a module's quotedFrom is quoted on one of its pages.
+function quotedPagesWrong(docs, pins = PAGE_PINS, lines = printableLines()) {
+  const files = ruledPages('quoted', docs, pins)
+  const out = files.flatMap(f => quotedWrong(f, docs[f], lines, pins[f].quotedFrom ?? {}, false))
+  for (const [mod, all] of pagesByModule(pins)) {
+    const own = all.filter(f => files.includes(f))
+    for (const q of own.length ? Object.keys(mod.quotedFrom ?? {}) : []) if (!own.some(f => quotesOf(docs[f]).some(x => x.quote === q))) out.push(`${own.join(', ')}: quotedFrom holds ${q}, which ${own.length > 1 ? 'none of the pages quotes' : 'the page does not quote'}`)
+  }
+  return out
+}
+
+// blockCap: each paragraph, list item (with the lines that carry it on) and table cell of the page over `cap` words,
+// outside the blocks made from the code and fenced code.
+function capWrong(file, text, cap = CAP) {
+  const units = []
+  let cur = null
+  const flush = () => { if (cur) units.push(cur); cur = null }
+  proseLines(text).forEach((l, i) => {
+    if (!l.trim() || /^#{1,6} /.test(l)) return flush()
+    if (/^\s*\|/.test(l)) {
+      flush()
+      if (!/^\s*\|[\s:|-]+\|\s*$/.test(l)) for (const cell of l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/)) units.push({ kind: 'table cell', line: i + 1, text: cell })
+      return
+    }
+    if (/^\s*(?:[-*+]|\d+[.)]) /.test(l)) { flush(); cur = { kind: 'list item', line: i + 1, text: l.replace(/^\s*(?:[-*+]|\d+[.)]) /, '') }; return }
+    if (cur) cur.text += ` ${l}`
+    else cur = { kind: 'paragraph', line: i + 1, text: l }
+  })
+  flush()
+  return units.map(u => ({ ...u, words: u.text.trim().split(/\s+/).filter(Boolean).length })).filter(u => u.words > cap).map(u => `${file}:${u.line}: a ${u.kind} of ${u.words} words, over ${cap}`)
+}
+const capPagesWrong = (docs, pins = PAGE_PINS) => ruledPages('blockCap', docs, pins).flatMap(f => capWrong(f, docs[f]))
+
+// FACTS: each value as the code holds it, by name. Each page's module lists where its page says one (`facts`: the fact,
+// the file, and a global pattern whose first group is the value as said), and each such mention is the value. With
+// `set: true`, the pattern's groups, in any order, are the items of a value that is a list (a, b and c). A constant a
+// module does not export is read from its source's line, as access.spec does.
+const WORDS = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
+const listed = xs => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0])
+const thousands = n => n.toLocaleString('en-US')
+// A constant of a source, `const NAME = <value>` on a line of its own: its value's text.
+function constOf(rel, name) {
+  const m = read(rel).match(new RegExp(`^const ${name} = (.+)$`, 'm'))
+  if (!m) throw new Error(`${rel}: no line const ${name} = …`)
+  return m[1].trim()
+}
+// A number written as a product of whole numbers (30 * 1000).
+function productOf(expr) {
+  if (!/^\d+(?:\s*\*\s*\d+)*$/.test(expr)) throw new Error(`not a product of whole numbers: ${expr}`)
+  return expr.split('*').reduce((a, b) => a * Number(b), 1)
+}
+function factsOf() {
+  const plugin = JSON.parse(read('.claude-plugin/plugin.json'))
+  const keep = Object.fromEntries([...constOf('hooks/view.ts', 'KEEP').matchAll(/(\w+): (\d+)/g)].map(m => [m[1], Number(m[2])]))
+  const refresh = read('hooks/options.ts').match(/Math\.min\((\d+), Math\.max\((\d+), value\)\)/)
+  const gomod = read('go.mod')
+  // a stack check's own offset, unless SKYGGN_GRAFANA_OFFSET is set; and a lane's, the one default every CI step gives it
+  const checkOffset = rel => read(rel).match(/\bSKYGGN_GRAFANA_OFFSET \|\| '(\d+)'/)?.[1]
+  const ci = readdirSync(join(ROOT, 'scripts/ci')).filter(f => f.endsWith('.sh')).map(f => read(`scripts/ci/${f}`)).join('\n')
+  const laneOffset = name => {
+    const given = new Set([...ci.matchAll(new RegExp(`\\$\\{${name}:-(\\d+)\\}`, 'g'))].map(m => m[1]))
+    return given.size === 1 ? [...given][0] : undefined
+  }
+  const versionOf = service => VERSIONS.find(v => v.service === service)?.id.replace(/^[a-z]+-/, '')
+  const counted = rel => read(rel).split('\n').filter(l => l.trim()).length
+  const groups = readContract(ROOT).groups.length
+  // how many spec files the hosted commit job runs side by side
+  const hostedSpecFiles = read('.github/workflows/ci.yml').match(/^ +SKYGGN_CI_SPEC_FILES: '(\d+)'$/m)?.[1]
+  const facts = {
+    'version': plugin.version,
+    'tested builds': listed(TESTED),
+    'backdrop floor': BACKDROP_FROM,
+    'Node': NODE_LEAST,
+    'repository': plugin.repository,
+    'repository path': String(plugin.repository).replace(/^https:\/\/github\.com\//, ''),
+    'call types': String(counted('tests/allowed-calls.txt')),
+    'hooks': String(counted('tests/allowed-hooks.txt')),
+    'groups': WORDS[groups] ?? String(groups),
+    'lists': thousands(2 ** groups),
+    'keep days': String(KEEP_DAYS),
+    'undo seconds': String(productOf(constOf('hooks/defaults.ts', 'UNDO_MS')) / 1000),
+    'picks wait seconds': String(productOf(constOf('hooks/picks.ts', 'PICKS_WAIT_MS')) / 1000),
+    'picks kept': thousands(productOf(constOf('hooks/picks.ts', 'PICKS_KEPT'))),
+    'reports kept': thousands(productOf(constOf('hooks/view.ts', 'REPORTS_KEPT'))),
+    'pillars': String(productOf(constOf('hooks/picture.tsx', 'MAX_PILLARS'))),
+    'all named': WORDS[productOf(constOf('hooks/picture.tsx', 'ALL_NAMED'))],
+    'chips': String(productOf(constOf('hooks/picture.tsx', 'MAX_CHIPS'))),
+    'post wait seconds': String(productOf(constOf('hooks/records.ts', 'POST_WAIT_MS')) / 1000),
+    'throttle seconds': String(productOf(constOf('hooks/constants.ts', 'THROTTLE_MS')) / 1000),
+    'doctor lines': String(LINES.length),
+    'backdrop pictures': WORDS[readdirSync(join(ROOT, 'tests/visual/references')).filter(f => /^backdrop-.*\.png$/.test(f)).length],
+    // three times the picks' bound, written over it: PICKS_WAIT_MS read in its place
+    'out lapse seconds': String(productOf(constOf('hooks/picks.ts', 'OUT_LAPSE_MS').replace(/\bPICKS_WAIT_MS\b/, constOf('hooks/picks.ts', 'PICKS_WAIT_MS'))) / 1000),
+    'records waiting': thousands(WAITING_KEPT),
+    'status wait seconds': String(WAITS.status / 1000),
+    'refresh range': refresh ? `from ${refresh[2]} to ${refresh[1]}` : 'no range read in hooks/options.ts',
+    ...Object.fromEntries(Object.entries(keep).map(([k, v]) => [`kept: ${k}`, thousands(v)])),
+    ...Object.fromEntries(Object.entries(plugin.userConfig).map(([k, o]) => [`default of ${k}`, shownDefault(o.default)])),
+    'Grafana': versionOf('grafana'),
+    'Loki': versionOf('loki'),
+    'Prometheus': versionOf('prometheus'),
+    'collector': versionOf('otelcol'),
+    'Alloy': ALLOY.id.replace(/^alloy-/, ''),
+    'Go': gomod.match(/^go (\d+\.\d+)\.\d+$/m)?.[1],
+    'Go release': gomod.match(/^go (\d+\.\d+\.\d+)$/m)?.[1],
+    'go module': gomod.match(/^module (\S+)$/m)?.[1],
+    'SDK': gomod.match(/^require github\.com\/grafana\/grafana-foundation-sdk\/go (v\S+)$/m)?.[1],
+    'grafana check offset': checkOffset('scripts/lib/grafana-check.mjs'),
+    'alloy check offset': checkOffset('scripts/grafana-alloy-check.mjs'),
+    'grafana lane offset': laneOffset('SKYGGN_CI_GRAFANA_OFFSET'),
+    'alloy lane offset': laneOffset('SKYGGN_CI_ALLOY_OFFSET'),
+    'hosted spec files': hostedSpecFiles,
+    'hosted spec files in words': WORDS[Number(hostedSpecFiles)],
+  }
+  facts['lane offsets'] = facts['grafana lane offset'] && facts['alloy lane offset'] ? `${facts['grafana lane offset']} and ${facts['alloy lane offset']}` : undefined
+  return facts
+}
+function factsWrong(docs, facts, mentions = joined('facts')) {
+  const out = []
+  for (const [k, v] of Object.entries(facts)) if (typeof v !== 'string' || !v) out.push(`FACTS: ${k} was not read from the code`)
+  for (const { fact, file, re, set } of mentions) {
+    if (!(fact in facts)) { out.push(`${file}: ${fact} is no fact`); continue }
+    if (typeof facts[fact] !== 'string') continue
+    if (!re.global) { out.push(`${file}: the pattern for ${fact} is not global`); continue }
+    if (docs[file] === undefined) { out.push(`${file}: no such page, for ${fact}`); continue }
+    const found = [...docs[file].matchAll(re)]
+    if (!found.length) out.push(`${file}: says ${fact} nowhere its pattern finds: ${re.source}`)
+    for (const m of found) {
+      const said = set ? listed([...m.slice(1)].filter(x => x !== undefined).sort()) : m[1]
+      const want = set ? listed(facts[fact].split(/, | and /).sort()) : facts[fact]
+      if (said !== want) out.push(`${file}:${lineAt(docs[file], m.index)}: ${fact} is ${want}, not ${said}`)
+    }
+  }
+  return out
+}
+
+// Each Claude Code build a shipped page names (2.1.x) that is not a tested build, not the backdrop's floor and not in its
+// module's otherBuilds, with its reason; and each entry of a module's otherBuilds that is tested or the floor, or that
+// none of its pages names. A module's otherBuilds holds for each of its pages, as the pages under docs/agents/ share one.
+const BUILT = [...USER, 'CLAUDE.md', ...AGENT_PAGES]
+function buildsWrong(docs, pins = PAGE_PINS, tested = TESTED, floor = BACKDROP_FROM) {
+  const out = []
+  const groups = new Map()
+  for (const file of BUILT) {
+    const text = docs[file]
+    if (text === undefined) continue
+    const others = pins[file]?.otherBuilds ?? {}
+    const named = [...text.matchAll(/\b2\.1\.\d+\b/g)]
+    const group = groups.get(pins[file] ?? file) ?? { others, files: [], named: new Set() }
+    group.files.push(file)
+    for (const m of named) group.named.add(m[0])
+    groups.set(pins[file] ?? file, group)
+    for (const m of named) if (!tested.includes(m[0]) && m[0] !== floor && !(m[0] in others)) out.push(`${file}:${lineAt(text, m.index)}: ${m[0]} is no tested build, not the backdrop's floor, and not in its otherBuilds`)
+  }
+  for (const { others, files, named } of groups.values()) {
+    const file = files.join(', ')
+    for (const b of Object.keys(others)) {
+      if (tested.includes(b) || b === floor) out.push(`${file}: otherBuilds holds ${b}, which is ${b === floor ? "the backdrop's floor" : 'a tested build'}`)
+      else if (!named.has(b)) out.push(`${file}: otherBuilds holds ${b}, which ${files.length > 1 ? 'none of the pages names' : 'the page does not name'}`)
+    }
+  }
+  return out
+}
+
+test('every value FACTS reads from the code is the one each page that says it says', () => {
+  const docs = allDocs()
+  const facts = factsOf()
+  assert.deepEqual(factsWrong(docs, facts), [])
+  // presence: the values read, and each page's mentions found
+  assert.equal(facts['tested builds'], listed(TESTED))
+  assert.deepEqual([facts['call types'], facts.hooks, facts.groups, facts.lists, facts['undo seconds'], facts['picks wait seconds'], facts['refresh range']], ['21', '16', 'ten', '1,024', '30', '3', 'from 1 to 60'])
+  assert.deepEqual([facts.pillars, facts['all named'], facts.chips, facts['post wait seconds'], facts['out lapse seconds'], facts['picks kept'], facts['throttle seconds']], ['24', 'eight', '20', '35', '9', '200', '45'])
+  assert.deepEqual([facts['doctor lines'], facts['backdrop pictures']], ['17', 'eighteen'])
+  // planted: a keep of days said again in other words, wrong, on the runbook and on grafana.md, and the free tier's left alone
+  assert.ok(factsWrong(with1(docs, RUNBOOK, t => `${t}\nThe stores keep records for 30 days.\n`), facts).some(m => m.startsWith(`${RUNBOOK}:`) && m.endsWith(`keep days is ${KEEP_DAYS}, not 30`)))
+  assert.ok(factsWrong(with1(docs, 'docs/grafana.md', t => `${t}\nLoki keeps them for 30 days.\n`), facts).some(m => m.startsWith('docs/grafana.md:') && m.endsWith(`keep days is ${KEEP_DAYS}, not 30`)))
+  assert.deepEqual(factsWrong(docs, facts).filter(m => /free tier/.test(docs['docs/grafana.md'].split('\n')[Number(m.split(':')[1]) - 1] ?? '')), [])
+  // presence: the mentions read, at least the 85 rows the pins hold (claude.mjs 5, agents.mjs 22, the person's pages 58)
+  assert.ok(joined('facts').length >= 85, `${joined('facts').length} mentions`)
+  // planted: each mention's first value as said changed on its page, a figure moved or a word lengthened (a tested
+  // build, a floor, a count, a default, a version, a URL): that mention fails, naming the page and the fact
+  const moved = v => (/\d/.test(v) ? v.replace(/\d(?=\D*$)/, d => String((Number(d) + 1) % 10)) : `${v}x`)
+  for (const { fact, file, re } of joined('facts')) {
+    const m = new RegExp(re.source, `${re.flags}d`).exec(docs[file] ?? '')
+    if (!m) continue
+    const [from, to] = m.indices[1]
+    const changed = factsWrong({ ...docs, [file]: `${docs[file].slice(0, from)}${moved(m[1])}${docs[file].slice(to)}` }, facts)
+    assert.ok(changed.some(w => w.startsWith(`${file}`) && (w.includes(`: ${fact} is `) || w.includes(`: says ${fact} nowhere`))), `${file}: ${fact}: ${changed.join('; ')}`)
+  }
+  // the message: the page and line, the fact, the code's value and the page's
+  assert.deepEqual(factsWrong({ 'docs/x.md': 'a\nThe stack keeps 8 days.' }, facts, [{ fact: 'keep days', file: 'docs/x.md', re: /\bkeeps (\d+) days\b/g }]), [`docs/x.md:2: keep days is ${KEEP_DAYS}, not 8`])
+  // planted: the code changed under the pages; a page that says a fact nowhere its pattern finds; a fact that is none;
+  // a pattern that is not global; a value the code no longer gives
+  const first = joined('facts')[0]
+  assert.ok(factsWrong(docs, { ...facts, [first.fact]: 'made-up' }).some(m => m.startsWith(`${first.file}:`) && m.includes(`: ${first.fact} is made-up, not `)), first.fact)
+  assert.deepEqual(factsWrong({ 'docs/x.md': 'It keeps a week.' }, facts, [{ fact: 'keep days', file: 'docs/x.md', re: /\bkeeps (\d+) days\b/g }]), ['docs/x.md: says keep days nowhere its pattern finds: \\bkeeps (\\d+) days\\b'])
+  assert.deepEqual(factsWrong(docs, facts, [{ fact: 'made up', file: 'README.md', re: /x/g }]), ['README.md: made up is no fact'])
+  assert.deepEqual(factsWrong(docs, facts, [{ fact: 'keep days', file: RUNBOOK, re: /\bkeeps (\d+) days\b/ }]), [`${RUNBOOK}: the pattern for keep days is not global`])
+  assert.deepEqual(factsWrong(docs, { ...facts, Go: undefined }, []), ['FACTS: Go was not read from the code'])
+  assert.throws(() => productOf('30 * x'), /not a product/)
+  // the stack checks' own offsets, and the lanes', each read where it is set: the check's own default, and every CI step's
+  assert.deepEqual([facts['grafana check offset'], facts['alloy check offset'], facts['grafana lane offset'], facts['alloy lane offset'], facts['lane offsets']], ['12000', '13000', '12000', '13000', '12000 and 13000'])
+  const said = mention => factsWrong(docs, facts, joined('facts').filter(x => x.fact === mention))
+  for (const m of ['grafana check offset', 'alloy check offset', 'grafana lane offset', 'alloy lane offset', 'lane offsets', 'tested builds']) assert.deepEqual(said(m), [], m)
+  // planted: the checks' own offsets changed: each mention of them fails, and no other; a lane's changed: each of its
+  // mentions fails, and no other
+  const mentionsOf = re => joined('facts').filter(x => re.test(x.fact)).reduce((n, x) => n + [...docs[x.file].matchAll(x.re)].length, 0)
+  const own = factsWrong(docs, { ...facts, 'grafana check offset': '12001', 'alloy check offset': '13001' })
+  assert.equal(own.length, mentionsOf(/^(?:grafana|alloy) check offset$/), own.join('\n'))
+  assert.ok(own.every(m => /: (?:grafana check offset is 12001, not 12000|alloy check offset is 13001, not 13000)$/.test(m)), own.join('\n'))
+  const lane = factsWrong(docs, { ...facts, 'alloy lane offset': '13001', 'lane offsets': '12000 and 13001' })
+  assert.equal(lane.length, mentionsOf(/^(?:alloy lane offset|lane offsets)$/), lane.join('\n'))
+  assert.ok(lane.every(m => /: (?:alloy lane offset is 13001, not 13000|lane offsets is 12000 and 13001, not 12000 and 13000)$/.test(m)), lane.join('\n'))
+  // planted: a set mention with a build left out, or one more, in any order
+  const set = { fact: 'tested builds', file: 'CLAUDE.md', re: /\(([\d.]+) and ([\d.]+) for/g, set: true }
+  assert.deepEqual(factsWrong({ 'CLAUDE.md': `(${TESTED[1]} and ${TESTED[0]} for` }, { 'tested builds': listed(TESTED.slice(0, 2)) }, [set]), [])
+  assert.deepEqual(factsWrong({ 'CLAUDE.md': `(${TESTED[1]} and ${TESTED[0]} for` }, { 'tested builds': listed(TESTED.slice(0, 3)) }, [set]), [`CLAUDE.md:1: tested builds is ${listed(TESTED.slice(0, 3).sort())}, not ${listed(TESTED.slice(0, 2).sort())}`])
+  // planted: one item more in the code's list under each set mention of the pages
+  for (const x of joined('facts').filter(x => x.set)) assert.ok(factsWrong(docs, { ...facts, [x.fact]: `${facts[x.fact]} and 0.0.1` }).some(m => m.startsWith(`${x.file}:`) && m.includes(`: ${x.fact} is `)), x.file)
+})
+
+test('every Claude Code build a shipped page names is a tested build, the backdrop\'s floor, or one its module gives a reason for', () => {
+  const docs = allDocs()
+  for (const f of ['CLAUDE.md', ...AGENT_PAGES]) assert.ok(BUILT.includes(f) && f in docs, f)
+  assert.deepEqual(buildsWrong(docs), [])
+  // planted: a build named on one agents' page, which fails there; with an entry in agents.mjs's otherBuilds it passes,
+  // though the other pages of the module do not name it; an entry none of the agents' pages names fails once, for them all
+  const extra = with1(docs, 'docs/agents/usage.md', t => `${t}\nIt draws on 2.1.336.\n`)
+  assert.match(buildsWrong(extra).join('\n'), /^docs\/agents\/usage\.md:\d+: 2\.1\.336 is no tested build, not the backdrop's floor, and not in its otherBuilds$/)
+  const reasoned = { ...agentsPins, otherBuilds: { '2.1.336': 'a made-up reason long enough to read' } }
+  const agentsWith = mod => ({ ...PAGE_PINS, ...Object.fromEntries(AGENT_PAGES.map(f => [f, mod])) })
+  assert.deepEqual(buildsWrong(extra, agentsWith(reasoned)), [])
+  assert.deepEqual(buildsWrong(docs, agentsWith(reasoned)), [`${AGENT_PAGES.join(', ')}: otherBuilds holds 2.1.336, which none of the pages names`])
+  // presence: the other builds are read, and each has its reason
+  for (const [file, mod] of Object.entries(PAGE_PINS)) for (const [b, why] of Object.entries(mod.otherBuilds ?? {})) assert.ok(/^2\.1\.\d+$/.test(b) && why.length > 20, `${file}: ${b}`)
+  // planted: a build no page gives a reason for; a reason for a build the page does not name; a tested build listed;
+  // the list of tested builds changed under the pages
+  assert.match(buildsWrong(with1(docs, 'docs/guide.md', t => `${t}\nSeen on 2.1.336.\n`)).join('\n'), /^docs\/guide\.md:\d+: 2\.1\.336 is no tested build, not the backdrop's floor, and not in its otherBuilds$/)
+  assert.match(buildsWrong(with1(docs, 'CLAUDE.md', t => `${t}\nSeen on 2.1.336.\n`)).join('\n'), /^CLAUDE\.md:\d+: 2\.1\.336 is no tested build, not the backdrop's floor, and not in its otherBuilds$/)
+  assert.deepEqual(buildsWrong(docs, { ...PAGE_PINS, 'SECURITY.md': { ...securityPins, otherBuilds: { '2.1.300': 'a made-up reason long enough to read' } } }), ['SECURITY.md: otherBuilds holds 2.1.300, which the page does not name'])
+  assert.deepEqual(buildsWrong(docs, { ...PAGE_PINS, 'README.md': { ...readmePins, otherBuilds: { ...readmePins.otherBuilds, [TESTED[0]]: 'a made-up reason long enough to read' } } }), [`README.md: otherBuilds holds ${TESTED[0]}, which is a tested build`])
+  assert.ok(buildsWrong(docs, PAGE_PINS, TESTED.slice(0, -1)).some(m => m.includes(`${TESTED.at(-1)} is no tested build`)))
+})
+
+test('each page\'s flags are ones this spec reads, and each block a page holds is one its module names in flags.blocks', () => {
+  assert.deepEqual(flagsWrong(), [])
+  const docs = allDocs()
+  assert.deepEqual(declaredWrong(docs), [])
+  for (const [file, mod] of Object.entries(PAGE_PINS)) assert.deepEqual(Object.keys(mod.flags).sort(), Object.keys(FLAGS).sort(), file)
+  // planted: a flag misspelled, of another type, a block that is none; a block held and not named, named and not held
+  assert.deepEqual(flagsWrong({ 'README.md': { flags: { onelist: true } } }), ['README.md: no flag onelist'])
+  assert.deepEqual(flagsWrong({ 'README.md': { flags: { quoted: 'yes', blocks: 'commands' } } }), ['README.md: quoted is not a boolean', 'README.md: blocks is not a list'])
+  assert.deepEqual(flagsWrong({ 'README.md': { flags: { blocks: ['made-up'] } } }), ['README.md: no block is named made-up'])
+  const held = '<!-- doc-tables:settings -->\n\nx\n\n<!-- /doc-tables:settings -->\n'
+  assert.deepEqual(declaredWrong({ 'docs/guide.md': held }, { 'docs/guide.md': { flags: { blocks: [] } } }), ['docs/guide.md: holds the block settings, which its module\'s flags.blocks does not name'])
+  assert.deepEqual(declaredWrong({ 'docs/agents/stack.md': held }), ['docs/agents/stack.md: holds the block settings, which its module\'s flags.blocks does not name'])
+  assert.deepEqual(declaredWrong({ 'docs/x.md': held }), ['docs/x.md: holds the block settings, which its module\'s flags.blocks does not name'])
+  // one module for several pages: a block it names is held by one of them, and named by none of them where none holds it
+  const shared = { flags: { blocks: ['settings'] } }
+  assert.deepEqual(declaredWrong({ 'docs/agents/a.md': held, 'docs/agents/b.md': 'x' }, { 'docs/agents/a.md': shared, 'docs/agents/b.md': shared }), [])
+  assert.deepEqual(declaredWrong({ 'docs/agents/a.md': 'x', 'docs/agents/b.md': 'x' }, { 'docs/agents/a.md': shared, 'docs/agents/b.md': shared }), ['docs/agents/a.md, docs/agents/b.md: its module\'s flags.blocks names settings, which none of the pages holds'])
+  // every page under docs/agents/ is agents.mjs's, and CLAUDE.md claude.mjs's
+  assert.ok(AGENT_PAGES.length > 3 && AGENT_PAGES.every(f => PAGE_PINS[f] === agentsPins), AGENT_PAGES.join())
+  assert.equal(PAGE_PINS['CLAUDE.md'], claudePins)
+  assert.deepEqual(flagsWrong({ 'docs/agents/a.md': { flags: { cap: true } }, 'docs/agents/b.md': PAGE_PINS['docs/agents/a.md'] ?? { flags: {} } }).slice(0, 1), ['docs/agents/a.md: no flag cap'])
+  assert.deepEqual(declaredWrong({ 'README.md': 'x' }, { 'README.md': { flags: { blocks: ['commands'] } } }), ['README.md: its module\'s flags.blocks names commands, which the page does not hold'])
+  assert.deepEqual(declaredWrong({ 'README.md': held.replaceAll('settings', 'commands') }, { 'README.md': { flags: { blocks: ['commands'] } } }), [])
+})
+
+test('a page with oneList says nothing of how far a check got, docs/still-to-do.md too, and links that list once, whole', () => {
+  const docs = allDocs()
+  assert.deepEqual(oneListPagesWrong(docs), [])
+  // the flag holds for each page of its module, CLAUDE.md and the agents' pages too, and for no page whose module leaves it off
+  const on = (mod, flag) => ({ ...mod, flags: { ...mod.flags, [flag]: true } })
+  const claudeOn = { ...PAGE_PINS, 'CLAUDE.md': on(claudePins, 'oneList') }
+  const agentsOn = { ...PAGE_PINS, ...Object.fromEntries(AGENT_PAGES.map(f => [f, on(agentsPins, 'oneList')])) }
+  const unseen = text => `${text}\nIt has not been seen on macOS.\n`
+  assert.match(oneListPagesWrong(with1(docs, 'CLAUDE.md', unseen), claudeOn).filter(m => m.startsWith('CLAUDE.md:')).join('\n'), /^CLAUDE\.md:\d+: has not been seen /m)
+  assert.ok(oneListPagesWrong(with1(docs, 'docs/agents/usage.md', unseen), agentsOn).some(m => /^docs\/agents\/usage\.md:\d+: has not been seen /.test(m)))
+  // the agents' pages set it: each of them refuses the family as it stands, the two last kinds too
+  assert.equal(agentsPins.flags.oneList, true)
+  for (const page of AGENT_PAGES) assert.ok(oneListPagesWrong(with1(docs, page, unseen)).some(m => m.startsWith(`${page}:`) && m.includes(': has not been seen ')), page)
+  assert.ok(oneListPagesWrong(with1(docs, 'docs/agents/engine.md', t => `${t}\nOne bad value keeps the module from loading, by Claude Code's pages.\n`)).some(m => /^docs\/agents\/engine\.md:\d+: by Claude Code's pages \(by another's pages or docs\)/.test(m)))
+  assert.ok(oneListPagesWrong(with1(docs, 'docs/agents/collector.md', t => `${t}\nA running session took the switch (seen live once).\n`)).some(m => /^docs\/agents\/collector\.md:\d+: seen live \(seen or measured once\)/.test(m)))
+  assert.deepEqual(oneListPagesWrong(with1(docs, 'CLAUDE.md', unseen), { ...claudeOn, 'CLAUDE.md': { ...claudePins, flags: { ...claudePins.flags, oneList: false } } }).filter(m => m.startsWith('CLAUDE.md')), [])
+  // planted: each kind the family names, on a page of its own
+  for (const [said, what] of [
+    ['It has not been seen on macOS.', 'not been seen, run, tried or checked'], ['That was not run.', 'was not run, tried or checked'],
+    ['The phone and the editor have been looked at.', 'has been seen, run, tried or looked at'], ['What has run: Ubuntu.', 'what has run, or was seen'],
+    ['It draws (not seen in the app).', 'not seen'], ['It waits: not run on macOS.', 'not run'], ['- **Not run:** a real model.', 'not run, seen, tried or checked, as a heading of a list item'],
+    ['Claude Code on Windows is untried.', 'not tried'], ['Other displays have not been looked at.', 'not been seen, run, tried or checked'], ['The cost was not measured.', 'not looked at, or not measured'],
+    ['How it treats a slow link is not known.', 'not known'], ['A resume is held by the tests alone.', 'in the tests alone'], ["It is read in Claude Code's types.", "read in Claude Code's types, or in another's docs or code"],
+    ['The folder is assumed.', 'assumed'], ['It stops (seen on Claude Code 2.1.335).', 'seen on a build'], ['Seen with gcx 1.9.1, it refuses.', 'seen on a build'], ['It was seen in the Desktop app.', 'seen in the Desktop app'],
+    ['The Alloy check passed on Claude Code 2.1.341, Alloy alone with it.', 'passed on, has run on, or is proven'], ['Alloy alone has run on Windows and on macOS.', 'passed on, has run on, or is proven'], ['Setup is proven on a second machine.', 'passed on, has run on, or is proven'],
+    ["A value that fails its field keeps the module from loading, by Claude Code's pages.", "by another's pages or docs"], ['The label is indexed there, by Grafana\'s own docs.', "by another's pages or docs"], ['It takes a token, by its documentation.', "by another's pages or docs"],
+    ['A session took the switch (seen live, on a stack at work).', 'seen or measured once'], ['The poller fires about once a second, measured once.', 'seen or measured once'], ['It took about 23 s when measured.', 'seen or measured once'], ['Two answers, both seen with a probe.', 'seen or measured once'], ['The refusal was probed by hand.', 'seen or measured once'],
+  ]) assert.ok(oneListWrong('docs/guide.md', `# Guide\n\n${said}\n`).some(m => m.startsWith('docs/guide.md:3: ') && m.includes(`(${what})`)), said)
+  assert.deepEqual(oneListWrong('docs/guide.md', 'It has not been seen.\n'), ['docs/guide.md:1: has not been seen (not been seen, run, tried or checked): say what is still to do as a plain item in docs/still-to-do.md'])
+  // planted: the list's own page holds the family as any page does; the words of a link to it are read; the list linked
+  // twice on one page, or with an anchor
+  assert.ok(PAGE_PINS[stillToDoPins.PAGE] === stillToDoPins && stillToDoPins.flags.oneList === true && docs[stillToDoPins.PAGE] !== undefined)
+  assert.ok(oneListPagesWrong(with1(docs, stillToDoPins.PAGE, unseen)).some(m => /^docs\/still-to-do\.md:\d+: has not been seen /.test(m)))
+  assert.deepEqual(oneListWrong(stillToDoPins.PAGE, '# Still to do\n\n- macOS: not tried.\n'), ['docs/still-to-do.md:3: not tried (not tried): say what is still to do as a plain item in docs/still-to-do.md'])
+  assert.deepEqual(oneListWrong('docs/guide.md', 'The rest is in [what has not been checked](still-to-do.md).\n').map(m => m.replace(/ \(.*$/, '')), ['docs/guide.md:1: has not been checked'])
+  assert.deepEqual(oneListWrong('docs/guide.md', 'It is in [Still to do](still-to-do.md).\n\nAnd in [the list](still-to-do.md).\n'), ['docs/guide.md:3: a second link to docs/still-to-do.md: a page links it once'])
+  assert.deepEqual(oneListWrong('README.md', 'It is in [Still to do](docs/still-to-do.md#systems).\n'), ['README.md:1: a link to docs/still-to-do.md#systems: link the list whole, with no anchor'])
+  for (const page of ruledPages('oneList', docs)) {
+    const twice = oneListPagesWrong(with1(docs, page, t => `${t}\n[Still to do](still-to-do.md) and [again](still-to-do.md)\n`))
+    assert.ok(twice.some(m => m.startsWith(`${page}:`) && m.endsWith('a page links it once')), page)
+  }
+  // valid: one link to the list, whole; the words in code, in a fenced block, in a block made from the code, in a
+  // comment; behavior said in words of the same look
+  for (const valid of [
+    'What is still to try is in [Still to do](still-to-do.md).', '`[twice](still-to-do.md)` [Still to do](still-to-do.md)', 'The go stage says `the dashboards\' code was not checked`.', '```\nwas not run\n```',
+    '<!-- doc-tables:settings -->\n\nIt has not been seen.\n\n<!-- /doc-tables:settings -->', '<!-- assumed -->', 'A file renamed over it is not seen inside the container.',
+    'A mod added in the middle is not known to that thread\'s process.', 'A stop from `/workflows` goes unseen too.', 'The stack\'s commands do not run from it.', 'Each run starts in the tests\' own folder.',
+    '`claude plugin validate` passes on the manifest.', "Set it by hand in Grafana's own pages.", 'The first record seen sets the start.', 'A token typed by hand is read unseen.',
+  ]) assert.deepEqual(oneListWrong('docs/guide.md', `${valid}\n`), [], valid)
+})
+
+test('a page with quoted quotes as printed output only lines the code can print, a placeholder for a value', () => {
+  const docs = allDocs()
+  const lines = printableLines()
+  assert.deepEqual(quotedPagesWrong(docs, PAGE_PINS, lines), [])
+  // the flag holds for CLAUDE.md and the agents' pages; a module's quotedFrom is quoted on one of its pages
+  const made = text => `${text}\nIt says \`a made-up line of no code\`.\n`
+  const on = mod => ({ ...mod, flags: { ...mod.flags, quoted: true } })
+  assert.ok(quotedPagesWrong(with1(docs, 'CLAUDE.md', made), { ...PAGE_PINS, 'CLAUDE.md': on(claudePins) }, lines).some(m => /^CLAUDE\.md:\d+: no line of the code prints a made-up line of no code$/.test(m)))
+  const two = { 'docs/agents/a.md': 'It says `No errors found.`', 'docs/agents/b.md': 'x' }
+  const theirs = on({ flags: {}, quotedFrom: { 'No errors found.': "gcx's own line" } })
+  assert.deepEqual(quotedPagesWrong(two, { 'docs/agents/a.md': theirs, 'docs/agents/b.md': theirs }, lines), [])
+  assert.deepEqual(quotedPagesWrong({ ...two, 'docs/agents/a.md': 'x' }, { 'docs/agents/a.md': theirs, 'docs/agents/b.md': theirs }, lines), ['docs/agents/a.md, docs/agents/b.md: quotedFrom holds No errors found., which none of the pages quotes'])
+  // the agents' pages set it: a made-up line on one of them fails there; Claude Code's TaskStop answer, placed in
+  // agents.mjs's quotedFrom, is quoted on engine.md, and gone from it, fails for the module's pages
+  assert.equal(agentsPins.flags.quoted, true)
+  for (const page of AGENT_PAGES) assert.ok(quotedPagesWrong(with1(docs, page, made), PAGE_PINS, lines).some(m => m === `${page}:${made(docs[page]).split('\n').length - 1}: no line of the code prints a made-up line of no code`), page)
+  const taskStop = Object.keys(agentsPins.quotedFrom).find(q => q.startsWith('Task … is not running'))
+  assert.ok(taskStop && docs['docs/agents/engine.md'].includes(`answers \`${taskStop}\``))
+  assert.deepEqual(quotedPagesWrong(with1(docs, 'docs/agents/engine.md', t => swap(t, `answers \`${taskStop}\``, 'answers that the task is not running')), PAGE_PINS, lines), [`${AGENT_PAGES.join(', ')}: quotedFrom holds ${taskStop}, which none of the pages quotes`])
+  assert.ok(quotedPagesWrong(docs, { ...PAGE_PINS, ...Object.fromEntries(AGENT_PAGES.map(f => [f, { ...agentsPins, quotedFrom: {} }])) }, lines).some(m => m === `docs/agents/engine.md:${docs['docs/agents/engine.md'].split('\n').findIndex(l => l.includes(taskStop)) + 1}: no line of the code prints ${taskStop}`))
+  // presence: the code's lines are read, from the stack's command, the hooks and the dashboards
+  for (const l of ['nothing to fix', 'No skyggn records', `sending to ${VALUE} ✓`]) assert.ok(lines.some(x => x.startsWith(l)), l)
+  // the form: what follows says, prints, answers or reads, joined by or, and or a comma, and an output block's lines
+  assert.deepEqual(quotesOf('It says `a`, `b` or `c`, then `d` and goes. It prints: `e`.\nThe option `f` reads as `g`. Doctor ends with `h`. It reads `i`; its line reads `j`.\n```output\nline one\n```\n```text\nnot a quote\n```\n').map(q => q.quote), ['a', 'b', 'c', 'd', 'e', 'h', 'j', 'line one'])
+  assert.deepEqual(quotesOf('<!-- doc-tables:settings -->\n\nIt says `x`.\n\n<!-- /doc-tables:settings -->\n'), [])
+  // valid: a line of the code whole or in part, a placeholder for its value, a value for its placeholder, a Grafana panel's
+  // words, another program's line placed with whose it is
+  for (const valid of ['It says `■`.', 'It says `nothing to fix`.', '`/skyggn` says `on again in this thread.`', 'It says `sending to <address> ✓`.', 'It says `sending to https://otel.example.com ✓`.', 'The panel says `No skyggn records`.']) assert.deepEqual(quotedWrong('docs/guide.md', valid, lines), [], valid)
+  assert.deepEqual(quotedWrong('docs/grafana.md', 'It says `No errors found.`', lines, { 'No errors found.': "gcx's own line" }), [])
+  // valid: a quote read trimmed; a value of the line holding spaces (a command const, a list of words, another line's
+  // words, a stage's outcome before a tab) where enough of the quote is the line's own, the quote run to the line's end
+  for (const valid of [
+    'It says ` nothing to fix`.', 'It says `the export stays off: node scripts/grafana.mjs on turns it on`.',
+    'It says `forwarding a copy to <address> as <id>: usage, sessions; start --local stops it`.',
+    'It says `skipped\tgithub.com/grafana/grafana-foundation-sdk/go@v0.0.23 is not in the module cache: go mod download fetches it, which needs the network`.',
+  ]) assert.deepEqual(quotedWrong('docs/guide.md', valid, lines), [], valid)
+  assert.deepEqual(quotesOf('It says ` Needs: <groups>.`').map(q => q.quote), ['Needs: <groups>.'])
+  // a value holding spaces: beside enough of the line's own words, and with the quote run to the line's end
+  assert.equal(looseOf('not sending: a made up thing', `not sending: ${VALUE}`), true)
+  assert.equal(looseOf('stays off: a b c on turns it on', `the export stays off: ${VALUE} on turns it on`), true)
+  // planted: too little of the line's own words; the quote stopped before the line's end, or run past it; a word of
+  // the line's own changed
+  assert.equal(looseOf('Error: a made up thing', `Error: ${VALUE}`), false)
+  assert.equal(printedBy('Error: a made up thing', [`Error: ${VALUE}`]), false)
+  assert.equal(printedBy('Error: one', [`Error: ${VALUE}`]), true)
+  assert.equal(looseOf('the export stays off: a b c on turns', `the export stays off: ${VALUE} on turns it on`), false)
+  assert.equal(looseOf('the export stays off: a b c on turns it on now', `the export stays off: ${VALUE} on turns it on`), false)
+  assert.equal(looseOf('the export stays off: a b c on turn it on', `the export stays off: ${VALUE} on turns it on`), false)
+  // planted: a made-up tail after a constant the line names, which is read as its words; a word of letters alone that is
+  // only a piece of a longer one
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `not sending: otlpEndpoint is gone for good`.', lines), ['docs/guide.md:1: no line of the code prints not sending: otlpEndpoint is gone for good'])
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `not sending: otlpEndpoint is empty`.', lines), [])
+  assert.ok(lines.some(l => l.includes('unknown')))
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `nknow`.', lines), ['docs/guide.md:1: no line of the code prints nknow'])
+  assert.deepEqual(codeStrings("const WORDS = 'is empty'\nsay(`not sending: ${WORDS}`)\n").at(-1), 'not sending: is empty')
+  // planted: a line's own words after the value made up
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `skipped\tgithub.com/x@v1 is not in the module cache: go mod download made it up`.', lines), ['docs/guide.md:1: no line of the code prints skipped\tgithub.com/x@v1 is not in the module cache: go mod download made it up'])
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `the export stays off: rm -rf the folder at once and turns it on`.', lines), ['docs/guide.md:1: no line of the code prints the export stays off: rm -rf the folder at once and turns it on'])
+  // planted: a word of a line changed, a line no code prints, an output block's line made up, a placed line not quoted
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `nothing left to fix`.', lines), ['docs/guide.md:1: no line of the code prints nothing left to fix'])
+  assert.deepEqual(quotedWrong('docs/guide.md', 'x\n`/skyggn` answers `on once more in this thread.`', lines), ['docs/guide.md:2: no line of the code prints on once more in this thread.'])
+  assert.deepEqual(quotedWrong('docs/guide.md', '```output\nall is made up here\n```', lines), ['docs/guide.md:2: no line of the code prints all is made up here'])
+  assert.deepEqual(quotedWrong('docs/grafana.md', 'x', lines, { 'No errors found.': "gcx's own line" }), ['docs/grafana.md: quotedFrom holds No errors found., which the page does not quote'])
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `sending to <address> ✗`.', lines), ['docs/guide.md:1: no line of the code prints sending to <address> ✗'])
+  assert.deepEqual(quotedWrong('docs/guide.md', 'It says `■■■■◆◇`.', lines), ['docs/guide.md:1: no line of the code prints ■■■■◆◇'])
+})
+
+test('a page with blockCap holds no paragraph, list item or table cell over 90 words, outside the blocks made from the code and its code', () => {
+  const docs = allDocs()
+  assert.deepEqual(capPagesWrong(docs), [])
+  // the flag holds for CLAUDE.md and the agents' pages
+  const long = text => `${text}\n\n${Array.from({ length: 95 }, (_, i) => `w${i}`).join(' ')}\n`
+  assert.ok(capPagesWrong(with1(docs, 'CLAUDE.md', long), { ...PAGE_PINS, 'CLAUDE.md': { ...claudePins, flags: { ...claudePins.flags, blockCap: true } } }).some(m => /^CLAUDE\.md:\d+: a paragraph of 95 words, over 90$/.test(m)))
+  assert.deepEqual(capPagesWrong(with1(docs, 'CLAUDE.md', long), { ...PAGE_PINS, 'CLAUDE.md': { ...claudePins, flags: { ...claudePins.flags, blockCap: false } } }).filter(m => m.startsWith('CLAUDE.md')), [])
+  // the agents' pages set it: a paragraph of 95 words on any of them fails there
+  assert.equal(agentsPins.flags.blockCap, true)
+  for (const page of AGENT_PAGES) assert.ok(capPagesWrong(with1(docs, page, long)).some(m => m.startsWith(`${page}:`) && m.endsWith(': a paragraph of 95 words, over 90')), page)
+  const words = n => Array.from({ length: n }, (_, i) => `w${i}`).join(' ')
+  // planted: a paragraph, a list item carried on over lines, a table cell, each of 91 words
+  assert.deepEqual(capWrong('README.md', `# Title\n\n${words(91)}\n`), ['README.md:3: a paragraph of 91 words, over 90'])
+  assert.deepEqual(capWrong('README.md', `- ${words(50)}\n  ${words(41)}\n- short\n`), ['README.md:1: a list item of 91 words, over 90'])
+  assert.deepEqual(capWrong('README.md', `| a | b |\n|---|---|\n| x | ${words(91)} |\n`), ['README.md:3: a table cell of 91 words, over 90'])
+  assert.deepEqual(capWrong('README.md', `${words(50)}\n${words(41)}\n`), ['README.md:1: a paragraph of 91 words, over 90'])
+  // valid: 90 words; two paragraphs, two items, two cells of 50; a block made from the code; fenced code; a heading
+  for (const valid of [words(90), `${words(50)}\n\n${words(50)}`, `- ${words(50)}\n- ${words(50)}`, `| ${words(50)} | ${words(50)} |`,
+    `<!-- doc-tables:settings -->\n\n${words(100)}\n\n<!-- /doc-tables:settings -->`, `\`\`\`\n${words(100)}\n\`\`\``, `## ${words(100)}`]) assert.deepEqual(capWrong('README.md', `${valid}\n`), [], valid.slice(0, 40))
 })

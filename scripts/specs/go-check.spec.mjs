@@ -1,6 +1,6 @@
 // The go stage: what each answer of the Go toolchain comes to (scripts/lib/go-check.mjs), the
 // script that asks them (scripts/go-check.mjs) run against a stub go, and the stage's lines of
-// scripts/ci.sh run against a stub node. The answers of `go test -json` here are cut from real
+// scripts/ci/commit.sh run against a stub node. The answers of `go test -json` here are cut from real
 // runs of Go 1.26.10. No real go runs here.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -17,6 +17,8 @@ import { NO_NETWORK, callerEnv } from './fakes.mjs'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const SCRIPT = join(ROOT, 'scripts/go-check.mjs')
 const CI_SH = readFileSync(join(ROOT, 'scripts/ci.sh'), 'utf8')
+const COMMIT_SH = readFileSync(join(ROOT, 'scripts/ci/commit.sh'), 'utf8')
+const STAGE_FN = readFileSync(join(ROOT, 'scripts/ci/lib.sh'), 'utf8').split('\n').find(line => line.startsWith('stage() {'))
 
 // Lines of `go test -json`, as Go 1.26.10 writes them.
 const PKG = 'github.com/ymur-studio/skyggn/internal/dashboards'
@@ -436,17 +438,16 @@ test('the script puts go.sum and go.mod back as it found them when a command cha
   }, SUM)
 })
 
-// --- the stage's lines in scripts/ci.sh, against a stub node ---
+// --- the stage's lines in scripts/ci/commit.sh, against a stub node ---
 
 function goLines() {
-  const lines = CI_SH.split('\n')
+  const lines = COMMIT_SH.split('\n')
   const at = lines.findIndex(line => line.includes('node scripts/go-check.mjs'))
   return { lines, at, run: lines.slice(at, at + 2) }
 }
 
 function ciStage(nodeSays) {
-  const lines = CI_SH.split('\n')
-  const stageFn = lines.find(line => line.startsWith('stage() {'))
+  const stageFn = STAGE_FN
   const { run } = goLines()
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-ci-go-'))
   try {
@@ -462,17 +463,25 @@ function ciStage(nodeSays) {
   }
 }
 
-test('ci.sh runs the go stage outside the block SKYGGN_SKIP_TERMINAL leaves out, before the script specs', () => {
+test('ci.sh runs the go stage in the commit part, which leaves out nothing for SKYGGN_SKIP_TERMINAL, before the script specs', () => {
   const { lines, at } = goLines()
-  assert.ok(at > 0, 'ci.sh runs scripts/go-check.mjs')
-  assert.equal(lines.filter(line => line.includes('scripts/go-check.mjs') && !line.trim().startsWith('#')).length, 1)
-  const skipStart = lines.findIndex(line => line.includes('if [ "${SKYGGN_SKIP_TERMINAL:-}" = 1 ]'))
-  const skipEnd = lines.findIndex((line, i) => i > skipStart && line === 'fi')
-  const specs = lines.findIndex(line => line.startsWith('SPECS_REST=0'))
-  assert.ok(skipStart > 0 && skipEnd > skipStart && specs > 0)
-  assert.ok(at > skipEnd, 'the go stage is after the skipped block')
-  assert.ok(at < specs, 'the go stage is before the script specs')
-  // ci.sh indents what a block holds: the stage's two lines stand at its top level
+  assert.ok(at > 0, 'commit.sh runs scripts/go-check.mjs')
+  const parts = ['ci.sh', 'ci/lib.sh', 'ci/head.sh', 'ci/sessions.sh', 'ci/stack.sh', 'ci/tests.sh', 'ci/commit.sh'].map(f => readFileSync(join(ROOT, 'scripts', f), 'utf8'))
+  assert.equal(parts.flatMap(text => text.split('\n')).filter(line => line.includes('scripts/go-check.mjs') && !line.trim().startsWith('#')).length, 1)
+  // the commit part runs whatever SKYGGN_SKIP_TERMINAL says: the skip blocks are the head's and the lanes'
+  assert.doesNotMatch(COMMIT_SH, /SKYGGN_SKIP_TERMINAL/)
+  // ci.sh sources commit.sh in its commit part alone, in the else of the if that writes go as skipped in the build part
+  const ci = CI_SH.split('\n')
+  const buildOnly = ci.indexOf('  if [ "$PART" = build ]; then')
+  const commitStart = ci.findIndex((line, i) => i > buildOnly && line === '  else')
+  const commitEnd = ci.findIndex((line, i) => i > commitStart && line === '  fi')
+  assert.ok(buildOnly > 0 && commitStart > buildOnly && commitEnd > commitStart)
+  assert.deepEqual(ci.filter(line => line.includes('scripts/ci/commit.sh') && !line.trim().startsWith('#')), ['    . scripts/ci/commit.sh'])
+  assert.ok(ci.slice(commitStart, commitEnd).includes('    . scripts/ci/commit.sh'), 'commit.sh is sourced in the commit part')
+  assert.ok(ci.slice(buildOnly, commitStart).some(line => /^ {4}stage go skipped /.test(line)), 'the build part writes go as skipped')
+  const specs = lines.findIndex(line => line.includes('node --test scripts/specs/'))
+  assert.ok(specs > 0 && at < specs, 'the go stage is before the script specs')
+  // the stage's two lines stand at commit.sh's top level
   assert.match(lines[at], /^IFS=/)
   assert.match(lines[at + 1], /^stage go /)
 })

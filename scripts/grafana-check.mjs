@@ -31,7 +31,9 @@
 // may be checked. A web page of another site gets none of skyggn's records from Loki's live tail, on
 // Loki's port or through Grafana's data source proxy, and no Access-Control-Allow-Origin from any
 // HTTP port of the stack; Grafana redirects a request under another host name, and Grafana Live
-// refuses that site's socket. The stack is stopped and its data deleted whatever happens. It never downloads:
+// refuses that site's socket. Two made-up machines' figures, put into Prometheus under their labels as a
+// remote holds them, fill the overview's machine panels each alone at its own pick and side by side
+// at All. The stack is stopped and its data deleted whatever happens. It never downloads:
 // without the binaries in the cache it shows as skipped. Costs no tokens.
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -45,11 +47,12 @@ import { verdict } from './lib/background.mjs'
 import { WORKER, asked } from './lib/agents.mjs'
 import { bashInBackground, sse } from './lib/fake-model.mjs'
 import { loadBoard, loadBoards } from './lib/dashboard-files.mjs'
-import { ASKED, FOREIGN, LOCAL_UIDS, MOVED_TO, MUST_HAVE_DATA, NAMES, TIMELINE, askDashboard, configDirOf, dashboardPath, costCounterSeen, factsMissing, identityWrong, lokiNames, machineLabelSeen, machineWrong, newest, offeredBy, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, promNames, provisionedWrong, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, workflowScript } from './lib/grafana-check.mjs'
+import { ASKED, ASKS_AT_ONCE, FOREIGN, LOCAL_UIDS, MACHINE_PANELS, MACHINE_PICKS, MOVED_TO, MUST_HAVE_DATA, NAMES, POLL_MS, TIMELINE, TWO_MACHINES, askDashboard, configDirOf, dashboardPath, costCounterSeen, factsMissing, identityWrong, inOrder, lokiNames, machineLabelSeen, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, newest, offeredBy, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, proofClock, promNames, provisionedWrong, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, seriesOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, timed, tookSaid, twoMachinesBody, unfilled, workflowScript } from './lib/grafana-check.mjs'
 import { identityTick, pairWrong } from './lib/grafana-alloy-check.mjs'
 import { PORTS, VERSIONS, config, familyMatcher, identityIn, readContract } from './lib/grafana.mjs'
 import { startSession, toolsMissing, wait } from './lib/session.mjs'
 
+const began = Date.now()
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, '.ci')
 const FLAGS = ['--permission-mode', 'default', '--allowedTools', 'Bash,Agent,Workflow', '--debug-file', join(OUT, 'grafana.debug.log')]
@@ -71,17 +74,22 @@ const GRAFANA = `http://127.0.0.1:${cfg.ports.grafana}`
 let data = ''
 
 function stackDown() {
-  if (!data) return
+  // with no stack started, as at a skip, the config folder is all there is to take away
+  if (!data) return rmSync(confDir, { recursive: true, force: true })
   const run = join(data, 'run')
   if (existsSync(run) && result?.status === 'failed') {
     for (const log of readdirSync(run).filter(f => f.endsWith('.log'))) copyFileSync(join(run, log), join(OUT, `grafana.${log}`))
   }
-  spawnSync('node', [join(ROOT, 'scripts/grafana.mjs'), 'reset', '--yes'], { env: { ...stackEnv, SKYGGN_GRAFANA_DATA: data }, encoding: 'utf8', timeout: 60000 })
+  // in a process group of its own, so a stop sent to this check's group never cuts the tear-down short
+  spawnSync('node', [join(ROOT, 'scripts/grafana.mjs'), 'reset', '--yes'], { env: { ...stackEnv, SKYGGN_GRAFANA_DATA: data }, encoding: 'utf8', timeout: 60000, detached: true })
   rmSync(data, { recursive: true, force: true })
   rmSync(confDir, { recursive: true, force: true })
   data = ''
 }
 
+// what each proof found, by its name, with the ms it took since the proof before it
+const proofs = {}
+const clock = proofClock(proofs, began)
 let result
 let live
 function finish(r) {
@@ -91,13 +99,17 @@ function finish(r) {
   } catch {}
   live = undefined
   stackDown()
+  // the proofs' ms and afterMs, the time since the last proof, add up to the run that seconds rounds
+  r = timed(r, { began, done: Date.now(), clock })
   writeFileSync(join(OUT, 'grafana.json'), JSON.stringify(r, null, 2))
-  console.log(`grafana check: ${r.status}${r.why ? `: ${r.why}` : ''}`)
+  console.log(`grafana check: ${r.status}${r.why ? `: ${r.why}` : ''} (${r.seconds} s)`)
   process.exit(r.status === 'failed' ? 1 : 0)
 }
 
 process.on('uncaughtException', err => finish({ status: 'failed', why: `the check itself broke: ${String(err?.message ?? err)}` }))
-process.on('SIGINT', () => finish({ status: 'failed', why: 'interrupted' }))
+// a stop of every kind tears the stack down: a Ctrl-C, and the TERM or HUP a run in lanes or a closed
+// terminal sends
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => finish({ status: 'failed', why: 'interrupted' }))
 
 const missing = toolsMissing()
 if (missing) finish({ status: 'skipped', why: missing })
@@ -180,23 +192,23 @@ const loki = (expr, extra = {}) => query({ datasource: { type: 'loki', uid: LOCA
 const prom = expr => query({ datasource: { type: 'prometheus', uid: LOCAL_UIDS.prometheus }, expr, instant: true, range: false })
 const tempo = traceql => query({ datasource: { type: 'tempo', uid: LOCAL_UIDS.tempo }, queryType: 'traceql', query: traceql, tableType: 'traces', limit: 20 })
 
-// Asks until the answer passes `test`; hands back the last answer either way.
+// Asks until the answer passes `test`, POLL_MS apart; hands back the last answer either way.
 async function asking(ask, test, ms) {
   const deadline = Date.now() + ms
   for (;;) {
     const got = await ask().catch(err => ({ error: String(err.message ?? err) }))
     if (!got.error && test(got)) return got
     if (Date.now() > deadline) return got
-    await wait(2000)
+    await wait(POLL_MS)
   }
 }
 
 // --- the run ---
 
-const proofs = {}
+// each line ends with the time since the proof before it
 const prove = (name, status, why) => {
-  proofs[name] = { status, why }
-  console.log(`${status.padEnd(7)} ${name}: ${why.split('\n')[0]}`)
+  const ms = clock.record(name, { status, why })
+  console.log(`${status.padEnd(7)} ${name}: ${why.split('\n')[0]}${tookSaid(ms)}`)
 }
 let started = Date.now()
 
@@ -334,8 +346,9 @@ else {
     const said = counter.error || streams.error ? { missing: counter.error || streams.error } : machineLabelSeen((counter.result ?? []).map(x => x.metric), recordsOf(streams.result))
     prove('machine label', said.missing ? 'failed' : 'seen', said.missing ?? said.seen)
   }
-  // Whether the local cost counter jitters as the cloud's did: its series of the session must be
-  // there first; then the resets Prometheus counts over the last hour are reported, as seen.
+  // Whether the local cost counter jitters, which Prometheus counts as resets: its series of the
+  // session must be there first; then the resets it counts over the last hour are reported, as
+  // seen, and never as a pass, since a session of a few minutes may show none.
   {
     const count = await asking(() => prom(`count(claude_code_cost_usage_USD_total{session_id="${session}"})`), got => rowsOf(got.result) > 0, 30000)
     const resets = count.error ? count : await prom(`sum(resets(claude_code_cost_usage_USD_total{session_id="${session}"}[1h]))`)
@@ -536,10 +549,13 @@ else {
     req.end()
   })
   const asks = originAsks(cfg.ports, started)
+  // Grafana Live's two sockets, each read for its own second, beside the tails
+  const liveAt = Promise.all([socket(`${GRAFANA}/api/live/ws`, { Origin: FOREIGN.origin }, 1000), socket(`${GRAFANA}/api/live/ws`, { Origin: GRAFANA }, 1000)])
   const tails = await Promise.all(asks.tails.map(async t => ({ where: t.where, ...(await socket(t.url, t.headers, t.ms)) })))
   const cors = await Promise.all(asks.cors.map(async c => ({ where: c.where, ...(await ask(c.url, { method: c.method, headers: c.headers })) })))
   const host = await ask(`${GRAFANA}/`, { headers: { Host: `${FOREIGN.host}:${cfg.ports.grafana}` } })
-  const live = { foreign: await socket(`${GRAFANA}/api/live/ws`, { Origin: FOREIGN.origin }, 1000), own: await socket(`${GRAFANA}/api/live/ws`, { Origin: GRAFANA }, 1000) }
+  const [foreign, own] = await liveAt
+  const live = { foreign, own }
   const wrong = originWrong({ seen: records.length, tails, cors, host, live, grafana: GRAFANA })
   if (wrong.length) prove('another site', 'failed', wrong.join('; '))
   else prove('another site', 'passed', `a page at ${FOREIGN.origin} gets none of skyggn's ${records.length} records in Loki from the live tail, ${tails.map(t => `${t.where} (${t.status}${t.closed ? `, closed: ${t.closed}` : ''})`).join(' and ')}; ${cors.length / 2} ports (${Object.keys(cfg.ports).filter(k => asks.cors.some(c => c.where.includes(` ${k} `))).join(', ')}) answer it with no Access-Control-Allow-Origin, to a GET or a preflight; Grafana under ${FOREIGN.host} answers ${host.status} to ${host.location}; Grafana Live refuses that origin (${live.foreign.status}) and takes its own (${live.own.status})`)
@@ -557,6 +573,38 @@ else {
   if (got.error) prove('machine', 'failed', got.error)
   else if (got.wrong) prove('machine', 'failed', got.wrong)
   else prove('machine', 'passed', `Prometheus holds ${got.s.length} series of the machine's own figures (${[...new Set(got.s.map(x => x.__name__))].sort().join(', ')}), none naming the host by a label or by its name`)
+}
+
+// Two machines as a remote holds them: each one's figures posted to Prometheus's own OTLP receiver
+// under service.instance.id, its label, as the remote branch sends them, after the machine proof so
+// that proof reads this machine's alone. Then the overview's machine panels, their targets read from
+// the file, must answer at each label that machine's series alone and at All one series of each.
+{
+  const overview = loadBoard(join(ROOT, 'grafana/dashboards/overview.json'), 'overview.json')
+  const shape = machinePanelsWrong(overview)
+  const at = Date.now()
+  const posted = shape.length ? { status: 0 } : await fetch(`http://127.0.0.1:${cfg.ports.prometheus}/api/v1/otlp/v1/metrics`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(twoMachinesBody([at - 60000, at - 30000, at])), signal: AbortSignal.timeout(15000) })
+    .then(async r => ({ status: r.status, text: r.ok ? '' : (await r.text().catch(() => '')).trim().split('\n')[0] }), err => ({ status: 0, text: String(err.message ?? err) }))
+  const pass = async () => {
+    const wrong = []
+    for (const machine of MACHINE_PICKS) {
+      const targets = machineTargets(overview, machine)
+      const answers = await inOrder(targets, ASKS_AT_ONCE, async ({ id, target }) => {
+        const left = unfilled(target)
+        const got = left.length ? { error: '' } : await query(target, String(at - 180000), String(Date.now() + 60000)).catch(err => ({ error: String(err.message ?? err) }))
+        return { id, refId: target.refId, unfilled: left, error: got.error, series: seriesOf(got.result) }
+      })
+      wrong.push(...machinesWrong(machine, answers))
+    }
+    return { error: '', wrong }
+  }
+  const taken = posted.status >= 200 && posted.status < 300
+  const got = shape.length || !taken ? { error: '', wrong: [] } : await asking(pass, g => g.wrong.length === 0, 10000)
+  const labels = Object.keys(TWO_MACHINES)
+  if (shape.length) prove('two machines', 'failed', shape.join('; '))
+  else if (!taken) prove('two machines', 'failed', `Prometheus did not take the two machines' figures: ${posted.status ? `HTTP ${posted.status}` : 'no answer'}${posted.text ? `: ${posted.text}` : ''}`)
+  else if (got.error || got.wrong.length) prove('two machines', 'failed', got.error || got.wrong.join('; '))
+  else prove('two machines', 'passed', `with ${labels.join(' and ')} in Prometheus under their labels, as a remote holds two machines, the overview's ${MACHINE_PANELS.map(([, title]) => title).join(', ')} (${MACHINE_PANELS.reduce((n, [, , f]) => n + Object.keys(f).length, 0)} targets) answer at Machine ${labels.join(' and at ')} that machine's own figures alone, and at All one series of each`)
 }
 
 finish(verdict(proofs))

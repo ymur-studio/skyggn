@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
+import { verdict } from '../lib/background.mjs'
 import { boardOf, loadBoard, panelOf, panelsOf, variablesOf } from '../lib/dashboard-files.mjs'
-import { PORTS } from '../lib/grafana.mjs'
-import { ALL_MACHINES, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MAY_BE_EMPTY, machineWrong, MOVED_TO, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
+import { PORTS, labelRefusal } from '../lib/grafana.mjs'
+import { gpuBody } from '../lib/grafana-gpu.mjs'
+import { ALL_MACHINES, ASKS_AT_ONCE, POLL_MS, inOrder, proofClock, timed, tookSaid, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
+import { cleanEnv } from './fakes.mjs'
 
 // A dashboard file as it is written, and as the reader gives it (a board, whose spec is the file's).
 const fileOf = name => JSON.parse(readFileSync(new URL(`../../grafana/dashboards/${name}.json`, import.meta.url), 'utf8'))
@@ -845,6 +852,143 @@ test('the machine\'s series must be there with a memory figure, and none may nam
   assert.equal(machineWrong([...plain, { __name__: 'node_load1', job: 'machine', instance: 'MyBox:12345' }], 'mybox'), 'the machine\'s series name the host: instance')
 })
 
+// --- two machines at a remote ---
+
+const LABELS = Object.keys(TWO_MACHINES)
+// The machine panels' answers, each target's series made by `make(id, figure)`.
+const machineAnswers = make => MACHINE_PANELS.flatMap(([id, , figures]) => Object.entries(figures).map(([refId, figure]) => ({ id, refId, error: '', unfilled: [], series: make(id, figure) })))
+const seriesOfMachine = (label, figure) => ({ labels: { instance: label, job: 'machine' }, values: [figure(TWO_MACHINES[label]), figure(TWO_MACHINES[label])] })
+// What the panels' queries answer, as Prometheus evaluated them over the posted series (promtool, with
+// the check's own machine beside them, no label): at a label its own series alone, at All each one's
+// and the check's own machine's, which has no instance.
+const rightAnswers = pick => machineAnswers((id, figure) => (pick === ALL_MACHINES.machine ? [...LABELS.map(l => seriesOfMachine(l, figure)), ...(id < 21 ? [{ labels: {}, values: [7] }] : [])] : [seriesOfMachine(pick, figure)]))
+// What the queries of before answer, which read neither the Machine menu nor a machine apart, with no
+// machine of the check's own: Memory adds the two machines, Load takes the higher, GPU draws both.
+const beforeAnswers = () => machineAnswers((id, figure) => {
+  const [a, b] = LABELS.map(l => figure(TWO_MACHINES[l]))
+  if (id === 19) return [{ labels: {}, values: [a + b] }]
+  if (id === 20) return [{ labels: {}, values: [Math.max(a, b)] }]
+  return LABELS.map(l => seriesOfMachine(l, figure))
+})
+
+test("two machines: the overview's machine panels are the ones the proof knows, and no figure of one machine reads as the other's or as both", () => {
+  const overview = dashboard('overview')
+  assert.deepEqual(machinePanelsWrong(overview), [])
+  assert.deepEqual(MACHINE_PANELS.map(([id, title, f]) => [id, title, Object.keys(f)]), [[19, 'Memory', ['A', 'B', 'C']], [20, 'Load', ['A', 'B', 'C']], [21, 'GPU', ['A', 'B', 'C']], [22, 'GPU heat and power', ['A', 'B']]])
+  // the panels MAY_BE_EMPTY lets off and MUST_HAVE_DATA names are still as they were
+  assert.deepEqual(MUST_HAVE_DATA['skyggn-overview'].filter(([id]) => id === 19 || id === 20), [[19, 'Memory', ['A', 'B']], [20, 'Load', ['A', 'B', 'C']]])
+  assert.deepEqual(MAY_BE_EMPTY['skyggn-overview'].filter(([id]) => id === 21 || id === 22), [[21, 'GPU'], [22, 'GPU heat and power']])
+  // planted: another panel reading the machine's figures, one renamed, a target gone, the figures read off
+  const plant = f => { const d = structuredClone(overview); f(d.spec.elements); return machinePanelsWrong(d) }
+  const q = (els, n, ref) => els[`panel-${n}`].spec.data.spec.queries.find(x => x.spec.refId === ref).spec.query.spec
+  assert.deepEqual(plant(els => { q(els, 1, 'A').expr = 'last_over_time(node_load1{job="machine"}[1m])' }), [`the overview's panel 1 "${panelOf(overview, 1).title}" reads the machine's figures and is not in MACHINE_PANELS`])
+  assert.deepEqual(plant(els => { els['panel-20'].spec.title = 'CPU load' }), ['the overview\'s panel 20 is titled "CPU load", not "Load"'])
+  assert.deepEqual(plant(els => { const d = els['panel-19'].spec.data.spec; d.queries = d.queries.filter(x => x.spec.refId !== 'C') }), ['the overview\'s Memory has the targets A, B, not A, B, C'])
+  assert.deepEqual(plant(els => { for (const ref of ['A', 'B']) q(els, 22, ref).expr = q(els, 22, ref).expr.replaceAll('job="machine"', 'job="gpu"') }), ['the overview\'s GPU heat and power reads no job="machine"'])
+  // each figure of one machine is its own: not the other's, not the two added, not 0
+  for (const [, title, figures] of MACHINE_PANELS) {
+    for (const [ref, figure] of Object.entries(figures)) {
+      const [a, b] = LABELS.map(l => figure(TWO_MACHINES[l]))
+      assert.ok(a > 0 && b > 0 && a !== b && a + b !== a && a + b !== b, `${title} ${ref}: ${a}, ${b}`)
+    }
+  }
+})
+
+test("two machines' figures are put into Prometheus as a remote is sent them: service.name machine and the label as service.instance.id alone", () => {
+  assert.deepEqual(LABELS, ['desk-a', 'desk-b'])
+  // each a label the stack takes, holding no regex sign, so it fills $machine as Grafana writes it
+  for (const l of LABELS) {
+    assert.equal(labelRefusal(l), null, l)
+    assert.equal(regexFormat(l), l)
+  }
+  assert.deepEqual(MACHINE_PICKS, [...LABELS, '.*'])
+  const times = [1700000000000, 1700000030000, 1700000060000]
+  const body = twoMachinesBody(times)
+  assert.equal(body.resourceMetrics.length, 2)
+  body.resourceMetrics.forEach((r, i) => {
+    const f = TWO_MACHINES[LABELS[i]]
+    assert.deepEqual(r.resource.attributes, [{ key: 'service.name', value: { stringValue: 'machine' } }, { key: 'service.instance.id', value: { stringValue: LABELS[i] } }])
+    const [unix, card] = r.scopeMetrics
+    // the unix exporter's names, each figure at every time
+    const read = Object.fromEntries(unix.metrics.map(m => [m.name, m.gauge.dataPoints.map(p => [p.timeUnixNano, p.asDouble])]))
+    const at = v => times.map(t => [`${t}000000`, v])
+    assert.deepEqual(read, { node_memory_MemTotal_bytes: at(f.memTotal), node_memory_MemAvailable_bytes: at(f.memAvailable), node_memory_SwapTotal_bytes: at(f.swapTotal), node_memory_SwapFree_bytes: at(f.swapFree), node_load1: at(f.load1), node_load5: at(f.load5), node_load15: at(f.load15) })
+    // the card's figures as the GPU poller sends them, at every time
+    const poller = times.map(t => gpuBody([{ index: '0', model: 'made-up card', ...f.gpu }], t).resourceMetrics[0].scopeMetrics[0])
+    assert.deepEqual(card.scope, poller[0].scope)
+    assert.deepEqual(card.metrics.map(m => m.name), ['hw.gpu.utilization', 'hw.gpu.memory.usage', 'hw.gpu.memory.limit', 'hw.temperature', 'hw.power'])
+    card.metrics.forEach((m, k) => assert.deepEqual(m, { ...poller[0].metrics[k], gauge: { dataPoints: poller.flatMap(p => p.metrics[k].gauge.dataPoints) } }))
+  })
+  // no identity anywhere
+  assert.doesNotMatch(JSON.stringify(body), /"key":"(?:user|organization|identity|enduser)[._]/i)
+})
+
+test("two machines: each Machine asks the panels' own targets from the file, the label filled as Grafana writes it", () => {
+  const overview = dashboard('overview')
+  for (const pick of MACHINE_PICKS) {
+    const targets = machineTargets(overview, pick)
+    assert.deepEqual(targets.map(t => [t.id, t.target.refId]), MACHINE_PANELS.flatMap(([id, , f]) => Object.keys(f).map(ref => [id, ref])))
+    for (const t of targets) {
+      const raw = panelOf(overview, t.id).queries.find(x => x.refId === t.target.refId).spec
+      assert.equal(t.target.expr, raw.expr.replaceAll('$machine', pick), `${t.id} ${t.target.refId}`)
+      assert.ok(t.target.expr.includes(`instance=~"${pick}"`), `${t.id} ${t.target.refId}`)
+      assert.equal(t.target.datasource.uid, LOCAL_UIDS.prometheus)
+      assert.equal(t.target.range, true)
+      assert.deepEqual(unfilled(t.target), [])
+    }
+  }
+})
+
+test('two machines: at a label each target answers that machine alone with its own figure, at All one series of each', () => {
+  for (const pick of MACHINE_PICKS) assert.deepEqual(machinesWrong(pick, rightAnswers(pick)), [], pick)
+  // the queries of before: Memory adds the machines, Load takes the higher, GPU draws both under any pick
+  const before = machinesWrong('desk-a', beforeAnswers())
+  assert.equal(before.length, 17)
+  assert.deepEqual(before.slice(0, 2), ['Memory A at Machine desk-a answers a series of no machine reading 19327352832', 'Memory A at Machine desk-a answers 0 series of desk-a, not 1'])
+  assert.ok(before.includes('Load A at Machine desk-a answers a series of no machine reading 3'))
+  assert.ok(before.includes('GPU A at Machine desk-a answers a series of desk-b reading 0.5'))
+  assert.equal(machinesWrong('desk-b', beforeAnswers()).length, 17)
+  const all = machinesWrong('.*', beforeAnswers())
+  assert.deepEqual(all.slice(0, 2), ['Memory A at All answers 0 series of desk-a, not 1', 'Memory A at All answers 0 series of desk-b, not 1'])
+  assert.equal(all.length, 12)
+  // planted, one at a time
+  const plant = (pick, id, ref, series, extra = {}) => machinesWrong(pick, rightAnswers(pick).map(a => (a.id === id && a.refId === ref ? { ...a, series: series(a.series), ...extra } : a)))
+  // the matcher left out, by machine kept: the other machine too
+  assert.deepEqual(plant('desk-b', 20, 'A', s => [seriesOfMachine('desk-a', f => f.load1), ...s]), ['Load A at Machine desk-b answers a series of desk-a reading 1.5'])
+  // a machine apart, but its figure not its own
+  assert.deepEqual(plant('desk-b', 20, 'A', () => [{ labels: { instance: 'desk-b' }, values: [3, 1.5] }]), ['Load A at Machine desk-b reads 1.5 for desk-b, not its own 3'])
+  // the check's own machine, which has no label, at a pick
+  assert.deepEqual(plant('desk-a', 19, 'B', s => [...s, { labels: {}, values: [7] }]), ['Memory B at Machine desk-a answers a series of no machine reading 7'])
+  // nothing, a series with no figure, two of one machine, at All
+  assert.deepEqual(plant('desk-a', 22, 'B', () => []), ['GPU heat and power B at Machine desk-a answers 0 series of desk-a, not 1'])
+  assert.deepEqual(plant('.*', 19, 'C', s => s.map(x => ({ ...x, values: [] }))), ['Memory C at All: the series of desk-a holds no figure', 'Memory C at All: the series of desk-b holds no figure'])
+  assert.deepEqual(plant('.*', 21, 'B', s => [...s, s[0]]), ['GPU B at All answers 2 series of desk-a, not 1'])
+  // an error, a variable left, a target gone
+  assert.deepEqual(plant('.*', 21, 'A', s => s, { error: 'bad_data: parse error' }), ['GPU A at All: bad_data: parse error'])
+  assert.deepEqual(plant('desk-a', 19, 'A', s => s, { unfilled: ['${machine:text}'] }), ['Memory A at Machine desk-a: ${machine:text} left unfilled'])
+  assert.deepEqual(machinesWrong('.*', rightAnswers('.*').filter(a => !(a.id === 22 && a.refId === 'B'))), ['GPU heat and power B at All: no such target'])
+  // Grafana's frames read apart: each frame's labels and its figures
+  assert.deepEqual(seriesOf({ frames: [{ schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number', labels: { instance: 'desk-a' } }] }, data: { values: [[1, 2], [6, null]] } }, { schema: { fields: [{ name: 'Time', type: 'time' }] }, data: { values: [[1]] } }] }), [{ labels: { instance: 'desk-a' }, values: [6] }, { labels: {}, values: [] }])
+  assert.deepEqual(seriesOf(undefined), [])
+})
+
+test("two machines is proved last, its figures posted to the check's own Prometheus once the machine proof has read this machine's alone", () => {
+  const script = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
+  const posted = script.indexOf('/api/v1/otlp/v1/metrics')
+  assert.ok(posted > script.indexOf("prove('machine', 'passed'"), 'after the machine proof')
+  assert.ok(posted < script.indexOf('finish(verdict(proofs))'))
+  assert.equal(script.lastIndexOf("prove('two machines'") > script.lastIndexOf("prove('machine'"), true)
+  assert.match(script, /await fetch\(`http:\/\/127\.0\.0\.1:\$\{cfg\.ports\.prometheus\}\/api\/v1\/otlp\/v1\/metrics`, \{ method: 'POST', headers: \{ 'content-type': 'application\/json' \}, body: JSON\.stringify\(twoMachinesBody\(\[at - 60000, at - 30000, at\]\)\)/)
+  // the panels read from the file, each Machine asked, every target judged, within 10 s
+  assert.match(script, /const overview = loadBoard\(join\(ROOT, 'grafana\/dashboards\/overview\.json'\), 'overview\.json'\)\n\s*const shape = machinePanelsWrong\(overview\)/)
+  assert.match(script, /for \(const machine of MACHINE_PICKS\) \{\n\s*const targets = machineTargets\(overview, machine\)/)
+  assert.match(script, /wrong\.push\(\.\.\.machinesWrong\(machine, answers\)\)/)
+  assert.match(script, /await asking\(pass, g => g\.wrong\.length === 0, 10000\)/)
+  assert.match(script, /if \(shape\.length\) prove\('two machines', 'failed', shape\.join\('; '\)\)/)
+  assert.match(script, /else if \(got\.error \|\| got\.wrong\.length\) prove\('two machines', 'failed', got\.error \|\| got\.wrong\.join\('; '\)\)\n\s*else prove\('two machines', 'passed', /)
+  assert.equal(script.match(/prove\('two machines', 'passed'/g).length, 1)
+})
+
 // --- each dashboard file, as Grafana provisioned it ---
 
 // What Grafana 13.3.1 answers at dashboardPath(<name>) for a file of grafana/dashboards it provisioned,
@@ -1096,5 +1240,152 @@ test("a page of another site gets no record from the tail, no Access-Control-All
   assert.match(script, /^ {2}const socket = \(url, headers, ms\) => new Promise\(done => \{\n {4}const req = request\(url, \{ headers: \{ Connection: 'Upgrade', [^\n]*, \.\.\.headers \} \}\)\n {4}const timer = setTimeout\(\(\) => req\.destroy\(new Error\(`no answer in \$\{ms\} ms`\)\), ms\)$/m)
   assert.match(script, /^ {6}setTimeout\(\(\) => \{ sock\.destroy\(\); done\(\{ status: res\.statusCode, frames, closed \}\) \}, ms\)$/m)
   assert.equal(script.match(/\bsocket\(/g)?.length, 3)
+  // Grafana Live's two sockets, each read for its own second, started before the tails and read after them
+  assert.match(script, /^ {2}const liveAt = Promise\.all\(\[socket\(`\$\{GRAFANA\}\/api\/live\/ws`, \{ Origin: FOREIGN\.origin \}, 1000\), socket\(`\$\{GRAFANA\}\/api\/live\/ws`, \{ Origin: GRAFANA \}, 1000\)\]\)$/m)
+  assert.ok(script.indexOf('const liveAt = ') < script.indexOf('const tails = await'), 'the Live sockets start before the tails')
+  assert.match(script, /^ {2}const \[foreign, own\] = await liveAt\n {2}const live = \{ foreign, own \}\n {2}const wrong = originWrong\(/m)
   assert.equal(script.match(/prove\(\s*['"`]another site['"`]/g)?.length, 2)
+})
+
+// --- how long each proof took, and how often a wait asks ---
+
+test('each proof holds the ms since the proof before it, the first since the check began, and with the time after the last they add up to the run', () => {
+  let t = 1000
+  const proofs = {}
+  const clock = proofClock(proofs, 1000, () => t)
+  t = 4200
+  assert.equal(clock.record('first', { status: 'passed', why: 'a' }), 3200)
+  assert.equal(clock.record('at once', { status: 'skipped', why: 'b' }), 0)
+  t = 65_700
+  assert.equal(clock.record('long', { status: 'failed', why: 'c' }), 61_500)
+  assert.deepEqual(proofs, { first: { status: 'passed', why: 'a', ms: 3200 }, 'at once': { status: 'skipped', why: 'b', ms: 0 }, long: { status: 'failed', why: 'c', ms: 61_500 } })
+  // afterMs reads the clock unless handed the instant
+  t = 70_000
+  assert.equal(clock.afterMs(), 4300)
+  assert.equal(clock.afterMs(71_000), 5300)
+  const sum = () => Object.values(proofs).reduce((n, p) => n + p.ms, 0)
+  assert.equal(sum() + clock.afterMs(), 70_000 - 1000)
+  // a proof written again adds its second span to its first, in its first place, so the sum holds
+  t = 72_000
+  assert.equal(clock.record('first', { status: 'failed', why: 'd' }), 6300)
+  assert.deepEqual(proofs.first, { status: 'failed', why: 'd', ms: 3200 + 6300 })
+  assert.deepEqual(Object.keys(proofs), ['first', 'at once', 'long'])
+  t = 80_000
+  assert.equal(sum() + clock.afterMs(), 80_000 - 1000)
+})
+
+test('a check\'s record holds each proof\'s ms, the seconds of the whole run and the ms after the last proof, which add up to it', () => {
+  let t = 0
+  const proofs = {}
+  const clock = proofClock(proofs, 0, () => t)
+  t = 41_250
+  clock.record('provisioned', { status: 'passed', why: 'all files' })
+  t = 160_900
+  clock.record('skyggn records', { status: 'passed', why: 'reached Loki' })
+  t = 161_000
+  clock.record('machine label', { status: 'seen', why: 'none' })
+  const r = timed(verdict(proofs), { began: 0, done: 176_499, clock })
+  assert.deepEqual(r, {
+    status: 'passed',
+    why: 'all files; reached Loki; none',
+    proofs: {
+      provisioned: { status: 'passed', why: 'all files', ms: 41_250 },
+      'skyggn records': { status: 'passed', why: 'reached Loki', ms: 119_650 },
+      'machine label': { status: 'seen', why: 'none', ms: 100 },
+    },
+    seconds: 176,
+    afterMs: 15_499,
+  })
+  assert.equal(Object.values(r.proofs).reduce((n, p) => n + p.ms, 0) + r.afterMs, 176_499)
+  assert.equal(Math.round((Object.values(r.proofs).reduce((n, p) => n + p.ms, 0) + r.afterMs) / 1000), r.seconds)
+  // the record goes through JSON as it is
+  assert.deepEqual(JSON.parse(JSON.stringify(r)), r)
+  // an end before any proof, a skip or an interrupt, carries seconds alone
+  assert.deepEqual(timed({ status: 'skipped', why: 'not in the cache' }, { began: 1000, done: 2600, clock }), { status: 'skipped', why: 'not in the cache', seconds: 2 })
+  // a proof line ends with its time in whole seconds
+  assert.equal(tookSaid(0), ' (0 s)')
+  assert.equal(tookSaid(499), ' (0 s)')
+  assert.equal(tookSaid(500), ' (1 s)')
+  assert.equal(tookSaid(119_650), ' (120 s)')
+})
+
+test('inOrder runs each item, at most so many at once, each started in order, and hands back the results in order', async () => {
+  const started = []
+  let under = 0
+  let most = 0
+  // the later an item, the sooner it ends: the results still come back in the items' order
+  const out = await inOrder([5, 4, 3, 2, 1, 0], 3, async (n, i) => {
+    started.push(i)
+    most = Math.max(most, ++under)
+    await new Promise(done => setTimeout(done, n * 5))
+    under--
+    return n * 10
+  })
+  assert.deepEqual(out, [50, 40, 30, 20, 10, 0])
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5])
+  assert.equal(most, 3)
+  assert.deepEqual(await inOrder([], 4, async () => 1), [])
+  assert.deepEqual(await inOrder(['a', 'b'], 9, async x => x.toUpperCase()), ['A', 'B'])
+  assert.deepEqual(await inOrder(new Set(['x']), 0, async x => x), ['x'], 'a limit below one still runs one at a time')
+  await assert.rejects(inOrder([1, 2], 2, async n => { if (n === 2) throw new Error('made-up refusal'); return n }), /made-up refusal/)
+})
+
+test('a dashboard\'s targets are asked ASKS_AT_ONCE at a time, and the answers are what one at a time would give', async () => {
+  assert.equal(ASKS_AT_ONCE, 4)
+  const answer = { frames: [{ schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number' }] }, data: { values: [[1], [3]] } }] }
+  for (const file of readdirSync(new URL('../../grafana/dashboards/', import.meta.url)).filter(f => f.endsWith('.json'))) {
+    const real = dashboard(file.replace(/\.json$/, ''))
+    let under = 0
+    let most = 0
+    const sent = []
+    // the later a target is asked, the sooner it is answered: the targets' order is kept all the same
+    const r = await askDashboard(real, 's1', async target => {
+      sent.push(target.refId)
+      most = Math.max(most, ++under)
+      await new Promise(done => setTimeout(done, Math.max(0, 8 - sent.length)))
+      under--
+      return { error: '', result: answer }
+    })
+    const one = await askDashboard(real, 's1', async () => ({ error: '', result: answer }))
+    assert.deepEqual(r, one, real.name)
+    if (r.answers.length >= ASKS_AT_ONCE) assert.equal(most, ASKS_AT_ONCE, real.name)
+    assert.deepEqual(r.answers.map(a => a.refId), sent, real.name)
+  }
+})
+
+// The check run for a skip: a copy of the program in a root of the test's own, so its record goes to
+// that root's .ci and never to this folder's, with no tmux and no claude on its PATH.
+test('a skipped Grafana check leaves nothing in the temporary folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-grafana-check-spec-'))
+  try {
+    const root = join(dir, 'root')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    copyFileSync(fileURLToPath(new URL('../grafana-check.mjs', import.meta.url)), join(root, 'scripts', 'grafana-check.mjs'))
+    symlinkSync(fileURLToPath(new URL('../lib', import.meta.url)), join(root, 'scripts', 'lib'))
+    const env = cleanEnv(dir)
+    const r = spawnSync(process.execPath, [join(root, 'scripts', 'grafana-check.mjs')], { encoding: 'utf8', timeout: 60_000, env })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^grafana check: skipped: tmux is not installed \(\d+ s\)$/m)
+    assert.equal(JSON.parse(readFileSync(join(root, '.ci', 'grafana.json'), 'utf8')).status, 'skipped')
+    assert.deepEqual(readdirSync(env.TMPDIR), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the Grafana check times each proof, writes the record through timed, and asks every POLL_MS', () => {
+  const script = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
+  assert.equal(POLL_MS, 500)
+  // every proof goes through the clock, and its line ends with its time
+  assert.equal(script.split('const ms = clock.record(name, { status, why })').length - 1, 1)
+  assert.equal(script.split("console.log(`${status.padEnd(7)} ${name}: ${why.split('\\n')[0]}${tookSaid(ms)}`)").length - 1, 1)
+  assert.doesNotMatch(script, /\bproofs(\[[^\]]+\]|\.\w+)\s*=(?!=)|Object\.assign\(proofs/)
+  assert.match(script, /^const began = Date\.now\(\)$/m)
+  assert.match(script, /^const clock = proofClock\(proofs, began\)$/m)
+  assert.equal(script.split('r = timed(r, { began, done: Date.now(), clock })').length - 1, 1)
+  assert.ok(script.indexOf('r = timed(r,') < script.indexOf("writeFileSync(join(OUT, 'grafana.json')"), 'the record is timed before it is written')
+  assert.ok(script.indexOf('stackDown()\n') < script.indexOf('r = timed(r,'), 'the stack\'s end is in afterMs')
+  // the poll waits POLL_MS, and nothing waits 2 s between asks
+  assert.match(script, /async function asking\(ask, test, ms\) \{\n(?: {4}.*\n| {2}.*\n)*? {4}await wait\(POLL_MS\)\n {2}\}\n\}/)
+  assert.doesNotMatch(script, /wait\(2000\)/)
 })

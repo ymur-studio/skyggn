@@ -278,12 +278,12 @@ async function until(check, ms = 5000) {
 
 function poller(dir, port, path) {
   const pidFile = join(dir, 'gpu.pid')
-  const log = join(dir, 'gpu.log')
   let out = ''
   const child = spawn(process.execPath, [POLLER, '--port', String(port), '--pid-file', pidFile, '--every', '100'], {
     env: callerEnv({ PATH: path }), stdio: ['ignore', 'pipe', 'pipe'],
   })
-  child.stdout.on('data', d => { out += d; writeFileSync(log, out) })
+  // kept in memory alone: output still in the pipe when a test kills the poller arrives after its folder is gone
+  child.stdout.on('data', d => { out += d })
   writeFileSync(pidFile, `${child.pid}\n`)
   return { child, pidFile, out: () => out, exited: new Promise(done => child.on('exit', code => done(code))) }
 }

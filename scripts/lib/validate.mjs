@@ -41,20 +41,39 @@ export function stateOf(log) {
   return { reads: keys('reads'), writes: keys('writes') }
 }
 
-// The warnings validate gives, from its report as data (`claude plugin validate --json`), each as one line of text:
+// The warnings validate gives, from its report as data (`claude plugin validate --json <file>`), each as one line of text:
 // every error and warning of the manifest and of each file it read, each gating hook it lists without a `.catch`,
-// its hosts not declared, and each of the plugin directory's findings. A list on a file that this reader does not
-// know counts too, item by item, so a build that adds one fails the check until the list is read here. Notes, a
-// module's uses and the advice are not warnings. The text validate prints is not read: its marks change with the
-// terminal (`❯` in one, `>` in another). Throws on a report with no manifest or no contents list, so a report of another
+// its hosts not declared, each of the plugin directory's findings, what the mod provides beyond its one module,
+// hooks/register.tsx (or that module missing), and each item of what runs beside it. A list on a file, or of what
+// it provides or runs, that this reader does not know counts too, item by item, so a build that adds one fails the
+// check until the list is read here. Notes, a module's uses and the advice are not warnings. The text validate
+// prints is not read: its marks change with the terminal (`❯` in one, `>` in another).
+// `kind` is the manifest the report must be of: `plugin` (.claude-plugin/plugin.json) or `marketplace`
+// (.claude-plugin/marketplace.json, which provides nothing itself). Throws on a report with no manifest or no
+// contents list, of another kind, or with a key at its top that this reader does not know, so a report of another
 // shape fails the check and never reads as no warnings.
 const NOT_WARNINGS = new Set(['file', 'type', 'notes', 'modules'])
-export function warningsOf(report) {
+const TOP = new Set(['success', 'strict', 'target', 'manifest', 'contents', 'provides', 'hosts', 'runs', 'advice', 'directory'])
+const MODULE = 'hooks/register.tsx'
+export function warningsOf(report, kind = 'plugin') {
   const json = typeof report === 'string' ? JSON.parse(report) : report
   if (!json || typeof json.manifest !== 'object' || json.manifest === null || Array.isArray(json.manifest) || !Array.isArray(json.contents)) {
     throw new Error('not a report of claude plugin validate --json: it has no manifest or no contents')
   }
-  const root = String(json.target ?? '').replace(/\.claude-plugin\/plugin\.json$/, '')
+  const unknown = Object.keys(json).filter(key => !TOP.has(key))
+  if (unknown.length) throw new Error(`not a report this reader knows: its top holds ${unknown.join(', ')}`)
+  if (json.manifest.type !== kind) throw new Error(`not a report of the ${kind} manifest: its manifest is of type ${JSON.stringify(json.manifest.type)}`)
+  // An older build has no provides or runs; a marketplace's provides is null, and so are its runs when validate
+  // fails. Anything else is an object of lists.
+  for (const name of ['provides', 'runs']) {
+    const section = json[name]
+    if (section === undefined || (section === null && kind === 'marketplace')) continue
+    if (section === null || typeof section !== 'object' || Array.isArray(section)) throw new Error(`not a report of claude plugin validate --json: ${name} is no object`)
+    for (const [list, items] of Object.entries(section)) {
+      if (!Array.isArray(items)) throw new Error(`not a report of claude plugin validate --json: ${name} holds ${list} as no list`)
+    }
+  }
+  const root = String(json.target ?? '').replace(/\.claude-plugin\/(plugin|marketplace)\.json$/, '')
   const out = []
   for (const part of [json.manifest, ...json.contents]) {
     const file = String(part.file ?? '')
@@ -84,6 +103,21 @@ export function warningsOf(report) {
   }
   for (const item of json.directory?.undecided ?? []) out.push(`directory undecided: ${textOf(item)}`)
   if (json.directory?.failure) out.push(`directory failure: ${textOf(json.directory.failure)}`)
+  // What the mod provides: its one module, and nothing else; a marketplace provides nothing.
+  for (const [list, items] of Object.entries(json.provides ?? {})) {
+    const named = items.map(item => (typeof item === 'string' ? item : item?.path ?? item?.name ?? JSON.stringify(item)))
+    // each wanted name matches one item at most, so a module named twice is a warning
+    const left = list === 'modules' && kind === 'plugin' ? [MODULE] : []
+    for (const n of named) {
+      const at = left.indexOf(n)
+      if (at < 0) out.push(`provides ${list}: ${n}`)
+      else left.splice(at, 1)
+    }
+    for (const w of left) out.push(`provides ${list}: ${w} is missing`)
+  }
+  if (json.provides && kind === 'plugin' && !('modules' in json.provides)) out.push(`provides modules: ${MODULE} is missing`)
+  // What runs beside it: every list empty.
+  for (const [list, items] of Object.entries(json.runs ?? {})) for (const item of items) out.push(`runs ${list}: ${textOf(item)}`)
   return out
 }
 

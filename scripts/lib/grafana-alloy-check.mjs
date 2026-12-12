@@ -810,8 +810,8 @@ export function strays(seen, cache) {
 // A command the check runs holds its own process still (spawnSync), and its stand-in remotes with
 // it: a request sent to one meanwhile is seen only once the command is back. If a stand-in's mode
 // changes before the loop has turned, that request meets the new mode and not the one it was sent
-// under (seen once: what the outgoing Alloy sent to a remote that was away was taken as if the
-// remote were back, and read as a leak). Names each place in a check's source where a stand-in's
+// under (so what the outgoing Alloy sent to a remote that was away can be taken as if the remote
+// were back, and read as a leak). Names each place in a check's source where a stand-in's
 // mode changes after a command with no `await` between the two. Pure.
 export function modeAfterCommand(source) {
   const lines = source.split('\n')
@@ -987,8 +987,8 @@ const isId = v => typeof v === 'string' && v.length > 0 && !/^0+$/.test(v)
 // The agent ids: no list without agents sends one.
 export const AGENT_IDS = ['agent_id', 'parent_agent_id', 'gen_ai.conversation.id']
 // The record fields the rebuild of each resource leaves behind, which no list sends: [kind, field,
-// the words a fault names it by] (seen on Alloy 1.22.0: a resource's dropped count did not reach the
-// remote). Its entity refs are judged apart, before these. Held to the contract by literalsWrong.
+// the words a fault names it by] (with the stack's Alloy, 1.22.0, a resource's dropped count does not
+// reach the remote). Its entity refs are judged apart, before these. Held to the contract by literalsWrong.
 export const REBUILT_AWAY = [['resource', 'dropped_attributes_count', "a resource's dropped count"]]
 // Each record kind at a remote (`<signal> of <service>`) that carries a field of REBUILT_AWAY, with
 // the field's words: [] when none does.
@@ -1796,3 +1796,138 @@ export function labelPartsWrong(parts, byMark) {
   }
   return wrong.join('; ')
 }
+
+// --- Alloy alone: the stores off ---
+
+// How Alloy alone runs, in the check's own words, apart from the command's: the one file in the
+// rendered folder, and what it is started with beside every Alloy's flags (no profiling pages, and
+// no support bundle, which would gather what Alloy's own page shows: the remote, the user and the
+// label, never the token).
+export const ALONE_FILE = 'alone.alloy'
+export const ALONE_FLAGS = ['--server.http.enable-pprof=false', '--server.http.disable-support-bundle']
+// The folders the stores and Grafana keep their data in under the data folder, and the variables a
+// config names a store by: none of either with the stores off.
+export const STORE_FOLDERS = ['grafana', 'loki', 'prometheus', 'tempo']
+export const STORE_VARIABLE = /SKYGGN_GRAFANA_(PROMETHEUS|LOKI|TEMPO)_/
+// The pages Alloy serves a profile on when profiling is on, and its support bundle's.
+export const PROFILE_PATHS = ['/debug/pprof/', '/debug/pprof/heap', '/debug/pprof/goroutine?debug=1', '/debug/pprof/cmdline']
+export const SUPPORT_PATH = '/-/support?duration=1'
+
+// What the check posts to Alloy alone's door, each kept as the tee keeps a request ({ path,
+// headers, body }): a shaped tick carrying identity on every part (shapedIdentityTick), the extras
+// and the plants, so a record of every group is there, the word in a person's words, and fields no
+// list lets go.
+export function aloneCapture(word, at) {
+  const docs = [...Object.entries(shapedIdentityTick('alone-0', at)), ...Object.entries(extras(word, at)), ...Object.entries(plants(word, at))]
+  return docs.map(([path, doc]) => ({ path, headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify(doc)) }))
+}
+
+// Each made-up identity value (IDENTITY_ATTRS) found anywhere in what a remote got, as
+// `<value> in <place>`: none goes, whatever key it came under.
+export const identityValuesAt = bodies => IDENTITY_ATTRS.flatMap(([, v]) => wordAt(bodies, v).map(w => `${v} in ${w}`))
+
+// Whether an address of /proc's tables is loopback: 127.0.0.0/8, ::1 or ::ffff:127.x. The unset
+// address (listening on every interface) is not.
+function loopbackHex(hex) {
+  if (hex.length === 8) return Buffer.from(hex, 'hex').reverse()[0] === 127
+  const b = Buffer.concat(hex.match(/.{8}/g).map(w => Buffer.from(w, 'hex').reverse()))
+  if (b.subarray(0, 15).every(x => x === 0) && b[15] === 1) return true
+  return b.subarray(0, 10).every(x => x === 0) && b[10] === 0xff && b[11] === 0xff && b[12] === 127
+}
+// Every socket of a process (its fds' inodes) in the text of /proc/<pid>/net/tcp, tcp6, udp and
+// udp6: how many, and each that is not on loopback, its near end not loopback (one listening on
+// every interface among them) or its far end neither loopback nor unset.
+export function loopbackWrong(tables, inodes) {
+  const mine = new Set(inodes.map(String))
+  const out = []
+  let count = 0
+  for (const table of tables) {
+    for (const line of table.split('\n').slice(1)) {
+      const col = line.trim().split(/\s+/)
+      if (col.length < 10 || !mine.has(col[9])) continue
+      count++
+      const [near, nearPort] = col[1].split(':')
+      const [far, farPort] = col[2].split(':')
+      if (!loopbackHex(near)) out.push(`${/^0+$/.test(near) ? 'every interface' : hexAddress(near)}:${parseInt(nearPort, 16)}${col[3] === '0A' ? ' (listening)' : ''}`)
+      else if (!/^0+$/.test(far) && !loopbackHex(far)) out.push(`${hexAddress(far)}:${parseInt(farPort, 16)}`)
+    }
+  }
+  return { count, wrong: out }
+}
+
+// Whether a page Alloy alone must not serve is shut: '' when it is, else what it serves. `page` and
+// `none` (the answer to a path that does not exist) are { status, body } or { error }. With profiling
+// off, Alloy 1.22.0 answers a profiling path as any path it does not know, 200 with its own UI's
+// page: shut is not a 2xx, or the very bytes and status of a path that does not exist; a profiling
+// index under any status is open, and so is no answer.
+export function pageOpen(page, none) {
+  if (page.error) return `${page.path} did not answer (${page.error})`
+  const body = Buffer.from(page.body ?? '')
+  if (/goroutine\?debug=/.test(body.toString('utf8'))) return `${page.path} answers ${page.status} with a profiling index`
+  if (page.status < 200 || page.status > 299) return ''
+  if (!none.error && none.status === page.status && Buffer.from(none.body ?? '').equals(body)) return ''
+  return `${page.path} answers ${page.status} with ${body.length} bytes, not the page of a path that does not exist`
+}
+// The support bundle refused: '' when its page answers with no 2xx, else what it answers.
+export const supportOpen = page => (page.error ? `${page.path} did not answer (${page.error})` : page.status >= 200 && page.status <= 299 ? `${page.path} answers ${page.status}` : '')
+
+// status --json with the stores off (`doc`: its document), against the list, the label and the queue
+// Alloy alone runs with: '' when it is the alone shape, else the first thing off.
+export function aloneStatusWrong(doc, { list, label, queue }) {
+  if (!doc || typeof doc !== 'object') return 'status --json printed no document'
+  const s = doc.services ?? []
+  const said = JSON.stringify
+  if (doc.stores !== 'off') return `status --json says stores ${said(doc.stores)}, not "off"`
+  if (s.length !== 1 || s[0].service !== 'otelcol' || s[0].shown !== 'alloy alone' || s[0].up !== true || s[0].whose !== 'this') return `status --json's services are ${said(s.map(x => ({ service: x.service, shown: x.shown, up: x.up, whose: x.whose })))}, not alloy alone up, this command's`
+  if (doc.data?.docker !== false || doc.data?.storesKept !== false) return `status --json's data is ${said(doc.data)}, not the native folder with no store's data kept`
+  if (doc.keeps !== null || doc.last !== null) return `status --json's keeps and last are ${said(doc.keeps)} and ${said(doc.last)}, not null`
+  if (said(doc.unlisted) !== '[]') return `status --json's unlisted is ${said(doc.unlisted)}, not []`
+  const f = doc.forward ?? {}
+  if (said(f.share) !== said(list) || said(f.running) !== said(list)) return `status --json's forward shares ${said(f.share)} and runs ${said(f.running)}, not ${said(list)}`
+  if (f.label !== label) return `status --json's forward label is ${said(f.label)}, not ${said(label)}`
+  if (f.where !== queue) return `status --json's queue is ${said(f.where)}, not ${queue}`
+  return ''
+}
+
+// Alloy alone as it runs (the check's reads of /proc, the data folder, the ports, Alloy's pages and
+// status --json): '' when it is as the stores off want it, else the first thing off.
+//   programs  [{ pid, exe }]: the programs of the stack's cache whose command line names the run's folder
+//   pid, alloy  the collector's pid as the command recorded it, and the cache's Alloy program
+//   args, env  its arguments and its environment ({ name: value }); file  the file it must run
+//   conf, entries  what <data>/conf-alloy holds, and the data folder
+//   text  the file's text; machine  whether the group machine is shared
+//   busy  each store port that listens; sockets  loopbackWrong's answer
+//   profiles, none, support  the pages (pageOpen, supportOpen)
+//   doc, list, label  status --json and what it must say; queue, toQueue, queueHere  the queue Alloy
+//   was handed, the one --to names for the same address, user and list, and whether it is on disk
+export function aloneRunWrong(f) {
+  const names = f.programs.map(p => `${p.exe} (pid ${p.pid})`).join(', ') || 'none'
+  if (f.programs.length !== 1 || f.programs[0].pid !== f.pid) return `the programs of the cache that run from the run's folder are ${names}, not one alloy (pid ${f.pid})`
+  if (f.programs[0].exe !== f.alloy) return `the one program is ${f.programs[0].exe}, not ${f.alloy}`
+  if (f.args[1] !== 'run' || f.args[2] !== f.file) return `alloy runs ${f.args.slice(1, 3).join(' ') || 'nothing'}, not run ${f.file}`
+  const flags = ALONE_FLAGS.filter(a => !f.args.includes(a))
+  if (flags.length) return `alloy was started without ${flags.join(', ')}: ${f.args.slice(1).join(' ')}`
+  if (JSON.stringify(f.conf) !== JSON.stringify([ALONE_FILE])) return `the rendered folder holds ${f.conf.join(', ') || 'nothing'}, not ${ALONE_FILE} alone`
+  const stores = f.entries.filter(e => STORE_FOLDERS.includes(e))
+  if (stores.length) return `the data folder holds ${stores.join(', ')} with the stores off`
+  if (STORE_VARIABLE.test(f.text)) return `${ALONE_FILE} names a store: ${f.text.match(STORE_VARIABLE)[0]}`
+  const vars = Object.keys(f.env).filter(k => STORE_VARIABLE.test(k))
+  if (vars.length) return `alloy's environment names a store: ${vars.join(', ')}`
+  const machine = f.machine ? 'on' : 'off'
+  if (f.env.SKYGGN_GRAFANA_MACHINE !== machine) return `alloy's environment says SKYGGN_GRAFANA_MACHINE=${f.env.SKYGGN_GRAFANA_MACHINE ?? '(none)'}, not ${machine}, with machine ${f.machine ? '' : 'not '}shared`
+  if (f.busy.length) return `a store's port listens with the stores off: ${f.busy.join(', ')}`
+  if (!f.sockets.count) return "alloy's sockets could not be read"
+  if (f.sockets.wrong.length) return `alloy holds a socket that is not on loopback: ${f.sockets.wrong.join(', ')}`
+  const open = f.profiles.map(p => pageOpen(p, f.none)).filter(Boolean)
+  if (open.length) return `alloy serves a profile: ${open.join('; ')}`
+  const support = supportOpen(f.support)
+  if (support) return `alloy's support bundle is not refused: ${support}`
+  const status = aloneStatusWrong(f.doc, { list: f.list, label: f.label, queue: f.queue })
+  if (status) return status
+  if (!f.queue || f.queue !== f.toQueue) return `alloy alone queues in ${f.queue || 'no folder'}, not ${f.toQueue}, the queue --to has for this address, user and list`
+  if (!f.queueHere) return `the queue ${f.queue} is not on disk`
+  return ''
+}
+
+// The places that hold any of `texts`, by name (`places`: { name: text }).
+export const heldIn = (places, texts) => Object.entries(places).filter(([, text]) => texts.some(t => t && String(text).includes(t))).map(([where]) => where)

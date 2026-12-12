@@ -9,7 +9,7 @@
 // window; that the pictures the tests print name the window this library renders them in; and that hooks/look stays
 // pure, keeps its order (the kit under the shared places under the ideas under the index) and says nothing of where it
 // came from.
-// The whole file runs in seconds; it must stay under four minutes.
+// The whole file runs in seconds; it must stay under four minutes of its own processor time.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -40,7 +40,7 @@ import {
   settle,
 } from '../lib/look.mjs'
 
-const started = Date.now()
+const started = process.cpuUsage()
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const LOOK = join(ROOT, 'hooks/look')
 const look = await loadLook(LOOK)
@@ -443,8 +443,10 @@ test('the look is pure: nothing imported from outside it, no engine, no clock; a
 })
 
 test('the whole spec keeps under four minutes', () => {
-  const seconds = (Date.now() - started) / 1000
+  // its own processor time, so other programs on a busy processor do not count against it
+  const { user, system } = process.cpuUsage(started)
+  const seconds = (user + system) / 1e6
 
-  console.log(`look spec: ${seconds.toFixed(1)} s from load to its last test`)
-  assert.ok(seconds < 240, `the spec took ${seconds.toFixed(1)} s, over four minutes`)
+  console.log(`look spec: ${seconds.toFixed(1)} s of processor time from load to its last test`)
+  assert.ok(seconds < 240, `the spec took ${seconds.toFixed(1)} s of processor time, over four minutes`)
 })

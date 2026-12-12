@@ -64,9 +64,7 @@ async function prove(name, blocks, body) {
   let result
   try {
     session = live = await startSession(ROOT, model.answer, FLAGS)
-    await session.type('/skyggn')
-    await session.until(s => /No agents yet|skyggn/.test(s), 10000, 'the pane')
-    await wait(800)
+    await session.openPane()
     await session.type('go')
     result = await body(session, model.state)
   } catch (err) {

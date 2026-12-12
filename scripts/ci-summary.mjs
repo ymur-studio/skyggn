@@ -1,22 +1,40 @@
 #!/usr/bin/env node
 // Reads what scripts/ci.sh left in .ci/ and prints the summary. Exits 1 on any failure.
 // Given a folder, it reads that one instead: its spec runs it on folders made up for each case.
+// With --part commit it reads the commit part's stages alone, since the build part did not run.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { STEPS, surfacesOf } from '../hooks/scenarios.ts'
-import { agentsStage, classifySteps, parseTestLog, summarize } from './lib/summary.mjs'
+import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
 
-const CI = process.argv[2] || join(dirname(fileURLToPath(import.meta.url)), '../.ci')
+const args = process.argv.slice(2)
+const at = args.indexOf('--part')
+const part = at < 0 ? 'all' : args[at + 1]
+if (at >= 0) args.splice(at, 2)
+if (!['all', 'build', 'commit'].includes(part)) {
+  console.error(`--part is all, build or commit, not ${part ?? 'nothing'}`)
+  process.exit(2)
+}
+const CI = args[0] || join(dirname(fileURLToPath(import.meta.url)), '../.ci')
 const json = (name, fallback) => (existsSync(join(CI, name)) ? JSON.parse(readFileSync(join(CI, name), 'utf8')) : fallback)
 const log = existsSync(join(CI, 'test.log')) ? readFileSync(join(CI, 'test.log'), 'utf8') : ''
 
-const { results, totals } = parseTestLog(log)
-const stages = readFileSync(join(CI, 'stages.tsv'), 'utf8').trim().split('\n').map(line => {
+// each spec test the script specs skipped, named with its reason (specs.log, as node wrote it)
+const specsLog = existsSync(join(CI, 'specs.log')) ? readFileSync(join(CI, 'specs.log'), 'utf8') : undefined
+const written = withSpecSkips(readFileSync(join(CI, 'stages.tsv'), 'utf8').split('\n').filter(Boolean).map(line => {
   const [name, status, why] = line.split('\t')
   return { name, status, why: why ?? '' }
-})
+}), specsLog)
+if (part === 'commit') {
+  const { ok, text } = commitSummary(written)
+  console.log(text)
+  process.exit(ok ? 0 : 1)
+}
+// every line a run writes, a missing one as failed: did not run
+const stages = withRequired(written, RUN_STAGES)
+const { results, totals } = parseTestLog(log)
 const visual = json('visual.json', { status: 'failed', why: 'did not run', images: [] })
 const terminal = json('terminal.json', { status: 'failed', why: 'did not run' })
 const unapproved = visual.images.filter(i => i.status === 'skipped').length

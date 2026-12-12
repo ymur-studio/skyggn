@@ -6,17 +6,19 @@
 // and a model that answers on cue, so these are no steps of the walkthrough. Costs no tokens:
 // the fake key can't reach a paid API.
 //
-//   node scripts/workflow-check.mjs             every session, side by side, into .ci/workflows.json
+//   node scripts/workflow-check.mjs             every session, as many at a time as the machine carries
+//                                               (atOnce), into .ci/workflows.json
 //   node scripts/workflow-check.mjs <session>   that one alone, its proof on the last line it prints
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { MAIN, fakeModel, launchWorkflow } from './lib/agents.mjs'
 import { markOf, openTasksFold } from './lib/background.mjs'
-import { startSession, toolsMissing, wait } from './lib/session.mjs'
-import { NAME, OTHER, SESSIONS, STALL_MS, launchOf, outcome, pickedOn, runRow, scriptOf, worker } from './lib/workflows.mjs'
+import { PRESS_MS, SHORT_PRESS_MS, paneOf, startSession, toolsMissing, wait } from './lib/session.mjs'
+import { NAME, OTHER, SESSIONS, STALL_MS, WORKFLOWS, atOnce, inTurns, launchOf, outcome, pickedOn, runRow, scriptOf, worker, workflowsScreen } from './lib/workflows.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 const ROOT = join(dirname(SELF), '..')
@@ -27,26 +29,16 @@ const LIMIT_MS = 180000
 const only = process.argv[2]
 mkdirSync(OUT, { recursive: true })
 
-const pane = screen => screen.split('\n').map(line => line.slice(line.indexOf('│') + 1)).join('\n')
+const pane = paneOf
 const reads = (row, mark, control) => row?.mark === mark && row.control === control
 const WHERE = { screen: '/workflows', pane: 'the pane' }
 const BOTH = ['one', 'two']
 
-// A press can land between redraws, so it is repeated until the screen answers.
-async function pressUntil(s, words, shown, what) {
-  for (let i = 0; i < 5; i++) {
-    await s.clickText(words)
-    await wait(1200)
-    if (shown(s.capture())) return
-  }
-  throw new Error(`pressing ${words} never showed ${what}`)
-}
-
 // A workflow's row opened by a click on its mark and name, so its one control stands under it and is
-// read with the row: the folded row carries none.
-async function openRow(s, name) {
+// read with the row: the folded row carries none. `ms` bounds the press (pressUntil).
+async function openRow(s, name, ms = PRESS_MS) {
   await s.until(x => runRow(x, name) !== null, 40000, `${name}'s row`)
-  await pressUntil(s, `⟁ ${name.slice(0, 4)}`, x => runRow(x, name)?.isOpen === true, `${name}'s row opened`)
+  await s.press(`⟁ ${name.slice(0, 4)}`, x => runRow(x, name)?.isOpen === true, `${name}'s row opened`, { lost: x => runRow(x, name)?.isOpen === false, ms })
 }
 
 // Watches the screen until `isOver`, a look every 300 ms. Each look must pass `holds`. One that
@@ -79,36 +71,77 @@ async function untilTriedAgain(s, model) {
   if (!reads(runRow(s.capture(), NAME), '●', 'stop all')) throw new Error(`with both second tries at work, the row did not read ● with stop all. Screen:\n${s.capture()}`)
 }
 
+// How long Claude Code's own workflows screen is given to open, or to show what a key did there.
+const SCREEN_MS = 30000
+
+// What the screen plainly shows (workflowsScreen): a look that shows the workflows screen open, or
+// two looks a second apart that agree while the screen itself changed between them, which shows
+// Claude Code drawing and so reading its keys (a workflow at work ticks its seconds). A screen that
+// does neither in six looks, five seconds, or one that reads as none of the three, is null.
+async function plainly(s) {
+  let shot = s.capture()
+  let before = workflowsScreen(shot)
+  for (let looks = 0; looks < 5; looks++) {
+    await wait(1000)
+    const next = s.capture()
+    const now = workflowsScreen(next)
+    if (now === 'open' || (now === before && next !== shot)) return now
+    before = now
+    shot = next
+  }
+  return null
+}
+
+// Claude Code's own workflows screen, opened by typing its line. The typed line is made again only
+// once it plainly did not land: Enter alone while the prompt still holds the line, the line again at
+// an empty prompt with no such screen. A screen that opens late takes the keys typed into it (on its
+// list `s` saves and Enter opens the picked workflow, on a workflow's own screen `r` starts an agent
+// again), so the move is made only on what plainly shows, at once after its second look.
+async function openWorkflows(s) {
+  const open = x => workflowsScreen(x) === 'open'
+  await s.type(WORKFLOWS)
+  try {
+    await s.until(open, SCREEN_MS, 'Claude Code\'s own workflows screen')
+    return
+  } catch {}
+  const shows = await plainly(s)
+  if (shows === 'open') return
+  if (shows === 'typed') s.keys('Enter')
+  else if (shows === 'gone') await s.type(WORKFLOWS)
+  else throw new Error(`Claude Code's own workflows screen did not open, and the screen did not plainly show an empty prompt or ${WORKFLOWS} in it. Screen:\n${s.capture()}`)
+  try {
+    await s.until(open, SCREEN_MS, 'Claude Code\'s own workflows screen')
+  } catch {
+    throw new Error(`${WORKFLOWS} ${shows === 'typed' ? 'entered' : 'typed'} twice, and Claude Code's own workflows screen never opened. Last screen:\n${s.capture()}`)
+  }
+}
+
 // A stop from the pane, or from Claude Code's own /workflows screen. Where that lists more than one
 // workflow, the one named is picked first.
 async function stopFrom(s, where, name = NAME) {
   if (where === 'pane') {
-    await pressUntil(s, 'stop all', x => /yes, stop/.test(pane(x)), 'the question')
-    // The answer is pressed again only while the question still stands: one that has gone
-    // between the look and the press was answered.
-    for (let tries = 0; tries < 3 && /yes, stop/.test(pane(s.capture())); tries++) {
-      await s.clickText('yes, stop').catch(() => {})
-      await wait(1200)
-    }
+    await s.press('stop all', x => /yes, stop/.test(pane(x)), 'the question', { lost: x => pane(x).includes('[ stop all ]') })
+    await s.press('yes, stop', x => !/yes, stop/.test(pane(x)), 'the question answered', { lost: x => /yes, stop/.test(pane(x)) })
     return
   }
-  await s.type('/workflows')
-  await s.until(x => /x stop workflow|x to stop/.test(x), 10000, 'Claude Code\'s own workflows screen')
+  await openWorkflows(s)
   // The list says `x to stop`. A workflow's own screen says `x stop workflow`, and on newer
   // builds `x to stop workflow`.
   if (!/x to stop(?! workflow)/.test(s.capture())) {
     s.keys('x')
-    await s.until(x => /stopped/.test(x), 10000, 'the workflow to stop')
+    await s.until(x => /stopped/.test(x), SCREEN_MS, 'the workflow to stop')
     s.keys('Escape')
     return
   }
+  // A move is waited for until the screen shows it, and is made again only once it plainly did not land.
   for (let moves = 0; pickedOn(s.capture())?.name !== name; moves++) {
     if (moves > 4) throw new Error(`the workflows screen never picked ${name}. Screen:\n${s.capture()}`)
+    const from = pickedOn(s.capture())?.name
     s.keys('Down')
-    await wait(600)
+    await s.until(x => ![undefined, from].includes(pickedOn(x)?.name), PRESS_MS, 'the workflows screen to move down').catch(() => {})
   }
   s.keys('x')
-  await s.until(x => pickedOn(x)?.name === name && pickedOn(x)?.mark !== '●', 10000, `${name} to stop`)
+  await s.until(x => pickedOn(x)?.name === name && pickedOn(x)?.mark !== '●', SCREEN_MS, `${name} to stop`)
   s.keys('Escape')
 }
 
@@ -190,9 +223,11 @@ function stoppedWithShells(where) {
 }
 
 // A workflow whose script fails once its one agent has answered: only the engine's word of the
-// workflow's own end says so.
+// workflow's own end says so. Its agent naps five times, so the workflow is at work for about ten
+// seconds from its row on, and its row is opened with a short bound: a lost press is made again
+// while the row can still be seen at work.
 function failed() {
-  const model = fakeModel(launchOf(scriptOf({ fails: true })), { worker: worker({ naps: 2 }) })
+  const model = fakeModel(launchOf(scriptOf({ fails: true })), { worker: worker({ naps: 5 }) })
   const body = async s => {
     await s.until(x => reads(runRow(x, NAME), '●', 'stop all'), 40000, 'the workflow at work')
     await s.until(x => runRow(x, NAME)?.ended === 1 && reads(runRow(x, NAME), '✕', 'clear'), 30000, 'the row to read ✕ with clear')
@@ -200,7 +235,7 @@ function failed() {
     if (!reads(runRow(s.capture(), NAME), '✕', 'clear')) throw new Error(`the row did not stay ✕ with clear. Screen:\n${s.capture()}`)
     return 'a workflow whose script failed after its one agent had answered read ✕ with clear'
   }
-  return { model, body }
+  return { model, body, pressMs: SHORT_PRESS_MS }
 }
 
 // Two workflows at once, one stopped from /workflows. Then, for the ten seconds in which a loop no
@@ -296,14 +331,13 @@ const SESSION = {
 // One session, with the pane open, the workflow launched and its row opened. Whatever goes wrong
 // fails its proof, and the screen it failed on is kept in .ci.
 async function prove(name) {
-  const { model, body, tidy } = SESSION[name]()
+  const { model, body, tidy, pressMs } = SESSION[name]()
   let s
   try {
     s = await startSession(ROOT, model.answer, FLAGS)
-    await s.type('/skyggn')
-    await wait(1500)
+    await s.openPane()
     await s.type(`${MAIN} go`)
-    await openRow(s, NAME)
+    await openRow(s, NAME, pressMs)
     return { status: 'passed', why: await body(s) }
   } catch (err) {
     const why = String(err.message ?? err)
@@ -325,7 +359,8 @@ async function prove(name) {
 }
 
 // A session in a process of its own: its tmux server is named after its process, so sessions
-// side by side need one each. Its proof is the last line it prints.
+// side by side need one each. Its time limit counts from its own start. Its proof is the last line
+// it prints.
 function apart(name) {
   return new Promise(done => {
     const child = spawn(process.execPath, [SELF, name], { stdio: ['ignore', 'pipe', 'inherit'] })
@@ -347,7 +382,7 @@ function apart(name) {
         proof = { status: 'failed', why: 'its session ended without a result' }
       }
       console.log(`${String(proof.status).padEnd(7)} ${name}: ${proof.why}`)
-      done([name, proof])
+      done(proof)
     })
   })
 }
@@ -365,7 +400,7 @@ if (only) {
   process.exit(proof.status === 'failed' ? 1 : 0)
 }
 
-const result = missing ? { status: 'skipped', why: missing } : outcome(Object.fromEntries(await Promise.all(SESSIONS.map(apart))))
+const result = missing ? { status: 'skipped', why: missing } : outcome(await inTurns(SESSIONS, atOnce(availableParallelism()), apart))
 writeFileSync(join(OUT, 'workflows.json'), JSON.stringify(result, null, 2))
 console.log(`workflow check: ${result.status}${result.why ? `: ${result.why}` : ''}`)
 process.exit(result.status === 'failed' ? 1 : 0)

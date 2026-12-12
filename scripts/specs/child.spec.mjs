@@ -58,9 +58,10 @@ test('the hang that ignores SIGTERM is ended by SIGKILL, KILL_AFTER_MS after the
   try {
     const file = hangProgram(binOf(dir), 'hang', 'trap')
     const t0 = Date.now()
-    const r = await bounded(run(file, [], { env: cleanEnv(dir), ms: 300 }), 5000)
+    // its time is long enough for the hang to have its SIGTERM handler in place
+    const r = await bounded(run(file, [], { env: cleanEnv(dir), ms: 3000 }), 3000 + KILL_AFTER_MS + 2000)
     assert.equal(r.hung, undefined, 'run never returned')
-    assert.ok(Date.now() - t0 >= 300 + KILL_AFTER_MS - 100, `${Date.now() - t0} ms`)
+    assert.ok(Date.now() - t0 >= 3000 + KILL_AFTER_MS - 100, `${Date.now() - t0} ms`)
     assert.equal(r.signal, 'SIGKILL')
   } finally {
     endHangs(dir)
@@ -285,7 +286,7 @@ test('.gitattributes keeps the command and the shell scripts at LF line ends, wh
     const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }
     assert.equal(spawnSync('git', ['init', '-q', dir], { env }).status, 0)
     copyFileSync(join(ROOT, '.gitattributes'), join(dir, '.gitattributes'))
-    const files = ['scripts/grafana.mjs', 'scripts/lib/child.mjs', 'scripts/specs/fakes.mjs', 'scripts/ci.sh', 'scripts/run-tests.sh']
+    const files = ['scripts/grafana.mjs', 'scripts/lib/child.mjs', 'scripts/specs/fakes.mjs', 'scripts/ci.sh', 'scripts/ci-builds.sh', 'scripts/run-tests.sh', ...['lib', 'head', 'sessions', 'stack', 'tests', 'commit'].map(p => `scripts/ci/${p}.sh`)]
     const r = spawnSync('git', ['check-attr', 'text', 'eol', '--', ...files], { cwd: dir, env, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     for (const f of files) {

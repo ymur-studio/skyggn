@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { markOf, openTasksFold, tasksFold, verdict } from '../lib/background.mjs'
+import { pressUntil } from '../lib/session.mjs'
 
 // A real capture, cut down: a monitor's row turned □ at its first line, while the transcript
 // beside it shows the call that started it after a bullet.
@@ -64,29 +65,80 @@ test("the tasks' fold is read from under the tasks' heading, never the agents' l
   assert.equal(tasksFold('background tasks (2)\n  ▸ finished (2)  clear │◈ skyggn'), undefined)
 })
 
-test("the tasks' fold is opened by a press on its own line, and an open one is left alone", async () => {
-  const shut = paneScreen('  ▸ finished (2)  clear', 'background tasks (2)', '  ▸ finished (2)  clear')
-  const open = paneScreen('  ▸ finished (2)  clear', 'background tasks (2)', '  ▾ finished (2)  clear', '□ own shell a shell  3s')
-  const stub = screens => {
-    const clicks = []
-    let at = 0
-    return {
-      clicks,
-      click: async (column, row) => { clicks.push([column, row]); at = Math.min(at + 1, screens.length - 1) },
-      until: async (ok, _ms, what) => { if (!ok(screens[at])) throw new Error(`timed out waiting for ${what}`); return screens[at] },
-    }
+// A stand-in session over a pane whose tasks' fold a click opens: the press is the session's own,
+// pressUntil, with short bounds. A click opens the fold `drawMs` later, when `lands` says it takes;
+// with `gone`, the fold's line is gone from the pane once a click has come.
+const SHUT = paneScreen('  ▸ finished (2)  clear', 'background tasks (2)', '  ▸ finished (2)  clear')
+const OPEN = paneScreen('  ▸ finished (2)  clear', 'background tasks (2)', '  ▾ finished (2)  clear', '□ own shell a shell  3s')
+const GONE = paneScreen('  ▸ finished (2)  clear', 'background tasks (2)', '□ own shell a shell  3s')
+function foldSession({ start = SHUT, drawMs = 0, lands = () => true, gone = false } = {}) {
+  const clicks = []
+  const opened = []
+  const presses = []
+  const capture = () => {
+    if (gone && clicks.length) return GONE
+    if (start === OPEN) return OPEN
+    return opened.filter(at => Date.now() - at >= drawMs).length % 2 ? OPEN : SHUT
   }
-  const session = stub([shut, open])
-  assert.equal(await openTasksFold(session, 2), open)
+  return {
+    clicks,
+    presses,
+    capture,
+    click: async (column, row) => {
+      clicks.push([column, row])
+      if (lands(clicks.length)) opened.push(Date.now())
+    },
+    until: async (ok, ms, what) => {
+      const end = Date.now() + ms
+      for (;;) {
+        const screen = capture()
+        if (ok(screen)) return screen
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+        await new Promise(done => setTimeout(done, 10))
+      }
+    },
+    press: (words, shown, what, options) => {
+      presses.push({ words, ...options })
+      return pressUntil({ press: options.at, capture, shown, words, what, still: 0, ms: 300, every: 10, ...options })
+    },
+  }
+}
+
+test("the tasks' fold is opened by the session's press on its own line, and an open one is left alone", async () => {
+  const session = foldSession()
+  assert.equal(await openTasksFold(session, 2), OPEN)
   // the third screen row is the tasks' line: the agents' one of the same words, on the first row, is not pressed
-  assert.equal(session.clicks.length, 1)
-  assert.equal(session.clicks[0][1], 3)
-  assert.equal(session.clicks[0][0], [...shut.split('\n')[2].slice(0, shut.split('\n')[2].lastIndexOf('finished (2)'))].length + 2)
-  const already = stub([open])
-  assert.equal(await openTasksFold(already, 2), open)
-  assert.equal(already.clicks.length, 0)
+  assert.deepEqual(session.clicks, [[[...SHUT.split('\n')[2].slice(0, SHUT.split('\n')[2].lastIndexOf('finished (2)'))].length + 2, 3]])
+  // the press is the shared one, and says how a press that did not land leaves the screen: the fold shut
+  assert.equal(session.presses.length, 1)
+  assert.equal(session.presses[0].words, 'finished (2)')
+  assert.equal(session.presses[0].lost(SHUT), true)
+  assert.equal(session.presses[0].lost(OPEN), false)
+  assert.equal(session.presses[0].lost(GONE), false)
+  const already = foldSession({ start: OPEN })
+  assert.equal(await openTasksFold(already, 2), OPEN)
+  assert.deepEqual([already.clicks, already.presses], [[], []])
   // a fold that never holds the count asked for is a timeout that says so
-  await assert.rejects(openTasksFold(stub([shut]), 3), /the tasks' fold to hold 3/)
-  // and one that a press does not open says that
-  await assert.rejects(openTasksFold(stub([shut, shut]), 2), /the tasks' fold to open at a press/)
+  await assert.rejects(openTasksFold(foldSession(), 3, 100), /the tasks' fold to hold 3/)
+})
+
+test("a press on the tasks' fold that did not land is made again while the fold reads shut, and one whose fold went fails at once", async () => {
+  // the first click is lost: a second comes once the bound has passed, and opens it
+  const lost = foldSession({ lands: n => n === 2 })
+  const from = Date.now()
+  assert.equal(await openTasksFold(lost, 2), OPEN)
+  assert.equal(lost.clicks.length, 2)
+  assert.ok(Date.now() - from >= 300, 'clicked again before the bound')
+  // a late draw is waited for, not clicked over
+  const late = foldSession({ drawMs: 200 })
+  assert.equal(await openTasksFold(late, 2), OPEN)
+  assert.equal(late.clicks.length, 1)
+  // a fold no click opens fails at the last of its tries
+  const never = foldSession({ lands: () => false })
+  await assert.rejects(openTasksFold(never, 2), /^Error: pressing finished \(2\) never showed the tasks' fold to open at a press/)
+  assert.equal(never.clicks.length, 3)
+  // a pane whose fold line went at the click reads as neither open nor shut: no second click
+  const gone = foldSession({ gone: true, lands: () => false })
+  await assert.rejects(openTasksFold(gone, 2, 200), /showed neither the tasks' fold to open at a press nor the screen before the press/)
+  assert.equal(gone.clicks.length, 1)
 })

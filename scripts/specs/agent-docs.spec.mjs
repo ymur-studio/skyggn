@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
 const CORE = 'CLAUDE.md'
 const TOPICS = 'docs/agents'
-const MAX_LINES = 200 // CLAUDE.md stays under this many lines
+const MAX_LINES = 151 // CLAUDE.md stays under this many lines: 150 or fewer
 const MAX_LINE = 400 // and no line of it longer than a few sentences
 const LIMIT = 1200 // no file under hooks/ longer than this, unless CLAUDE.md lists it as an exception
 const EXCEPTIONS = '## Over the line limit'
@@ -43,7 +43,7 @@ const items = text => text.split('\n').reduce((all, line) => {
   return all
 }, [])
 
-test('CLAUDE.md is under 200 lines, none of them longer than a few sentences', () => {
+test('CLAUDE.md is 150 lines or fewer, none of them longer than a few sentences', () => {
   const lines = core().replace(/\n$/, '').split('\n')
   assert.ok(lines.length < MAX_LINES, `CLAUDE.md has ${lines.length} lines`)
   const long = lines.map((l, i) => [i + 1, [...l].length]).filter(([, n]) => n > MAX_LINE)
@@ -124,10 +124,71 @@ test('no file under hooks/ is over 1,200 lines unless CLAUDE.md lists it as an e
   for (const [f] of listed) assert.ok(existsSync(join(ROOT, f)) && statSync(join(ROOT, f)).isFile() && lineCount(f) > LIMIT, `${f} is listed under "${EXCEPTIONS}" but is not a file over ${LIMIT} lines`)
 })
 
+// --- every pointer between the agents' pages names a heading the page it names holds ---
+
+// A pointer between the agents' pages names the page in a code span, bare (`engine.md`) or by its path
+// (`docs/agents/engine.md`), and the heading in double quotes in the same sentence: `engine.md`, "Loads and reloads".
+// Each quoted heading of such a sentence, outside its code spans, that the page named does not hold, as file:line: what
+// is wrong; and a page so named that is no topic file. A name in capitals (`README.md`, `CLAUDE.md`) is no topic file's. The sentence runs from the code span to the next page named, or to a full stop, a semicolon or the line's end.
+export function headingPointersWrong(docs) {
+  const topic = name => Object.keys(docs).find(f => f.startsWith(`${TOPICS}/`) && f.split('/').pop() === name)
+  const headings = f => new Set(docs[f].split('\n').filter(l => /^#{1,6} /.test(l)).map(l => l.replace(/^#+ /, '').trim()))
+  const out = []
+  for (const [f, text] of Object.entries(docs)) {
+    text.split('\n').forEach((line, i) => {
+      const named = []
+      const plain = line.replace(/`([^`\n]+)`/g, (m, span) => {
+        const page = span.match(/^(?:docs\/agents\/)?([\w-]+\.md)$/)
+        if (!page || /^[A-Z]/.test(page[1])) return '``'
+        named.push(page[1])
+        return `\u0001${named.length - 1}\u0001`
+      })
+      for (const m of plain.matchAll(/\u0001(\d+)\u0001([^\u0001]*)/g)) {
+        const sentence = m[2].split(/[.;](?:\s|$)/)[0]
+        const quoted = [...sentence.matchAll(/"([^"]+)"/g)].map(q => q[1])
+        if (!quoted.length) continue
+        const page = topic(named[Number(m[1])])
+        if (!page) { out.push(`${f}:${i + 1}: ${named[Number(m[1])]} is no topic file under ${TOPICS}`); continue }
+        for (const h of quoted) if (!headings(page).has(h)) out.push(`${f}:${i + 1}: ${page} has no heading "${h}"`)
+      }
+    })
+  }
+  return out
+}
+
+test('every pointer between the agents\' pages, a page named in a code span and a heading in quotes, finds that heading', () => {
+  const docs = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
+  assert.deepEqual(headingPointersWrong(docs), [])
+  // presence: the pages point to one another in that form, a dozen times at least
+  const count = Object.values(docs).join('\n').match(/`(?:docs\/agents\/)?[a-z][\w-]*\.md`, "[^"]+"/g) ?? []
+  assert.ok(count.length >= 12, `${count.length} pointers`)
+})
+
+test('a pointer to a heading renamed or gone, or to a page that is no topic file, fails; a quote in code or in the next sentence is not read', () => {
+  const docs = { 'docs/agents/a.md': 'x\n\n## The store\n\n### Loads and reloads\n', 'CLAUDE.md': 'x\n' }
+  const at = text => headingPointersWrong({ ...docs, 'docs/agents/b.md': text })
+  // valid: the bare name and the path, a heading of any depth, two headings in one sentence, a quote in a code span or
+  // in the sentence after, a page named with no heading quoted
+  for (const valid of [
+    'As `a.md`, "The store" says.', 'As `docs/agents/a.md`, "Loads and reloads" says.', 'As `a.md`, "The store" and "Loads and reloads" say.',
+    'In `a.md`, never `x="y"`.', 'See `a.md`. Then "a quote of no heading".', 'It is in `a.md`; "a quote" after.', 'It is in `a.md`.', '`README.md` says "x".',
+  ]) assert.deepEqual(at(`${valid}\n`), [], valid)
+  // planted: a heading renamed, one of two gone, a page that is no topic file, a bare page named by the path's form
+  assert.deepEqual(at('x\nAs `a.md`, "The stores" says.\n'), ['docs/agents/b.md:2: docs/agents/a.md has no heading "The stores"'])
+  assert.deepEqual(at('As `a.md`, "The store" and "Reloads" say.\n'), ['docs/agents/b.md:1: docs/agents/a.md has no heading "Reloads"'])
+  assert.deepEqual(at('As `rules.md`, "The store" says.\n'), ['docs/agents/b.md:1: rules.md is no topic file under docs/agents'])
+  assert.deepEqual(at('As `docs/agents/c.md`, "The store" says.\n'), ['docs/agents/b.md:1: c.md is no topic file under docs/agents'])
+  // planted: a heading another page points to, renamed on the real pages
+  const real = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
+  const renamed = { ...real, 'docs/agents/engine.md': real['docs/agents/engine.md'].replace('\n### The bounds\n', '\n### The limits\n') }
+  assert.ok(real['docs/agents/engine.md'].includes('\n### The bounds\n'))
+  assert.ok(headingPointersWrong(renamed).some(m => /^docs\/agents\/pane\.md:\d+: docs\/agents\/engine\.md has no heading "The bounds"$/.test(m)), headingPointersWrong(renamed).join('\n'))
+})
+
 // --- every code name the agents' docs give is in the tree ---
 
-// Where a code name has to be found: the folders that hold the code, its types, tests and stack.
-const CODE_DIRS = ['hooks', 'types', 'scripts', 'tests', 'internal', 'cmd', 'grafana']
+// Where a code name has to be found: the folders that hold the code, its types, tests and stack, and the hosted workflow.
+const CODE_DIRS = ['hooks', 'types', 'scripts', 'tests', 'internal', 'cmd', 'grafana', '.github']
 // The names the docs give that are not skyggn's own text, each with where it lives.
 export const OUTSIDE_NAMES = {
   'run/identity': "a file in the stack's data folder, written at run time; the code joins it from `run` and `identity`",
@@ -135,11 +196,7 @@ export const OUTSIDE_NAMES = {
   '.ci/look/': "the CI stage's output folder for the look's pictures, ignored by git",
   isPromptCovered: "Claude Code's own API, in its types, which the mod's build reads from outside the repo",
   SvgProps: "Claude Code's own type, in its types, which the mod's build reads from outside the repo",
-  extractV2Inputs: "a function of Grafana's own code (13.3.1), which the docs name for how an import reads a v2 file",
-  TimelineChart: "a panel of Grafana's own code (13.3.1), which the docs name for how a state timeline draws",
-  nullInsertThreshold: "an option of Grafana's own code (13.3.1), which the docs name for how a state timeline draws",
   toMatchSnapshot: "a test API of other runners that the mod's sandbox does not have",
-  xAll: 'a made-up session id the doc gives to show what the inner label_replace reads as x, not a name of the code',
 }
 const EXT = 'md|mjs|cjs|js|ts|tsx|json|go|sh|ya?ml|txt|png|alloy|ini|toml|py|mod|sum'
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

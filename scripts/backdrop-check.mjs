@@ -14,7 +14,8 @@
 //   sets the theme again (a second clear finds one), and the store keeps the palette alone for the
 //   thread; at its own the same press sets nothing (read only once the set again was shown);
 // - print mode (-p), with the option and without: the same two answers, exit 0.
-// No error line on any screen, in any print run's output or in any debug log, and the pane's foot says
+// No error line on any screen, in any print run's output or in any debug log (but the engine's own
+// check of a native install: ENGINE_LINES in scripts/lib/backdrop-check.mjs), and the pane's foot says
 // the mod's version. On a build with no theme it starts a session and a print run with both options:
 // the session starts, the foot says the version, no error line, no store file, the probe finds no
 // theme; the result is then skipped, never passed, since no put-back is proved there.
@@ -91,18 +92,6 @@ const storeOf = config => {
 }
 const readLog = file => (existsSync(file) ? readFileSync(file, 'utf8') : '')
 
-// A press can land between two draws, so it is sent again, but only once the screen has had time to answer.
-async function pressUntil(session, words, shown, what) {
-  for (let tries = 1; ; tries++) {
-    await session.clickText(words)
-    try {
-      return await session.until(shown, 4000, what)
-    } catch (err) {
-      if (tries === 3) throw err
-    }
-  }
-}
-
 // The probe asked, and its answer number `n` read off the screen.
 async function ask(session, words, n) {
   await session.type(`/backdrop-probe ${words}`)
@@ -129,10 +118,9 @@ async function interactive(name, options, press) {
     screens.push(opened)
     run.foot = pane(opened).includes(`skyggn ${VERSION}`)
     if (press) {
-      await wait(800)
-      await pressUntil(session, '▸ look', s => /pane colors: [^▾▴\n]+ ▾/.test(pane(s)), 'the look fold to open')
-      await pressUntil(session, 'pane colors: ', s => /pane colors: [^▾▴\n]+ ▴/.test(pane(s)), "the palette's menu to open")
-      // A click on an open menu's option was not seen to land in tmux; the keys pick as a person's keys do,
+      await session.press('▸ look', s => /pane colors: [^▾▴\n]+ ▾/.test(pane(s)), 'the look fold to open', { lost: s => /^▸ look$/m.test(pane(s)) })
+      await session.press('pane colors: ', s => /pane colors: [^▾▴\n]+ ▴/.test(pane(s)), "the palette's menu to open", { lost: s => /pane colors: [^▾▴\n]+ ▾/.test(pane(s)) })
+      // A click on an open menu's option may not land in tmux; the keys pick as a person's keys do,
       // the menu holding the focus once a press opened it: one down from the default, then enter.
       await wait(500)
       session.keys('Down')

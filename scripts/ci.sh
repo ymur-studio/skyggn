@@ -5,155 +5,187 @@
 # SKYGGN_SKIP_TERMINAL=1 leaves the real claude checks out. They show as skipped, not passed.
 # SKYGGN_CLAUDE=<path> runs everything on another Claude Code build than the one on the PATH.
 # SKYGGN_ALT_CLAUDE=<path> names the second build the tests also run on: by default the Desktop
-# app's own, when it is there and differs. SKYGGN_ALT_CLAUDE=none leaves that out.
+# app's own, the newest by version under ~/.claude/remote/ccd-cli/, when it is there and differs.
+# SKYGGN_ALT_CLAUDE=none leaves that out; a name that is no program to run fails that stage.
 # Each build's tests leave out the files that build cannot run (scripts/lib/builds.sh): a skipped
 # stage names each one, so a file left out never reads as passed.
+# SKYGGN_CI_PART picks the part of a run. all, the default, runs the build part and then the commit
+# part. build runs every check on a claude build and writes go and the script specs as skipped.
+# commit runs go and the script specs alone and calls no claude itself (one spec runs claude plugin
+# validate when a claude is on the PATH); its summary reads only those, each skipped spec test named.
+# SKYGGN_CI_LANES=1 runs the build part's lanes side by side after its head (scripts/ci/), each
+# heavy step under one lock at a time, the two stack checks at offsets of their own
+# (SKYGGN_CI_GRAFANA_OFFSET and SKYGGN_CI_ALLOY_OFFSET, 12000 and 13000 by default). Its stages and
+# summary read as those of a run one step at a time. A lane that ends before its last step fails the run.
+# SKYGGN_CI_LOCK names a lock folder that runs side by side share; a relative one is read from the folder
+# ci.sh was started in.
+# SKYGGN_CI_SPEC_FILES=<n> runs that many spec files side by side in the commit part; unset or empty,
+# node's own default. Any value but a whole number of 1 or more fails the script specs stage.
 set -u
+case "${SKYGGN_CI_LOCK:-}" in
+  '' | /*) ;;
+  *) SKYGGN_CI_LOCK="$PWD/$SKYGGN_CI_LOCK"; export SKYGGN_CI_LOCK ;;
+esac
 cd "$(dirname "$0")/.."
 export NODE_NO_WARNINGS=1
+PART="${SKYGGN_CI_PART:-all}"
+case "$PART" in
+  all | build | commit) ;;
+  *) echo "SKYGGN_CI_PART is all, build or commit, not $PART"; exit 2 ;;
+esac
+# Both stack checks read SKYGGN_GRAFANA_OFFSET: in lanes they would start their stacks on one block.
+# The commit part starts no stack, so it runs with the variable set.
+if [ "$PART" != commit ] && [ "${SKYGGN_CI_LANES:-}" = 1 ] && [ -n "${SKYGGN_GRAFANA_OFFSET+set}" ]; then
+  echo "SKYGGN_CI_LANES=1 gives each stack check its own offset: unset SKYGGN_GRAFANA_OFFSET, and set SKYGGN_CI_GRAFANA_OFFSET or SKYGGN_CI_ALLOY_OFFSET"
+  exit 2
+fi
 rm -rf .ci && mkdir -p .ci
 : > .ci/stages.tsv
 
-stage() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> .ci/stages.tsv; echo "[$2] $1${3:+: $3}"; }
+# shellcheck source=ci/lib.sh
+. scripts/ci/lib.sh
 
-CLAUDE="${SKYGGN_CLAUDE:-claude}"
-export SKYGGN_CLAUDE="$CLAUDE"
-ENGINE="$("$CLAUDE" --version 2>/dev/null | awk '{print $1}')"
-if [ -n "$ENGINE" ]; then stage engine passed "Claude Code $ENGINE"; else stage engine failed "$CLAUDE did not run"; fi
-
-# The mod's outside access must stay on the approved list.
-if "$CLAUDE" plugin validate . > .ci/validate.log 2>&1; then stage validate passed; else stage validate failed 'see .ci/validate.log'; fi
-# The same report as data, for its warnings: the text's marks change with the terminal.
-"$CLAUDE" plugin validate --json . > .ci/validate.json 2> .ci/validate-json.err
-sed -n 's/.*register.tsx calls: //p' .ci/validate.log | sed 's/ (via [^)]*)//g' | tr ',' '\n' | sed 's/^ *//' | sort > .ci/calls.txt
-if diff -u tests/allowed-calls.txt .ci/calls.txt > .ci/calls.diff; then
-  stage 'outside access' passed "$(wc -l < .ci/calls.txt | tr -d ' ') call types, none new"
-else
-  stage 'outside access' failed 'call types changed: see .ci/calls.diff'
-fi
-
-# What the mod listens to must stay on its approved list too. A script splits that line: an
-# entry can hold a comma, and engine builds differ in the notes they add to one.
-node scripts/inbound-hooks.mjs .ci/validate.log > .ci/hooks.txt
-if diff -u tests/allowed-hooks.txt .ci/hooks.txt > .ci/hooks.diff; then
-  stage 'inbound hooks' passed "$(wc -l < .ci/hooks.txt | tr -d ' ') hooks, none new"
-else
-  stage 'inbound hooks' failed 'hooks changed: see .ci/hooks.diff'
-fi
-
-# What validate warns of must stay on the known list: a new warning fails, though validate passes.
-if node scripts/validate-warnings.mjs .ci/validate.json > .ci/warnings.txt; then
-  stage 'validate warnings' passed "$(grep -c '^known: ' .ci/warnings.txt) warnings, each on the known list"
-else
-  stage 'validate warnings' failed 'a new warning, or a report it could not read: see .ci/warnings.txt'
-fi
-
-# The real terminal check goes first: loading the mod is also what lays the engine's types.
-if [ "${SKYGGN_SKIP_TERMINAL:-}" = 1 ]; then
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/terminal.json
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/background.json
-  printf '{"missing":"left out with SKYGGN_SKIP_TERMINAL=1","proofs":{}}' > .ci/agents.json
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/workflows.json
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/backdrop.json
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/grafana.json
-  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/grafana-alloy.json
-else
-  node scripts/terminal-check.mjs
-  node scripts/background-check.mjs
-  node scripts/agent-check.mjs
-  node scripts/workflow-check.mjs
-  # The backdrop's put-back at a start, read through a fixture mod's clear. Skipped, never passed, on a
-  # build with no theme (before 2.1.330), where it proves only that the session starts clean.
-  node scripts/backdrop-check.mjs
-  # Its own stack on its own ports (SKYGGN_GRAFANA_OFFSET, 12000 by default): a person's own stack
-  # and history are never touched. Without the stack's binaries in the cache it is skipped.
-  node scripts/grafana-check.mjs
-  # Alloy in the collector's place and forwarding to stand-in remotes: its own stack at offset
-  # 13000 unless SKYGGN_GRAFANA_OFFSET says otherwise. What each list of groups sends is proven
-  # on a real claude behind a fake model in tmux; without either it runs every other proof and
-  # ends skipped, naming the one it left out. Without the stack's binaries and Alloy in the cache
-  # it is skipped.
-  node scripts/grafana-alloy-check.mjs
-fi
-
-# The type-check says whose types it used. They are the engine's own only once this build has
-# loaded the mod: against another build's it shows as skipped, not passed.
-IFS=$'\t' read -r TYPES_STATUS TYPES_WHY < <(node scripts/type-check.mjs "$ENGINE")
-stage 'type-check' "${TYPES_STATUS:-failed}" "${TYPES_WHY:-the type-check did not run}"
-
-# ---- the tests, a build at a time ----
-# shellcheck source=lib/builds.sh
-. scripts/lib/builds.sh
-# Runs the tests on one build from a copy of the mod outside the repo, without the files that build cannot
-# run, and says what it left out as a skipped stage: left out is not passed. Outside the repo, because a
-# copy under it would be run again by a later plugin test of the repo.
-tests_on() {
-  local cl="$1" log="$2" v copy f
-  # a claude named by a path from here is still found from the copy
-  case "$cl" in /*) ;; */*) cl="$PWD/$cl" ;; esac
-  v="$(version_of "$cl")"
-  # with no copy nothing runs, and a log with no counts fails the tests' check
-  copy="$(mktemp -d "${TMPDIR:-/tmp}/skyggn-ci-tests.XXXXXX")" || { echo "no copy of the mod to run the tests from" > "$log"; return; }
-  # the copy goes on a stop too: an interrupt, a kill or a closed terminal while the tests run
-  trap "rm -rf -- '$copy'; exit 130" INT
-  trap "rm -rf -- '$copy'; exit 143" TERM
-  trap "rm -rf -- '$copy'; exit 129" HUP
-  trap "rm -rf -- '$copy'" EXIT
-  cp -a .claude-plugin hooks types tsconfig.json package.json tests "$copy/"
-  while IFS= read -r f; do
-    if [ -f "$copy/tests/$f" ]; then
-      rm "$copy/tests/$f"
-      stage "tests left out on Claude Code ${v:-of no version}" skipped "tests/$f left out: $(left_out_why "$v")"
-    fi
-  done < <(left_out "$v")
-  (cd "$copy" && "$cl" plugin test .) > "$log" 2>&1
-  rm -rf "$copy"
-  trap - INT TERM HUP EXIT
-}
-# ---- end of the tests ----
-
-tests_on "$CLAUDE" .ci/test.log
-tail -4 .ci/test.log
-
-# The same tests on a second engine build, when one is around: mods are on by default from
-# Claude Code 2.1.287 in the terminal and 2.1.286 in the Desktop app, and the mods API gains events
-# and methods from release to release. The Desktop app keeps its own build beside the one on the PATH.
-ALT="${SKYGGN_ALT_CLAUDE:-$(ls -t "$HOME"/.claude/remote/ccd-cli/* 2>/dev/null | head -1)}"
-if [ "$ALT" = none ] || [ -z "$ALT" ] || [ ! -x "$ALT" ]; then
-  stage 'tests on a second engine' skipped 'no second Claude Code build found: set SKYGGN_ALT_CLAUDE'
-else
-  ALT_ENGINE="$("$ALT" --version 2>/dev/null | awk '{print $1}')"
-  if [ "$ALT_ENGINE" = "$ENGINE" ]; then
-    stage 'tests on a second engine' skipped "the other build found is also $ENGINE"
+# The commit part: go and the script specs. The build part writes both as skipped: they hang on the
+# commit, not the build, so a run of several builds runs them once (SKYGGN_CI_PART=commit). Skipped is
+# not passed.
+commit_part() {
+  if [ "$PART" = build ]; then
+    stage go skipped 'left out with SKYGGN_CI_PART=build: run once for this commit, by SKYGGN_CI_PART=commit'
+    stage 'script specs' skipped 'left out with SKYGGN_CI_PART=build: run once for this commit, by SKYGGN_CI_PART=commit'
   else
-    tests_on "$ALT" .ci/test-alt.log
-    ALT_PASS="$(sed -n 's/^ *\([0-9][0-9]*\) pass$/\1/p' .ci/test-alt.log | tail -1)"
-    ALT_FAIL="$(sed -n 's/^ *\([0-9][0-9]*\) fail$/\1/p' .ci/test-alt.log | tail -1)"
-    if [ "${ALT_FAIL:-1}" = 0 ] && [ "${ALT_PASS:-0}" -gt 0 ]; then
-      stage 'tests on a second engine' passed "Claude Code $ALT_ENGINE: $ALT_PASS passed, 0 failed"
-    else
-      stage 'tests on a second engine' failed "Claude Code ${ALT_ENGINE:-unknown}: ${ALT_PASS:-0} passed, ${ALT_FAIL:-?} failed: see .ci/test-alt.log"
-    fi
+    # shellcheck source=ci/commit.sh
+    . scripts/ci/commit.sh
   fi
+}
+
+# The lanes' lock folder, .ci/.lock, goes once its run is done; one named by SKYGGN_CI_LOCK is shared.
+locks_done() {
+  if [ -z "${SKYGGN_CI_LOCK:-}" ]; then rm -rf -- "$CI_LOCKS"; fi
+}
+
+# The commit part ran no build, so its summary reads its own stages alone.
+if [ "$PART" = commit ]; then
+  commit_part
+  locks_done
+  node scripts/ci-summary.mjs --part commit | tee .ci/summary.txt
+  exit "${PIPESTATUS[0]}"
 fi
 
-# The dashboards' Go code (cmd/, internal/): go mod verify, gofmt, go vet and go test, offline from
-# the module cache. Without Go 1.26, or without the SDK in the module cache, it shows as skipped;
-# SKYGGN_WANT_GO=1 fails it instead. What each command said is in .ci/go.log.
-IFS=$'\t' read -r GO_STATUS GO_WHY < <(node scripts/go-check.mjs)
-stage go "${GO_STATUS:-failed}" "${GO_WHY:-the go check printed no stage: see .ci/go.log}"
-
-# Every spec file at once but the look's, then the look's by itself: it holds itself to four
-# minutes of wall clock, which it can miss on time alone beside the others. One stage, one log,
-# failed if either part fails. Both load scripts/specs/no-network.mjs first, through NODE_OPTIONS,
-# which every node child inherits: a connection off this computer is refused.
-SPECS_REST=0; SPECS_LOOK=0
-NO_NETWORK="--import=\"$PWD/scripts/specs/no-network.mjs\" ${NODE_OPTIONS:-}"
-NODE_OPTIONS="$NO_NETWORK" node --test $(ls scripts/specs/*.spec.mjs | grep -v '/look\.spec\.mjs$') > .ci/specs.log 2>&1 || SPECS_REST=1
-NODE_OPTIONS="$NO_NETWORK" node --test scripts/specs/look.spec.mjs >> .ci/specs.log 2>&1 || SPECS_LOOK=1
-if [ "$SPECS_REST" = 0 ] && [ "$SPECS_LOOK" = 0 ]; then stage 'script specs' passed; else stage 'script specs' failed 'see .ci/specs.log'; fi
-
-node scripts/visual.mjs .ci/test.log > .ci/visual.log 2>&1
+if [ "${SKYGGN_CI_LANES:-}" != 1 ]; then
+  # One step at a time: the head, the sessions, the stack, the tests, then the commit part.
+  held heavy . scripts/ci/head.sh
+  . scripts/ci/sessions.sh
+  . scripts/ci/stack.sh
+  . scripts/ci/tests.sh
+  commit_part
+else
+  # The head in the foreground, then three lanes side by side, each with its stage lines in
+  # .ci/stages.<lane>.tsv and its output in .ci/lane.<lane>.log. The lanes stay in ci.sh's process group,
+  # so a Ctrl-C reaches every lane and every check as it does one step at a time, and a kill of the group
+  # ends them all. A stop by INT, TERM or HUP sends TERM once to the whole group when ci.sh leads it, as it
+  # does when a terminal starts it, else to each lane and every process under it in ci.sh's group. Each
+  # lane keeps its traps, so it ends once its step has ended, never starting another; a step a lane
+  # started as the TERM went out gets one too. A process in a group of its own, such as a stack check's
+  # tear-down, gets none: its starter waits for it. ci.sh then waits for every process it stopped to end,
+  # up to two minutes, so a stack check has torn its stack down before ci.sh exits, and each lane's traps
+  # remove its tests' copy and free its lock. What is left of them then gets KILL, and ci.sh waits up to 3 s
+  # more for it to be gone.
+  CI_STAGES=.ci/stages.head.tsv
+  held heavy . scripts/ci/head.sh
+  LANES=''
+  LEADS=''
+  GROUP="$(ps -o pgid= -p "$$" | tr -d ' ')"
+  if [ "$GROUP" = "$$" ]; then LEADS=1; fi
+  # in_group <pids>: those of the pids, one word with spaces around each, that run in ci.sh's process group
+  in_group() {
+    ps -A -o pid= -o pgid= | awk -v all="$1" -v g="$GROUP" '$2 == g && index(all, " " $1 " ") { print $1 }'
+  }
+  # ours <pid…>: those pids and every process under them, of ci.sh's process group alone
+  ours() {
+    in_group " $(ci_under "$@") "
+  }
+  lanes_stop() {
+    local c l p told new left until
+    # ci.sh itself keeps on through the TERM it sends
+    trap '' INT TERM HUP
+    told=" $(echo $(ours $LANES)) "
+    # shellcheck disable=SC2086 # each pid a word
+    if [ -n "$LEADS" ]; then kill -TERM -- "-$$"; else kill -TERM $told; fi 2> /dev/null
+    until=$((SECONDS + 120))
+    while :; do
+      # a pid gone from the group is a process that ended, or one a pid was given again
+      left="$(in_group "$told")"
+      if [ -z "$left" ]; then break; fi
+      if [ "$SECONDS" -ge "$until" ]; then
+        # shellcheck disable=SC2086 # each pid a word
+        kill -KILL $left 2> /dev/null
+        # what got KILL is waited for: one killed and still unreaped is still in the group, so up to 3 s
+        # more, five looks a second
+        until=$((SECONDS + 3))
+        # shellcheck disable=SC2086 # each pid a word
+        while [ -n "$(in_group " $(echo $left) ")" ] && [ "$SECONDS" -lt "$until" ]; do sleep 0.2; done
+        break
+      fi
+      # a lane's step that was not there when the TERM went out
+      new="$(ps -A -o pid= -o ppid= | awk -v lanes=" $LANES " -v told="$told" 'index(lanes, " " $2 " ") && !index(told, " " $1 " ") { print $1 }')"
+      if [ -n "$new" ]; then
+        # shellcheck disable=SC2086 # each pid a word
+        new="$(echo $(ours $new))"
+        # shellcheck disable=SC2086 # each pid a word
+        kill -TERM $new 2> /dev/null
+        told="$told$new "
+      fi
+      sleep 0.2
+    done
+    # shellcheck disable=SC2086 # each pid a word
+    wait $LANES
+    # a lock still named for this run's shells goes too
+    CI_ME="$$"
+    for l in "$CI_LOCKS"/*; do
+      case "$l" in *.gone.*) continue ;; esac
+      c="$(cat "$l" 2> /dev/null)"
+      p="${c%% *}"
+      if [ -n "$p" ]; then case " $$ $LANES " in *" $p "*) ci_drop "$l" "$c" ;; esac; fi
+    done
+    exit "$1"
+  }
+  trap 'lanes_stop 130' INT
+  trap 'lanes_stop 143' TERM
+  trap 'lanes_stop 129' HUP
+  # Each lane ends with exit 0 once its last step is done: an exit of another code, by a signal or by
+  # an error in a part file, is a lane that ended early.
+  (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.stack.tsv; . scripts/ci/stack.sh; exit 0) > .ci/lane.stack.log 2>&1 < /dev/null &
+  LANES="$!"
+  (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.sessions.tsv; . scripts/ci/sessions.sh; exit 0) > .ci/lane.sessions.log 2>&1 < /dev/null &
+  LANES="$LANES $!"
+  (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.tests.tsv; . scripts/ci/tests.sh; CI_STAGES=.ci/stages.commit.tsv; commit_part; exit 0) > .ci/lane.tests.log 2>&1 < /dev/null &
+  LANES="$LANES $!"
+  ENDED=''
+  set -- stack sessions tests
+  for p in $LANES; do
+    wait "$p"
+    code=$?
+    if [ "$code" != 0 ]; then ENDED="$ENDED $1:$code"; fi
+    shift
+  done
+  trap - INT TERM HUP
+  CI_STAGES=.ci/stages.tsv
+  # in the order of a run one step at a time
+  for lane in head sessions stack tests commit; do
+    if [ -f ".ci/stages.$lane.tsv" ]; then cat ".ci/stages.$lane.tsv" >> .ci/stages.tsv; fi
+  done
+  for lane in sessions stack tests; do
+    echo "---- the $lane lane: .ci/lane.$lane.log ----"
+    cat ".ci/lane.$lane.log"
+  done
+  for e in $ENDED; do
+    stage "the ${e%%:*} lane" failed "it ended with exit ${e#*:} before its last step: see .ci/lane.${e%%:*}.log"
+  done
+fi
+locks_done
 
 node scripts/ci-summary.mjs | tee .ci/summary.txt
-exit "${PIPESTATUS[0]}"
+CODE="${PIPESTATUS[0]}"
+# a lane that ended early fails the run, whatever the summary read
+if [ -n "${ENDED:-}" ] && [ "$CODE" = 0 ]; then CODE=1; fi
+exit "$CODE"

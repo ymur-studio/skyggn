@@ -555,9 +555,8 @@ export function demoPayloads({ now }) {
 
   // --- skyggn's own gauge: the session's point, one a minute while it sends, each in a body of
   // its own as the mod POSTs it. It is what the session dashboard's picker reads. Like the
-  // counters it lies within the last 25 minutes: Prometheus refuses a point too far behind its
-  // newest (30 minutes was the least seen), and the collector then drops every point it had
-  // batched with that one.
+  // counters it lies within the last 25 minutes: Prometheus may refuse a point some 30 minutes
+  // behind its newest, and the collector then drops every point it had batched with that one.
   for (let t = start + 1000; t <= now; t += MIN) {
     metrics.push({
       resourceMetrics: [{

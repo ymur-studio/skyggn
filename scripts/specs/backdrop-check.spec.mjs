@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { CLEARED, NONE_STOOD, NO_THEME, THEME_FROM, debugErrors, hasTheme, judge, probeAnswers, screenErrors, storeEntries } from '../lib/backdrop-check.mjs'
+import { CLEARED, ENGINE_LINES, NONE_STOOD, NO_THEME, THEME_FROM, debugErrors, hasTheme, judge, probeAnswers, screenErrors, storeEntries } from '../lib/backdrop-check.mjs'
 
 const ID = 'thread-one'
 const PICKED = { palette: 'paper' }
@@ -59,6 +59,49 @@ test('a screen\'s error lines, and a debug log\'s', () => {
     '2026-01-02T03:04:05.000Z [DEBUG] hooks module skyggn@inline loaded (worker)',
   ].join('\n')
   assert.deepEqual(debugErrors(log), [log.split('\n')[2], log.split('\n')[3]])
+})
+
+test('the engine\'s check of a native install is not a mod\'s error line, and a line that names a mod still is', () => {
+  const at = '2026-01-02T03:04:05.000Z '
+  const check = '[ERROR] install check: claude command at /home/you/.local/bin/claude missing or broken'
+  // the engine's own, with each reason it gives, a path that holds the mod's name, and a CR LF line end
+  const engines = [
+    check,
+    `${check} (/home/you/.local/bin does not exist)`,
+    `${check} (symlink points to /home/you/.local/share/claude/versions/9.9.9)`,
+    `${check} (not a valid Claude binary)`,
+    `${check}\r`,
+    '[ERROR] install check: claude command at /tmp/skyggn-made-up/.local/bin/claude missing or broken',
+  ]
+  for (const line of engines) {
+    assert.deepEqual(debugErrors(`${at}${line}`), [], line)
+    assert.deepEqual(debugErrors(line), [], `with no stamp: ${line}`)
+  }
+  // still an error line: one that names a mod, the words in another place, more after them, another spelling, another message
+  const kept = [
+    '[ERROR] hooks module skyggn@inline: install check: claude command at /x/claude missing or broken',
+    `[ERROR] [skyggn] ${check.slice(8)}`,
+    `${check}: skyggn@inline threw`,
+    `${check} (/x does not exist) backdrop-probe@inline`,
+    `${check} (skyggn@inline)`,
+    `${check} (backdrop-probe@inline)`,
+    `${check} ([skyggn] threw)`,
+    `[ERROR] a hook threw: ${check.slice(8)}`,
+    `[ERROR] a hook threw ${check}`,
+    `${check} [ERROR] hooks module failed to load`,
+    `${check} (one reason) (and another)`,
+    '[ERROR] Install check: Claude command at /x/claude missing or broken',
+    '[ERROR] install check: something else entirely',
+    '[ERROR] install check: claude command at  missing or broken',
+    '[ERROR] install check: claude command at /x/another missing or broken',
+  ]
+  for (const line of kept) assert.deepEqual(debugErrors(`${at}${line}`), [`${at}${line}`], line)
+  // the same words at [WARN] name no mod, so they stay out as before; and one such line fails a session
+  assert.deepEqual(debugErrors(`${at}[WARN] ${check.slice(8)}`), [])
+  assert.deepEqual(debugErrors([`${at}${engines[1]}`, `${at}[ERROR] hooks module skyggn@inline: a hook threw`].join('\n')), [`${at}[ERROR] hooks module skyggn@inline: a hook threw`])
+  // one pattern, which takes a whole line
+  assert.equal(ENGINE_LINES.length, 1)
+  assert.ok(ENGINE_LINES.every(pattern => pattern.source.startsWith('^') && pattern.source.endsWith('$')))
 })
 
 test('the store\'s entries: none without a file, a list under the one key, nothing else', () => {

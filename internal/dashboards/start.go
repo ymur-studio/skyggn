@@ -80,7 +80,7 @@ func machines() *dashboardv2.PanelBuilder {
 	return notePanel("Machines",
 		"Words: how machines are told apart.",
 		"Each forwarding machine needs its own label (`start --label <name>`).",
-		"One that forwards with none is not listed under Machine, and All takes it in with the others; two machines with one label read as one.")
+		"One that forwards with none is not listed under Machine, and All takes it in with the others; two machines with one label read as one, and so do two with none.")
 }
 
 func changesMarks() *dashboardv2.PanelBuilder {

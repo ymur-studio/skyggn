@@ -1,0 +1,13 @@
+{
+  "name": "skyggn",
+  "description": "skyggn, a Claude Code mod: a layered view of running agents and workflows",
+  "owner": {
+    "name": "ymur-studio"
+  },
+  "plugins": [
+    {
+      "name": "skyggn",
+      "source": "./"
+    }
+  ]
+}

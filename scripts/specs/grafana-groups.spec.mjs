@@ -1,8 +1,10 @@
 // Every list of groups, rendered and held to a model of its own: the remote's branch for each of the
 // 1,024 lists of the ten groups (scripts/lib/grafana.mjs, remoteBranch and forwardText) against what
 // scripts/lib/grafana-model.mjs says the rules send, key by key and field by field. The branch is read
-// back by a strict reader: a statement of a form this file does not know fails the list.
+// back by a strict reader: a statement of a form this file does not know fails the list. Each list is
+// also rendered as Alloy runs it alone, the stores off (aloneText), and held to the --to text.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -10,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   BRANCH_END, BRANCH_ENTRY, BRANCH_START, FORWARD_BASE, IDENTITY_STATEMENT, MERGE_STATEMENTS, familyOf, forwardText, labelOf, listRefusal, readContract, remoteBranch,
+  aloneText,
 } from '../lib/grafana.mjs'
 import { expected, refused } from '../lib/grafana-model.mjs'
 
@@ -292,7 +295,7 @@ function gridWrong(steps) {
 }
 
 // The resource's fields the rebuild leaves behind, with the words a fault names each by: no list sends
-// them (seen on Alloy 1.22.0: a resource's dropped count did not reach the remote).
+// them (with the stack's Alloy (1.22.0), a resource's dropped count does not reach the remote).
 const REBUILT = [['entity_refs', 'entity refs'], ['dropped_attributes_count', 'resource dropped count']]
 // The rebuild of each resource from its attributes (DROPS' rebuild in the lib): once, right after the
 // identity filter, no keys. [] when it is right.
@@ -1152,4 +1155,116 @@ test('a model\'s cloud resource name goes as what follows its last slash, in eve
   const gpu = contract.records.find(x => x.name === 'hw.power').attributes.find(a => a.key === 'hw.model')
   assert.ok(gpu.class === 'machine' && /\bmodel\b/.test(gpu.meaning) && gpu.mask === undefined)
   assert.deepEqual(listWrong(['machine']), [])
+})
+
+// --- the stores off: what Alloy runs alone ---
+
+// Where the stores' three exporters begin in the --to text, and the identity filter's fan-out to each
+// beside the remote's branch, then as Alloy alone has it: written out here, not read from aloneText.
+const STORES_FROM = '// Prometheus\'s own OTLP receiver; the exporter appends /v1/metrics'
+const STORE_HEADS = ['otelcol.exporter.otlphttp "prometheus" {', 'otelcol.exporter.otlphttp "loki" {', 'otelcol.exporter.otlp "tempo" {']
+const FANNED = [
+  ['    metrics = [otelcol.exporter.otlphttp.prometheus.input, otelcol.processor.transform.remote_identity.input]', '    metrics = [otelcol.processor.transform.remote_identity.input]'],
+  ['    logs    = [otelcol.exporter.otlphttp.loki.input, otelcol.processor.transform.remote_identity.input]', '    logs    = [otelcol.processor.transform.remote_identity.input]'],
+  ['    traces  = [otelcol.exporter.otlp.tempo.input, otelcol.processor.transform.remote_identity.input]', '    traces  = [otelcol.processor.transform.remote_identity.input]'],
+]
+// The comment lines the template says of the stores, by their line, as the file Alloy runs alone
+// says them: the template keeps its own, so the --to text and its sum stay as they are.
+const REWORDED = {
+  1: '// skyggn\'s OTLP door under Alloy alone, the stores off (start --stores off): the plain collector\'s cleaning step',
+  2: '// (grafana/conf/otelcol.yaml) and what goes to a remote OTLP/HTTP endpoint (such as Grafana Cloud\'s OTLP',
+  6: '//   its 200 once the batch has the data, and what the remote\'s queue refuses is counted in',
+  28: '// The machine\'s own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off, as it does with the stores off',
+  29: '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free, the load averages and the time the',
+  105: '// The door\'s cleaning step, before the remote\'s branch sees a record: identity, every attribute whose key starts',
+  110: '// after this step passes no span with a link while identity is held back. An exemplar\'s are not cleaned',
+  111: '// either: a point with an exemplar does not go to the remote. Claude Code sends neither.',
+  128: '  // Counters that only an identity key kept apart are one counter once it is gone, and the remote\'s store keeps',
+  176: '// Passes no span with a link while identity is held back (its attributes cannot be cleaned).',
+}
+// What names a store outside a comment: its exporter, a reference to one, or a variable of its address.
+const STORE_NAMED = /^\s*otelcol\.exporter\.\S+ "(prometheus|loki|tempo)"|otelcol\.exporter\.otlphttp\.(prometheus|loki)\.|otelcol\.exporter\.otlp\.tempo\.|SKYGGN_GRAFANA_(PROMETHEUS|LOKI|TEMPO)_/
+const codeOf = text => text.split('\n').filter(l => !l.trim().startsWith('//'))
+
+// What is wrong with Alloy's text alone for one list that renders: from the --to text, the lines from
+// the stores' first comment up to the remote's branch go, the three fan-out lines name the branch
+// alone, the reworded comment lines say what is true alone, and every other byte is the --to text's.
+// No store is named outside a comment, and every component referred to is defined in the text.
+function aloneWrong(list, { alone = aloneText } = {}) {
+  const L = list.join(',')
+  const full = forwardText(BASE, contract, list)
+  let text
+  try { text = alone(full) } catch (err) { return [`${L}: ${err.message}`] }
+  const f = full.split('\n')
+  const from = f.indexOf(STORES_FROM)
+  const to = f.indexOf(BRANCH_START)
+  if (from < 0 || to < from) return [`${L}: the --to text has no stores before its branch`]
+  const out = []
+  // what goes is the three stores' blocks and their comments, nothing else
+  const cut = f.slice(from, to).filter(l => /^\S/.test(l) && !l.startsWith('//') && l !== '}')
+  if (cut.join('\n') !== STORE_HEADS.join('\n')) out.push(`${L}: the part cut holds ${cut.join(' | ')}`)
+  const want = [...f.slice(0, from), ...f.slice(to)].map(l => FANNED.find(([was]) => was === l)?.[1] ?? l)
+  for (const [n, line] of Object.entries(REWORDED)) {
+    if (!want[n - 1].trim().startsWith('//') || n - 1 >= from) out.push(`${L}: line ${n} is no comment before the stores`)
+    want[n - 1] = line
+  }
+  const got = text.split('\n')
+  const at = want.findIndex((l, i) => l !== got[i])
+  if (at >= 0 || got.length !== want.length) out.push(`${L}: line ${at < 0 ? want.length + 1 : at + 1} is ${JSON.stringify(got[at < 0 ? want.length : at])}, not ${JSON.stringify(want[at])}`)
+  const code = codeOf(text)
+  for (const l of code) if (STORE_NAMED.test(l)) out.push(`${L}: a store is named: ${l.trim()}`)
+  // every component referred to by its export is defined: `kind.name "label" {` at a line's start
+  const defined = new Set(code.map(l => /^([a-z_]+(?:\.[a-z_]+)+) "([a-z_]+)" \{$/.exec(l)).filter(Boolean).map(m => `${m[1]}.${m[2]}`))
+  for (const l of code) {
+    for (const [, ref] of l.matchAll(/\b([a-z_]+(?:\.[a-z_]+){2,})\.(input|receiver|targets|output|handler|content)\b/g)) {
+      if (!defined.has(ref)) out.push(`${L}: ${ref} is referred to and not defined`)
+    }
+  }
+  return out
+}
+
+test('every one of the 1,024 lists alone: what --to renders but for the stores cut out, the fan-out to the branch alone and the reworded comment lines; no store named, every component referred to defined', { timeout: 120_000 }, () => {
+  const wrong = []
+  let rendered = 0
+  for (const list of LISTS) {
+    if (refused(contract, list) || !list.length) continue
+    rendered++
+    wrong.push(...aloneWrong(list))
+  }
+  assert.deepEqual(wrong.slice(0, 20), [])
+  assert.equal(rendered, 638)
+  // the template's own lines are the four the alone text rewords, and the stores' fan-out
+  const base = BASE.split('\n')
+  for (const n of Object.keys(REWORDED)) assert.notEqual(base[n - 1], REWORDED[n], n)
+  for (const [was] of FANNED) assert.equal(base.filter(l => l === was).length, 1, was)
+  // the reader of references finds them: a block the text needs, cut out, is named
+  const tools = forwardText(BASE, contract, ['tools'])
+  assert.ok(aloneWrong(['tools'], { alone: t => aloneText(t).replace('otelcol.processor.batch "forward" {', 'otelcol.processor.batch "elsewhere" {') }).includes('tools: otelcol.processor.batch.forward is referred to and not defined'))
+  // and so are a store left in, and a fan-out line and a comment line each left as the template has it
+  assert.ok(aloneWrong(['tools'], { alone: () => tools }).some(l => l.startsWith('tools: a store is named:')))
+  assert.ok(aloneWrong(['tools'], { alone: t => aloneText(t).replace(FANNED[1][1], FANNED[1][0]) }).includes('tools: otelcol.exporter.otlphttp.loki is referred to and not defined'))
+  assert.match(aloneWrong(['tools'], { alone: t => aloneText(t).replace(REWORDED[6], base[5]) }).join(), /^tools: line 6 is /)
+})
+
+test('alone, the text for usage,sessions is the one Alloy 1.22.0 loads and delivers from, its reworded comment lines aside', () => {
+  // seen to load, ready in under a second, and deliver to a stand-in remote with nothing of the
+  // stores: a change of this sum is a change to that text
+  const full = forwardText(BASE, contract, ['usage', 'sessions']).split('\n')
+  const alone = aloneText(full.join('\n')).split('\n').map((l, i) => (REWORDED[i + 1] ? full[i] : l)).join('\n')
+  assert.equal(createHash('sha256').update(alone).digest('hex').slice(0, 16), 'ec3bec99acb5d7d7')
+})
+
+test('aloneText refuses in one line a text it cannot cut as it expects: no branch, an empty one, a store missing or out of place, something else beside them, a fan-out line or a comment moved, a store still named', () => {
+  const t = forwardText(BASE, contract, ['usage', 'sessions'])
+  const moved = 'the forward template has moved: '
+  for (const [text, line] of [
+    [t.replace(BRANCH_START, '// the branch'), 'the forward template has no remote\'s branch to render'],
+    [BASE, 'an empty list sends nothing: with the stores off there is nothing to run'],
+    [t.replace(STORE_HEADS[2], 'otelcol.exporter.otlp "tempo2" {'), `${moved}the stores' three exporters are not where aloneText cuts them`],
+    [t.replace(`\n${STORE_HEADS[0]}\n`, '\notelcol.exporter.otlphttp "prom" {\n').replace(`\n${STORE_HEADS[1]}\n`, `\n${STORE_HEADS[0]}\n`).replace('otelcol.exporter.otlphttp "prom" {', STORE_HEADS[1]), `${moved}the stores' three exporters are not where aloneText cuts them`],
+    [t.replace(`\n${STORE_HEADS[2]}\n`, `\notelcol.processor.batch "between" {\n}\n\n${STORE_HEADS[2]}\n`), `${moved}something other than the stores stands between them and the remote's branch`],
+    [t.replace(`${FANNED[2][0]}\n`, `${FANNED[2][0]}  \n`), `${moved}the identity filter's traces fan-out is not where aloneText narrows it`],
+    [t.replace('(grafana/conf/otelcol.yaml), the stores, and a copy', '(grafana/conf/otelcol.yaml), the stores and a copy'), `${moved}its comment "(grafana/conf/otelcol.yaml), the stor…" is not where aloneText rewords it`],
+    [t.replace(BRANCH_END, `${BRANCH_END}\nlocal.file "stray" {\n  filename = sys.env("SKYGGN_GRAFANA_LOKI_HOST")\n}`), `${moved}a store is still named once the stores are cut out`],
+  ]) assert.throws(() => aloneText(text), { message: line }, line)
 })

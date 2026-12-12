@@ -1072,7 +1072,7 @@
       "needs": [
         "sessions"
       ],
-      "meaning": "commits made, a counter that adds up per session, so it goes only with sessions (stored as claude_code_commit_count_total; seen in the stores under claude-code and claude-code-desktop, with no key beyond the ones every metric of the engine shares)",
+      "meaning": "commits made, a counter that adds up per session, so it goes only with sessions (stored as claude_code_commit_count_total, under claude-code and claude-code-desktop, with no key beyond the ones every metric of the engine shares)",
       "seen": "stores",
       "attributes": []
     },
@@ -2406,7 +2406,7 @@
       "service": "claude-code",
       "name": "feedback_survey",
       "group": "detail",
-      "meaning": "the app's survey after a session: shown, then answered or abandoned (seen on 2.1.334 in Desktop; what an answered one carries was not seen)",
+      "meaning": "the app's survey after a session: shown, then answered or abandoned",
       "body": "claude_code.feedback_survey",
       "seen": "stores",
       "attributes": [
@@ -2416,7 +2416,7 @@
           "class": "state",
           "place": "detail",
           "reason": "what happened to a survey: no panel draws surveys",
-          "meaning": "what happened to the survey (seen: appeared, abandoned)",
+          "meaning": "what happened to the survey, such as appeared or abandoned",
           "seen": "stores"
         },
         {
@@ -2425,7 +2425,7 @@
           "class": "state",
           "place": "detail",
           "reason": "which survey: no panel draws surveys",
-          "meaning": "which survey (seen: session)",
+          "meaning": "which survey, such as session",
           "seen": "stores"
         },
         {
@@ -2443,7 +2443,7 @@
           "class": "state",
           "place": "detail",
           "reason": "true or false on a survey: no panel draws surveys",
-          "meaning": "true or false: whether an override turned the survey on (the stores hold it as text: its type on the wire was not seen)",
+          "meaning": "true or false: whether an override turned the survey on (the stores hold it as text)",
           "seen": "stores"
         },
         {
@@ -2452,7 +2452,7 @@
           "class": "machine",
           "place": "detail",
           "reason": "not known: no panel draws surveys",
-          "meaning": "not known: seen on one record of three; its meaning and its type on the wire were not seen, so it is classed as a machine fact",
+          "meaning": "not known; classed as a machine fact",
           "seen": "stores"
         }
       ]

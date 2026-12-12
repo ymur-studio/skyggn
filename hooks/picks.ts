@@ -434,8 +434,8 @@ function followed(): Promise<void> {
   return following ? following.then(() => undefined) : Promise.resolve()
 }
 
-// After a reset of the state (every value unwritten, and no start: at a /clear and a /branch, seen on 2.1.318 and
-// 2.1.335; at a resume in the same process, by Claude Code's docs): the session's id asked, then the list; an id the list holds an entry
+// After a reset of the state (every value unwritten, and no start: at a /clear and a /branch, and it may be at a
+// resume in the same process): the session's id asked, then the list; an id the list holds an entry
 // for (a resume) loads that conversation's own, and any other (the new id a /clear or a /branch gives) takes
 // this thread's picks as this load last held them, written under it where they hold any. A press made since
 // the reset, and the off or on of a turn made since, stand over them. Gives what the thread holds now. The

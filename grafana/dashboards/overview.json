@@ -3210,7 +3210,7 @@
         "spec": {
           "id": 19,
           "title": "Memory",
-          "description": "The machine's own figures every 30 s: memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
+          "description": "The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3230,9 +3230,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "(sum(last_over_time(system_memory_limit_bytes{job=\"machine\"}[1m])) - sum(last_over_time(system_linux_memory_available_bytes{job=\"machine\"}[1m]))) or (sum(last_over_time(node_memory_MemTotal_bytes{job=\"machine\"}[1m])) - sum(last_over_time(node_memory_MemAvailable_bytes{job=\"machine\"}[1m])))",
+                        "expr": "(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))) or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
                         "instant": false,
-                        "legendFormat": "used",
+                        "legendFormat": "used {{instance}}",
                         "range": true
                       }
                     },
@@ -3254,9 +3254,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "sum(last_over_time(system_linux_memory_available_bytes{job=\"machine\"}[1m])) or sum(last_over_time(node_memory_MemAvailable_bytes{job=\"machine\"}[1m]))",
+                        "expr": "sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))",
                         "instant": false,
-                        "legendFormat": "available",
+                        "legendFormat": "available {{instance}}",
                         "range": true
                       }
                     },
@@ -3278,9 +3278,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "sum(last_over_time(system_paging_usage_bytes{job=\"machine\", state=\"used\"}[1m])) or (sum(last_over_time(node_memory_SwapTotal_bytes{job=\"machine\"}[1m])) - sum(last_over_time(node_memory_SwapFree_bytes{job=\"machine\"}[1m])))",
+                        "expr": "sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~\"$machine\", job=\"machine\", state=\"used\"}[1m])) or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
                         "instant": false,
-                        "legendFormat": "swap used",
+                        "legendFormat": "swap used {{instance}}",
                         "range": true
                       }
                     },
@@ -3425,7 +3425,7 @@
         "spec": {
           "id": 20,
           "title": "Load",
-          "description": "The machine's own figures every 30 s: the load averages, as uptime says them. Off with start --machine off. Needs: machine.",
+          "description": "The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the load averages, as uptime says them. Off with start --machine off. Needs: machine.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3445,9 +3445,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "max(last_over_time(system_cpu_load_average_1m{job=\"machine\"}[1m])) or max(last_over_time(node_load1{job=\"machine\"}[1m]))",
+                        "expr": "max by (instance) (last_over_time(system_cpu_load_average_1m{instance=~\"$machine\", job=\"machine\"}[1m])) or max by (instance) (last_over_time(node_load1{instance=~\"$machine\", job=\"machine\"}[1m]))",
                         "instant": false,
-                        "legendFormat": "1 min",
+                        "legendFormat": "1 min {{instance}}",
                         "range": true
                       }
                     },
@@ -3469,9 +3469,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "max(last_over_time(system_cpu_load_average_5m{job=\"machine\"}[1m])) or max(last_over_time(node_load5{job=\"machine\"}[1m]))",
+                        "expr": "max by (instance) (last_over_time(system_cpu_load_average_5m{instance=~\"$machine\", job=\"machine\"}[1m])) or max by (instance) (last_over_time(node_load5{instance=~\"$machine\", job=\"machine\"}[1m]))",
                         "instant": false,
-                        "legendFormat": "5 min",
+                        "legendFormat": "5 min {{instance}}",
                         "range": true
                       }
                     },
@@ -3493,9 +3493,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "max(last_over_time(system_cpu_load_average_15m{job=\"machine\"}[1m])) or max(last_over_time(node_load15{job=\"machine\"}[1m]))",
+                        "expr": "max by (instance) (last_over_time(system_cpu_load_average_15m{instance=~\"$machine\", job=\"machine\"}[1m])) or max by (instance) (last_over_time(node_load15{instance=~\"$machine\", job=\"machine\"}[1m]))",
                         "instant": false,
-                        "legendFormat": "15 min",
+                        "legendFormat": "15 min {{instance}}",
                         "range": true
                       }
                     },
@@ -3556,7 +3556,7 @@
         "spec": {
           "id": 21,
           "title": "GPU",
-          "description": "The machine's own figures every 30 s: the graphics card's use (left) and memory (right), every app together. Only with start --gpu on. Needs: machine.",
+          "description": "The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the graphics card's use (left) and memory (right), every app together. Only with start --gpu on. Needs: machine.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3576,9 +3576,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "last_over_time(hw_gpu_utilization_ratio{job=\"machine\"}[1m])",
+                        "expr": "last_over_time(hw_gpu_utilization_ratio{instance=~\"$machine\", job=\"machine\"}[1m])",
                         "instant": false,
-                        "legendFormat": "use, card {{hw_id}}",
+                        "legendFormat": "use, card {{hw_id}} {{instance}}",
                         "range": true
                       }
                     },
@@ -3600,9 +3600,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "last_over_time(hw_gpu_memory_usage_bytes{job=\"machine\"}[1m])",
+                        "expr": "last_over_time(hw_gpu_memory_usage_bytes{instance=~\"$machine\", job=\"machine\"}[1m])",
                         "instant": false,
-                        "legendFormat": "memory used, card {{hw_id}}",
+                        "legendFormat": "memory used, card {{hw_id}} {{instance}}",
                         "range": true
                       }
                     },
@@ -3624,9 +3624,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "last_over_time(hw_gpu_memory_limit_bytes{job=\"machine\"}[1m])",
+                        "expr": "last_over_time(hw_gpu_memory_limit_bytes{instance=~\"$machine\", job=\"machine\"}[1m])",
                         "instant": false,
-                        "legendFormat": "memory in all, card {{hw_id}}",
+                        "legendFormat": "memory in all, card {{hw_id}} {{instance}}",
                         "range": true
                       }
                     },
@@ -3704,7 +3704,7 @@
         "spec": {
           "id": 22,
           "title": "GPU heat and power",
-          "description": "The machine's own figures every 30 s: the graphics card's temperature (left) and power draw (right), from nvidia-smi. Only with start --gpu on. Needs: machine.",
+          "description": "The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the graphics card's temperature (left) and power draw (right), from nvidia-smi. Only with start --gpu on. Needs: machine.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3724,9 +3724,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "last_over_time(hw_temperature_celsius{job=\"machine\", hw_type=\"gpu\"}[1m])",
+                        "expr": "last_over_time(hw_temperature_celsius{instance=~\"$machine\", job=\"machine\", hw_type=\"gpu\"}[1m])",
                         "instant": false,
-                        "legendFormat": "temperature, card {{hw_id}}",
+                        "legendFormat": "temperature, card {{hw_id}} {{instance}}",
                         "range": true
                       }
                     },
@@ -3748,9 +3748,9 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "last_over_time(hw_power_watts{job=\"machine\", hw_type=\"gpu\"}[1m])",
+                        "expr": "last_over_time(hw_power_watts{instance=~\"$machine\", job=\"machine\", hw_type=\"gpu\"}[1m])",
                         "instant": false,
-                        "legendFormat": "power, card {{hw_id}}",
+                        "legendFormat": "power, card {{hw_id}} {{instance}}",
                         "range": true
                       }
                     },
@@ -3828,7 +3828,7 @@
         "spec": {
           "id": 23,
           "title": "Groups sent",
-          "description": "Each forwarding machine's newest list of groups, read off the mark skyggn_share, and when it last sent with it. Only a remote's copy carries the mark; that Grafana Cloud keeps it on target_info and as log metadata is from its docs. Needs: any group.",
+          "description": "Each forwarding machine's newest list of groups, read off the mark skyggn_share, and when it last sent with it. Only a remote's copy carries the mark. Needs: any group.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

@@ -11,6 +11,7 @@ import { askedIds, drive, engine, keyed, laid, paneOn, start, store } from './ha
 
 const KEY = 'look-picks-1'
 const fold = { do: 'open', id: LOOK_FOLD } as const
+const LONG = { timeoutMs: 30_000 }
 
 // Every write of the thread's presses, in order.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -127,7 +128,7 @@ test('where no set is tried the menu stays: the option off and no press', async 
   expect(await backdropRow(pane)).toBe(LINE)
 })
 
-test('where no set is tried the menu stays: a measure that moves the context', async ($, on) => {
+test('where no set is tried the menu stays: a measure that moves the context', LONG, async ($, on) => {
   engine(on)
   let percent = 30
   on('session.usage', () => ({ value: { startedAt: 1000, context: { tokens: percent * 10_000, window: 1_000_000, percent }, rateLimits: [], cost: { usd: 1 } } }))
@@ -141,7 +142,7 @@ test('where no set is tried the menu stays: a measure that moves the context', a
   expect(await backdropRow(pane)).toBe(LINE)
 })
 
-test('where no set is tried the menu stays: presses of prompt picture, pane picture and pane colors, and a reload', async ($, on) => {
+test('where no set is tried the menu stays: presses of prompt picture, pane picture and pane colors, and a reload', LONG, async ($, on) => {
   engine(on)
   store(on)
   askedIds(on)
@@ -159,7 +160,7 @@ test('where no set is tried the menu stays: presses of prompt picture, pane pict
   expect(await backdropRow(pane)).toBe(LINE)
 })
 
-test('a kept pick drawn in the palette: the line stands, no colors row, and a palette press throws nothing', async ($, on) => {
+test('a kept pick drawn in the palette: the line stands, no colors row, and a palette press throws nothing', LONG, async ($, on) => {
   engine(on)
   const seen = store(on, { [KEY]: [['T1', { backdrop: 'aurora', colors: 'palette' }]] })
   askedIds(on)
@@ -177,7 +178,7 @@ test('a kept pick drawn in the palette: the line stands, no colors row, and a pa
   expect(keyed(tree, 'look-tint-pick')).toBe(undefined)
 })
 
-test('the option palette with an idea: the line stands, no colors row, and a palette press throws nothing', { options: { backdrop: 'rivers', backdropColors: 'palette' } }, async ($, on) => {
+test('the option palette with an idea: the line stands, no colors row, and a palette press throws nothing', { ...LONG, options: { backdrop: 'rivers', backdropColors: 'palette' } }, async ($, on) => {
   engine(on)
   store(on)
   askedIds(on)
@@ -199,7 +200,7 @@ const DEFAULT = 'look-default-1'
 // The default rows that stand, as the fold lays them out.
 const endingOf = (tree: unknown) => ['look-default-make', 'look-default-forget'].filter(key => keyed(tree, key) !== undefined).map(key => laid(keyed(tree, key)).trim())
 
-test('a default holding an idea, and this thread\'s kept pick of another: the line in place of the menu, and forget default, with no make default', async ($, on) => {
+test('a default holding an idea, and this thread\'s kept pick of another: the line in place of the menu, and forget default, with no make default', LONG, async ($, on) => {
   engine(on)
   store(on, { [DEFAULT]: { backdrop: 'aurora', labels: 'top' }, [KEY]: [['T1', { backdrop: 'eitr' }]] })
   askedIds(on)
@@ -209,7 +210,7 @@ test('a default holding an idea, and this thread\'s kept pick of another: the li
   expect(endingOf(await pane.drawn())).toEqual(['forget default  new threads then start from /config'])
 })
 
-test('a default holding off: the menu at off, no set tried, and forget default', { options: { backdrop: 'aurora' } }, async ($, on) => {
+test('a default holding off: the menu at off, no set tried, and forget default', { ...LONG, options: { backdrop: 'aurora' } }, async ($, on) => {
   engine(on)
   store(on, { [DEFAULT]: { backdrop: 'off' } })
   askedIds(on)

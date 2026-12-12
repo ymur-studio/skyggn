@@ -218,19 +218,24 @@ func onRightAxis(unitName string) []dashboardv2.DynamicConfigValue {
 	}
 }
 
+// The machine's own panels read the machine picked: a remote has a forwarding machine's figures under
+// its label as instance, and a series with no instance (every machine series in the local stores)
+// matches All alone. Each figure is kept apart by instance, so at All each label draws its own lines,
+// the label at the end of each line's name. Machines with no label send one series alike, so at a
+// remote their points land on one line.
 func memory() *dashboardv2.PanelBuilder {
 	return panel("Memory",
-		"The machine's own figures every 30 s: memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
+		"The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
 		every30s(
-			query("A", promRange(`(sum(last_over_time(system_memory_limit_bytes{job="machine"}[1m])) - sum(last_over_time(system_linux_memory_available_bytes{job="machine"}[1m])))`+
-				` or (sum(last_over_time(node_memory_MemTotal_bytes{job="machine"}[1m])) - sum(last_over_time(node_memory_MemAvailable_bytes{job="machine"}[1m])))`).
-				LegendFormat("used")),
-			query("B", promRange(`sum(last_over_time(system_linux_memory_available_bytes{job="machine"}[1m]))`+
-				` or sum(last_over_time(node_memory_MemAvailable_bytes{job="machine"}[1m]))`).
-				LegendFormat("available")),
-			query("C", promRange(`sum(last_over_time(system_paging_usage_bytes{job="machine", state="used"}[1m]))`+
-				` or (sum(last_over_time(node_memory_SwapTotal_bytes{job="machine"}[1m])) - sum(last_over_time(node_memory_SwapFree_bytes{job="machine"}[1m])))`).
-				LegendFormat("swap used")),
+			query("A", promRange(`(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m])))`+
+				` or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m])))`).
+				LegendFormat("used {{instance}}")),
+			query("B", promRange(`sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m]))`+
+				` or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m]))`).
+				LegendFormat("available {{instance}}")),
+			query("C", promRange(`sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~"$machine", job="machine", state="used"}[1m]))`+
+				` or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~"$machine", job="machine"}[1m])))`).
+				LegendFormat("swap used {{instance}}")),
 		),
 		machineLines("No machine figures").
 			Unit(units.BytesIEC))
@@ -238,17 +243,17 @@ func memory() *dashboardv2.PanelBuilder {
 
 func load() *dashboardv2.PanelBuilder {
 	return panel("Load",
-		"The machine's own figures every 30 s: the load averages, as uptime says them. Off with start --machine off. Needs: machine.",
+		"The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the load averages, as uptime says them. Off with start --machine off. Needs: machine.",
 		every30s(
-			query("A", promRange(`max(last_over_time(system_cpu_load_average_1m{job="machine"}[1m]))`+
-				` or max(last_over_time(node_load1{job="machine"}[1m]))`).
-				LegendFormat("1 min")),
-			query("B", promRange(`max(last_over_time(system_cpu_load_average_5m{job="machine"}[1m]))`+
-				` or max(last_over_time(node_load5{job="machine"}[1m]))`).
-				LegendFormat("5 min")),
-			query("C", promRange(`max(last_over_time(system_cpu_load_average_15m{job="machine"}[1m]))`+
-				` or max(last_over_time(node_load15{job="machine"}[1m]))`).
-				LegendFormat("15 min")),
+			query("A", promRange(`max by (instance) (last_over_time(system_cpu_load_average_1m{instance=~"$machine", job="machine"}[1m]))`+
+				` or max by (instance) (last_over_time(node_load1{instance=~"$machine", job="machine"}[1m]))`).
+				LegendFormat("1 min {{instance}}")),
+			query("B", promRange(`max by (instance) (last_over_time(system_cpu_load_average_5m{instance=~"$machine", job="machine"}[1m]))`+
+				` or max by (instance) (last_over_time(node_load5{instance=~"$machine", job="machine"}[1m]))`).
+				LegendFormat("5 min {{instance}}")),
+			query("C", promRange(`max by (instance) (last_over_time(system_cpu_load_average_15m{instance=~"$machine", job="machine"}[1m]))`+
+				` or max by (instance) (last_over_time(node_load15{instance=~"$machine", job="machine"}[1m]))`).
+				LegendFormat("15 min {{instance}}")),
 		),
 		machineLines("No machine figures").
 			Unit(units.Short))
@@ -256,14 +261,14 @@ func load() *dashboardv2.PanelBuilder {
 
 func gpu() *dashboardv2.PanelBuilder {
 	return panel("GPU",
-		"The machine's own figures every 30 s: the graphics card's use (left) and memory (right), every app together. Only with start --gpu on. Needs: machine.",
+		"The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the graphics card's use (left) and memory (right), every app together. Only with start --gpu on. Needs: machine.",
 		every30s(
-			query("A", promRange(`last_over_time(hw_gpu_utilization_ratio{job="machine"}[1m])`).
-				LegendFormat("use, card {{hw_id}}")),
-			query("B", promRange(`last_over_time(hw_gpu_memory_usage_bytes{job="machine"}[1m])`).
-				LegendFormat("memory used, card {{hw_id}}")),
-			query("C", promRange(`last_over_time(hw_gpu_memory_limit_bytes{job="machine"}[1m])`).
-				LegendFormat("memory in all, card {{hw_id}}")),
+			query("A", promRange(`last_over_time(hw_gpu_utilization_ratio{instance=~"$machine", job="machine"}[1m])`).
+				LegendFormat("use, card {{hw_id}} {{instance}}")),
+			query("B", promRange(`last_over_time(hw_gpu_memory_usage_bytes{instance=~"$machine", job="machine"}[1m])`).
+				LegendFormat("memory used, card {{hw_id}} {{instance}}")),
+			query("C", promRange(`last_over_time(hw_gpu_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])`).
+				LegendFormat("memory in all, card {{hw_id}} {{instance}}")),
 		),
 		machineLines("No GPU figures").
 			Unit(units.PercentUnit).
@@ -272,12 +277,12 @@ func gpu() *dashboardv2.PanelBuilder {
 
 func gpuHeatAndPower() *dashboardv2.PanelBuilder {
 	return panel("GPU heat and power",
-		"The machine's own figures every 30 s: the graphics card's temperature (left) and power draw (right), from nvidia-smi. Only with start --gpu on. Needs: machine.",
+		"The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): the graphics card's temperature (left) and power draw (right), from nvidia-smi. Only with start --gpu on. Needs: machine.",
 		every30s(
-			query("A", promRange(`last_over_time(hw_temperature_celsius{job="machine", hw_type="gpu"}[1m])`).
-				LegendFormat("temperature, card {{hw_id}}")),
-			query("B", promRange(`last_over_time(hw_power_watts{job="machine", hw_type="gpu"}[1m])`).
-				LegendFormat("power, card {{hw_id}}")),
+			query("A", promRange(`last_over_time(hw_temperature_celsius{instance=~"$machine", job="machine", hw_type="gpu"}[1m])`).
+				LegendFormat("temperature, card {{hw_id}} {{instance}}")),
+			query("B", promRange(`last_over_time(hw_power_watts{instance=~"$machine", job="machine", hw_type="gpu"}[1m])`).
+				LegendFormat("power, card {{hw_id}} {{instance}}")),
 		),
 		machineLines("No GPU figures").
 			Unit(units.Celsius).
@@ -558,7 +563,7 @@ func failuresTable() *dashboardv2.PanelBuilder {
 // whichever it sent last.
 func groupsSentTable() *dashboardv2.PanelBuilder {
 	return panel("Groups sent",
-		"Each forwarding machine's newest list of groups, read off the mark skyggn_share, and when it last sent with it. Only a remote's copy carries the mark; that Grafana Cloud keeps it on target_info and as log metadata is from its docs. Needs: any group.",
+		"Each forwarding machine's newest list of groups, read off the mark skyggn_share, and when it last sent with it. Only a remote's copy carries the mark. Needs: any group.",
 		data(
 			query("A", promInstant(`topk by (machine) (1, label_replace(max by (instance, skyggn_share) (max_over_time(timestamp(target_info{instance=~"$machine", skyggn_share!=""})[$__range:1m])), "machine", "$1", "instance", "(.*)")) * 1000`)),
 			query("B", lokiInstant(`topk by (machine) (1, label_replace(max by (service_instance_id, skyggn_share) (max_over_time({service_name=~"claude-code.*|skyggn", service_instance_id=~"$machine"}`+

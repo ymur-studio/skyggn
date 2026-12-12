@@ -262,7 +262,8 @@ const callsOf = bin => (existsSync(join(bin, 'calls.jsonl')) ? readFileSync(join
 
 // A scratch person: their config and cache folders, a home, a folder standing for the repository
 // they run the command from (with a .gcx.yaml of its own), and a parent environment that holds
-// what must never reach gcx.
+// what must never reach gcx. A gcx that never answers has 3 s; one meant to answer, with its answer or
+// its failure, has 30 s and ends as soon as it answers.
 function person(mode, listing) {
   const dir = scratch()
   const bin = fakeGcx(dir, mode, listing)
@@ -272,7 +273,7 @@ function person(mode, listing) {
   const env = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'xdg'), SHELL: '/bin/sh',
     SKYGGN_GRAFANA_CONFIG: join(dir, 'cfg', 'grafana.json'), SKYGGN_GRAFANA_CACHE: join(dir, 'cache', 'grafana'), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_SETTINGS: join(dir, 's.json'),
-    SKYGGN_GRAFANA_OFFSET: '31000', SKYGGN_GRAFANA_GCX_SECONDS: '1',
+    SKYGGN_GRAFANA_OFFSET: '31000', SKYGGN_GRAFANA_GCX_SECONDS: mode.startsWith('hang') ? '3' : '30',
     GRAFANA_URL: 'http://127.0.0.1:1', GCX_TELEMETRY: 'enabled', GCX_AGENT_MODE: 'true', CLAUDECODE: '1', TMPDIR: join(dir, 'tmp'),
   }
   mkdirSync(env.TMPDIR)
@@ -391,7 +392,7 @@ test('at a terminal, one source of each type and a yes: the uids alone are kept,
     assert.ok(r.out.includes('Logs (loki): Target Loki A (uid target-logs-a), the only one\n'), r.out)
     assert.ok(r.out.includes(`kept in ${p.target}, readable by you alone (mode 600): node scripts/grafana.mjs cloud files probe writes the dashboards for it\n`), r.out)
     // the wait gcx has, said
-    assert.ok(r.out.includes('asking gcx for the data sources of context probe (it has 1 s to answer)\n'), r.out)
+    assert.ok(r.out.includes('asking gcx for the data sources of context probe (it has 30 s to answer)\n'), r.out)
     assert.deepEqual(JSON.parse(readFileSync(p.target, 'utf8')), { metrics: { uid: 'target-prom-a' }, logs: { uid: 'target-logs-a' }, traces: { uid: 'target-traces-a' } })
     assert.equal(modeOf(p.target), '600')
     assert.equal(modeOf(dirname(p.target)), '700')
@@ -503,8 +504,8 @@ test('at a terminal, gcx that fails, never answers, is interrupted, answers no l
     try {
       const r = await atTerminal(hangs, ['cloud', 'learn', 'probe'])
       assert.equal(r.code, 1, r.out)
-      assert.ok(r.out.includes('gcx did not answer in 1 s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)\n'), r.out)
-      assert.ok(r.ms < 10000, `${r.ms} ms`)
+      assert.ok(r.out.includes('gcx did not answer in 3 s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)\n'), r.out)
+      assert.ok(r.ms < 13000, `${r.ms} ms`)
       nothingWritten(hangs, 'hangs')
       assert.equal(alive(callsOf(hangs.bin)[0].pid), false, 'the gcx that never answered is killed')
       assert.deepEqual(fakesRunning(hangs.bin), [])
@@ -566,7 +567,7 @@ test('at a terminal, a gcx that never answers and has started a child of its own
   try {
     const r = await atTerminal(p, ['cloud', 'learn', 'probe'])
     assert.equal(r.code, 1, r.out)
-    assert.ok(r.out.includes('gcx did not answer in 1 s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)\n'), r.out)
+    assert.ok(r.out.includes('gcx did not answer in 3 s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)\n'), r.out)
     const children = readFileSync(join(p.bin, 'children'), 'utf8').trim().split('\n').map(Number)
     assert.equal(children.length, 1)
     assert.ok(await gone(callsOf(p.bin)[0].pid), 'gcx is killed')

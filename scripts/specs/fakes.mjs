@@ -17,19 +17,31 @@
 //                                 three ways; every one a spec started, ended
 //   fakeClaude, fakeGcx, fakeDocker    the three programs, each with its modes and a log of its calls
 //   readLogger(dir, watched)      a module for NODE_OPTIONS that writes down every read of a watched path
-//   keepAnswers, stubDocker, fakeCache, servedStack, strangerStack, quietOffset, freeOffset
-//                                 copies of grafana.spec.mjs's own: a docker that runs a made-up compose
-//                                 project, a cache of programs, the native stack with servers in its
-//                                 programs' place, a stack this command did not start, and free ports
+//   quietOffset, freeOffset, keepAnswers, fakeCache, pause  ports no one listens on and a free block,
+//                                 what the stores say they keep, a cache of programs, a wait: shared
+//                                 with the Grafana specs
+//   portsAt, heldPorts, meetsHeld, BLOCKS  a stack's ports, those of the stacks a CI run holds
+//                                 (SKYGGN_SPEC_HELD_OFFSETS), whether a block meets them, and the
+//                                 blocks freeOffset looks at
+//   CLAIMS, claimsWrong(dir, st, uid)  the shared folder of port claims; why a folder of claims is
+//                                 not this user's own, or null
+//   strangerStack, stubDocker, servedStack, stackPids, endAll  a stack this command did not start, a
+//                                 docker that runs a made-up compose project, the native stack with
+//                                 servers in its programs' place, its pids, and an end to them, as
+//                                 these specs use them (the Grafana specs' own forms, whose docker
+//                                 answers more, are in grafana-fakes.mjs)
+//   WAIT, world, userFile, program, doctorRun, bounded, lineOf  doctor's scratch machine and doctor run
+//                                 as a program, for doctor.spec.mjs and doctor-children.spec.mjs
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { ALLOY, VERSIONS, ports } from '../lib/grafana.mjs'
+import { TESTED } from '../lib/doctor.mjs'
+import { ALLOY, ALLOY_PORT, VERSIONS, ports } from '../lib/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CLI = join(ROOT, 'scripts', 'grafana.mjs')
@@ -106,8 +118,9 @@ export function cleanEnv(dir, extra = {}) {
 // The environment of a child that runs with the caller's own (its PATH, its tools): the caller's
 // CLAUDE_CONFIG_DIR left out, and SKYGGN_GRAFANA_SETTINGS naming a settings file of the spec's own,
 // in a folder made once under the temporary folder and removed when the spec ends, so the child
-// never takes, nor refuses over, the caller's Claude Code settings. `extra` is added after, and a key
-// of it set to undefined is taken out.
+// never takes, nor refuses over, the caller's Claude Code settings. No SKYGGN_CI_ setting of the
+// caller's goes through, so a made-up run never takes the lock, lanes or part of the run that runs
+// the specs. `extra` is added after, and a key of it set to undefined is taken out.
 let ownSettings
 export function callerEnv(extra = {}) {
   if (!ownSettings) {
@@ -117,6 +130,7 @@ export function callerEnv(extra = {}) {
   }
   const env = { ...process.env, SKYGGN_GRAFANA_SETTINGS: ownSettings, ...extra }
   delete env.CLAUDE_CONFIG_DIR
+  for (const k of Object.keys(env)) if (k.startsWith('SKYGGN_CI_') && !(k in extra)) delete env[k]
   for (const [k, v] of Object.entries(extra)) if (v === undefined) delete env[k]
   return env
 }
@@ -371,11 +385,73 @@ export const cliSync = (args, env) => {
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 
-// --- copies of grafana.spec.mjs's own (copied, not moved: that spec keeps its own) ---
+// --- free ports, what the stores keep, a cache of programs and a wait, shared with the Grafana specs ---
 
-// Ports for a spec's command that are never a person's own stack's.
-export function quietOffset() {
-  return String(30000 + Math.floor(Math.random() * 500) * 10)
+// An offset whose ports nobody in these specs listens on; the command only binds them for a moment.
+// Claimed as freeOffset's blocks are, so no spec file beside this one is given a block on them.
+// `claims` is the folder of claims: the shared one unless a spec hands one of its own.
+const QUIET_TRIES = 500
+export function quietOffset(claims = CLAIMS) {
+  for (let i = 0; i < QUIET_TRIES; i++) {
+    const offset = 30000 + Math.floor(Math.random() * 500) * 10
+    if (claim(offset, claims)) return String(offset)
+  }
+  throw new Error(`no quiet ports: ${QUIET_TRIES} tries each met a port claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`)
+}
+
+// Spec files run side by side, and a port bound to be looked at is free again a moment later: two
+// of them could be given blocks that share a port. So each port of a block given out is claimed by a
+// file named for it in CLAIMS, holding the pid, made only where none is. A claim whose process has
+// ended is taken over; this process's claims go when it exits. One folder for each user, who alone
+// may write it: made so, and refused when it is a link, another's, or written by others.
+export const CLAIMS = join('/tmp', `skyggn-spec-ports-${process.getuid?.() ?? 'all'}`)
+const claimed = new Set()
+// Why the folder `dir`, whose lstat is `st`, may not hold the claims of user `uid`, or null.
+// Owner and mode are read only where there are users (`uid` given).
+export function claimsWrong(dir, st, uid) {
+  if (st.isSymbolicLink()) return `${dir} is a link: the port claims are kept only in a folder; remove it, then run the specs again`
+  if (!st.isDirectory()) return `${dir} is no folder: remove it, then run the specs again`
+  if (uid === undefined) return null
+  if (st.uid !== uid) return `${dir} belongs to user ${st.uid}, not ${uid}: remove it, then run the specs again`
+  if (st.mode & 0o022) return `${dir} can be written by others (mode ${(st.mode & 0o777).toString(8)}): remove it, then run the specs again`
+  return null
+}
+const claimsChecked = new Set()
+function claimsFolder(dir) {
+  if (claimsChecked.has(dir)) return
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }) } catch (e) { if (e.code !== 'EEXIST' && e.code !== 'ENOTDIR') throw e }
+  const wrong = claimsWrong(dir, lstatSync(dir), process.getuid?.())
+  if (wrong) throw new Error(wrong)
+  claimsChecked.add(dir)
+}
+process.on('exit', () => { for (const f of claimed) rmSync(f, { force: true }) })
+const ended = pid => { try { process.kill(pid, 0); return false } catch (e) { return e.code === 'ESRCH' } }
+// Claims every port of a stack at `offset` in the folder `dir`, or none: returns the files, or undefined.
+function claim(offset, dir = CLAIMS) {
+  claimsFolder(dir)
+  const files = []
+  for (const port of portsAt(offset)) {
+    const file = join(dir, String(port))
+    let made = false
+    for (let i = 0; i < 2 && !made; i++) {
+      try {
+        writeFileSync(file, `${process.pid}\n`, { flag: 'wx' })
+        made = true
+      } catch {
+        let pid = 0
+        try { pid = Number(readFileSync(file, 'utf8')) } catch {}
+        if (pid > 0 && pid !== process.pid && ended(pid)) rmSync(file, { force: true })
+        else if (pid !== 0 || existsSync(file)) break
+      }
+    }
+    if (!made) return unclaim(files)
+    files.push(file)
+    claimed.add(file)
+  }
+  return files
+}
+function unclaim(files) {
+  for (const f of files) { rmSync(f, { force: true }); claimed.delete(f) }
 }
 
 // Where the machine's temporary ports begin: the ones an outgoing connection is given.
@@ -383,15 +459,41 @@ const TEMPORARY_FROM = (() => {
   try { return Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]) || 32768 } catch { return 32768 }
 })()
 
-// A free block of ports below the temporary ones, found by binding.
-export async function freeOffset() {
-  const from = 14000
-  const top = Math.min(TEMPORARY_FROM, 60000) - 12346
-  const count = Math.floor((top - from) / 10)
+// Every port a stack at `offset` takes: the stack's own and Alloy's.
+export const portsAt = offset => [...Object.values(ports({ SKYGGN_GRAFANA_OFFSET: String(offset) })), ALLOY_PORT.base + Number(offset)]
+
+// The ports of the stacks a CI run holds while its specs run: the offsets SKYGGN_SPEC_HELD_OFFSETS
+// lists, a comma list (scripts/ci/commit.sh sets it). An offset that is no whole number throws.
+export function heldPorts(env = process.env) {
+  const out = new Set()
+  for (const offset of (env.SKYGGN_SPEC_HELD_OFFSETS ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
+    if (!/^\d+$/.test(offset)) throw new Error(`SKYGGN_SPEC_HELD_OFFSETS holds ${offset}, not an offset`)
+    for (const port of portsAt(offset)) out.add(port)
+  }
+  return out
+}
+
+// Whether a stack at `offset` would take a port of one the run holds.
+export const meetsHeld = (offset, held) => portsAt(offset).some(port => held.has(port))
+
+// A free block of ports for a spec's own `up`, found by binding. Every port of it lies below the
+// temporary ones (the highest a stack takes is Alloy's, 12345 past the offset), so no other
+// process's outgoing connection can be given one between this look and the spec's use of it, as
+// one can among the temporary ones. A block that meets a held stack's ports is passed over, though
+// none of them is bound yet: a stack check in another lane may start that stack while the spec runs.
+// `random` picks where the search begins; `claims` is the folder of claims, as quietOffset's.
+// The blocks it looks at: `count` offsets ten apart from `from`.
+export const BLOCKS = { from: 14000, count: Math.floor((Math.min(TEMPORARY_FROM, 60000) - 12346 - 14000) / 10) }
+export async function freeOffset(env = process.env, random = Math.random, claims = CLAIMS) {
+  const held = heldPorts(env)
+  const { from, count } = BLOCKS
   if (count < 1) throw new Error('no room for a block of ports below the temporary ones')
-  const first = Math.floor(Math.random() * count)
+  const first = Math.floor(random() * count)
   for (let i = 0; i < count; i++) {
     const offset = from + ((first + i * 13) % count) * 10
+    if (meetsHeld(offset, held)) continue
+    const files = claim(offset, claims)
+    if (!files) continue
     const all = Object.values(ports({ SKYGGN_GRAFANA_OFFSET: String(offset) }))
     let ok = true
     for (const port of all) {
@@ -401,11 +503,13 @@ export async function freeOffset() {
       if (!ok) break
     }
     if (ok) return String(offset)
+    unclaim(files)
   }
-  throw new Error('no free ports')
+  throw new Error(`no free ports: every block the specs may take has a port in use, or one claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`)
 }
 
-// What the three stores answer about what they keep, keyed by path.
+// What the three stores answer about what they keep, keyed by path, as Prometheus, Loki and Tempo
+// write it; a store handed no value keeps 7 days. Also written into the stub docker.
 export function keepAnswers(days, hours) {
   const d = Number(days) || 7
   const h = Number(hours) || d * 24
@@ -415,6 +519,24 @@ export function keepAnswers(days, hours) {
     '/status/config': `backend_worker:\n  compaction:\n    block_retention: ${h}h0m0s\n`,
   }
 }
+
+// A cache whose every service program is a copy of bash, so a process started from it is, by its
+// /proc/<pid>/exe, that service's own program.
+export function fakeCache(dir, { alloy = true } = {}) {
+  const cache = join(dir, 'cache')
+  for (const v of alloy ? [...VERSIONS, ALLOY] : VERSIONS) {
+    const bin = join(cache, v.id, v.bin)
+    mkdirSync(dirname(bin), { recursive: true })
+    copyFileSync('/bin/bash', bin)
+    chmodSync(bin, 0o755)
+  }
+  return cache
+}
+
+// A promise that settles after `ms` milliseconds.
+export const pause = ms => new Promise(done => setTimeout(done, ms))
+
+// --- a stack, Docker's and the native one, as setup, start-way and status --json use it ---
 
 // Answers 200 on each service's readiness port at `offset`, as a stack run by Docker does; `skip`
 // leaves services out. Loki's last-record question gets `lastAt` (milliseconds) as its one record,
@@ -436,18 +558,6 @@ export async function strangerStack(offset, { skip = [], keep, lastAt } = {}) {
     servers.push(server)
   }
   return () => servers.forEach(x => x.close())
-}
-
-// A cache whose every service program is a copy of bash.
-export function fakeCache(dir, { alloy = true } = {}) {
-  const cache = join(dir, 'cache')
-  for (const v of alloy ? [...VERSIONS, ALLOY] : VERSIONS) {
-    const bin = join(cache, v.id, v.bin)
-    mkdirSync(dirname(bin), { recursive: true })
-    copyFileSync('/bin/bash', bin)
-    chmodSync(bin, 0o755)
-  }
-  return cache
 }
 
 const killAll = pids => pids.forEach(pid => { try { process.kill(-pid, 'SIGKILL') } catch {} try { process.kill(pid, 'SIGKILL') } catch {} })
@@ -491,6 +601,17 @@ if (args[0] === 'image') process.exit(1)
 const published = ${JSON.stringify(pids)} + '.published'
 const labels = ${JSON.stringify(pids)} + '.labels'
 const identityLabel = ${JSON.stringify(pids)} + '.identity'
+// the folder each container of a project was made from, running or stopped, as compose labels it
+// (com.docker.compose.project.working_dir): the folder of the first file this stub's own up was
+// handed, or what a spec wrote with madeIn; STUB_PS_A_FAIL makes the question fail
+const madeFrom = ${JSON.stringify(pids)} + '.made'
+if (args[0] === 'ps' && args.includes('-a')) {
+  if (e.STUB_PS_A_FAIL) { console.error('Error response from daemon: something went wrong'); process.exit(1) }
+  const asked = (args.find(a => a.startsWith('label=com.docker.compose.project=')) ?? '').slice('label=com.docker.compose.project='.length)
+  const rows = fs.existsSync(madeFrom) ? fs.readFileSync(madeFrom, 'utf8').split('\\n').filter(Boolean).map(r => r.split('\\t')) : []
+  for (const [p, folder] of rows) if (p === asked) for (let i = 0; i < 5; i++) console.log(folder)
+  process.exit(0)
+}
 if (args[0] === 'ps' && args.includes('--filter')) {
   const file = args.join(' ').includes('skyggn.identity') ? identityLabel : labels
   if (fs.existsSync(file)) process.stdout.write(fs.readFileSync(file, 'utf8'))
@@ -520,6 +641,7 @@ if (args.includes('down')) {
   fs.rmSync(published, { force: true })
   fs.rmSync(labels, { force: true })
   fs.rmSync(identityLabel, { force: true })
+  fs.rmSync(madeFrom, { force: true })
   process.exit(0)
 }
 if (args.includes('up')) {
@@ -536,6 +658,9 @@ if (args.includes('up')) {
   fs.writeFileSync(identityLabel, 'otelcol\\t' + (e.SKYGGN_GRAFANA_IDENTITY || 'drop') + '\\n')
   const at = args.indexOf('-p')
   fs.writeFileSync(published, (at >= 0 ? args[at + 1] : 'skyggn-grafana') + '\\t' + ports.map(p => '127.0.0.1:' + p + '->3000/tcp').join(', ') + '\\n')
+  // compose labels each container with the folder of the first file it was handed
+  const first = args[args.indexOf('-f') + 1]
+  fs.writeFileSync(madeFrom, (at >= 0 ? args[at + 1] : 'skyggn-grafana') + '\\t' + require('path').dirname(first) + '\\n')
 }
 process.exit(0)
 `)
@@ -544,6 +669,8 @@ process.exit(0)
   return {
     log: () => readFileSync(log, 'utf8'),
     stop: () => killAll(readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number)),
+    // the project's containers, running or not, as made from `folder`: another folder's up, say
+    madeIn: (folder, project = 'skyggn-grafana') => writeFileSync(`${pids}.made`, `${project}\t${folder}\n`),
   }
 }
 
@@ -608,3 +735,57 @@ export function stackPids(data) {
   }).filter(n => n > 0)
 }
 export const endAll = killAll
+
+// --- doctor's scratch machine, and doctor run as a program ---
+
+// How long doctor waits on each child (SKYGGN_DOCTOR_WAIT_MS), in milliseconds: room for a child that answers
+// on a slow, busy processor, and less than a run's limit, so a child that never answers still ends the run.
+export const WAIT = 10000
+
+// A folder holding a copy of this folder's manifest and an empty command, its own home, and fakes.
+export function world() {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-doctor-spec-'))
+  const root = join(dir, 'skyggn')
+  mkdirSync(join(root, '.claude-plugin'), { recursive: true })
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  copyFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), join(root, '.claude-plugin', 'plugin.json'))
+  writeFileSync(join(root, 'scripts', 'grafana.mjs'), '#!/usr/bin/env node\n', { mode: 0o755 })
+  const env = cleanEnv(dir)
+  return { dir, root, env, home: env.HOME, bin: env.PATH, done: () => { endHangs(dir); rmSync(dir, { recursive: true, force: true }) } }
+}
+
+// gcx's user file, as gcx writes one: mode 600 unless told.
+export function userFile(w, mode = 0o600) {
+  const f = join(w.home, '.config', 'gcx', 'config.yaml')
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, 'version: 1\ncontexts:\n  made-up:\n    stack: made-up\ncurrent-context: made-up\n', { mode })
+  chmodSync(f, mode)
+  return f
+}
+
+// A wait that gives up: `{ hung: true }` when the promise has not settled within `ms`.
+export const bounded = (promise, ms) => Promise.race([promise, pause(ms).then(() => ({ hung: true }))])
+// The words of the line `label` prints in doctor's output, or undefined.
+export const lineOf = (out, label) => out.split('\n').find(l => l.startsWith(label.padEnd(13)))?.slice(13)
+
+// doctor run as a program in `env`, from `cwd`: { code, out, err, ms }, or { hung } past `limit`.
+export function doctorRun(env, { cwd = ROOT, limit = 20000, args = [] } = {}) {
+  const t0 = Date.now()
+  const child = spawn(process.execPath, [CLI, 'doctor', ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  let err = ''
+  child.stdout.on('data', d => { out += d })
+  child.stderr.on('data', d => { err += d })
+  const done = new Promise(r => child.on('close', code => r({ code, out, err, ms: Date.now() - t0 })))
+  return bounded(done, limit).then(r => { if (r.hung) try { child.kill('SIGKILL') } catch {} return r })
+}
+
+// A machine where doctor finds the mod loaded, the fakes answering, and nothing to fix.
+export function program(w, extra = {}) {
+  writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: ROOT } }))
+  fakeClaude(w.bin, { version: TESTED[1] })
+  fakeDocker(w.bin)
+  fakeGcx(w.bin)
+  userFile(w)
+  return { ...w.env, SKYGGN_DOCTOR_WAIT_MS: String(WAIT), ...extra }
+}

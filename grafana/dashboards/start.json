@@ -224,7 +224,7 @@
                   "showLineNumbers": false,
                   "showMiniMap": false
                 },
-                "content": "Each forwarding machine needs its own label (`start --label <name>`).\n\nOne that forwards with none is not listed under Machine, and All takes it in with the others; two machines with one label read as one."
+                "content": "Each forwarding machine needs its own label (`start --label <name>`).\n\nOne that forwards with none is not listed under Machine, and All takes it in with the others; two machines with one label read as one, and so do two with none."
               },
               "fieldConfig": {
                 "defaults": {},

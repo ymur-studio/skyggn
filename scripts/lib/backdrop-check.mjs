@@ -51,12 +51,21 @@ export function screenErrors(screen) {
   return String(screen ?? '').split('\n').map(line => line.trim()).filter(line => /\berror\b|\bthrew\b|\bfailed\b|did not load|not loaded:/i.test(line))
 }
 
+// A line the engine writes of a mod: `skyggn@…`, `[skyggn]`, and the probe's the same. A path that
+// holds a mod's name is not a mod's line.
+const OF_A_MOD = /\b(?:skyggn|backdrop-probe)@|\[(?:skyggn|backdrop-probe)\]/
+// The engine's own `[ERROR]` lines, which say nothing of a mod: a native build's check of its own
+// install, which looks for the `claude` command in the home's `.local/bin` whatever build runs. Each
+// pattern takes a whole line: its stamp, the one message, and at most one reason in parentheses.
+export const ENGINE_LINES = [/^(?:\S+ )?\[ERROR\] install check: claude command at (?:\S.*)?\/claude missing or broken(?: \([^()]*\))?$/]
+
 // The lines of a debug log, read before the session is told to go, that say something failed: each
-// `[ERROR]` line, and each `[WARN]` line the engine writes of a mod (`skyggn@…`, `[skyggn]`, and the
-// probe's the same). A path that holds a mod's name is not a mod's line: the engine's own notes of a
-// folder it did not find stay out.
+// `[ERROR]` line but the engine's own of ENGINE_LINES, and each `[WARN]` line the engine writes of a
+// mod. An `[ERROR]` or `[WARN]` line that names a mod is kept whatever else it says; the engine's own
+// notes of a folder it did not find stay out.
 export function debugErrors(log) {
-  return String(log ?? '').split('\n').filter(line => /\[ERROR\]/.test(line) || (/\[WARN\]/.test(line) && /\b(?:skyggn|backdrop-probe)@|\[(?:skyggn|backdrop-probe)\]/.test(line)))
+  const engines = line => !OF_A_MOD.test(line) && ENGINE_LINES.some(pattern => pattern.test(line.trimEnd()))
+  return String(log ?? '').split('\n').filter(line => (/\[ERROR\]/.test(line) && !engines(line)) || (/\[WARN\]/.test(line) && OF_A_MOD.test(line)))
 }
 
 // The look fold's kept presses in a store file's text: the entries under the one key, or none when the

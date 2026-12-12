@@ -1,7 +1,7 @@
 // Where the labels stand: one shared layer that draws the two figures the same way over every idea, so that a place
 // found clear is clear whatever the picture. A window is resized and its panels opened and shut, and a label that sits
 // at a share of the width which is margin in one size is words in the next; these places stand where no words are in
-// any arrangement of the window that was measured.
+// any arrangement of the window the look library holds (`WINDOWS` in scripts/lib/look.mjs).
 //
 // The places (`options.knobs.place`, `Place` in ./kit):
 //   own    where the idea puts its labels itself (the drawing is the idea's, untouched).
@@ -172,7 +172,7 @@ const DOT_AT = 6
 const DOT_TEXT_AT = 13
 // The pair's fixed rows (eitr's): the week's figure, its reset, the context's figure. A copy's box is this frame, a
 // fixed WIDTH across, so a figure stands where it stands whatever is told or written beside it; ABOVE units over the
-// frame are kept for the five-hour reading (its row at FIVE_AT), as the frame was measured with them.
+// frame are kept for the five-hour reading (its row at FIVE_AT), and the frame's size counts them.
 const WIDTH = 136
 const WEEK_AT = 20
 const RESET_AT = 38.4
@@ -204,7 +204,7 @@ const GAP_HALF = 5.5
  */
 type At = { x: number; dx?: number; width: number; align: 'xMin' | 'xMax'; name?: string; hide?: { below: number } | { from: number } }
 
-// Where the copies stand. The widths were measured in a window about 2230 CSS pixels wide with a prompt box about 770.
+// Where the copies stand, as shares of the `user` window in `WINDOWS` (2234 CSS pixels wide; its prompt box, `PROMPT_BOX`, about 770).
 //   left corner (1.2% to 9%):     clear with no panels, with the pane, in a laptop, a narrow window, a mid-width one
 //                                 with the pane; under the sidebar wherever one is open. It ends at 9% so that at the
 //                                 largest label size it is still clear of a mid-width window's column with the pane open.

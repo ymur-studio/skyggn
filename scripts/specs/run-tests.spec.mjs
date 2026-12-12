@@ -463,7 +463,7 @@ function bash4Forms(name, text) {
   })
   return out
 }
-const SHELL = ['scripts/run-tests.sh', 'scripts/lib/builds.sh', 'scripts/ci.sh']
+const SHELL = ['scripts/run-tests.sh', 'scripts/lib/builds.sh', 'scripts/ci.sh', 'scripts/ci-builds.sh', ...['lib', 'head', 'sessions', 'stack', 'tests', 'commit'].map(p => `scripts/ci/${p}.sh`)]
 
 test('the shell scripts a person runs use none of the bash 4 forms listed', () => {
   for (const f of SHELL) assert.deepEqual(bash4Forms(f, readFileSync(join(ROOT, f), 'utf8')), [])

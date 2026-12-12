@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 const FAKE_KEY = 'sk-ant-skyggn-ci-fake-key-0000000000000000'
 const WIDTH = 110
@@ -13,6 +13,90 @@ export const HEIGHT = 44
 export const CLAUDE = process.env.SKYGGN_CLAUDE || 'claude'
 
 export const wait = ms => new Promise(done => setTimeout(done, ms))
+
+// How long a press or typed keys are given to show on the screen, and how often it is looked at
+// meanwhile. A loaded machine can take seconds to draw what a quiet one draws at once.
+export const PRESS_MS = 10000
+// The bound for a press whose effect must show while what it presses still lives, such as the row
+// of a worker that ends within seconds: draws took 130 to 420 ms on a loaded machine, so a press
+// still unseen after this was lost, and is made again in time.
+export const SHORT_PRESS_MS = 3000
+export const TYPE_MS = 5000
+const LOOK_MS = 100
+// How long the pane stands unchanged before a press, and the longest a press waits for that. A
+// press made while the pane is still being drawn again, such as on a button just drawn, is often
+// not taken.
+export const STILL_MS = 800
+const STILL_BOUND_MS = 5000
+
+// The pane's side of a screen: what stands right of the bar on each line, and nothing of a line with
+// no bar, such as the prompt's and Claude Code's own list of agents under the dock.
+export const paneOf = screen => screen.split('\n').map(line => (line.includes('│') ? line.slice(line.indexOf('│') + 1) : '')).join('\n')
+
+// Waits until `region` of the screen, the pane's side unless another is named, has stood unchanged
+// for `still` ms, or `bound` ms have passed.
+async function steady(capture, region, still, bound, every) {
+  const end = Date.now() + bound
+  let last = region(capture())
+  let since = Date.now()
+  while (Date.now() - since < still && Date.now() < end) {
+    await wait(every)
+    const now = region(capture())
+    if (now !== last) {
+      last = now
+      since = Date.now()
+    }
+  }
+}
+
+// A press that may be a toggle: once the pane (or `region`) stands still (`still`, up to
+// `stillBound`), `press()`, then the screen (`capture()`) looked at until it is `shown`, and handed
+// back. It is pressed again, once the pane stands still, only after `ms` have passed with the screen
+// still reading as before the press (`lost`), so a press whose draw is slow is waited for, never
+// pressed over. A screen that reads as neither at the bound is looked at once more `every` ms later,
+// since one caught between two draws can read as anything; still neither, it fails, as does the last
+// of `tries`.
+export async function pressUntil({ press, capture, shown, lost, words, what, ms = PRESS_MS, tries = 3, still = STILL_MS, stillBound = STILL_BOUND_MS, region = paneOf, every = LOOK_MS }) {
+  if (typeof lost !== 'function') throw new TypeError(`pressing ${words} needs lost: how the screen reads when the press did not land`)
+  for (let n = 1; ; n++) {
+    await steady(capture, region, still, stillBound, every)
+    try {
+      await press()
+    } catch (err) {
+      // What it presses left the screen as it was pressed again: the earlier press may have landed.
+      const screen = capture()
+      if (n > 1 && shown(screen)) return screen
+      throw err
+    }
+    const deadline = Date.now() + ms
+    let screen
+    for (;;) {
+      screen = capture()
+      if (shown(screen)) return screen
+      if (Date.now() >= deadline) break
+      await wait(every)
+    }
+    if (!lost(screen)) {
+      await wait(every)
+      screen = capture()
+      if (shown(screen)) return screen
+    }
+    if (n >= tries) throw new Error(`pressing ${words} never showed ${what}. Last screen:\n${screen}`)
+    if (!lost(screen)) throw new Error(`pressing ${words} showed neither ${what} nor the screen before the press. Screen:\n${screen}`)
+  }
+}
+
+// Keys sent (`send(line)`), then Enter (`enter()`) once the screen shows the line once more than it
+// did before them, so the Enter reaches the engine after the keys it has taken. A screen that never
+// shows them in `ms` gets the Enter all the same: what the caller waits for next says what came of it.
+export async function typeLine({ line, send, enter, capture, ms = TYPE_MS, every = LOOK_MS / 2 }) {
+  const count = screen => screen.split(line).length - 1
+  const before = count(capture())
+  send(line)
+  const deadline = Date.now() + ms
+  while (count(capture()) <= before && Date.now() < deadline) await wait(every)
+  enter()
+}
 
 // Whether a process of that id is still there. No id, no process.
 function isRunning(pid) {
@@ -54,9 +138,9 @@ export function sessionCommand({ config, port, oauthToken, root, flags = [], env
 }
 
 // The folders a session's throwaway config trusts: `root`, `cwd` and every folder above each.
-// Engine 2.1.334 warns under the prompt, in three lines, of workflows it did not load from an
-// untrusted folder above the session's (seen when a folder above the check's copy held a saved
-// workflow): in a short terminal those lines take the rows the band draws on. Pure.
+// The engine may warn under the prompt, in three lines, of workflows it did not load from an
+// untrusted folder above the session's (one that holds a saved workflow): in a short terminal
+// those lines take the rows the band draws on. Pure.
 export function trustedFolders(root, cwd = root) {
   const above = p => { const out = []; for (let at = p; ; at = dirname(at)) { out.push(at); if (dirname(at) === at) return out } }
   return [...new Set([root, cwd].flatMap(above))]
@@ -109,11 +193,7 @@ export async function startSession(root, answer, flags = [], settings = {}, { pr
       await wait(300)
     }
   }
-  const type = async line => {
-    tmux('send-keys', '-t', 'ci', '-l', line)
-    await wait(500)
-    tmux('send-keys', '-t', 'ci', 'Enter')
-  }
+  const type = line => typeLine({ line, capture, send: keys => tmux('send-keys', '-t', 'ci', '-l', keys), enter: () => tmux('send-keys', '-t', 'ci', 'Enter') })
   // A left click at a screen cell, as a terminal reports one. Both are counted from 1.
   const click = async (column, row) => {
     for (const end of ['M', 'm']) {
@@ -121,23 +201,37 @@ export async function startSession(root, answer, flags = [], settings = {}, { pr
       await wait(60)
     }
   }
-  // Clicks the first place the words show in the pane, right of the bar.
+  // Clicks the first place the words show in the pane, right of the bar: never on a line with no bar,
+  // where Claude Code's own list of agents under the dock can name the same agent.
   const clickText = async words => {
     const rows = capture().split('\n')
-    const at = rows.map(line => line.indexOf(words, line.indexOf('│') + 1))
+    const at = rows.map(line => (line.includes('│') ? line.indexOf(words, line.indexOf('│') + 1) : -1))
     const row = at.findIndex(column => column >= 0)
     if (row < 0) throw new Error(`nothing in the pane says ${words}. Screen:\n${rows.join('\n')}`)
     await click([...rows[row].slice(0, at[row])].length + 2, row + 1)
+  }
+  // The words pressed where they first show in the pane (`at`, another click, in their place), until
+  // the screen shows what the press does: pressUntil, with its `lost`, its bounds (`ms`, `tries`,
+  // `still`) and `region`.
+  const press = (words, shown, what, { at = () => clickText(words), ...bounds } = {}) => pressUntil({ press: at, capture, shown, words, what, ...bounds })
+  // /skyggn typed, and the screen once the pane's foot names the mod's version.
+  const openPane = async (ms = 20000) => {
+    await type('/skyggn')
+    return until(screen => /skyggn \d+\.\d+\.\d+/.test(paneOf(screen)), ms, "the pane's foot")
   }
   const keys = (...names) => tmux('send-keys', '-t', 'ci', ...names)
   // The terminal at another size. Under 110 columns a pane leaves the dock for a box above the prompt.
   const resize = (width, height) => tmux('resize-window', '-t', 'ci', '-x', String(width), '-y', String(height))
   // claude goes on writing its config for a moment after it is told to go. The folder is
   // removed once claude has gone: removed sooner, it comes back, or its removal fails half way.
-  // tmux is reached with the env it was started with, so its socket is looked for where it is.
+  // tmux is reached with the env it was started with, so its socket is looked for where it is. Its
+  // server leaves the socket file behind, which goes with it.
   const close = () => {
-    const pid = Number(spawnSync('tmux', ['-L', socket, 'display-message', '-p', '-t', 'ci', '#{pane_pid}'], { encoding: 'utf8', env }).stdout)
+    const [pane, ...path] = String(spawnSync('tmux', ['-L', socket, 'display-message', '-p', '-t', 'ci', '#{pane_pid} #{socket_path}'], { encoding: 'utf8', env }).stdout ?? '').trim().split(' ')
+    const pid = Number(pane)
+    const sock = path.join(' ')
     spawnSync('tmux', ['-L', socket, 'kill-server'], { env })
+    if (sock && isAbsolute(sock)) rmSync(sock, { force: true })
     server.close()
     for (let tries = 0; tries < 50 && isRunning(pid); tries++) spawnSync('sleep', ['0.1'])
     rmSync(config, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
@@ -151,5 +245,5 @@ export async function startSession(root, answer, flags = [], settings = {}, { pr
     throw err
   }
   await wait(1500)
-  return { capture, until, type, click, clickText, keys, resize, close, requests, config }
+  return { capture, until, type, click, clickText, press, openPane, keys, resize, close, requests, config }
 }

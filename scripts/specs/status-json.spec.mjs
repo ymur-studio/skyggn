@@ -2,19 +2,20 @@
 // `status --json` on a clean environment, and every text line must be the rendering of its JSON
 // field; every key, its type and its values are held here, and the token file is never opened.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { SERVICES, alloyPort, forwardLines, helpCommands, ports, size } from '../lib/grafana.mjs'
+import { ALLOY, DATA_MARK, PORTS, SERVICES, alloyPort, forwardLines, helpCommands, ports, size } from '../lib/grafana.mjs'
 import { cleanEnv, cli, freeOffset, readLogger, strangerStack, stubDocker } from './fakes.mjs'
 
 const MANIFEST = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
 
 // What Alloy's /metrics says when the remote refuses the token, while some wait (Alloy's own
-// counters, as grafana.spec.mjs holds them), with one attempt that got no answer in time.
+// counters, as grafana-fakes.mjs holds them), with one attempt that got no answer in time.
 const METRICS = `otelcol_exporter_queue_size{component_id="otelcol.exporter.otlphttp.forward",data_type="logs"} 474
 otelcol_exporter_queue_capacity{component_id="otelcol.exporter.otlphttp.forward",data_type="logs"} 1000
 otelcol_exporter_sent_log_records_total{component_id="otelcol.exporter.otlphttp.forward",url_path="/otlp/v1/logs"} 15
@@ -35,22 +36,28 @@ const keysAre = (where, v, keys) => (OBJ(v) && JSON.stringify(Object.keys(v).sor
 const is = (where, ok) => (ok ? [] : [where])
 
 // Every key of the document, its type and its values: a list of what is wrong, empty when nothing is.
+// With the stores off (`"stores": "off"`, there only then), Alloy alone: its one service, the data
+// folder's count with whether the stores' data is kept there, and no keeps and no last records.
 export function shapeWrong(f) {
-  const out = keysAre('top', f, ['shape', 'skyggn', 'services', 'data', 'keeps', 'identity', 'machine', 'gpu', 'forward', 'settings', 'last', 'unlisted'])
+  const alone = OBJ(f) && 'stores' in f
+  const out = keysAre('top', f, ['shape', 'skyggn', ...(alone ? ['stores'] : []), 'services', 'data', 'keeps', 'identity', 'machine', 'gpu', 'forward', 'settings', 'last', 'unlisted'])
   if (out.length) return out
   out.push(...is('shape', f.shape === 1), ...is('skyggn', f.skyggn === MANIFEST.version))
-  out.push(...is('services', Array.isArray(f.services) && f.services.length === SERVICES.length))
+  if (alone) out.push(...is('stores', f.stores === 'off'), ...is('stores: a remote', f.forward !== null && f.forward?.share?.length > 0))
+  const services = alone ? ['otelcol'] : SERVICES
+  out.push(...is('services', Array.isArray(f.services) && f.services.length === services.length))
   f.services.forEach((s, i) => {
     out.push(...keysAre(`services[${i}]`, s, ['service', 'shown', 'up', 'address', 'whose', 'from']))
-    out.push(...is(`services[${i}].service`, s.service === SERVICES[i]), ...is(`services[${i}].shown`, STR(s.shown)), ...is(`services[${i}].up`, typeof s.up === 'boolean'))
+    out.push(...is(`services[${i}].service`, s.service === services[i]), ...is(`services[${i}].shown`, alone ? s.shown === 'alloy alone' : STR(s.shown)), ...is(`services[${i}].up`, typeof s.up === 'boolean'))
     out.push(...is(`services[${i}].address`, /^http:\/\/127\.0\.0\.1:\d+/.test(s.address)))
-    out.push(...is(`services[${i}].whose`, s.up ? ['this', 'docker', 'other', 'elsewhere'].includes(s.whose) : s.whose === null))
+    out.push(...is(`services[${i}].whose`, s.up ? (alone ? ['this', 'other', 'elsewhere'] : ['this', 'docker', 'other', 'elsewhere']).includes(s.whose) : s.whose === null))
     out.push(...is(`services[${i}].from`, s.whose === 'elsewhere' ? STR(s.from) : s.from === null))
   })
-  out.push(...(f.data?.docker ? keysAre('data', f.data, ['docker', 'project']) : keysAre('data', f.data, ['docker', 'folder', 'bytes'])))
-  if (f.data?.docker === true) out.push(...is('data.project', STR(f.data.project)))
+  out.push(...(f.data?.docker ? keysAre('data', f.data, ['docker', 'project']) : keysAre('data', f.data, ['docker', 'folder', 'bytes', ...(alone ? ['storesKept'] : [])])))
+  if (f.data?.docker === true) out.push(...is('data.project', STR(f.data.project)), ...is('data: not alone', !alone))
   else out.push(...is('data.docker', f.data?.docker === false), ...is('data.folder', STR(f.data?.folder)), ...is('data.bytes', f.data?.bytes === null || Number.isInteger(f.data?.bytes)))
-  out.push(...keysAre('keeps', f.keeps, ['text']), ...is('keeps.text', STR(f.keeps?.text)))
+  if (alone) out.push(...is('data.storesKept', typeof f.data?.storesKept === 'boolean'), ...is('keeps', f.keeps === null))
+  else out.push(...keysAre('keeps', f.keeps, ['text']), ...is('keeps.text', STR(f.keeps?.text)))
   out.push(...is('identity', ['keep', 'drop'].includes(f.identity)), ...is('machine', ['on', 'off'].includes(f.machine)))
   out.push(...keysAre('gpu', f.gpu, ['on', 'poller']), ...is('gpu.on', typeof f.gpu?.on === 'boolean'), ...is('gpu.poller', f.gpu?.poller === null || (f.gpu?.on && Number.isInteger(f.gpu.poller))))
   if (f.forward !== null) {
@@ -71,6 +78,7 @@ export function shapeWrong(f) {
   }
   out.push(...keysAre('settings', f.settings, ['file', 'claude', 'skyggn', 'reports']))
   for (const k of ['file', 'claude', 'skyggn', 'reports']) out.push(...is(`settings.${k}`, STR(f.settings?.[k])))
+  if (alone) return [...out, ...is('last', f.last === null), ...is('unlisted', Array.isArray(f.unlisted) && f.unlisted.length === 0)]
   out.push(...keysAre('last', f.last, ['claude', 'skyggn']))
   for (const k of ['claude', 'skyggn']) {
     const l = f.last?.[k]
@@ -88,15 +96,22 @@ export function shapeWrong(f) {
 export function render(f, { cache } = {}) {
   const pad = s => s.padEnd(13)
   const out = []
+  const alone = f.stores === 'off'
   for (const s of f.services) {
     const away = { elsewhere: `  (from ${s.from}, not ${cache})`, docker: '  (Docker)', other: '  (not started by this command)' }[s.whose] ?? ''
-    out.push(`${pad(s.shown)}${s.up ? 'up  ' : 'down'}  ${s.address}${away}`)
+    // alone: up, nothing is kept here; down, what is sent meanwhile is lost; another's, whose alone
+    const means = !alone ? '' : !s.up ? ': what Claude Code sends now is lost; start brings it back' : s.whose === 'other' ? '' : '; nothing is kept here'
+    out.push(`${pad(s.shown)}${s.up ? 'up  ' : 'down'}  ${s.address}${means}${away}`)
   }
-  out.push(`${pad('data')}${f.data.docker ? `Docker's volumes (compose project ${f.data.project})` : `${f.data.folder} (${f.data.bytes === null ? 'none yet' : size(f.data.bytes)})`}`)
-  out.push(`${pad('keeps')}${f.keeps.text}`)
-  if (f.identity === 'keep') out.push(`${pad('identity')}kept in the stores (start --identity keep): start --identity drop holds it back; a remote never gets it`)
-  if (f.machine === 'off') out.push(`${pad('machine')}off: the machine's memory and load are not collected (start --machine on collects them)`)
-  if (f.gpu.on) out.push(`${pad('gpu')}on, every 30 s: ${f.gpu.poller ? `the poller runs (pid ${f.gpu.poller})` : 'the poller does not run: start starts it'}; start --gpu off stops it`)
+  const held = !alone || f.data.bytes === null ? '' : `: alloy's queue, logs and state${f.data.storesKept ? ', and the stores\' data kept for start --stores on' : ''}`
+  out.push(`${pad('data')}${f.data.docker ? `Docker's volumes (compose project ${f.data.project})` : `${f.data.folder} (${f.data.bytes === null ? 'none yet' : size(f.data.bytes)}${held})`}`)
+  if (!alone) out.push(`${pad('keeps')}${f.keeps.text}`)
+  if (f.identity === 'keep' && !alone) out.push(`${pad('identity')}kept in the stores (start --identity keep): start --identity drop holds it back; a remote never gets it`)
+  // alone the machine's figures go with the group machine: --machine on alone collects nothing
+  const unshared = alone && !f.forward?.share?.includes('machine')
+  if (f.machine === 'off') out.push(`${pad('machine')}off: the machine's memory and load are not collected (start --machine on ${unshared ? 'and share <groups> with machine collect' : 'collects'} them)`)
+  if (f.gpu.on && alone && !f.gpu.poller && !f.forward.share.includes('machine')) out.push(`${pad('gpu')}on, no figures: with the stores off they go with the group machine, which is not shared (share <groups> with machine sends them)`)
+  else if (f.gpu.on) out.push(`${pad('gpu')}on, every 30 s: ${f.gpu.poller ? `the poller runs (pid ${f.gpu.poller})` : 'the poller does not run: start starts it'}; start --gpu off stops it`)
   if (f.forward) {
     const w = f.forward
     const fwd = { url: w.url, user: w.user, share: w.share, label: w.label ?? undefined, tokenFile: w.tokenFile }
@@ -106,6 +121,7 @@ export function render(f, { cache } = {}) {
       : forwardLines(fwd, null, { running })))
   }
   out.push(`${pad('settings')}${f.settings.file}`, `${pad('  claude')}${f.settings.claude}`, `${pad('  skyggn')}${f.settings.skyggn}`, `${pad('  reports')}${f.settings.reports}`)
+  if (alone) return out
   for (const k of ['claude', 'skyggn']) {
     const l = f.last[k]
     out.push(l.at ? new RegExp(`^last ${k} +(\\d+ (s|min|h|d)|just now)( ago)?`) : `${pad(`last ${k}`)}${l.none ? 'none yet' : `unknown (${l.unknown})`}`)
@@ -226,6 +242,13 @@ test('the stack under Docker, this command\'s compose project: whose is docker a
     assert.deepEqual(facts.services.map(s => s.whose), SERVICES.map(() => 'docker'))
     assert.deepEqual(facts.data, { docker: true, project: 'skyggn-grafana' })
     assert.equal(facts.settings.claude.startsWith('on'), true, facts.settings.claude)
+    // the same compose project, made from another folder: not this command's, which start refuses to make again
+    docker.madeIn('/made-up/other-skyggn/grafana')
+    const other = await both(c.env)
+    assert.deepEqual(shapeWrong(other.facts), [])
+    assert.deepEqual(disagree(other.text.out, other.facts), [])
+    assert.deepEqual(other.facts.services.map(s => s.whose), SERVICES.map(() => 'other'))
+    assert.deepEqual(other.facts.data, { docker: true, project: 'skyggn-grafana' })
   } finally {
     docker.stop()
     c.done()
@@ -368,6 +391,132 @@ test('--json is refused on every other command, before anything is read or writt
   }
 })
 
+// --- the stores off: Alloy alone ---
+
+// A saved remote with the stores off, sending `share`.
+function aloneRemote(c, { share = ['usage', 'sessions'], extra = {} } = {}) {
+  const tokenFile = remote(c, { share })
+  const saved = JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8'))
+  writeFileSync(c.env.SKYGGN_GRAFANA_CONFIG, JSON.stringify({ ...saved, stores: 'off', ...extra }))
+  return tokenFile
+}
+// A server on each port of the stores and Grafana at the env's offset that counts every connection
+// made to it: the ports status must not ask while the stores are off.
+async function countingStores(env) {
+  const ps = ports(env)
+  const keys = PORTS.filter(p => p.service !== 'otelcol').map(p => p.key)
+  const asked = Object.fromEntries(keys.map(k => [k, 0]))
+  const servers = []
+  for (const k of keys) {
+    const server = createServer((q, r) => { q.resume(); r.end('{}') })
+    server.on('connection', () => { asked[k]++ })
+    await new Promise(done => server.listen(ps[k], '127.0.0.1', done))
+    servers.push(server)
+  }
+  return { asked: () => Object.entries(asked).filter(([, n]) => n), close: () => servers.forEach(s => s.close()) }
+}
+// A `docker` first on the PATH that writes down each time it is run.
+function loggedDocker(c) {
+  const log = join(c.dir, 'docker.log')
+  writeFileSync(log, '')
+  mkdirSync(c.env.PATH.split(':')[0], { recursive: true })
+  writeFileSync(join(c.env.PATH.split(':')[0], 'docker'), `#!/bin/sh\necho "$*" >> '${log}'\necho 'Docker Compose version v5.7.0'\n`, { mode: 0o755 })
+  return () => readFileSync(log, 'utf8')
+}
+// Alloy alone as this command's own: a process of the cache's Alloy program, named in the pid file.
+function ownAlloy(c, kind) {
+  const bin = join(c.env.SKYGGN_GRAFANA_CACHE, ALLOY.id, ALLOY.bin)
+  mkdirSync(dirname(bin), { recursive: true })
+  copyFileSync('/bin/bash', bin)
+  chmodSync(bin, 0o755)
+  // a shell that waits on its child, so it is still the cache's program when status looks
+  const child = spawn(bin, ['-c', 'sleep 60 & wait'], { detached: true, stdio: 'ignore' })
+  child.unref()
+  mkdirSync(join(c.env.SKYGGN_GRAFANA_DATA, 'run'), { recursive: true })
+  writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, DATA_MARK), '')
+  writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, 'run', 'otelcol.pid'), `${child.pid}\n`)
+  writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, 'run', 'otelcol.kind'), JSON.stringify(kind))
+  return () => { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
+}
+
+test('the stores off: one alloy alone row, down with what is lost and up with nothing kept here, the data line, the remote\'s lines, no keeps or last records, and no store, Grafana or Docker asked', { timeout: 60_000 }, async () => {
+  const c = await fixture()
+  aloneRemote(c, { extra: { identity: 'keep', gpu: 'on', machine: 'off' } })
+  const docker = loggedDocker(c)
+  const stores = await countingStores(c.env)
+  const otlp = ports(c.env).otlpHttp
+  const row = `http://127.0.0.1:${otlp} (grpc 127.0.0.1:${ports(c.env).otlpGrpc})`
+  let stopAlloy = () => {}
+  let alloy = () => {}
+  try {
+    // down: what Claude Code sends meanwhile is lost
+    const down = await both(c.env)
+    assert.deepEqual(shapeWrong(down.facts), [])
+    assert.deepEqual(disagree(down.text.out, down.facts), [])
+    assert.equal(down.facts.stores, 'off')
+    assert.deepEqual(down.facts.services, [{ service: 'otelcol', shown: 'alloy alone', up: false, address: row, whose: null, from: null }])
+    assert.deepEqual([down.facts.keeps, down.facts.last, down.facts.unlisted], [null, null, []])
+    assert.deepEqual(down.facts.data, { docker: false, folder: c.env.SKYGGN_GRAFANA_DATA, bytes: null, storesKept: false })
+    const said = down.text.out.split('\n')
+    assert.equal(said[0], `alloy alone  down  ${row}: what Claude Code sends now is lost; start brings it back`)
+    assert.equal(said[1], `data         ${c.env.SKYGGN_GRAFANA_DATA} (none yet)`)
+    // identity kept is the stores' alone, and the card's figures go with the group machine, not shared
+    assert.ok(said.includes('gpu          on, no figures: with the stores off they go with the group machine, which is not shared (share <groups> with machine sends them)'), down.text.out)
+    assert.doesNotMatch(down.text.out, /^(keeps|identity|last claude|last skyggn|unlisted|prometheus|loki|tempo|grafana) /m)
+    // machine not shared: --machine on alone would collect nothing, and the line says what does
+    assert.ok(said.includes('machine      off: the machine\'s memory and load are not collected (start --machine on and share <groups> with machine collect them)'), down.text.out)
+    assert.ok(said.includes(`forward      ${URL_MADE_UP} as 135791, sends usage, sessions; token in ${join(c.dir, 'remote.token')}`), down.text.out)
+    assert.ok(said.includes('  state      unknown: alloy does not answer on 127.0.0.1:' + alloyPort(c.env, ports(c.env))), down.text.out)
+    // up, as this command's own: nothing is kept here; the folder holds alloy's queue, logs and state
+    stopAlloy = ownAlloy(c, { collector: 'alloy', forward: { url: URL_MADE_UP, user: '135791', share: ['usage', 'sessions'] }, stores: 'off' })
+    alloy = await alloyMetrics(c.env, METRICS)
+    const up = await both(c.env)
+    assert.deepEqual(shapeWrong(up.facts), [])
+    assert.deepEqual(disagree(up.text.out, up.facts), [])
+    assert.deepEqual(up.facts.services.map(s => [s.shown, s.up, s.whose]), [['alloy alone', true, 'this']])
+    const upSaid = up.text.out.split('\n')
+    assert.equal(upSaid[0], `alloy alone  up    ${row}; nothing is kept here`)
+    assert.match(upSaid[1], new RegExp(`^data {9}${c.env.SKYGGN_GRAFANA_DATA.replace(/[./]/g, '\\$&')} \\(\\d+ KB: alloy's queue, logs and state\\)$`))
+    assert.ok(upSaid.includes('  waiting    474 B in ' + up.facts.forward.where), up.text.out)
+    // the stores' data kept from before the switch is named beside it
+    mkdirSync(join(c.env.SKYGGN_GRAFANA_DATA, 'loki'), { recursive: true })
+    writeFileSync(join(c.env.SKYGGN_GRAFANA_DATA, 'loki', 'kept'), 'a store\'s data')
+    const kept = await both(c.env)
+    assert.deepEqual(disagree(kept.text.out, kept.facts), [])
+    assert.equal(kept.facts.data.storesKept, true)
+    assert.match(kept.text.out.split('\n')[1], /: alloy's queue, logs and state, and the stores' data kept for start --stores on\)$/)
+    // nothing asked of a store, of Grafana or of Docker, by either
+    assert.deepEqual(stores.asked(), [])
+    assert.equal(docker(), '')
+  } finally {
+    alloy()
+    stopAlloy()
+    stores.close()
+    c.done()
+  }
+})
+
+test('the stores off with another\'s program on the collector\'s port: up, whose it is, and nothing said of what is kept', { timeout: 30_000 }, async () => {
+  const c = await fixture()
+  aloneRemote(c, { share: ['usage', 'sessions', 'machine'], extra: { gpu: 'on' } })
+  const docker = loggedDocker(c)
+  const close = await strangerStack(c.env.SKYGGN_GRAFANA_OFFSET, { skip: ['prometheus', 'loki', 'tempo', 'grafana'] })
+  try {
+    const { text, facts } = await both(c.env)
+    // whose it is is not asked of Docker: alloy alone never runs under it
+    assert.equal(docker(), '')
+    assert.deepEqual(shapeWrong(facts), [])
+    assert.deepEqual(disagree(text.out, facts), [])
+    assert.deepEqual(facts.services.map(s => [s.up, s.whose]), [[true, 'other']])
+    assert.match(text.out.split('\n')[0], /^alloy alone {2}up {4}http:\/\/127\.0\.0\.1:\d+ \(grpc 127\.0\.0\.1:\d+\) {2}\(not started by this command\)$/)
+    // the group machine shared: the card's line is as with the stores on
+    assert.ok(text.out.includes('gpu          on, every 30 s: the poller does not run: start starts it; start --gpu off stops it'), text.out)
+  } finally {
+    close()
+    c.done()
+  }
+})
+
 test('the shape check and the rendering each catch a fact taken out or changed', () => {
   const f = {
     shape: 1, skyggn: MANIFEST.version,
@@ -385,4 +534,21 @@ test('the shape check and the rendering each catch a fact taken out or changed',
   assert.deepEqual(disagree(text, f), [])
   assert.notDeepEqual(disagree(text.replace('prometheus   up  ', 'prometheus   down'), f), [])
   assert.notDeepEqual(disagree(`${text}\nunlisted     one more`, f), [])
+  // the stores off: one service, no keeps and no last records, a remote that sends
+  const a = {
+    ...f, stores: 'off', services: [{ service: 'otelcol', shown: 'alloy alone', up: false, address: 'http://127.0.0.1:1', whose: null, from: null }],
+    data: { docker: false, folder: '/f', bytes: 2000, storesKept: false }, keeps: null, last: null,
+    forward: { url: 'https://x.example/otlp', user: '1', share: ['usage'], running: null, label: null, tokenFile: '/t', token: null, tokenRead: false, replaced: false, answers: false, state: null, where: '/q', port: 1 },
+  }
+  assert.deepEqual(shapeWrong(a), [])
+  assert.notDeepEqual(shapeWrong({ ...a, stores: 'on' }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, last: f.last }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, keeps: f.keeps }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, services: f.services }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, forward: null }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, data: { docker: false, folder: '/f', bytes: 2000 } }), [])
+  const aloneText = render(a).join('\n')
+  assert.deepEqual(disagree(aloneText, a), [])
+  assert.notDeepEqual(disagree(`${aloneText}\nkeeps        7 days`, a), [])
+  assert.notDeepEqual(disagree(aloneText.replace(': what Claude Code sends now is lost', ''), a), [])
 })

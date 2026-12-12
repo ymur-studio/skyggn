@@ -31,7 +31,7 @@ show: all ▾  sort: started ▾
   /skyggn on brings skyggn back; this
   hides it in this thread
   more settings are in /config
-[ what do these mean? ]  skyggn 0.16.0
+[ what do these mean? ]  skyggn 0.17.0
 [ tour ]
 demo: everything ▾  [ next demo ]
 [band]

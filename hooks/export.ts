@@ -53,7 +53,7 @@ export function givenAs(value: unknown): boolean | 'apart' {
 }
 
 // Why an option of that form does not count, and how to write a name or password that holds such a character:
-// /skyggn-grafana's words, and status's (scripts/lib/grafana.mjs; grafana.spec holds the two equal).
+// /skyggn-grafana's words, and status's (scripts/lib/grafana.mjs; grafana-stack.spec holds the two equal).
 const READ_APART = 'holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 
 // The hosts an http address may name for records, as `--to` takes them (scripts/lib/grafana.mjs): this

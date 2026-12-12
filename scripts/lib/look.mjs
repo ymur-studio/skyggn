@@ -23,17 +23,14 @@ const FONTS = { loadSystemFonts: false, fontFiles: FONT_FILES, defaultFontFamily
 /** The engine's limit on an Svg's source. */
 export const SOURCE_LIMIT = 131_072
 /**
- * The size every drawing of an idea keeps under. With the reset alone (the extra labels as they start), the largest
- * measured over the spec's whole matrix (every idea, case, place, copies value and mode) was 90,684 characters: eitr at
- * `split` with 2 copies in the kit's case `three` (context 60, three windows, the week's word `resets Thu`), both modes
- * in one drawing; a wider search (each idea, place and copies value, the context and the week each at every 5 percent
- * and at 0, 0.4, 96.7, 99, 100 and 130, with a five-hour window and the week's word `resets Wed 23:59`) found 90,840.
- * With every extra label ticked and its figures at their longest (part names cut to the frame, three windows, the reset
- * word `resets Wed 23:59`, room kept free told), the spec's sweep and a wider one (the context and the week each at
- * every 5 percent and at 0, 0.4, 96.7, 99 and 130, with no five-hour window and with one at 10 and at 85) found the
- * largest at 98,153: eitr at `split` with 2 copies, the context at 40, the week at 85 and the five-hour window at 10.
- * So the budget leaves about a tenth over the reset alone and under a fiftieth over every extra label, and the
- * engine's limit is a third again above it.
+ * The size every drawing of an idea keeps under, in characters. It must stay over the largest drawing of any idea,
+ * case, place, copies value and mode, both with the reset alone (the extra labels as they start) and with every extra
+ * label ticked and its figures at their longest (part names cut to the frame, three windows, the reset word
+ * `resets Wed 23:59`, room kept free told); and well under SOURCE_LIMIT, so that the engine never refuses a scene for
+ * its length. The largest is eitr at `split` with 2 copies, both modes in one drawing: about 90,800 characters with the
+ * reset alone and about 98,200 with every extra label. So the budget leaves about a tenth over the first and under a
+ * fiftieth over the second, and the engine's limit is a third again above it. scripts/look.mjs prints the largest
+ * drawing beside the budget.
  */
 export const SCENE_BUDGET = 100_000
 
@@ -86,9 +83,9 @@ export async function loadLook(lookDir) {
 }
 
 /**
- * What the 2.1.330 engine refuses in a Backdrop's Svg, each with the engine's own words (seen by mounting a drawing
- * that holds each one in that build's kit; 2.1.318's kit checks the length alone). Some are read wider here than the
- * engine reads them: a backslash anywhere, not only in a style or a tag.
+ * What 2.1.330's kit refuses in a Backdrop's Svg, each with the engine's own words, which a drawing holding
+ * each one shows when mounted in a build's kit; 2.1.318's kit checks the length alone. Some are read wider
+ * here than the engine reads them: a backslash anywhere, not only in a style or a tag.
  */
 export const ENGINE_REFUSALS = [
   { words: 'holds <image>', test: s => /<\s*image\b/i.test(s) },
@@ -285,7 +282,8 @@ export function* drawingsOf(look, cases = casesOf(look.kit)) {
 /**
  * The windows of the stand-in app, in the stage's pixels (POINT to a CSS pixel). `sidebar` is the sidebar's width when
  * there is one (0: shut); `docks` says whether it pushes the column (docked) or is laid over the window. `pane` is an
- * open pane's width (0: shut). `user` is the window the ideas were drawn for, 2234 by 1106 CSS pixels.
+ * open pane's width (0: shut). `user` is the reference window, 2234 by 1106 CSS pixels: the ideas are laid out for it,
+ * the backdrop's pictures are rendered in it, and the rest are the other shapes a window takes.
  */
 export const WINDOWS = {
   user: { w: 2792, h: 1382, sidebar: 0, docks: false, pane: 0 },
@@ -309,7 +307,7 @@ export const APP = {
   light: { page: '#ffffff', text: '#1b1d1c', dim: '#5c605e', side: '#e9eae7', pane: '#f4f4f2', box: '#ffffff', edge: '#c9cdca' },
 }
 
-/** The prompt box's width in the stage's pixels, as measured in the 2234 by 1106 window (`user`). */
+/** The prompt box's width in the stage's pixels, as the app draws it in the `user` window. */
 export const PROMPT_BOX = 962
 
 /**

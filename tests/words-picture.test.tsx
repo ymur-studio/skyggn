@@ -1,7 +1,7 @@
 // What docs/guide.md says of the pane's picture, where a test can hold it and no other file does: the
-// hologram's header counts every token whatever the `tokens counted` row holds; its examples of the
-// dashed lines' figures; and the rows of the look fold that leave the floor as it is. Each sentence
-// is quoted where it is held, as docs/guide.md writes it.
+// hologram's header counts every token whatever the `tokens counted` row holds, and its example of the
+// dashed lines' figures. Each sentence is quoted where it is held, as docs/guide.md writes it. The rule
+// behind the figures, and the rows of the look fold that leave the floor as it is, are held here alone.
 import { expect, test } from 'claude-code/testing'
 
 import { levelsOf, levelWord, measureOf, pictureTokens } from '../hooks/register'
@@ -44,10 +44,10 @@ test('the hologram\'s header counts every token at either value of the tokens co
 })
 
 // "behind the pillars stand up to three dashed lines, each with a round figure at the left, such as
-// `5M`, `1M` and `200k` … The top line is the first 1, 2 or 5 times a power of ten at or over the
-// tallest pillar's tokens, never under `10k` (a tallest of 3.2M gives `5M`), and each line under it
-// the largest such figure at or under a quarter of the one above. From a billion the figures read
-// `1B`, `2B`, `5B`."
+// `5M`, `1M` and `200k`". The rule that picks them: the top line is the first 1, 2 or 5 times a power
+// of ten at or over the tallest pillar's tokens, never under `10k` (a tallest of 3.2M gives `5M`), and
+// each line under it the largest such figure at or under a quarter of the one above; from a billion
+// the figures read `1B`, `2B`, `5B`.
 test('the dashed lines\' figures in docs/guide.md are the ones drawn for a tallest of 3.2M, the top is never under 10k, and from a billion they read 1B, 2B, 5B', () => {
   expect(levelsOf(measureOf(3_200_000)).map(levelWord)).toEqual(['5M', '1M', '200k'])
   // Past 500M the top reads 1B, 2B and 5B, and the lines under it keep the same words.
@@ -69,8 +69,8 @@ test('the dashed lines\' figures in docs/guide.md are the ones drawn for a talle
   }
 })
 
-// "The floor is drawn again only when work starts or stops, or with `pane colors` and `floor
-// motion`, and may blink once then; `token scale` and `tokens counted` leave it as it is."
+// The floor is drawn again only when work starts or stops, or with `pane colors` and `floor
+// motion`, and may blink once then; `token scale` and `tokens counted` leave it as it is.
 test('on Desktop the token scale and the tokens counted row leave the floor as it is, and the floor motion and the pane\'s colors change it', async ($, on) => {
   engine(on)
   await start($, 'desktop')

@@ -76,7 +76,7 @@ export function contextRefusal(name) {
 }
 
 // GCX_CONFIG names the config file gcx reads in place of its default one, and GCX_CONTEXT the
-// context gcx takes when it is given no --context (gcx 1.9.1, run offline; a --context wins over it).
+// context gcx takes when it is given no --context (a --context wins over it).
 // learn passes neither to gcx, while the push line runs in the person's shell, and so does a gcx
 // command they run without --context, such as `gcx config check`. So while either is set (not
 // empty) here, both commands refuse: learn and the push then read one config, gcx's default, and a
@@ -88,8 +88,8 @@ export const GCX_VARIABLES = ['GCX_CONFIG', 'GCX_CONTEXT']
 // Environment Variables"), in its order. learn's gcx child gets none of them (gcxEnv), while the
 // push line runs in the person's shell with any that is set there. So while one is set (not empty)
 // here, both commands refuse, as for GCX_VARIABLES, and learn and the push read the same context.
-// Seen offline with gcx 1.9.1 and a --context given: GRAFANA_STACK_ID makes `gcx config check` call
-// an on-prem context a Grafana Cloud one, and GRAFANA_PROXY_ENDPOINT makes the configuration invalid.
+// Even with a --context given, GRAFANA_STACK_ID may make `gcx config check` call an on-prem context a
+// Grafana Cloud one, and GRAFANA_PROXY_ENDPOINT may make the configuration invalid.
 export const GRAFANA_OVERRIDES = [
   'GRAFANA_SERVER', 'GRAFANA_TOKEN', 'GRAFANA_USER', 'GRAFANA_PASSWORD', 'GRAFANA_ORG_ID', 'GRAFANA_STACK_ID', 'GRAFANA_PROXY_ENDPOINT',
   'GRAFANA_TLS_CERT_FILE', 'GRAFANA_TLS_KEY_FILE', 'GRAFANA_TLS_CA_FILE',

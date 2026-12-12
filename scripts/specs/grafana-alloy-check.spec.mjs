@@ -17,10 +17,12 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { BRANCH_ENTRY, COUNTER_GRID, FORWARD_BASE, IDENTITY_KEYS, VERSIONS, groupsOf, labelOf, listText, parseGroups, queueName, readContract, remoteBranch, serviceOf } from '../lib/grafana.mjs'
 import { API_IDS, ARN, AGENT_IDS, ENTITY_REFS, REBUILT_AWAY, EVERY_LITERAL, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, MESSAGE_IDS, PAIR, PAIRS, PLANTED, SERVICE, SHAPED, STORES_PRESENCE, alikeIn, arnSent, arnWrong, captureLacks, familyNamesWrong, fieldsKeptWrong, gridCut, gridJudged, gridPoints, gridRequest, gridSums, keysAt, literalsWrong, notJudgedLine, onGrid, spellingsWrong, stackState, startPlan, storesPresenceTick, sumTolerance, basic, boundLine, branchesText, branchesWrong, capturedBodies, deliveryWrong, delivered, entryNameSaid, entryNamesIn, extras, familyJudged, familyWrong, fieldsWrong, guardExtras, identityAt, identityTick, interrupted, isPair, keySetsWrong, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listenOn, listJudged, logSaid, marksOf, markWrong, modeAfterCommand, noneWrong, notLanded, outsideAsked, outsideList, outsideSockets, pairSums, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairSent, shapedPairWrong, shapedSignals, shapedTick, shellWord, skipWhy, storesMarkWrong, strays, sumsOf, sumsWrong, taskTick, teeRecord, tick, unprovenOf, wordAt, sampleVars } from '../lib/grafana-alloy-check.mjs'
+import { ALONE_FILE, ALONE_FLAGS, IDENTITY_ATTRS, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, aloneStatusWrong, heldIn, identityValuesAt, loopbackWrong, pageOpen, supportOpen } from '../lib/grafana-alloy-check.mjs'
+import { alloyText, forwardText } from '../lib/grafana.mjs'
 import { expected } from '../lib/grafana-model.mjs'
 import { decode } from '../lib/otlp.mjs'
 import { loadBoards, panelsOf } from '../lib/dashboard-files.mjs'
-import { fill, requestOf, targetsOf, unfilled } from '../lib/grafana-check.mjs'
+import { ASKS_AT_ONCE, POLL_MS, fill, forwardBatchMs, inOrder, requestOf, targetsOf, triedSince, unfilled } from '../lib/grafana-check.mjs'
 import { callerEnv } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -1031,9 +1033,75 @@ test('the run is bounded at 13 minutes: past it the check fails at the proof it 
   assert.equal(source.split('const BOUND_MS = 13 * 60_000').length - 1, 1)
   assert.equal(source.split("setTimeout(() => finish({ status: 'failed', why: boundLine(BOUND_MS / 60_000, at), proofs }), BOUND_MS)").length - 1, 1)
   // each proof names itself before it starts
-  for (const name of ['alloy runs', 'dashboards', 'machine', 'forwarding', 'identity', 'the token', 'the label', 'groups', 'none', 'lists', 'one group a branch', 'a change of list', 'two remotes', 'an outage', 'a held stop', 'a refused token', 'every POST 200', 'down and reset']) {
+  for (const name of ['alloy runs', 'dashboards', 'machine', 'forwarding', 'identity', 'the token', 'the label', 'groups', 'none', 'lists', 'one group a branch', 'a change of list', 'two remotes', 'an outage', 'a held stop', 'a refused token', 'every POST 200', 'down and reset', 'alone runs', 'alone sends', 'the token alone', 'alone stops']) {
     assert.equal(source.split(`at = '${name}'`).length - 1, 1, name)
   }
+})
+
+test('each proof\'s line ends with its time and its record holds its ms; a poll asks every POLL_MS, the refused token\'s every 2 s', () => {
+  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
+  // skip, not judged and prove each write through the clock, and nothing writes a proof past it
+  assert.equal(source.split('const ms = clock.record(name, ').length - 1, 3)
+  assert.doesNotMatch(source, /\bproofs(\[[^\]]+\]|\.\w+)\s*=(?!=)|Object\.assign\(proofs/)
+  assert.match(source, /^const clock = proofClock\(proofs, began\)$/m)
+  assert.ok(source.indexOf('const began = Date.now()') < source.indexOf('const clock = proofClock(proofs, began)'))
+  // the record: seconds and afterMs at one instant, after the stack is cleaned up
+  assert.equal(source.split('r = { ...timed({ ...r, claude: ENGINE_VERSION }, { began, done: Date.now(), clock }), ...(unproven.length ? { unproven } : {}) }').length - 1, 1)
+  assert.ok(source.indexOf('const killed = cleanUp(') < source.indexOf('...timed({ ...r'))
+  // the poll: POLL_MS unless told, and the bound is the deadline as given
+  assert.match(source, /async function until\(wrong, ms, every = POLL_MS\) \{\n {2}const deadline = Date\.now\(\) \+ ms\n(?: {4}.*\n| {2}.*\n)*? {4}await wait\(every\)\n {2}\}\n\}/)
+  assert.doesNotMatch(source, /await wait\(2000\)\n {2}\}\n\}/)
+  // one poll asks every 2 s: the refused token's, whose every pass runs status through spawnSync
+  const told = [...source.matchAll(/[})], \d+, (\d+)\)/g)]
+  assert.deepEqual(told.map(m => m[1]), ['2000'])
+  const refused = source.slice(source.indexOf("at = 'a refused token'"), source.indexOf("at = 'every POST 200'"))
+  assert.ok(refused.includes("const status = command('status')") && refused.includes('}, 60000, 2000)'), 'the refused token\'s poll')
+  assert.match(source, /function command\(\.\.\.args\) \{\n {2}const r = spawnSync\(/)
+})
+
+test('the forward batch\'s timeout is read off the shipped file, and a remote that is away is waited on until Alloy tried it after the last tick and that timeout passed', () => {
+  assert.equal(forwardBatchMs(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8')), 2000)
+  assert.equal(forwardBatchMs('otelcol.processor.batch "forward" {\n  timeout = "750ms"\n  output {\n    logs = [x.input]\n  }\n}'), 750)
+  // planted: another batch's timeout, or none at all, is never taken for the forward batch's
+  assert.throws(() => forwardBatchMs('otelcol.processor.batch "other" {\n  timeout = "2s"\n}\notelcol.processor.batch "forward" {\n}'), /names no timeout/)
+  assert.throws(() => forwardBatchMs(''), /names no timeout/)
+  const at = 1795000000000
+  assert.equal(triedSince([at + 300], at, at + 2500, 2500), '')
+  assert.equal(triedSince([at - 1000, at], at, at + 2600, 2500), '')
+  // a try from before the last tick does not count, nor one before the batch had its time
+  assert.equal(triedSince([at - 1], at, at + 9000, 2500), 'no try at the remote yet')
+  assert.equal(triedSince([at + 10], at, at + 2499, 2500), "the forward batch's 2500 ms not passed")
+  assert.equal(triedSince([], at, at, 2500), "no try at the remote yet, the forward batch's 2500 ms not passed")
+  // the check: the stand-in notes each connection it drops while away, the three waits for a try are
+  // this poll, bounded at 5.5 s after the last tick, and no fixed wait stands in for one
+  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
+  assert.match(source, /st\.server\.on\('connection', socket => \{\n {4}if \(st\.mode !== 'gone'\) return\n {4}st\.tried\.push\(Date\.now\(\)\)\n {4}socket\.destroy\(\)\n {2}\}\)/)
+  assert.ok(source.includes("const FORWARD_BATCH_MS = forwardBatchMs(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8'))"))
+  assert.ok(source.includes('const triedAway = st => until(async () => triedSince(st.tried, lastTick, Date.now(), FORWARD_BATCH_MS + POLL_MS), lastTick + 5500 - Date.now())'))
+  const tries = [...source.matchAll(/\/\/ Alloy has tried the (?:remote|first) and holds what came(?: for it)?\n\s+(.*)\n/g)].map(m => m[1])
+  assert.deepEqual(tries, ['await triedAway(remote)', 'await triedAway(remote)', 'await triedAway(remote)'])
+})
+
+test('a run of ticks hands back at its last post: the gap is between ticks, never after the last', () => {
+  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
+  const body = name => source.slice(source.indexOf(name), source.indexOf('return marks', source.indexOf(name)))
+  for (const [name, gap] of [['async function ticks(', 'if (i > from) await wait(every)'], ['async function identityTicks(', 'if (i) await wait(300)'], ['const sendLabeled = async (', 'if (i) await wait(300)']]) {
+    const loop = body(name)
+    assert.ok(loop.length > 100, name)
+    assert.ok(loop.includes(gap), `${name} waits between ticks`)
+    // the gap comes before a tick's post, so nothing waits after the last
+    assert.ok(loop.indexOf(gap) < loop.indexOf('post(path, body)'), name)
+    assert.equal(loop.split('await wait(').length - 1, 1, `${name} waits once a tick`)
+  }
+  // the last tick's time, for the wait on a remote that is away
+  assert.ok(body('async function ticks(').includes('lastTick = Date.now()\n    await Promise.all(Object.entries(shapedTick(mark, lastTick))'))
+})
+
+test('the label\'s proof asks the stores last, after the steps that do not wait on them', () => {
+  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
+  const proof = source.slice(source.indexOf('// --- this machine\'s label at the remote ---'), source.indexOf("prove('the label', 'passed'"))
+  const landedAt = proof.indexOf('await until(() => landed(')
+  for (const step of ["sendLabeled('labnone', 3, 'example-host')", "command('label', 'desk-2')", "ticks('labx', 0, 2)"]) assert.ok(proof.indexOf(step) > 0 && proof.indexOf(step) < landedAt, step)
 })
 
 // The check's order, read off its source: each text there once, and each pair [before, after] in that
@@ -1044,11 +1112,14 @@ const ONCE = [
   "if (refused.length) return `the capture fed again after share ${typed} was answered ${[...new Set(refused)].join(', ')}`",
   "if (refused.length) wrong = `the capture fed to the branches was answered ${[...new Set(refused)].join(', ')}`",
   "wrong = refused.length ? `the capture fed again after share none was answered ${[...new Set(refused)].join(', ')}`",
-  "console.log(`${status.padEnd(7)} ${name}: ${why.split('\\n')[0]} (claude ${ENGINE_VERSION})${logSaid(log, isAlloy())}`)",
-  "console.log(`skipped ${name}: ${why} (claude ${ENGINE_VERSION})`)",
+  "console.log(`${status.padEnd(7)} ${name}: ${why.split('\\n')[0]} (claude ${ENGINE_VERSION})${logSaid(log, isAlloy())}${tookSaid(ms)}`)",
+  "console.log(`skipped ${name}: ${why} (claude ${ENGINE_VERSION})${tookSaid(ms)}`)",
   'const un = unprovenOf(capturedB, wantEvery, contract)',
   "console.log(`unproven on claude ${ENGINE_VERSION}: the contract's system.* figures never exist under Alloy, whose unix exporter sends node_*`)",
   "const judged = familyJudged(mine(), { ...ctx, answered: plantAnswers, outsideHeld, local, wantEntry: WANT_ENTRY_PROOF })",
+  // none's tick and a list's asked of the stores once each, in the wait before the capture is fed again
+  "deliveryWrong('the stores', marks, await localMarks('gnone'))",
+  "deliveryWrong('the stores', marks, await localMarks(mark))",
   // no claude or no tmux: the groups' session is skipped, never passed
   "if (noClaude) skip('groups', `${noClaude}: the session with every group on runs a real claude in tmux; the lists are fed the plants alone`)",
 ]
@@ -1057,9 +1128,11 @@ const ORDER = [
   ["await until(async () => (ready() ? '' : 'not yet'), 90000)", 'outsideHeld[name] = !(await promHolds('],
   ['outsideHeld[name] = !(await promHolds(', 'const judged = familyJudged(mine()'],
   ["await until(async () => (ready() ? '' : 'not yet'), 90000)", "const list = listJudged(bodies, { contract, list: EVERY"],
-  // none: the tick in the stores, then the judge
+  // none: the tick in the stores, then the capture fed again, then the judge
+  ["const ticked = !(await until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000))", "const { answers } = await replay(captured)\n    const refused = answers.filter(a => a !== '200')\n    await wait(8000)\n"],
   ["const ticked = !(await until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000))", 'noneWrong({ ticked, forwardSeen'],
-  // a list: in force, then the capture, then presence, then the judge
+  // a list: in force in the stores and at the remote, then the capture, then presence, then the judge
+  ["const inForce = await until(async () => [\n    deliveryWrong('the stores', marks, await localMarks(mark)),\n", "if (inForce) return `after share ${typed}: ${inForce}`"],
   ["if (inForce) return `after share ${typed}: ${inForce}`", 'const { sent, answers } = await replay(captured)'],
   ['const { sent, answers } = await replay(captured)', "await until(async () => (recordsMissing(sinceAt(from), capturedB, want, contract).length ? 'not yet' : ''), 60000)"],
   ["await until(async () => (recordsMissing(sinceAt(from), capturedB, want, contract).length ? 'not yet' : ''), 60000)", 'const judged = listJudged(sinceAt(from)'],
@@ -1099,6 +1172,10 @@ test('the check shows presence before it judges absence, fails a refused post, a
     ['the build dropped from a line', source.replace("${why.split('\\n')[0]} (claude ${ENGINE_VERSION})", "${why.split('\\n')[0]}")],
     ['the unproven left unsaid', source.replace("  console.log(`unproven on claude ${ENGINE_VERSION}: the contract's system.* figures never exist under Alloy, whose unix exporter sends node_*`)\n", '')],
     ['none judged before its tick', source.replace("const ticked = !(await until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000))", 'const ticked = true')],
+    // the capture fed again while the tick may still wait in Alloy's batch to a store, its answer read after
+    ['none\'s capture fed before its tick is in the stores', source.replace("    const ticked = !(await until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000))\n", "    const tickedAt = until(async () => deliveryWrong('the stores', marks, await localMarks('gnone')), 60000)\n").replace("    await wait(8000)\n    const dir = ", "    await wait(8000)\n    const ticked = !(await tickedAt)\n    const dir = ")],
+    ['a list\'s capture fed before its tick is in the stores', source.replace("  const inForce = await until(async () => [\n    deliveryWrong('the stores', marks, await localMarks(mark)),\n    deliveryWrong('the remote', marks, Object.fromEntries(signals.map(s => [s, remoteMarks(mark)[s]]))),\n  ].filter(Boolean).join('; '), 60000)\n", "  const storesAt = until(async () => deliveryWrong('the stores', marks, await localMarks(mark)), 60000)\n  const remoteAt = await until(async () => deliveryWrong('the remote', marks, Object.fromEntries(signals.map(s => [s, remoteMarks(mark)[s]]))), 60000)\n  const inForce = remoteAt && [await storesAt, remoteAt].filter(Boolean).join('; ')\n").replace("  await wait(5000)\n  const judged = listJudged(", "  await wait(5000)\n  const storesIn = await storesAt\n  if (storesIn) return `after share ${typed}: ${storesIn}`\n  const judged = listJudged(")],
+    ['a list in force at the remote alone',source.replace("    deliveryWrong('the stores', marks, await localMarks(mark)),\n    deliveryWrong('the remote', marks,", "    deliveryWrong('the remote', marks,")],
     ['the branches judged before they arrived', source.replace("      await until(async () => (LISTS.some(list => recordsMissing(ofBranch(list), capturedB, expected(contract, list), contract).length) ? 'not yet' : ''), 90000)\n", '')],
   ]) {
     assert.notEqual(planted, source, why)
@@ -1532,7 +1609,9 @@ test("the dashboards proof sends every target with each variable filled and its 
   assert.deepEqual(sampleVars(session), { sample: '^$', machine: '.*', run: '', session })
   // the check fills with it, passes the dashboard, and sends no target with a variable left
   const script = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  assert.match(script, /for \(const \{ id, panel, target \} of targetsOf\(dashboard, session, sampleVars\(session\)\)\) \{\n\s+\/\/ .*\n\s+const left = unfilled\(target\)\n\s+if \(left\.length\) \{ answers\.push\(\{ [^}]*unfilled: left[^}]*\}\); count\+\+; continue \}/)
+  assert.match(script, /const askTarget = async \(dashboard, \{ id, panel, target \}\) => \{\n\s+\/\/ .*\n\s+const left = unfilled\(target\)\n\s+if \(left\.length\) return \{ [^}]*unfilled: left[^}]*\}\n/)
+  // each target of each dashboard asked, ASKS_AT_ONCE at a time, every answer counted and judged
+  assert.match(script, /const answers = await inOrder\(targetsOf\(dashboard, session, sampleVars\(session\)\), ASKS_AT_ONCE, t => askTarget\(dashboard, t\)\)\n\s+count \+= answers\.length\n/)
   assert.equal(script.match(/targetsOf\(/g).length, 1)
   assert.doesNotMatch(script, /\bfill\(/)
   // every dashboard file read through the reader, every panel the layout places walked, and each
@@ -1770,7 +1849,7 @@ test('one fault, one line: a proof after a failed one is put back into the state
     assert.equal(source.split(`if (!(await readyFor('${name}', ${need}))) {`).length - 1, 1, name)
   }
   assert.equal(source.split("if (startPlan(need, stateNow()).wrong) { notJudged(name, notJudgedLine(earlier, stateNow(), need)); return 'not judged' }").length - 1, 1)
-  assert.equal(source.split("console.log(`not judged ${name}: ${why} (claude ${ENGINE_VERSION})`)").length - 1, 1)
+  assert.equal(source.split("console.log(`not judged ${name}: ${why} (claude ${ENGINE_VERSION})${tookSaid(ms)}`)").length - 1, 1)
   // the branch run takes the label from the saved state readyFor put back, never one a failed proof left
   assert.ok(source.indexOf("if (!(await readyFor('one group a branch'") < source.indexOf('forward: saved.forward ?? { url: to, user, tokenFile, share: EVERY }'))
 })
@@ -1896,4 +1975,207 @@ test('wordAt reads a log\'s severity text, a metric\'s unit and description, the
   assert.ok(extra(put(c => { firstLog(c).scope.attributes = [kvj('k', WORD)] })).some(w => w.endsWith(' scope k')))
   assert.ok(extra(put(c => { c['/v1/logs'].resourceLogs[0].schemaUrl = `https://${WORD}.example.net` })).some(w => w.endsWith(' schema_url')))
   assert.ok(extra(put(c => { c['/v1/logs'].resourceLogs[0].resource.entityRefs[0].type = WORD })).some(w => w.endsWith(' entity refs')))
+})
+
+// --- Alloy alone: the stores off ---
+
+test('every socket of Alloy alone on loopback: one listening on every interface or near another address fails, and a connection that leaves', () => {
+  const head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
+  const row = (local, remote, st, inode) => `   0: ${local} ${remote} ${st} 00000000:00000000 00:00000000 00000000  1000        0 ${inode} 1 0 0 10 0`
+  const tcp = [head,
+    row('0100007F:9445', '00000000:0000', '0A', 11), // listening on 127.0.0.1
+    row('0100007F:9C40', '0100007F:9445', '01', 12), // to 127.0.0.1
+    row('00000000:9446', '00000000:0000', '0A', 13), // listening on every interface
+    row('0A00000A:9C41', '22D8B85D:01BB', '01', 14), // near 10.0.0.10, to 93.184.216.34:443
+    row('00000000:9447', '00000000:0000', '0A', 99), // someone else's
+    row('0100007F:9C42', '22D8B85D:01BB', '01', 19), // near 127.0.0.1, to 93.184.216.34:443
+  ].join('\n')
+  const tcp6 = [head,
+    row('00000000000000000000000001000000:1F90', '00000000000000000000000000000000:0000', '0A', 15), // ::1
+    row('0000000000000000FFFF00000100007F:1F91', '0000000000000000FFFF00000100007F:9C40', '01', 16), // ::ffff:127.0.0.1
+    row('00000000000000000000000000000000:1F92', '00000000000000000000000000000000:0000', '0A', 17), // :: (every interface)
+  ].join('\n')
+  const udp = [head, row('00000000:14E9', '00000000:0000', '07', 18)].join('\n') // udp on every interface
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [11, 12, 15, 16]), { count: 4, wrong: [] })
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [11, 13]).wrong, ['every interface:37958 (listening)'])
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [14]).wrong, ['10.0.0.10:40001'])
+  // a loopback near end does not pass a far end that leaves: the far address is named
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [19]), { count: 1, wrong: ['93.184.216.34:443'] })
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [17]).wrong, ['every interface:8082 (listening)'])
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [18]).wrong, ['every interface:5353'])
+  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], []), { count: 0, wrong: [] })
+})
+
+// What Alloy 1.22.0 answered with profiling off: a profiling path as any path it does not know, 200
+// with its own UI's page, byte for byte; the support bundle 403.
+const UI = Buffer.from('<!doctype html><html><head><title>Grafana Alloy</title></head><body><div id="root"></div></body></html>')
+const NONE = { path: '/no-such-page-of-the-alloy-check', status: 200, body: UI }
+const pageOf = (path, status, body = UI) => ({ path, status, body: Buffer.from(body) })
+
+test('a profiling page is shut when it answers as a path that does not exist, or with no 2xx; the support bundle when it answers no 2xx', () => {
+  for (const p of PROFILE_PATHS) assert.equal(pageOpen(pageOf(p, 200), NONE), '', p)
+  assert.equal(pageOpen(pageOf('/debug/pprof/', 404, '404 page not found'), NONE), '')
+  // a profiling index, under any status
+  const index = '<html><body><a href="goroutine?debug=1">goroutine</a></body></html>'
+  assert.match(pageOpen(pageOf('/debug/pprof/', 200, index), NONE), /^\/debug\/pprof\/ answers 200 with a profiling index$/)
+  assert.match(pageOpen(pageOf('/debug/pprof/', 404, index), NONE), /with a profiling index$/)
+  // a profile's bytes, or a page other than the one a path that does not exist gets
+  assert.match(pageOpen(pageOf('/debug/pprof/heap', 200, Buffer.from([0x1f, 0x8b, 8, 0])), NONE), /^\/debug\/pprof\/heap answers 200 with 4 bytes, not the page of a path that does not exist$/)
+  assert.match(pageOpen(pageOf('/debug/pprof/cmdline', 200, Buffer.concat([UI, Buffer.from(' ')])), NONE), /not the page of a path that does not exist/)
+  // the same bytes under another status than the unknown path's are not its page
+  assert.notEqual(pageOpen(pageOf('/debug/pprof/', 203), NONE), '')
+  // no answer is never shut
+  assert.match(pageOpen({ path: '/debug/pprof/', error: 'TimeoutError' }, NONE), /did not answer \(TimeoutError\)/)
+  assert.notEqual(pageOpen(pageOf('/debug/pprof/', 200), { path: NONE.path, error: 'TimeoutError' }), '')
+  assert.equal(supportOpen(pageOf(SUPPORT_PATH, 403, 'support bundle disabled')), '')
+  assert.equal(supportOpen(pageOf(SUPPORT_PATH, 404)), '')
+  assert.equal(supportOpen(pageOf(SUPPORT_PATH, 200)), `${SUPPORT_PATH} answers 200`)
+  assert.match(supportOpen({ path: SUPPORT_PATH, error: 'TimeoutError' }), /did not answer/)
+})
+
+const FIVE_LIST = FIVE_LITERAL[1]
+const QUEUE = '/w/data/alloy/queue-0a1b2c3d4e5f'
+// status --json with the stores off, as the command printed it (made-up paths and addresses)
+const aloneDoc = () => ({
+  shape: 1, skyggn: '0.17.0', stores: 'off',
+  services: [{ service: 'otelcol', shown: 'alloy alone', up: true, address: 'http://127.0.0.1:37318 (grpc 127.0.0.1:37317)', whose: 'this', from: null }],
+  data: { docker: false, folder: '/w/data', bytes: 168640, storesKept: false }, keeps: null, identity: 'drop', machine: 'on', gpu: { on: false, poller: null },
+  forward: { url: 'http://127.0.0.1:39101/otlp', user: '424242', share: [...FIVE_LIST], running: [...FIVE_LIST], label: 'desk', tokenFile: '/w/remote.token', token: null, tokenRead: false, replaced: false, answers: true, state: { waiting: 0 }, where: QUEUE, port: 45345 },
+  settings: { file: '/w/settings.json', claude: 'on, to http://127.0.0.1:37318', skyggn: 'on, to http://127.0.0.1:37318', reports: 'off' }, last: null, unlisted: [],
+})
+
+test('status --json with the stores off: the alone shape, the list, the label and the queue, each else said', () => {
+  const want = { list: FIVE_LIST, label: 'desk', queue: QUEUE }
+  assert.equal(aloneStatusWrong(aloneDoc(), want), '')
+  const off = (change, words) => { const d = aloneDoc(); change(d); assert.match(aloneStatusWrong(d, want), words) }
+  off(d => { delete d.stores }, /^status --json says stores undefined, not "off"$/)
+  off(d => { d.services.push({ service: 'prometheus', shown: 'prometheus', up: true, whose: 'this' }) }, /services are .*not alloy alone up/)
+  off(d => { d.services[0].up = false }, /not alloy alone up/)
+  off(d => { d.services[0].whose = 'other' }, /this command's$/)
+  off(d => { d.data.storesKept = true }, /no store's data kept$/)
+  off(d => { d.keeps = { text: '30 days' } }, /keeps and last/)
+  off(d => { d.last = {} }, /keeps and last/)
+  off(d => { d.unlisted = ['unlisted     names x'] }, /unlisted/)
+  off(d => { d.forward.share = ['usage', 'sessions'] }, /forward shares/)
+  off(d => { d.forward.running = null }, /forward shares/)
+  off(d => { d.forward.label = null }, /label is null, not "desk"$/)
+  off(d => { d.forward.where = '/w/data/alloy/queue-ffffffffffff' }, /queue is/)
+  assert.equal(aloneStatusWrong(null, want), 'status --json printed no document')
+})
+
+// Alloy alone as the check reads it on a run that passes (made-up paths and pids)
+const ALLOY_BIN = '/c/alloy-1.22.0/alloy-linux-amd64'
+const ALONE_AT = `/w/data/conf-alloy/${ALONE_FILE}`
+const aloneFacts = () => ({
+  programs: [{ pid: 4242, exe: ALLOY_BIN }], pid: 4242, alloy: ALLOY_BIN,
+  args: [ALLOY_BIN, 'run', ALONE_AT, '--server.http.listen-addr=127.0.0.1:45345', '--storage.path=/w/data/alloy', '--disable-reporting', '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s', ...ALONE_FLAGS],
+  file: ALONE_AT, env: { SKYGGN_GRAFANA_BIND: '127.0.0.1', SKYGGN_GRAFANA_IDENTITY: 'drop', SKYGGN_GRAFANA_MACHINE: 'off', SKYGGN_GRAFANA_FORWARD_QUEUE_DIR: QUEUE },
+  machine: false, busy: [], sockets: { count: 3, wrong: [] },
+  profiles: PROFILE_PATHS.map(p => pageOf(p, 200)), none: NONE, support: pageOf(SUPPORT_PATH, 403, ''),
+  doc: aloneDoc(), list: FIVE_LIST, label: 'desk', queue: QUEUE, toQueue: QUEUE, queueHere: true,
+  conf: [ALONE_FILE], entries: ['.skyggn-grafana', 'alloy', 'conf-alloy', 'run'],
+  // the file the command renders for this list with the stores off
+  text: alloyText({ stores: 'off', forward: { url: 'http://127.0.0.1:39101/otlp', user: '424242', tokenFile: '/w/remote.token', share: FIVE_LIST, label: 'desk' } }, ROOT),
+})
+
+test('Alloy alone as it runs: one program from its file with profiling and the bundle off, no store anywhere, its pages shut, the alone shape and the queue', () => {
+  assert.deepEqual(ALONE_FLAGS, ['--server.http.enable-pprof=false', '--server.http.disable-support-bundle'])
+  assert.equal(aloneRunWrong(aloneFacts()), '')
+  const stores = forwardText(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8'), CONTRACT, FIVE_LIST)
+  for (const [why, change, words] of [
+    ['a second program', f => { f.programs.push({ pid: 4243, exe: '/c/prometheus-3.16.0/prometheus' }) }, /programs of the cache that run from the run's folder are .*prometheus.*, not one alloy \(pid 4242\)$/],
+    ['no program', f => { f.programs = [] }, /are none, not one alloy/],
+    ['another program', f => { f.programs[0].exe = '/c/otelcol-0.165.0/otelcol-contrib' }, /^the one program is \/c\/otelcol/],
+    ['another file', f => { f.args[2] = '/w/data/conf-alloy/forward.alloy' }, /not run \/w\/data\/conf-alloy\/alone\.alloy$/],
+    ['profiling on', f => { f.args = f.args.filter(a => a !== ALONE_FLAGS[0]) }, /^alloy was started without --server\.http\.enable-pprof=false: /],
+    ['the bundle on', f => { f.args = f.args.filter(a => a !== ALONE_FLAGS[1]) }, /^alloy was started without --server\.http\.disable-support-bundle: /],
+    ['a second file rendered', f => { f.conf = [ALONE_FILE, 'forward.alloy'] }, /^the rendered folder holds alone\.alloy, forward\.alloy, not alone\.alloy alone$/],
+    ['a store folder', f => { f.entries = [...f.entries, 'prometheus'] }, /^the data folder holds prometheus with the stores off$/],
+    ['the file names a store', f => { f.text = stores }, /^alone\.alloy names a store: SKYGGN_GRAFANA_PROMETHEUS_$/],
+    ['the environment names a store', f => { f.env.SKYGGN_GRAFANA_LOKI_PORT = '36100' }, /^alloy's environment names a store: SKYGGN_GRAFANA_LOKI_PORT$/],
+    ['the machine scrape on, machine not shared', f => { f.env.SKYGGN_GRAFANA_MACHINE = 'on' }, /SKYGGN_GRAFANA_MACHINE=on, not off, with machine not shared$/],
+    ['the machine scrape off, machine shared', f => { f.machine = true }, /SKYGGN_GRAFANA_MACHINE=off, not on, with machine shared$/],
+    ['a store port listens', f => { f.busy = ['prometheus 42090'] }, /^a store's port listens with the stores off: prometheus 42090$/],
+    ['no socket read', f => { f.sockets = { count: 0, wrong: [] } }, /sockets could not be read/],
+    ['a socket off loopback', f => { f.sockets = { count: 3, wrong: ['every interface:37318 (listening)'] } }, /not on loopback: every interface:37318/],
+    ['a profile served', f => { f.profiles[1] = pageOf('/debug/pprof/heap', 200, Buffer.from([0x1f, 0x8b])) }, /^alloy serves a profile: \/debug\/pprof\/heap answers 200/],
+    ['the bundle served', f => { f.support = pageOf(SUPPORT_PATH, 200, 'PK') }, /^alloy's support bundle is not refused: /],
+    ['status --json not alone', f => { f.doc.stores = undefined }, /^status --json says stores/],
+    ['another queue', f => { f.queue = '/w/data/alloy/queue-ffffffffffff'; f.doc.forward.where = f.queue }, /queues in \/w\/data\/alloy\/queue-ffffffffffff, not \/w\/data\/alloy\/queue-0a1b2c3d4e5f, the queue --to has/],
+    ['no queue handed', f => { f.queue = ''; f.doc.forward.where = '' }, /queues in no folder/],
+    ['the queue not on disk', f => { f.queueHere = false }, /is not on disk$/],
+  ]) {
+    const f = aloneFacts()
+    change(f)
+    assert.match(aloneRunWrong(f), words, why)
+  }
+})
+
+test('what is posted to Alloy alone\'s door: as tools,agents,requests,sessions,usage with label desk carries it, it passes; an identity value under any key is found', () => {
+  const kept = aloneCapture(WORD, AT)
+  const docs = kept.map(k => [k.path, JSON.parse(k.body.toString('utf8'))])
+  const captured = capturedBodies(kept)
+  // each kind of record and field the judges need, a record of every group among them, and identity on every part
+  assert.deepEqual(captureLacks(captured), [])
+  assert.deepEqual(kept.map(k => k.headers), kept.map(() => ({ 'content-type': 'application/json' })))
+  for (const [, v] of IDENTITY_ATTRS) assert.ok(identityValuesAt(captured).some(w => w.startsWith(`${v} in `)), v)
+  const bodies = remoteOf(docs, FIVE_LIST, { label: 'desk' })
+  assert.equal(judgeAs(bodies, FIVE_LITERAL[0], { label: 'desk', captured }), '')
+  assert.deepEqual(identityValuesAt(bodies), [])
+  // an identity value let through under a key of its own is found by its value
+  const leaked = remoteOf(docs, FIVE_LIST, { label: 'desk', change: (signal, json) => { if (signal === 'logs') itemsOf(signal, json)[0].x.attributes.push(kvj('note', IDENTITY_ATTRS[0][1])) } })
+  assert.match(identityValuesAt(leaked)[0], new RegExp(`^${IDENTITY_ATTRS[0][1].replaceAll('.', '\\.')} in logs `))
+  // without the label, the judge names it
+  assert.notEqual(judgeAs(remoteOf(docs, FIVE_LIST), FIVE_LITERAL[0], { label: 'desk', captured }), '')
+})
+
+test('the token is looked for by name in every place given, plain and as the Basic header carries it', () => {
+  const b64 = Buffer.from('424242:t0k').toString('base64')
+  assert.deepEqual(heldIn({ a: 'x t0k y', b: `Basic ${b64}`, c: 'nothing' }, ['t0k', b64]), ['a', 'b'])
+  assert.deepEqual(heldIn({ a: 'x' }, ['', undefined]), [])
+})
+
+test('Alloy alone in the check: --alone asks no claude and needs Alloy alone in the cache; the whole check runs it after down and reset, presence before absence', () => {
+  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
+  assert.match(source, /^const noClaude = ALONE_ONLY \? '' : toolsMissing\(\)\nif \(!ALONE_ONLY\) ENGINE_VERSION = /m)
+  assert.equal(source.split("spawnSync(CLAUDE, ['--version']").length - 1, 1)
+  assert.match(source, /^const absent = \[\.\.\.\(ALONE_ONLY \? \[\] : VERSIONS\), ALLOY\]\.filter\(/m)
+  // --alone ends before up --alloy; the whole check runs alone once down and reset passed
+  assert.ok(source.indexOf('  await aloneProofs()\n  finish(leftOut(verdict(proofs)))\n}') < source.indexOf("const up = command('up', '--alloy')"))
+  const after = source.indexOf("if (proofs['down and reset']?.status === 'passed') {")
+  assert.ok(after > source.indexOf("at = 'down and reset'") && after < source.lastIndexOf('finish(leftOut(verdict(proofs)))'))
+  // the start alone is the person's: stores off, the stand-in, the user, the token's file, the list, the label
+  assert.equal(source.split("command('start', '--stores', 'off', '--to', to, '--user', user, '--token-file', tokenFile, '--share', typed, '--label', label, '--yes')").length - 1, 1)
+  // presence at the stand-in before the judge and the identity values
+  const sends = source.slice(source.indexOf("at = 'alone sends'"), source.indexOf("at = 'the token alone'"))
+  const presence = sends.indexOf("await until(async () => (recordsMissing(sinceAt(from), keptB, wantAlone, contract).length ? 'not yet' : ''), 60000)")
+  assert.ok(presence > 0 && presence < sends.indexOf('const values = identityValuesAt(got)') && presence < sends.indexOf('listJudged(got,'))
+  // how the impure part is wired into the verdicts: an identity value fails alone sends; Alloy's
+  // own environment is what the store variables are judged in; the token is looked for plain and as
+  // the Basic header carries it; too few pages read is a failure, not a pass
+  assert.match(source, /: listJudged\(got, \{[^}]*\}\) \|\| \(values\.length \? `an identity value reached the remote/)
+  assert.match(source, /programs, pid, alloy, args, file, env: vars, machine: list\.includes\('machine'\)/)
+  assert.match(source, /heldIn\(places, \[token, Buffer\.from\(`\$\{user\}:\$\{token\}`\)\.toString\('base64'\)\]\)/)
+  assert.match(source, /if \(unread \|\| pages < 5\)/)
+  // the stores-on queue for the same address, user and list is kept as the lists' proof runs it
+  assert.match(source, /if \(typed === FIVE_LITERAL\[0\]\) fiveQueue = envOf\(procText\(collectorPid\(\), 'environ'\)\)\.SKYGGN_GRAFANA_FORWARD_QUEUE_DIR/)
+})
+
+test('the check with --alone, Alloy not in the cache: skipped naming Alloy alone, its record apart from the whole check\'s', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-alloy-check-'))
+  try {
+    const cache = join(dir, 'cache')
+    mkdirSync(cache)
+    const env = callerEnv({ SKYGGN_GRAFANA_CACHE: cache, SKYGGN_GRAFANA_OFFSET: '13000' })
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), '--alone', join(dir, 'out')], { env, encoding: 'utf8', timeout: 30000 })
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
+    assert.deepEqual(readdirSync(join(dir, 'out')), ['grafana-alloy-alone.json'])
+    const got = JSON.parse(readFileSync(join(dir, 'out', 'grafana-alloy-alone.json'), 'utf8'))
+    assert.equal(got.status, 'skipped')
+    assert.match(got.why, /^alloy-1\.22\.0 not in /)
+    assert.match(r.stdout, /^grafana alloy check --alone: skipped: alloy-1\.22\.0 not in /m)
+    assert.deepEqual(readdirSync(cache), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
