@@ -10,7 +10,7 @@ import { verdict } from '../lib/background.mjs'
 import { boardOf, loadBoard, panelOf, panelsOf, variablesOf } from '../lib/dashboard-files.mjs'
 import { PORTS, labelRefusal } from '../lib/grafana.mjs'
 import { gpuBody } from '../lib/grafana-gpu.mjs'
-import { ALL_MACHINES, ASKS_AT_ONCE, POLL_MS, inOrder, proofClock, timed, tookSaid, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
+import { ALL_MACHINES, ASKS_AT_ONCE, POLL_MS, inOrder, proofClock, timed, tookSaid, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, movedInto, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
 import { cleanEnv } from './fakes.mjs'
 
 // A dashboard file as it is written, and as the reader gives it (a board, whose spec is the file's).
@@ -578,6 +578,17 @@ test('the shell moves to a folder of the repo whose name is not the project\'s',
   assert.notEqual(MOVED_TO, 'skyggn')
 })
 
+// The move step passes on the folder the Bash call printed: its line ends with `/` and the folder.
+test('the move is seen in a printed folder that ends with the folder moved to, not one that only holds its name', () => {
+  for (const said of [`/home/x/skyggn/${MOVED_TO}`, `/home/x/skyggn/${MOVED_TO}\n`, ` /home/x/skyggn/${MOVED_TO} \n`, [{ type: 'text', text: `/home/x/skyggn/${MOVED_TO}\n` }], [{ type: 'text', text: 'first' }, { type: 'text', text: `/home/x/skyggn/${MOVED_TO}` }], `/home/x/skyggn/${MOVED_TO}\nnote: a later line`]) assert.equal(movedInto(said, MOVED_TO), true, JSON.stringify(said))
+  for (const said of [`/home/x/skyggn/${MOVED_TO}/inner`, `/home/x/skyggn/${MOVED_TO}ding`, `/home/x/skyggn/${MOVED_TO}-old`, `/home/x/skyggn/${MOVED_TO}/`, MOVED_TO, '/home/x/skyggn', `Shell cwd was reset to /home/x/skyggn (not /home/x/skyggn/${MOVED_TO}/inner)`, '', undefined, null, [{ type: 'image' }], { text: `/home/x/skyggn/${MOVED_TO}` }]) assert.equal(movedInto(said, MOVED_TO), false, JSON.stringify(said))
+  // the check waits on it, handed the answer as it came
+  const script = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
+  assert.match(script, /if \(block\.tool_use_id === STEPS\.move\.id\) state\.movedTo = block\.content\n/)
+  assert.match(script, /await run\('move', \(\) => movedInto\(state\.movedTo, MOVED_TO\), \d+\)\n/)
+  assert.equal(script.split('state.movedTo').length, 3, 'state.movedTo is written once and read once')
+})
+
 test('after the reload every record is under the project the session was opened in, the pick as it went', () => {
   const at = 100
   const records = [
@@ -590,7 +601,7 @@ test('after the reload every record is under the project the session was opened 
   const renamed = records.map(r => (r.at > at ? { ...r, project: MOVED_TO } : r))
   assert.deepEqual(reloadWrong(renamed, 'skyggn', at), [`skyggn's records name the project "${MOVED_TO}" beside skyggn`])
   const picked = records.map(r => (r.event_name === 'session' ? { ...r, session_pick: `2026-01-02 05:06 ${MOVED_TO} | s` } : r))
-  assert.match(reloadWrong(picked, 'skyggn', at).join('; '), /session_pick reads "2026-01-02 05:06 hooks \| s", not under the project skyggn/)
+  assert.match(reloadWrong(picked, 'skyggn', at).join('; '), new RegExp(`session_pick reads "2026-01-02 05:06 ${MOVED_TO} \\| s", not under the project skyggn`))
   assert.deepEqual(reloadWrong(records.filter(r => r.at < at), 'skyggn', at), ['no record was sent after the reload'])
   assert.match(reloadWrong(records.map(r => ({ ...r, project: undefined })), 'skyggn', at).join('; '), /name the project none beside skyggn/)
 })

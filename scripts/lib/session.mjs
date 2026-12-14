@@ -1,7 +1,7 @@
-// A real claude in tmux, kept away from the person's own setup: a throwaway config folder, a
-// fake key, and a local server as the API address, so no paid call can happen.
+// A real claude in tmux, kept away from the person's own setup: a throwaway config folder (or one
+// the caller made), a fake key, and a local server as the API address, so no paid call can happen.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -109,6 +109,19 @@ function isRunning(pid) {
   }
 }
 
+// Ends the tmux server on `socket`, removes its socket file, and waits up to 5 s for the process in
+// its pane to end. tmux is reached with `env`, the environment it was started with: with no TMUX
+// variable, as a session starts it, its socket is looked for where it is. The server leaves the
+// socket file behind, which goes with it. A socket with no server answers nothing, and is let be.
+export function stopServer(socket, env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^TMUX/.test(k)))) {
+  const [pane, ...path] = String(spawnSync('tmux', ['-L', socket, 'display-message', '-p', '-t', 'ci', '#{pane_pid} #{socket_path}'], { encoding: 'utf8', env }).stdout ?? '').trim().split(' ')
+  const pid = Number(pane)
+  const sock = path.join(' ')
+  spawnSync('tmux', ['-L', socket, 'kill-server'], { env })
+  if (sock && isAbsolute(sock)) rmSync(sock, { force: true })
+  for (let tries = 0; tries < 50 && isRunning(pid); tries++) spawnSync('sleep', ['0.1'])
+}
+
 export function toolsMissing() {
   if (spawnSync('tmux', ['-V']).status !== 0) return 'tmux is not installed'
   if (spawnSync(CLAUDE, ['--version']).status !== 0) return `${CLAUDE} did not run`
@@ -125,7 +138,8 @@ export function toolsMissing() {
 // own variables (`env`, { NAME: value }), then the build with the mod and `flags`. A name is one
 // of SESSION_VARIABLES, so none can point the engine, its export or its traffic anywhere but the
 // local stand-in (a provider's switch, a proxy, an API's or an exporter's address); a value letters,
-// digits and . _ : / -: anything else throws, so nothing in one is split or read by the shell. Pure.
+// digits and . _ : / -: anything else throws, so nothing in one is split or read by the shell. `root`
+// null writes no --plugin-dir: the session loads what its config installed. Pure.
 export const SESSION_VARIABLES = ['CLAUDE_CODE_ENTRYPOINT']
 export function sessionCommand({ config, port, oauthToken, root, flags = [], env = {} }) {
   const own = Object.entries(env).map(([name, value]) => {
@@ -134,7 +148,7 @@ export function sessionCommand({ config, port, oauthToken, root, flags = [], env
     if (typeof value !== 'string' || !/^[A-Za-z0-9._:/-]+$/.test(value)) throw new Error(`the session's variable ${name} holds letters, digits and . _ : / - alone: not ${JSON.stringify(value)}`)
     return ` ${name}=${value}`
   }).join('')
-  return `env CLAUDE_CONFIG_DIR=${config} ${oauthToken ? `CLAUDE_CODE_OAUTH_TOKEN=${oauthToken}` : `ANTHROPIC_API_KEY=${FAKE_KEY}`} ANTHROPIC_BASE_URL=http://127.0.0.1:${port} DISABLE_TELEMETRY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1${own} ${CLAUDE} --plugin-dir ${root} ${flags.join(' ')}`
+  return `env CLAUDE_CONFIG_DIR=${config} ${oauthToken ? `CLAUDE_CODE_OAUTH_TOKEN=${oauthToken}` : `ANTHROPIC_API_KEY=${FAKE_KEY}`} ANTHROPIC_BASE_URL=http://127.0.0.1:${port} DISABLE_TELEMETRY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1${own} ${CLAUDE}${root === null ? '' : ` --plugin-dir ${root}`} ${flags.join(' ')}`
 }
 
 // The folders a session's throwaway config trusts: `root`, `cwd` and every folder above each.
@@ -150,20 +164,28 @@ export function trustedFolders(root, cwd = root) {
 // `env` sets variables of the session's own on its command line (sessionCommand), such as the entry
 // point a build names its export by; the CLAUDE* variables of the shell the check runs in stay out.
 // The session hands back its throwaway `config` folder, so a check can read what the engine kept there
-// (a mod's store under `plugins/store/`) before `close` removes it.
-export async function startSession(root, answer, flags = [], settings = {}, { promptMs = 30000, account, oauthToken, cwd = root, env: own = {} } = {}) {
-  // a variable it refuses is refused before anything is made
+// (a mod's store under `plugins/store/`) before `close` removes it. `config` given names a folder the
+// caller made and keeps, such as one `claude plugin install` wrote: its settings file is left as it is,
+// its .claude.json gets the session's keys over its own (its trusted folders kept), and `close` leaves
+// the folder. With `root` null the session loads no folder by --plugin-dir, and opens in `cwd`.
+// `onStart(close)` gets the session's close as soon as tmux has started, before the wait for the
+// prompt, so a caller stopped in that wait (by a signal or its own bound) can end tmux and claude.
+export async function startSession(root, answer, flags = [], settings = {}, { promptMs = 30000, account, oauthToken, cwd = root, env: own = {}, config: given, onStart } = {}) {
+  // a variable it refuses, or a session with no folder to open in, is refused before anything is made
   sessionCommand({ config: '', port: 0, root, flags, env: own })
+  if (typeof cwd !== 'string') throw new Error(`a session opens in a folder: give root or cwd, not ${JSON.stringify(cwd)}`)
   const socket = `skyggn-ci-${process.pid}`
-  const config = mkdtempSync(join(tmpdir(), 'skyggn-ci-'))
+  const config = given ?? mkdtempSync(join(tmpdir(), 'skyggn-ci-'))
+  const kept = given && existsSync(join(config, '.claude.json')) ? JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8')) : {}
   writeFileSync(join(config, '.claude.json'), JSON.stringify({
+    ...kept,
     hasCompletedOnboarding: true,
     theme: 'dark',
     customApiKeyResponses: { approved: [FAKE_KEY.slice(-20)], rejected: [] },
-    projects: Object.fromEntries(trustedFolders(root, cwd).map(p => [p, { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }])),
+    projects: { ...kept.projects, ...Object.fromEntries(trustedFolders(root ?? cwd, cwd).map(p => [p, { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }])) },
     ...(account ? { oauthAccount: account } : {}),
   }))
-  writeFileSync(join(config, 'settings.json'), JSON.stringify(settings))
+  if (!given) writeFileSync(join(config, 'settings.json'), JSON.stringify(settings))
   // A check started from inside Claude Code must not look like a child session.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|TMUX)/.test(k)))
   const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { encoding: 'utf8', env })
@@ -180,8 +202,22 @@ export async function startSession(root, answer, flags = [], settings = {}, { pr
   await new Promise(done => server.listen(0, '127.0.0.1', done))
   const { port } = server.address()
 
+  // claude goes on writing its config for a moment after it is told to go. A throwaway folder is
+  // removed once claude has gone (stopServer waits for it): removed sooner, it comes back, or its
+  // removal fails half way. A second call does nothing.
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    stopServer(socket, env)
+    server.close()
+    if (!given) rmSync(config, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  }
   tmux('start-server', ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session', '-d', '-s', 'ci', '-x', String(WIDTH), '-y', String(HEIGHT), '-c', cwd,
     sessionCommand({ config, port, oauthToken, root, flags, env: own }))
+  // tmux and claude are up: the caller holds close from here, so a stop while the prompt is awaited
+  // can end them
+  onStart?.(close)
 
   const capture = () => tmux('capture-pane', '-p', '-t', 'ci')
   const until = async (test, ms, what) => {
@@ -222,20 +258,6 @@ export async function startSession(root, answer, flags = [], settings = {}, { pr
   const keys = (...names) => tmux('send-keys', '-t', 'ci', ...names)
   // The terminal at another size. Under 110 columns a pane leaves the dock for a box above the prompt.
   const resize = (width, height) => tmux('resize-window', '-t', 'ci', '-x', String(width), '-y', String(height))
-  // claude goes on writing its config for a moment after it is told to go. The folder is
-  // removed once claude has gone: removed sooner, it comes back, or its removal fails half way.
-  // tmux is reached with the env it was started with, so its socket is looked for where it is. Its
-  // server leaves the socket file behind, which goes with it.
-  const close = () => {
-    const [pane, ...path] = String(spawnSync('tmux', ['-L', socket, 'display-message', '-p', '-t', 'ci', '#{pane_pid} #{socket_path}'], { encoding: 'utf8', env }).stdout ?? '').trim().split(' ')
-    const pid = Number(pane)
-    const sock = path.join(' ')
-    spawnSync('tmux', ['-L', socket, 'kill-server'], { env })
-    if (sock && isAbsolute(sock)) rmSync(sock, { force: true })
-    server.close()
-    for (let tries = 0; tries < 50 && isRunning(pid); tries++) spawnSync('sleep', ['0.1'])
-    rmSync(config, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-  }
   // A session that never shows its prompt is handed to no caller, so none can close it: what
   // was started is tidied up here, and the caller hears why.
   try {

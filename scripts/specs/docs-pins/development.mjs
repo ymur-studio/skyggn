@@ -8,9 +8,10 @@ export const flags = { oneList: true, quoted: true, blockCap: true, blocks: [] }
 // the bound a claim keeps, and what Claude Code's own pages give. Its argument holds the values built from the code.
 export const says = () => [
   { file: 'docs/development.md', says: 'no other license named but where its allow list says why', why: "the license spec's allow list" },
-  { file: "docs/development.md", says: "CI runs `claude plugin validate .claude-plugin/plugin.json`, not `claude plugin validate --strict .claude-plugin/plugin.json`", why: "validate without its strict form" },
+  { file: "docs/development.md", says: "CI runs `claude plugin validate mod/.claude-plugin/plugin.json`, the manifest that ships, not `claude plugin validate --strict mod/.claude-plugin/plugin.json`", why: "validate without its strict form, on mod/'s manifest (scripts/ci/head.sh, validate.spec.mjs)" },
   { file: "docs/development.md", says: "These four fail open on purpose", why: "the gating hooks that fail open" },
   { file: 'docs/development.md', says: '| workflows on the real engine | Nine sessions, as many at a time as the processors less one, at least one:', why: 'the workflow check: atOnce in scripts/lib/workflows.mjs (workflows.spec.mjs)' },
+  { file: 'docs/development.md', says: 'three kinds of warning stand by design, listed in `tests/known-warnings.txt`', why: "validate's warnings: three kinds, each a bullet below; the lines of tests/known-warnings.txt differ by build" },
 ]
 
 // The wider claims, refused in every Markdown file that ships, each named by what it would claim; and the lines that

@@ -6,6 +6,7 @@ if [ "${SKYGGN_SKIP_TERMINAL:-}" = 1 ]; then
   printf '{"missing":"left out with SKYGGN_SKIP_TERMINAL=1","proofs":{}}' > .ci/agents.json
   printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/workflows.json
   printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/backdrop.json
+  printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/install.json
   printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/grafana.json
 else
   node scripts/background-check.mjs
@@ -15,6 +16,12 @@ else
   # The backdrop's put-back at a start, read through a fixture mod's clear. Skipped, never passed, on a
   # build with no theme (before 2.1.330), where it proves only that the session starts clean.
   node scripts/backdrop-check.mjs
+  # The install by name: a commit of this tree in a local repo that answers for the repository's address,
+  # installed into a throwaway config, the copy held to mod/ in that commit file for file, no package
+  # manager asked, and one session on it whose pane's foot says the tree's version. Offline in a network
+  # namespace with loopback alone where one can be made; elsewhere git is held to local paths, and Claude
+  # Code's own HTTPS downloads still go out.
+  node scripts/install-check.mjs
   # Its own stack on its own ports (SKYGGN_GRAFANA_OFFSET, 12000 by default): a person's own stack
   # and history are never touched. Without the stack's binaries in the cache it is skipped. In lanes it
   # runs at SKYGGN_CI_GRAFANA_OFFSET, 12000 by default, given to this check alone, and under the grafana

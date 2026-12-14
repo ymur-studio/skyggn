@@ -2,8 +2,8 @@
 // agent that owns them, or by the turn-end list.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DONE_GROUP, TASKS_DONE, readTree, taskEndings } from '../hooks/scenarios'
-import type { Task } from '../types'
+import { DONE_GROUP, TASKS_DONE, readTree, taskEndings } from '../mod/hooks/scenarios'
+import type { Task } from '../mod/types'
 import { bandOn, command, drive, engine, keyed, laid, paneOn, spawnReal, start } from './harness'
 
 const SECOND = 1000

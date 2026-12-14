@@ -25,6 +25,7 @@ export const notSaidBack = [
 // The pointers in words to this page: the file a pointer is in, words of its line, the file it points at and words that
 // file must hold (a heading where it names one).
 export const pointers = [
+  { file: 'scripts/lib/doc-tables/reach-levels.mjs', near: '](docs/what-leaves.md)) and any label you give', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
   { file: 'CLAUDE.md', near: '(`docs/what-leaves.md`, panel needs)', to: 'docs/what-leaves.md', holds: '## What each panel needs' },
   { file: 'docs/agents/collector.md', near: '- `docs/what-leaves.md`: what leaves this machine, group by group', to: 'docs/what-leaves.md', holds: '# What leaves this machine' },
   { file: 'docs/agents/telemetry.md', near: 'with `detail` on (`docs/what-leaves.md`)', to: 'docs/what-leaves.md', holds: '### `detail`' },

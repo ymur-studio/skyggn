@@ -4,8 +4,8 @@
 // a second atom written only when what is drawn changed, and sent nowhere. Off with `usage` off, when nothing is asked and nothing drawn.
 import { expect, test } from 'claude-code/testing'
 
-import { bandCells, lookOf, resetsWord, shownLines, tidyUsage, usageBar, usageCell, usageFrom, usageLines, usageShownOf } from '../hooks/register'
-import type { Usage } from '../types'
+import { bandCells, lookOf, resetsWord, shownLines, tidyUsage, usageBar, usageCell, usageFrom, usageLines, usageShownOf } from '../mod/hooks/register'
+import type { Usage } from '../mod/types'
 import { bandOn, command, engine, keyed, laid, paneOn, spawnReal, stable, start, stepReal } from './harness'
 
 const SECOND = 1000

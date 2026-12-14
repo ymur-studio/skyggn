@@ -10,7 +10,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
   - Each record is in one `group`, with `needs` where it needs another group. Each attribute, span event, mask (`builtin-tools`, `model-arn`), resource key, shared key and record field (`fields`) has a type, a meaning, a class and a `place` ("What a remote is sent" below).
   - At its top: `groups` (in order, each with its `line` and `drawn`, whether a shipped panel or picker reads it), `needs`, `alone`, `label`, `mark` and `fields`.
   - A key that no shipped panel, picker or usage-report query reads carries a short `reason` (the dashboards spec's reasons rule).
-  - `scripts/specs/grafana-contract.spec.mjs` holds its shape (each entry in one known place, no agent id without `agents`, the API's ids and identity at `never`, a words key at `words`), and holds it to the wire and to `hooks/export.ts`.
+  - `scripts/specs/grafana-contract.spec.mjs` holds its shape (each entry in one known place, no agent id without `agents`, the API's ids and identity at `never`, a words key at `words`), and holds it to the wire and to `mod/hooks/export.ts`.
 - `serviceOf(contract, name)` beside `familyOf(contract)`, in `scripts/lib/grafana.mjs`: the one place that judges which service a sender's name is, from the contract's `services.<key>.family`. `familyOf` also refuses a family that would take another service's key or another family's names.
   - The rendered branch, `share`, `status` and the Alloy check ask it. A store's selector of the family is `familyMatcher`.
   - No other script writes the prefix: the contract's spec pins it once, and holds every script's `service_name=~"claude…"` to `familyMatcher`. The one exception is the `usage` report's Loki question, which selects `claude-code.*` as the usage dashboard's own text does; its spec holds it to that text.
@@ -46,7 +46,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 - While identity is dropped, `on` and `start` write `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`, and take it out once kept.
   - A person's own value is theirs: any value but `false`, or `false` while the copy from before holds it (`ownAccount`, `beforeText`). It is never a clash, and `on`, `start`, `off` and `stop` leave it.
   - `up --identity` writes no settings; while the switch is out of step, it says that `on` or `start` brings it in step (`accountOutOfStep`).
-- Exemplars' and span links' attributes cannot be cleaned: OTTL has no context for them, and `set(span.links, [])` fails at run time.
+- Span links' attributes cannot be cleaned: OTTL has no context for them, and `set(span.links, [])` fails at run time. Exemplars' cannot be cleaned through Alloy, whose transform refuses the `exemplar` context; the collector's transform processor has an exemplar context (contrib v0.165.0), which the stack's statements do not use.
   - So a filter after the cleaning step (`filter/identity`, Alloy's `otelcol.processor.filter "identity"`) stores no span with a link unless identity is kept.
   - Prometheus runs with no `exemplar-storage` (a spec pins it), so it keeps no exemplar. skyggn sends neither.
 - The collector notes what it was started with in `run/identity` (kept across stops), and under Docker in its label `skyggn.identity`. A start that holds identity back, in a stack whose stores have data, after a collector that held identity kept or recorded neither, says once that what the stores hold stays until it ages out or `reset --yes`.
@@ -56,13 +56,13 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 ### Points made alike
 
 - The rule for anyone who deletes or narrows a point's keys (the door's identity step, `remote_identity`, the groups' `keep_keys`, a tool name masked to `mcp` or `other`): make the points that became alike one right after, with `MERGE_STATEMENTS` in `scripts/lib/grafana.mjs` (a sum's added together, a gauge's largest kept).
-  - Otherwise the store or remote keeps the first of two alike and drops the other, and the counting stops there. The comment above `MERGE_STATEMENTS` says why each kind merges as it does.
+  - Otherwise the counting stops there: Prometheus keeps the first of two alike in one request and drops the other, and refuses the whole of a later request that carries the other (by its 3.16.0 source). The comment above `MERGE_STATEMENTS` says why each kind merges as it does.
 - `aggregate_on_attributes` keeps points of other times apart, and joins points of one resource and scope only: two resources that differ only by an identity key stay two, so a store or a remote handed points alike from both keeps one.
   - The stack's [Known limits](../grafana.md#known-limits) say when a session makes such a pair.
 - `COUNTER_GRID`: on a path that merges more than once, as the remote's does, a double counter's points below the grid's bound go on the grid before the path's first merge.
   - A merge hands its points on in an order that changes from one request to the next, and a later merge adds three or more doubles in that order. One total can then come out as two values a last bit apart, which a remote reads as a reset.
   - The comment above `COUNTER_GRID` gives the arithmetic. `grafana-groups.spec.mjs` holds the grid once in every list.
-- The first `start` that holds identity back still counts each running session's totals once more: each counter becomes a new series at its running total, which Prometheus with `created-timestamp-zero-ingestion` counts from zero. That is a jump, left as it is, and said in `docs/grafana.md`; each later `start` that changes `--identity` under running sessions makes one more, either way.
+- The first `start` that holds identity back can count a running session's totals once more: each counter becomes a new series at its running total, which Prometheus with `created-timestamp-zero-ingestion` counts from zero only for a counter first used within about an hour of the newest sample it holds (by its 3.16.0 source). That is a jump, left as it is, and said in `docs/grafana.md`; each later `start` that changes `--identity` while such sessions are at work makes one more, either way.
 - A running session may take a changed `OTEL_METRICS_INCLUDE_ACCOUNT_UUID` from the settings file; then its counters go under a new attribute set, new cumulative streams from 0, while the old ones stand still at their totals, and a cumulative reader exports both forever. So `on` and `start` never say that a running session goes on as it was when its settings change.
 
 ### Alloy's flags
@@ -180,7 +180,8 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 
 ### The queue
 
-- The forwarding collector keeps the sender's answer from the remote's state: the receiver feeds the local exporters directly, and the remote's exporter through a batch processor, so a full remote queue never answers a sender 503.
+- The forwarding collector keeps the sender's answer from the remote's state: the receiver feeds the local exporters directly, and the remote's exporter through a batch processor, so a full remote queue never answers a sender 503. The remote's branch statements run before that batch step, so a statement that fails there still answers the sender 503.
+  - This rests on the batch processor returning once the data is on its channel, before the export ends, and dropping the export's error (Collector v0.164.0, which Alloy 1.22.0 pins). Upstream plans to deprecate it. A replacement that waits for the export's result would bring the remote's state back to the sender. The step still blocks the sender when its own channel fills.
 - The queue's size, retries and the codes that drop what waits are in the header and the `sending_queue` of `forward.base.alloy`; its size on disk is `QUEUE_DISK`.
 - Each remote, by address, user and list, has a queue folder of its own (`queueName`: `queue-` and the head of the sha256 of the address, the user and the list sorted). The empty list has none.
   - Natively it is under `<data>/alloy/` (`queueDir`). Under Docker it is in the volume `<project>_alloy`, where the command hands the name as `SKYGGN_GRAFANA_FORWARD_QUEUE`.

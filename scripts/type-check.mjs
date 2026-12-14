@@ -22,8 +22,8 @@ const LOG = process.argv[3] || join(ROOT, '.ci/tsc.log')
 function stage() {
   if (!existsSync(TYPES)) {
     return process.env.SKYGGN_SKIP_TERMINAL === '1'
-      ? { status: 'skipped', why: 'no engine types: the mod has not been loaded here; run without SKYGGN_SKIP_TERMINAL, or load the mod once' }
-      : { status: 'failed', why: 'no engine types: run the terminal check, or load the mod once' }
+      ? { status: 'skipped', why: 'no engine types: the repository root has not been loaded here; run without SKYGGN_SKIP_TERMINAL, or load the repository root once, so its .claude-plugin/types is laid' }
+      : { status: 'failed', why: 'no engine types: run the terminal check, or load the repository root once, so its .claude-plugin/types is laid' }
   }
   if (!existsSync(TSC)) return { status: 'failed', why: 'run npm install first' }
   const run = spawnSync(TSC, ['-p', ROOT, '--noEmit'], { encoding: 'utf8' })

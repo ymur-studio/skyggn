@@ -7,14 +7,16 @@ ENGINE="$("$CLAUDE" --version 2>/dev/null | awk '{print $1}')"
 if [ -n "$ENGINE" ]; then stage engine passed "Claude Code $ENGINE"; else stage engine failed "$CLAUDE did not run"; fi
 
 # The mod's outside access must stay on the approved list. Each file is named by its path: given the
-# folder, validate's report is the marketplace file's.
-"$CLAUDE" plugin validate .claude-plugin/plugin.json > .ci/validate.log 2>&1; VALIDATED=$?
+# folder, validate's report is the marketplace file's. mod/'s manifest is the one an install ships, and
+# the lists and warnings are read off its report; the root's, which a clone loads, must pass too.
+"$CLAUDE" plugin validate mod/.claude-plugin/plugin.json > .ci/validate.log 2>&1; VALIDATED=$?
+"$CLAUDE" plugin validate .claude-plugin/plugin.json > .ci/validate-root.log 2>&1 || VALIDATED=1
 # The marketplace file, which installs the mod by name, passes with no warning at all.
 "$CLAUDE" plugin validate --json .claude-plugin/marketplace.json > .ci/marketplace.json 2> .ci/marketplace-json.err || VALIDATED=1
 node scripts/validate-warnings.mjs --marketplace .ci/marketplace.json > .ci/marketplace.txt || VALIDATED=1
-if [ "$VALIDATED" = 0 ]; then stage validate passed; else stage validate failed 'see .ci/validate.log and .ci/marketplace.txt'; fi
-# The plugin's report as data, for its warnings: the text's marks change with the terminal.
-"$CLAUDE" plugin validate --json .claude-plugin/plugin.json > .ci/validate.json 2> .ci/validate-json.err
+if [ "$VALIDATED" = 0 ]; then stage validate passed; else stage validate failed 'see .ci/validate.log, .ci/validate-root.log and .ci/marketplace.txt'; fi
+# The shipped manifest's report as data, for its warnings: the text's marks change with the terminal.
+"$CLAUDE" plugin validate --json mod/.claude-plugin/plugin.json > .ci/validate.json 2> .ci/validate-json.err
 sed -n 's/.*register.tsx calls: //p' .ci/validate.log | sed 's/ (via [^)]*)//g' | tr ',' '\n' | sed 's/^ *//' | sort > .ci/calls.txt
 if diff -u tests/allowed-calls.txt .ci/calls.txt > .ci/calls.diff; then
   stage 'outside access' passed "$(wc -l < .ci/calls.txt | tr -d ' ') call types, none new"

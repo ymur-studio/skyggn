@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { STEPS } from '../../hooks/scenarios.ts'
+import { STEPS } from '../../mod/hooks/scenarios.ts'
 import { SESSION_STEPS, isRunning, lastCall, sayAndReport, wordsOf } from '../lib/agents.mjs'
 
 // The pane as a real terminal drew it, from the two approved captures. The agent checks read

@@ -5,7 +5,7 @@
 // on Desktop, a pick in the fold those steps draw is the person's own, and sets, writes and keeps as anywhere.
 import { expect, test } from 'claude-code/testing'
 
-import { eyeChecks, LOOK_FOLD, STEPS } from '../hooks/scenarios'
+import { eyeChecks, LOOK_FOLD, STEPS } from '../mod/hooks/scenarios'
 import { askedIds, command, drive, engine, keyed, laid, paneOn, start, store } from './harness'
 
 const KEY = 'look-picks-1'

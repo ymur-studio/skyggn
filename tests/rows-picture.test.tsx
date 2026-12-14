@@ -7,11 +7,11 @@
 // surface draws; the band above the prompt is drawn the same whatever the rows hold.
 import { expect, test } from 'claude-code/testing'
 
-import { pictureTokens } from '../hooks/register'
-import { demoCards, LOOK_FOLD, scenarioById } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
-import { fmtTok } from '../hooks/view'
-import type { Card } from '../types'
+import { pictureTokens } from '../mod/hooks/register'
+import { demoCards, LOOK_FOLD, scenarioById } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
+import { fmtTok } from '../mod/hooks/view'
+import type { Card } from '../mod/types'
 import { bandOn, command, drive, engine, keyed, laid, paneOn, spawnReal, stable, start } from './harness'
 import { paneLayers } from './picture-layers'
 

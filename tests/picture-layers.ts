@@ -3,7 +3,7 @@
 // kept in the drawn tree), each Box holding that one Svg alone; on the phone and in the editor the
 // one Svg in its keyed Box; on a pane drawn as one Svg with no keyed Box, that Svg by its alt.
 // `joined` is the whole picture as one Svg source, whichever way it was drawn.
-import { HOLOGRAM_ALT, joinLayers } from '../hooks/register'
+import { HOLOGRAM_ALT, joinLayers } from '../mod/hooks/register'
 
 export type PaneLayers = { floor?: string; picture: string; hover?: string; joined: string; boxes: string[] }
 

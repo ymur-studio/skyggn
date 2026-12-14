@@ -140,6 +140,42 @@ test('step 1 after a no: the settings still name the other skyggn, named, and no
   }
 })
 
+test('step 1 replaces this clone\'s own mod/ with this folder, never as another skyggn, under --yes too; the root beside it is done', () => {
+  const mod = `${ROOTED}/mod`
+  const skyggns = { [mod]: { name: 'skyggn', version: '0.18.0' } }
+  const ask = `replace ${mod}, this clone's own plugin folder, with this folder? [y/N] `
+  // mod/ alone, as it is and through ~: this folder takes its place
+  for (const value of [mod, '~/tools/skyggn/mod']) {
+    const s = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: value } }), { skyggns }), {}, ROOTED)
+    assert.equal(s.ask, ask.replace(mod, value), value)
+    assert.deepEqual({ value: s.value, force: s.force, other: s.other, own: s.own }, { value: ROOTED, force: true, other: undefined, own: true }, value)
+    assert.deepEqual(s.lines, [`~/.claude/settings.json: CLAUDE_CODE_PLUGIN_DIRS = ${ROOTED}`], value)
+    assert.equal(s.no, `nothing written: ~/.claude/settings.json still names ${value}, this clone's own plugin folder, which loads; setup again asks again`)
+    assert.doesNotMatch(`${s.ask} ${s.no}`, /another skyggn|one copy at a time/)
+    // under --yes it goes on unasked, to the same value
+    const y = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: value } }), { skyggns }), { yes: true }, ROOTED)
+    assert.equal(y.refuse, undefined, value)
+    assert.equal(y.value, ROOTED, value)
+  }
+  // among other folders: they stay, in their places
+  const among = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: `/opt/mod-a${delimiter}${mod}${delimiter}/opt/mod-b` } }), { skyggns }), { yes: true }, ROOTED)
+  assert.equal(among.value, `/opt/mod-a${delimiter}${ROOTED}${delimiter}/opt/mod-b`)
+  // beside another skyggn: that one is asked about, and mod/ goes with it
+  const both = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: `${mod}${delimiter}/opt/old-skyggn` } }), { skyggns: { ...skyggns, '/opt/old-skyggn': { name: 'skyggn', version: '0.9.0' } } }), {}, ROOTED)
+  assert.equal(both.ask, 'replace /opt/old-skyggn (0.9.0) with this folder? [y/N] ')
+  assert.equal(both.value, ROOTED)
+  // the root and mod/ both named: done, as with the root alone
+  const root = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: `${ROOTED}${delimiter}${mod}` } }), { skyggns }), { yes: true }, ROOTED)
+  assert.deepEqual(root, { skip: '~/.claude/settings.json already names this folder' })
+  // valid: another clone's mod/ is another skyggn, and a mod/ here whose manifest is not skyggn's is a plain folder
+  const elsewhere = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: '/opt/old-skyggn/mod' } }), { skyggns: { '/opt/old-skyggn/mod': { name: 'skyggn', version: '0.9.0' } } }), { yes: true }, ROOTED)
+  assert.equal(elsewhere.fatal, true)
+  assert.match(elsewhere.refuse, /names another skyggn, \/opt\/old-skyggn\/mod:/)
+  const plain = settingsStep(settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: mod } }), { skyggns: { [mod]: { name: 'another' } } }), {}, ROOTED)
+  assert.equal(plain.value, `${mod}${delimiter}${ROOTED}`)
+  assert.equal(plain.own, undefined)
+})
+
 test('step 1 on the Windows side: said, asked in a terminal, refused under --yes; a Linux folder or a Linux machine says nothing', () => {
   const mnt = '/mnt/c/Users/you/skyggn'
   const f = settingsOf(undefined, { root: mnt, wsl: true })
@@ -946,6 +982,26 @@ test('the last line after a no at step 1: not loaded, or the other skyggn named;
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('setup with this clone\'s own mod/ named: --yes and a yes write this folder in its place, a no keeps it and says it loads', async () => {
+  const mod = join(ROOT, 'mod')
+  const settingsText = JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: mod } })
+  const y = await kept({ flags: { yes: true }, settingsText })
+  assert.equal(y.code(), 0, out(y))
+  assert.equal(keyIn(y.text), ROOT)
+  assert.doesNotMatch(out(y), /another skyggn|one copy at a time/)
+  const yes = await kept({ answers: ['y', 'skip'], settingsText })
+  assert.equal(keyIn(yes.text), ROOT)
+  assert.ok(yes.asked().some(q => q.endsWith(`replace ${mod}, this clone's own plugin folder, with this folder? [y/N] `)), yes.asked().join('\n'))
+  const no = await kept({ answers: ['n', 'skip'], settingsText })
+  assert.equal(keyIn(no.text), mod)
+  assert.ok(no.printed().some(l => l.endsWith(`still names ${mod}, this clone's own plugin folder, which loads; setup again asks again`)), out(no))
+  assert.match(no.printed().at(-1), /^done: open a new Claude Code thread; /)
+  // the root and mod/ both named: step 1 is done, and the file stays as it was
+  const both = await kept({ flags: { yes: true }, settingsText: JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: `${ROOT}${delimiter}${mod}` } }) })
+  assert.equal(keyIn(both.text), `${ROOT}${delimiter}${mod}`)
+  assert.ok(both.printed().some(l => l.endsWith('already names this folder')), out(both))
 })
 
 test('a no at step 2 with the stack up and the export off says the export stays off and how to turn it on', async () => {

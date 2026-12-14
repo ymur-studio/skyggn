@@ -2,11 +2,11 @@
 // button, with what needs the person named before it; and the open button alone while the band is down.
 import { expect, test } from 'claude-code/testing'
 
-import { bandCells, cells, lookOf } from '../hooks/register'
-import type { Band } from '../hooks/register'
-import { STRIP_ALT } from '../hooks/picture'
-import { SCENARIOS, STEPS, demoCards, scenarioById } from '../hooks/scenarios'
-import type { Card, Run, Task, View } from '../types'
+import { bandCells, cells, lookOf } from '../mod/hooks/register'
+import type { Band } from '../mod/hooks/register'
+import { STRIP_ALT } from '../mod/hooks/picture'
+import { SCENARIOS, STEPS, demoCards, scenarioById } from '../mod/hooks/scenarios'
+import type { Card, Run, Task, View } from '../mod/types'
 import { bandOn, command, engine, keyed, laid, paneOn, start, stepReal } from './harness'
 
 const SECOND = 1000

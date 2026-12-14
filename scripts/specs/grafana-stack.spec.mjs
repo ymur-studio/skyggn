@@ -20,7 +20,9 @@ import {
   managedSaid, managedSettingsFile, NOT_SENDING, NOT_SENDING_APART, readApart, INSTALLED_ALONE, INSTALLED_INSIDE, installedAlone, copiesOf, holdsInline,
   pluginsRoots, cloneOffLine,
 } from '../lib/grafana.mjs'
-import { endpointOf, givenAs, grafanaSays, isGiven, readApart as modReadApart } from '../../hooks/export.ts'
+import { composeYaml } from '../lib/compose-yaml.mjs'
+import { publishedOf } from '../lib/doc-tables/reach-levels.mjs'
+import { endpointOf, givenAs, grafanaSays, isGiven, readApart as modReadApart } from '../../mod/hooks/export.ts'
 import { CLI, callerEnv, fakeCache, freeOffset, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import { scratch, NO_CONFIG, LAYOUTS, cli, zipOf, startAs, binOf, running, cliAsync, strangerStack, lines, stubDocker } from './grafana-fakes.mjs'
 
@@ -887,10 +889,14 @@ test('docker-compose mounts the same configs and publishes every port on 127.0.0
   const mounts = [...compose.matchAll(/- \.\/([\w./-]+):/g)].map(m => m[1])
   assert.ok(mounts.length >= 6)
   for (const m of mounts.filter(m => m.startsWith('conf/'))) assert.ok(existsSync(join(ROOT, 'grafana', m)), m)
-  const published = [...compose.matchAll(/"([^"]*:\d+)"/g)].map(m => m[1]).filter(p => p.includes('${'))
+  // every port it publishes, read as compose reads the file (a << merge, a flow or a block list, any quotes), whether
+  // or not it names a variable: each on 127.0.0.1 (publishedOf), each written 127.0.0.1:${VARIABLE:-base}:base
+  const doc = composeYaml(compose)
+  const published = Object.values(doc.services).flatMap(s => s.ports ?? [])
   assert.ok(published.length >= 6)
+  assert.deepEqual(publishedOf(doc, 'grafana/docker-compose.yml').filter(([, host]) => host !== '127.0.0.1'), [])
   for (const p of published) {
-    const [, name, base, inside] = /^127\.0\.0\.1:\$\{(SKYGGN_GRAFANA_\w+):-(\d+)\}:(\d+)$/.exec(p) ?? []
+    const [, name, base, inside] = /^127\.0\.0\.1:\$\{(SKYGGN_GRAFANA_\w+):-(\d+)\}:(\d+)$/.exec(typeof p === 'string' ? p : JSON.stringify(p)) ?? []
     // each moves with the command's own variable for that port, from the same default
     const port = PORTS.find(q => q.env === name)
     assert.ok(port, p)

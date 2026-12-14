@@ -11,17 +11,17 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 ## Getting started
 
 - Load the mod from this folder: `CLAUDE_CODE_PLUGIN_DIRS` naming it in the `env` block of Claude Code's settings file (`node scripts/grafana.mjs setup` writes it), or `claude --plugin-dir <folder>` for one terminal session. A session then loads the mod from here, whatever is in the working tree.
+- `mod/` is the plugin folder an install by name copies: `mod/.claude-plugin/plugin.json`, `mod/hooks/`, `mod/types/index.d.ts`, `mod/README.md`, `mod/LICENSE` and `mod/NOTICE` (spec `plugin-folder`; the install check installs it). The root's manifest is `mod/`'s but that it names `mod/hooks/hooks.json` and `mod/types/index.d.ts`, so a clone loads the same files; an option goes in both.
 - An install by name (`/plugin install skyggn --marketplace ymur-studio/skyggn`) is `skyggn@skyggn`, with its options under `pluginConfigs."skyggn@skyggn"`. This folder is the `skyggn@inline` copy, and takes its place when both are on. The stack's commands need a clone.
 - Desktop threads do not watch plugin folders. `/reload-plugins` there loads the new files, runs `register` and `session.start` again, and keeps the session's state. A terminal session started with `--plugin-dir` reloads by itself shortly after files land.
-- Bump the version in `.claude-plugin/plugin.json`, `package.json`, `package-lock.json` (its `version` and `packages[""].version`) and `VERSION` in `hooks/scenarios.ts`. Specs check they match. A public version is tagged with `claude plugin tag` (`skyggn--v<version>`, from a clean tree, `--dry-run` first). The tag, like a commit, waits for the maintainer's word.
+- Bump the version in both manifests (the root's and `mod/`'s), `package.json`, `package-lock.json` (its `version` and `packages[""].version`) and `VERSION` in `mod/hooks/scenarios.ts`; specs check they match. A public version is tagged with `claude plugin tag mod` (`skyggn--v<version>`, from a clean tree, `--dry-run` first). The tag, like a commit, waits for the maintainer's word.
 - The foot shows the version, so a bump makes the snapshots and the terminal captures again (the tools after an intended change, under Commands), and the version the person's pages name changes with it (spec `docs` holds it to the code).
 - Two engine builds matter: the `claude` on the PATH, and the Desktop app's own, the newest build by version under `~/.claude/remote/ccd-cli/`. They may differ, and the mod must work on both; the tested builds are `TESTED` in `scripts/lib/doctor.mjs`. The pane's bottom line shows the running version: never say the latest is running until that line confirms it.
 - Words these pages use: *the engine* is the Claude Code build that runs the mod; an *atom* is one named value of a session's state that the engine keeps (`atom`, `read`, `update` from `claude-code`); a *thread* is a conversation carried on across `/clear` and `/branch`, under a session id that moves at each.
 
 ## Rules for a change
 
-- Keep the mod's outside access as narrow as it is. `tests/allowed-calls.txt` lists the 21 call types and `tests/allowed-hooks.txt` the 16 events it listens to (`command.run{command=skyggn-grafana}` answers `/skyggn-grafana`).
-  A spec holds both files to validate's own lists. A new call type or hook widens what the mod reaches: list it in `tests/allowed-*.txt` and name it in the change.
+- Keep the mod's outside access as narrow as it is. `tests/allowed-calls.txt` lists the 21 call types and `tests/allowed-hooks.txt` the 16 events it listens to (`command.run{command=skyggn-grafana}` answers `/skyggn-grafana`). A spec holds both files to validate's own lists. A new call type or hook widens what the mod reaches: list it in `tests/allowed-*.txt` and name it in the change.
 - Stop and ask before committing. Approval for one commit does not cover the next. A push is the maintainer's act.
 - Update the README or the doc it links and add tests for each piece. A person approves each new or changed reference image before `--approve` runs on it.
 - Say plainly which steps still need real agents or human eyes. A skip is never a pass. Keep the UI short and obvious, with little text.
@@ -58,62 +58,62 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 
 The tests named are where to start, not every test that asserts the area's behavior.
 
-The files under `hooks/` share state by these rules; the whole set is in `docs/agents/engine.md`, "How the files under hooks/ share state".
+The files under `mod/hooks/` share state by these rules; the whole set is in `docs/agents/engine.md`, "How the files under mod/hooks/ share state".
 
 - Declare each atom a file reads or updates in a plain one-line `const` of that file, alike in every file, never exported or passed to another file's function: validate refuses one imported or passed, and `scripts/specs/atoms.spec.mjs` holds the rest.
-- A new atom needs its key in `types/index.d.ts` and the count in that spec.
-- What is on show is read through `currentView` or `currentWords` and written through `change` (`hooks/state.ts`).
-- No file imports `hooks/register.tsx`, the imports under `hooks/` have no cycle (`scripts/specs/imports.spec.mjs`), and `hooks/export.ts` makes no `$` call.
+- A new atom needs its key in `mod/types/index.d.ts` and the count in that spec.
+- What is on show is read through `currentView` or `currentWords` and written through `change` (`mod/hooks/state.ts`).
+- No file imports `mod/hooks/register.tsx`, the imports under `mod/hooks/` have no cycle (`scripts/specs/imports.spec.mjs`), and `mod/hooks/export.ts` makes no `$` call.
 
 The areas:
 
 - **State and the hooks**, read first `docs/agents/engine.md`:
-  - `hooks/register.tsx`: the file the manifest names. `register` sets the options and the look, registers the event hooks and every command, and handles `/skyggn`, `/skyggn-clear` and `/skyggn-grafana`, and starts the poller.
-  - `hooks/hooks.json`: the hooks module's manifest, which names `register.tsx` as its one module.
-  - `hooks/changes.ts`: what a clear forgets and its undo, notes on presses, the second tries of workflow agents, stops and how each ended, and the sweep.
-  - `hooks/constants.ts`: the fixed numbers and words the rest reads.
-  - `hooks/state.ts`: what is on show and its writes, the cards' one queue (`writeCards`), and the look a thread draws (`drawnLook`).
-  - `hooks/defaults.ts`: the atoms' defaults with a name, and `UNDO_MS`, written once.
-  - `hooks/options.ts`: the options the module runs by (`limits`), and how each is read.
-  - `hooks/acts.ts`: what a press does in the pane, the band and the walkthrough (`perform`), skyggn turned off or on in a thread (`turnSkyggn`), and the bounded waits (`holdTurns`, `picksRead`, `within`).
+  - `mod/hooks/register.tsx`: the file the manifest names. `register` sets the options and the look, registers the event hooks and every command, and handles `/skyggn`, `/skyggn-clear` and `/skyggn-grafana`, and starts the poller.
+  - `mod/hooks/hooks.json`: the hooks module's manifest, which names `register.tsx` as its one module.
+  - `mod/hooks/changes.ts`: what a clear forgets and its undo, notes on presses, the second tries of workflow agents, stops and how each ended, and the sweep.
+  - `mod/hooks/constants.ts`: the fixed numbers and words the rest reads.
+  - `mod/hooks/state.ts`: what is on show and its writes, the cards' one queue (`writeCards`), and the look a thread draws (`drawnLook`).
+  - `mod/hooks/defaults.ts`: the atoms' defaults with a name, and `UNDO_MS`, written once.
+  - `mod/hooks/options.ts`: the options the module runs by (`limits`), and how each is read.
+  - `mod/hooks/acts.ts`: what a press does in the pane, the band and the walkthrough (`perform`), skyggn turned off or on in a thread (`turnSkyggn`), and the bounded waits (`holdTurns`, `picksRead`, `within`).
   - Tests: `state`, `liveness`, `runs`, `failures`, `undo`, `controls`, `skyggn`, `regressions`, `off`, `commands`.
 - **The view as data**, read first `docs/agents/engine.md`, and `docs/agents/pane.md` for when the clock draws again:
-  - `hooks/view.ts`: cards, runs and tasks read, tidied, sorted and filtered, their figures and states in words and colors, and what needs the person.
-  - `hooks/clock.ts`: what the clock alone changes in what is drawn.
-  - `hooks/text.ts`: the terminal's text measured in cells, fitted and wrapped, and an age said short.
+  - `mod/hooks/view.ts`: cards, runs and tasks read, tidied, sorted and filtered, their figures and states in words and colors, and what needs the person.
+  - `mod/hooks/clock.ts`: what the clock alone changes in what is drawn.
+  - `mod/hooks/text.ts`: the terminal's text measured in cells, fitted and wrapped, and an age said short.
   - Tests: `runs`, `tasks`, `words`, `refresh`.
 - **The pane**, read first `docs/agents/pane.md`, and `docs/agents/pictures.md` for its colors (each a role of `look`):
-  - `hooks/rows.ts`: only the tables' math (facts packed into lines, the columns a table takes).
-  - `hooks/pane.tsx`: the pane's rows and what an opened row unfolds, its `Pane` hook (`paneHooks`: rows, folds and foot, the look fold by group), its demo menu and banner.
-  - `hooks/legend.ts`: the legend's rows, the menus' options, every word of the look fold (`LOOK_WORDS`), and the one reply of every command to a word it does not take (`noSuchWord`).
-  - `hooks/palette.ts`: the palettes and `look`, the hue dots, the extra labels, the fold's choices (`tidyChosen`, `inForce`) and each surface's colors.
+  - `mod/hooks/rows.ts`: only the tables' math (facts packed into lines, the columns a table takes).
+  - `mod/hooks/pane.tsx`: the pane's rows and what an opened row unfolds, its `Pane` hook (`paneHooks`: rows, folds and foot, the look fold by group), its demo menu and banner.
+  - `mod/hooks/legend.ts`: the legend's rows, the menus' options, every word of the look fold (`LOOK_WORDS`), and the one reply of every command to a word it does not take (`noSuchWord`).
+  - `mod/hooks/palette.ts`: the palettes and `look`, the hue dots, the extra labels, the fold's choices (`tidyChosen`, `inForce`) and each surface's colors.
   - Tests: `pane`, `rows`, `tasks`, `fold`, `rows-picture`, `pane-layers`, `palette`, `picture`, `tour`, `snapshots`; for a color, also `look-kit`, `look-scenes` and spec `look`.
 - **The band**, read first `docs/agents/pane.md`, `docs/agents/pictures.md` for its Svg, its colors and its hollow bars, and `docs/agents/engine.md` for the clear and the `undo` atom:
-  - `hooks/band.tsx`: the band as data, its row in its own look, the open button alone while the band is hidden, and its `AbovePrompt` hook (`bandHooks`).
+  - `mod/hooks/band.tsx`: the band as data, its row in its own look, the open button alone while the band is hidden, and its `AbovePrompt` hook (`bandHooks`).
   - Tests: `band`, `undo`, `usage`, `snapshots`.
 - **The pictures**, read first `docs/agents/pictures.md`:
-  - `hooks/picture.tsx`: pure SVG, drawn on every surface but the terminal: the hologram as its three layers and joined (`hologram`), the band's picture, and the rails of presses under both.
+  - `mod/hooks/picture.tsx`: pure SVG, drawn on every surface but the terminal: the hologram as its three layers and joined (`hologram`), the band's picture, and the rails of presses under both.
   - Tests: `hologram`, `picture`, `layers`, `still`, `pane-layers`, `words-picture`, `palette`, `snapshots` (its SVG lines), and the helper `tests/picture-layers.ts`; spec `layers`.
 - **The backdrop and its kit**, read first `docs/agents/pictures.md`, `docs/agents/pane.md` for the look fold's rows and what is kept, and `docs/agents/engine.md` for when the theme is set, cleared and kept:
-  - `hooks/backdrop.tsx`: its `Backdrop` render hook (`backdropHooks`), the theme set at a pick, set again, put back and cleared, the pair an idea is handed, and the figures it draws.
-  - `hooks/picks.ts`: the one file that names `$.store`: the look fold's presses and off kept for each thread, the default for new threads, and every ask of it bounded at `PICKS_WAIT_MS` (`inTime`).
-  - `hooks/look/`: the kit, the shared places of the labels and the four ideas (rivers, aurora, plumb, eitr) the backdrop draws, pure; every file of it is named in `docs/agents/pictures.md`.
+  - `mod/hooks/backdrop.tsx`: its `Backdrop` render hook (`backdropHooks`), the theme set at a pick, set again, put back and cleared, the pair an idea is handed, and the figures it draws.
+  - `mod/hooks/picks.ts`: the one file that names `$.store`: the look fold's presses and off kept for each thread, the default for new threads, and every ask of it bounded at `PICKS_WAIT_MS` (`inTime`).
+  - `mod/hooks/look/`: the kit, the shared places of the labels and the four ideas (rivers, aurora, plumb, eitr) the backdrop draws, pure; every file of it is named in `docs/agents/pictures.md`.
   - Tests: `backdrop`, `backdrop-set`, `backdrop-steps`, `off-theme` (2.1.330 and later), `backdrop-older` (builds before it), `fold`, `look-kit`, `look-scenes`, and `scripts/specs/look.spec.mjs`; specs `access` for the theme and the store, `presses` for two presses at once, and `backdrop-check` for the pure part of `scripts/backdrop-check.mjs` (the put-back on a real engine).
 - **Usage**, read first `docs/agents/usage.md`:
-  - `hooks/usage.ts`: the context and the usage windows asked (`askUsage`), kept when one moved, what the foot and the band draw of them, what the extra labels need beyond them (`usageExtra`), and what the figures drawn tell the look fold (`toldOf`).
+  - `mod/hooks/usage.ts`: the context and the usage windows asked (`askUsage`), kept when one moved, what the foot and the band draw of them, what the extra labels need beyond them (`usageExtra`), and what the figures drawn tell the look fold (`toldOf`).
   - Tests: `usage`.
 - **skyggn's records**, read first `docs/agents/telemetry.md`, and `docs/agents/collector.md` for a new record or attribute:
-  - `hooks/export.ts`: what is sent, pure (no call to the engine).
-  - `hooks/records.ts`: the outbox, the session's id (`askId`) and folder, the sending the poller calls (`sendRecords`), and the session's point.
+  - `mod/hooks/export.ts`: what is sent, pure (no call to the engine).
+  - `mod/hooks/records.ts`: the outbox, the session's id (`askId`) and folder, the sending the poller calls (`sendRecords`), and the session's point.
   - Tests: `export`; specs `access`, `grafana-contract`.
 - **Demo, tour and walkthrough**, read first `docs/agents/testing.md`:
-  - `hooks/scenarios.ts`: demo data and fixtures, the `STEPS` list shared by the walkthrough and CI, the tour, and `VERSION`.
-  - `hooks/walkcards.tsx`: the walkthrough's cards in the pane.
-  - `hooks/demo.ts`: a demo loaded and wiped, what a press on a fake agent would have done, and the walkthrough or tour ended with it; `hooks/walk.ts`: the walkthrough, the tour and the eye checks started, moved on and judged, and the `/skyggn-demo` and `/skyggn-walkthrough` commands (`walkHooks`).
+  - `mod/hooks/scenarios.ts`: demo data and fixtures, the `STEPS` list shared by the walkthrough and CI, the tour, and `VERSION`.
+  - `mod/hooks/walkcards.tsx`: the walkthrough's cards in the pane.
+  - `mod/hooks/demo.ts`: a demo loaded and wiped, what a press on a fake agent would have done, and the walkthrough or tour ended with it; `mod/hooks/walk.ts`: the walkthrough, the tour and the eye checks started, moved on and judged, and the `/skyggn-demo` and `/skyggn-walkthrough` commands (`walkHooks`).
   - Tests: `demo`, `tour`, `walkthrough`, `steps`; specs `summary`, `ci-summary`, `agents`.
-- **The state contract**, read first `docs/agents/engine.md`: `types/index.d.ts`; spec `types`.
+- **The state contract**, read first `docs/agents/engine.md`: `mod/types/index.d.ts`; spec `types`.
 - **The stack**, read first `docs/agents/stack.md`: `scripts/grafana.mjs` (the command; `package.json`'s `bin`), `scripts/lib/grafana.mjs` (its pure part), `grafana/` (configs, the dashboards' and the Folder's generated files, compose), `scripts/grafana-gpu.mjs`, `scripts/grafana-check.mjs`. The pages quote lines the command prints: after a change to a printed line, run spec `docs` too.
-  - `scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part: the dashboards pushed to a Grafana Cloud stack with gcx; `scripts/lib/dashboard-files.mjs`: the reader of the dashboard files' panels, queries and variables, by v2's keys.
+  - `scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part: the dashboards pushed to a Grafana Cloud stack with gcx, and gcx's guided sign-in; `scripts/lib/dashboard-files.mjs`: the reader of the dashboard files' panels, queries and variables, by v2's keys.
   - `scripts/lib/doctor.mjs` and `scripts/lib/setup.mjs` (`doctor` and `setup`), `scripts/lib/child.mjs` (doctor's children, setup's waits, and both commands' stop at a signal).
   - Specs: `grafana-stack`, `grafana-start`, `grafana-keep`, `grafana-collector`, `grafana`, `grafana-token` (with `scripts/specs/grafana-fakes.mjs`), `grafana-dashboards`, `grafana-demo`, `grafana-machine`, `grafana-check`, `grafana-cloud`, `dashboard-files`, `doctor`, `doctor-children`, `setup`, `status-json`, `start-way`, `child` (with `scripts/specs/fakes.mjs`).
 - **The dashboards as code**, read first `docs/agents/stack.md`: the four dashboards in Go with Grafana's Foundation SDK, as Grafana's v2 dashboard resources; `grafana/dashboards/*.json` and `grafana/folders/skyggn.json` (the Folder they are filed in) are their output.
@@ -124,18 +124,18 @@ The areas:
   - Specs: `grafana-identity`, `grafana-alloy`, `grafana-alloy-check`, `grafana-contract`, `grafana-groups`, `what-leaves`.
 - **Tests, specs and checks**, read first `docs/agents/testing.md`: `tests/` (the mod's tests by area), `scripts/` (CI, the image and snapshot tools, the real-engine checks, `scripts/lib/`, `scripts/specs/`, `scripts/probes/`, `scripts/fixtures/`), and the go stage, `scripts/go-check.mjs` with its pure part `scripts/lib/go-check.mjs`.
   - `scripts/specs/no-network.mjs`: the guard every spec run loads through `NODE_OPTIONS`, and a spec's children through `cleanEnv` in `scripts/specs/fakes.mjs`.
-  - `scripts/doc-tables.mjs`: writes each block of the pages that is made from the code; run it after a change to what one is made from (`docs/agents/testing.md` names each).
-  - Specs: `go-check`, `ci-summary`, `ci-lanes`, `ci-stops`, `ci-lock`, `ci-builds` (with the hosted workflow), `no-network`, `doc-tables`, `docs` (its data in `scripts/specs/docs-pins/`); `license` holds what every file says of the license.
+  - `scripts/doc-tables.mjs`: writes each block of the pages that is made from the code, and the files a block gives (the levels' two pictures, from `scripts/lib/doc-tables/reach-levels.mjs`); run it after a change to what one is made from (`docs/agents/testing.md` names each).
+  - Specs: `go-check`, `ci-summary`, `ci-lanes`, `ci-stops`, `ci-lock`, `ci-builds` (with the hosted workflow), `no-network`, `doc-tables`, `docs` (its data in `scripts/specs/docs-pins/`); `license` holds what every file says of the license; `plugin-folder` holds what `mod/` ships, and `install-check` the pure part of `scripts/install-check.mjs` (the install by name on a real engine).
 
 ## Over the line limit
 
-No file under `hooks/` is over 1,200 lines unless it is listed here with its reason; `scripts/specs/agent-docs.spec.mjs` holds that, and that the map names every file under `hooks/`.
+No file under `mod/hooks/` is over 1,200 lines unless it is listed here with its reason; `scripts/specs/agent-docs.spec.mjs` holds that, and that the map names every file under `mod/hooks/`.
 
-- `hooks/scenarios.ts`: plain node loads it (`scripts/ci-summary.mjs`, and the summary, ci-summary and agents specs). Node needs a re-export path written with `.ts`, which the engine's type config refuses, and node refuses the form the type config takes; so the file cannot be split into parts that re-export each other.
+- `mod/hooks/scenarios.ts`: plain node loads it (`scripts/ci-summary.mjs`, and the summary, ci-summary and agents specs). Node needs a re-export path written with `.ts`, which the engine's type config refuses, and node refuses the form the type config takes; so the file cannot be split into parts that re-export each other.
 
 ## Topic files
 
-- `docs/agents/engine.md`: the engine's rules for loading and state, what it tells a mod, how the mod keeps a thread's picks and its theme through a reset, and how the files under hooks/ share state.
+- `docs/agents/engine.md`: the engine's rules for loading and state, what it tells a mod, how the mod keeps a thread's picks and its theme through a reset, and how the files under mod/hooks/ share state.
 - `docs/agents/pane.md`: the pane and the band in the terminal and on Desktop, and the look fold's state.
 - `docs/agents/pictures.md`: the Svg pictures, the colors, the backdrop's ideas and kit, and the reference pictures.
 - `docs/agents/usage.md`: the session's context and usage figures.

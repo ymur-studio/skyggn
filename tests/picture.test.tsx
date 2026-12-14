@@ -3,8 +3,8 @@
 // it is not.
 import { expect, test } from 'claude-code/testing'
 
-import { FLOOR_ALT, groupOf, HOLOGRAM_ALT, hologramHeight, hologramLayers, hologramRail, HOVER_ALT, levelsOf, levelWord, lookOf, measureOf, PICTURE_BUILT_IN, RAIL_FIT, railLine, stripHeight, stripRail } from '../hooks/register'
-import { readTree } from '../hooks/scenarios'
+import { FLOOR_ALT, groupOf, HOLOGRAM_ALT, hologramHeight, hologramLayers, hologramRail, HOVER_ALT, levelsOf, levelWord, lookOf, measureOf, PICTURE_BUILT_IN, RAIL_FIT, railLine, stripHeight, stripRail } from '../mod/hooks/register'
+import { readTree } from '../mod/hooks/scenarios'
 import { bandOn, command, engine, keyed, paneOn, stable, start } from './harness'
 import { paneLayers } from './picture-layers'
 
@@ -443,7 +443,7 @@ const marksIn = (span: unknown) => kids(span).filter(el => el.props?.display ===
 // A span's press, and the line it draws.
 const pressIn = (span: unknown) => kids(span).find(el => el.type === 'Button')
 
-// Desktop's cell as hooks/picture.tsx takes it (CELL_PX), and where a picture's own x falls among
+// Desktop's cell as mod/hooks/picture.tsx takes it (CELL_PX), and where a picture's own x falls among
 // the cells of its rail: the hologram drawn as wide as its height allows and centered, the strip
 // filling the band.
 const CELL = 7.55

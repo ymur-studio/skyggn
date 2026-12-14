@@ -17,7 +17,8 @@
 //   block, a fenced or indented code block and inline code (readmeProse says how each is told).
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -187,19 +188,22 @@ export function decoded(text) {
 // LICENSE and docs/grafana.md's Alloy line need none: they name only Apache-2.0.
 export const LICENSE_ALLOWED = [
   { file: 'NOTICE', phrase: `Loki and Tempo under ${part('A', 'G', 'PL')}-3.0`, why: "the stack's programs' own license: skyggn downloads them and includes none" },
+  { file: 'mod/NOTICE', phrase: `Loki and Tempo under ${part('A', 'G', 'PL')}-3.0`, why: "NOTICE's copy in the mod's own folder, byte for byte (plugin-folder.spec.mjs): the stack's programs' own license" },
   { file: 'package-lock.json', lines: /^\s*"license": "[^"]*",?$/, why: "each package's own license field: the root's is held to Apache-2.0 above, the rest are the dev packages' own" },
 ]
 
-// Every file of the tree, as bytes: not node_modules, .git, .ci or the engine's types.
+// Every file of a tree, as bytes: not node_modules, .git, .ci or the engine's types. A session writes those types in
+// .claude-plugin/types, and in mod/.claude-plugin/types when it loads mod/ alone.
 const SKIP = new Set(['node_modules', '.git', '.ci'])
-function treeFiles() {
+const TYPES = new Set(['.claude-plugin/types', 'mod/.claude-plugin/types'])
+function treeFiles(root = ROOT) {
   const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => {
     const p = join(dir, e.name)
-    const rel = relative(ROOT, p)
-    if (SKIP.has(e.name) || rel === '.claude-plugin/types' || e.isSymbolicLink()) return []
+    const rel = relative(root, p)
+    if (SKIP.has(e.name) || TYPES.has(rel) || e.isSymbolicLink()) return []
     return e.isDirectory() ? walk(p) : [rel]
   })
-  return new Map(walk(ROOT).map(f => [f, readFileSync(join(ROOT, f))]))
+  return new Map(walk(root).map(f => [f, readFileSync(join(root, f))]))
 }
 
 // A file's text: UTF-16 or UTF-32 by its byte-order mark, else UTF-8; null for other bytes that hold a zero.
@@ -553,13 +557,13 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
     [part('new B', 'SD'), 'under the ', ' (3-clause).', part('new B', 'SD')], [part('new **B', 'SD**'), 'the ', '.', part('new **B', 'SD')], [part('P', 'olyform Perimeter'), 'the '], [part('p', 'olyform-1.0.0'), '', '', part('p', 'olyform-1')],
   ]
   for (const [word, before = '', after = '', said = word] of words) {
-    for (const file of ['docs/development.md', 'hooks/export.ts']) {
+    for (const file of ['docs/development.md', 'mod/hooks/export.ts']) {
       const lead = file.endsWith('.ts') ? '// ' : ''
       assert.deepEqual(plant(file, '\n', `\n${lead}${before}${word}${after}\n`).map(l => l.replace(/:\d+:/, ':')), [`${file}: another license: ${said}`], `${word} in ${file}`)
     }
   }
   // a grant as two strings joined by `+`, over a line break, in code
-  assert.deepEqual(plant('hooks/export.ts', '\n', `\nconst g = '${part('P', 'ermission is hereby')} ' +\n  'granted, free of charge'\n`).map(l => l.replace(/:\d+:/, ':')), [`hooks/export.ts: another license: ${part('P', 'ermission is hereby')} ' + 'granted`])
+  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\nconst g = '${part('P', 'ermission is hereby')} ' +\n  'granted, free of charge'\n`).map(l => l.replace(/:\d+:/, ':')), [`mod/hooks/export.ts: another license: ${part('P', 'ermission is hereby')} ' + 'granted`])
   // a text file in UTF-16 or UTF-32 with its byte-order mark is read; a file holding a zero byte without one is not
   const said = `${part('I', 'SC')}`
   const enc = {
@@ -598,9 +602,9 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
   // valid: a version of a server that holds the other's; the tool's name before a word after Markdown's marks, a comma,
   // inline code, a note in parentheses or a line's end; the words for a shape and a band; a clause, then the tool
   assert.deepEqual(plant('docs/development.md', '\n', `\nApache 1.0.2 and Apache 1.1.3 servers. The **new ${part('B', 'SD')}** sed; the original ${part('B', 'SD')}, GNU and busybox tars; the new ${part('B', 'SD')} \`sed\`; ${part('B', 'SD')}-style \`ps\` options; the original ${part('B', 'SD')} (4.4) tar; the new ${part('B', 'SD')}\nsed on macOS. A ${part('poly', 'form')} shape; an ${part('elas', 'tic')} 2.0 band; one clause; ${part('B', 'SD')} sed.\n`), [])
-  assert.deepEqual(plant('hooks/export.ts', '\n', `\n// the new ${part('B', 'SD')}\n// sed, and ${part('B', 'SD')} style\n// options\n`), [])
+  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n// the new ${part('B', 'SD')}\n// sed, and ${part('B', 'SD')} style\n// options\n`), [])
   // planted: the style at a comment's last line, before code
-  assert.deepEqual(plant('hooks/export.ts', '\n', `\n// the pictures: ${part('B', 'SD')} style\nconst x = 1\n`).map(l => l.replace(/:\d+:/, ':')), [`hooks/export.ts: another license: ${part('B', 'SD')} style`])
+  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n// the pictures: ${part('B', 'SD')} style\nconst x = 1\n`).map(l => l.replace(/:\d+:/, ':')), [`mod/hooks/export.ts: another license: ${part('B', 'SD')} style`])
   // planted: a named form whose sentence a mark ends: a table's cell, a link's text, a closing tag, a quote, an em
   // dash or a spaced dash; or a line's end before a list item (numbered, or a * bullet in Markdown) or a heading, or
   // a heading's own; in code, a string, and a comment's line before a list item; a grant with a name a browser reads
@@ -614,12 +618,12 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
     ['docs/development.md', `Its pictures are ${part('B', 'SD')} style - see their file.`, part('B', 'SD style')],
     ['docs/development.md', `1. the pictures: the ${newB}\n2. the rest`], ['docs/development.md', `* the pictures: the ${newB}\n* the rest`],
     ['docs/development.md', `## Under the ${newB}\n## The rest`], ['docs/development.md', `## Under the ${newB}\nsed on macOS`],
-    ['hooks/export.ts', `const pictures = 'the ${newB}'\nconst x = 1`], ['hooks/export.ts', `const pictures = \`the ${newB}\`\nconst x = 1`],
-    ['hooks/export.ts', `/**\n * the ${newB}\n * - the rest\n */`],
+    ['mod/hooks/export.ts', `const pictures = 'the ${newB}'\nconst x = 1`], ['mod/hooks/export.ts', `const pictures = \`the ${newB}\`\nconst x = 1`],
+    ['mod/hooks/export.ts', `/**\n * the ${newB}\n * - the rest\n */`],
     ...[part('P', 'ermission&nbspis hereby granted'), part('P', 'ermission is&shyhereby granted')].map(g => ['docs/development.md', g, g]),
     ['docs/development.md', `the three -\n  clause ${part('B', 'SD')}`, part('three - clause B', 'SD')],
     // a block comment's close, an HTML comment's close and a heading's closing #s end it too
-    ['hooks/export.ts', `/* the pictures: the ${newB} */`], ['docs/development.md', `<!-- the pictures: the ${newB} -->`],
+    ['mod/hooks/export.ts', `/* the pictures: the ${newB} */`], ['docs/development.md', `<!-- the pictures: the ${newB} -->`],
     ['docs/development.md', `## Under the ${newB} ##\nsed on macOS`],
   ]) assert.deepEqual(plant(file, '\n', `\n${text}\n`).map(l => l.replace(/:\d+:/, ':')), [`${file}: another license: ${said}`], text)
   // a * list in a file that is not Markdown and has no block comments: each item its own line, as in Markdown
@@ -630,7 +634,7 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
   // a blank line, then Clause; cc, a blank line, then by; a name a browser does not read before a letter
   assert.deepEqual(plant('docs/development.md', '\n', `\n${part('P', 'ermission&enspis hereby granted')}; the \`original ${part('B', 'SD')}\`, GNU and busybox tars; the "${newB}" terms; the ${newB} <code>sed</code>; the ${newB} --version flag; the ${newB}'s sed; the original ${part('B', 'SD')}/GNU tar; the ${newB}-sed.\n- the ${newB}\nsed, lazily.\n\none\n\nclause ${part('B', 'SD')} sed. Send a cc\n\nby email.\n`), [])
   assert.deepEqual(plant('scripts/run-tests.sh', '\n', `\n# the ${newB}\n# sed\n`), [])
-  assert.deepEqual(plant('hooks/export.ts', '\n', `\n/**\n * the ${newB}\n * sed\n */\n`), [])
+  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n/**\n * the ${newB}\n * sed\n */\n`), [])
   // a * line in code with block comments carries it on, as a comment's mark: Go, CSS
   assert.deepEqual(withText('internal/x.go', `/*\n * the ${newB}\n * sed\n */\n`), [])
   assert.deepEqual(withText('docs/x.css', `/*\n * the ${newB}\n * sed\n */\n`), [])
@@ -714,4 +718,30 @@ test('the README\'s last section, License, points at LICENSE and NOTICE outside 
   // valid: a fence closed before the links, a heading in a fence after them, and inline code beside them
   assert.deepEqual(section(`\`skyggn\`: ${links}\n\n\`\`\`\n## not a heading\n\`\`\``), [])
   assert.deepEqual(license(`\`\`\`\n## License in a fence\n\`\`\`\n\n## License\n\nApache-2.0: ${links}`), [])
+})
+
+test('mod/NOTICE, NOTICE\'s copy, names the stack\'s licenses by its own entry alone, and the engine\'s types a session writes in mod/ are not read', () => {
+  const phrase = LICENSE_ALLOWED.find(a => a.file === 'mod/NOTICE').phrase
+  assert.equal(phrase, LICENSE_ALLOWED.find(a => a.file === 'NOTICE').phrase)
+  const notice = FILES.get('mod/NOTICE').toString('utf8')
+  const line = lineIn(notice, phrase)
+  assert.ok(line > 0)
+  // planted: the entry taken out, mod/NOTICE's line fails; another license beside it fails
+  assert.deepEqual(namedWrong('mod/NOTICE', notice, LICENSE_ALLOWED.filter(a => a.file !== 'mod/NOTICE')), [`mod/NOTICE:${line}: another license: ${part('AG', 'PL')}`])
+  assert.deepEqual(plant('mod/NOTICE', phrase, `${phrase} or ${part('G', 'PL')}-3.0`), [`mod/NOTICE:${line}: another license: ${part('G', 'PL')}`])
+  // planted: the same words in the mod's README are allowed by neither entry
+  const readme = FILES.get('mod/README.md').toString('utf8')
+  const at = lineIn(readme, 'Apache-2.0: see LICENSE and NOTICE.')
+  assert.deepEqual(plant('mod/README.md', 'Apache-2.0: see LICENSE and NOTICE.', `Apache-2.0: see LICENSE and NOTICE. ${phrase}.`), [`mod/README.md:${at}: another license: ${part('AG', 'PL')}`])
+  // the allow list has no fault: each entry is in its file and allows a hit
+  assert.deepEqual(licenseAllowedWrong(FILES), [])
+  // a scratch tree: a file under mod/.claude-plugin/types or .claude-plugin/types is not read, the same file under mod/hooks is
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-license-spec-'))
+  try {
+    for (const d of ['mod/.claude-plugin/types', 'mod/hooks', '.claude-plugin/types']) mkdirSync(join(dir, d), { recursive: true })
+    for (const f of ['mod/.claude-plugin/types/a.d.ts', 'mod/hooks/a.d.ts', '.claude-plugin/types/a.d.ts']) writeFileSync(join(dir, f), `// ${part('G', 'PL')}-3.0\n`)
+    assert.deepEqual([...treeFiles(dir).keys()], ['mod/hooks/a.d.ts'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

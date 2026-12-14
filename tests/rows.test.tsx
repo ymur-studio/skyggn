@@ -2,11 +2,11 @@
 // columns, and one layout for an opened row.
 import { expect, test } from 'claude-code/testing'
 
-import { DESK_COLUMNS, cells, lookOf, packed, pictureTokens, roomForWords, tableFor } from '../hooks/register'
-import type { RowSpec } from '../hooks/register'
-import { demoCards, LOOK_FOLD, SCENARIOS, readTree, scenarioById } from '../hooks/scenarios'
-import { fmtTok } from '../hooks/view'
-import type { Card } from '../types'
+import { DESK_COLUMNS, cells, lookOf, packed, pictureTokens, roomForWords, tableFor } from '../mod/hooks/register'
+import type { RowSpec } from '../mod/hooks/register'
+import { demoCards, LOOK_FOLD, SCENARIOS, readTree, scenarioById } from '../mod/hooks/scenarios'
+import { fmtTok } from '../mod/hooks/view'
+import type { Card } from '../mod/types'
 import { BODY, command, drive, engine, keyed, laid, start, wrapped } from './harness'
 
 const SECOND = 1000

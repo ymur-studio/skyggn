@@ -5,8 +5,8 @@
 // working one, line by line.
 import { expect, test } from 'claude-code/testing'
 
-import { hologramLayers, joinLayers, lookOf, PICTURE_BUILT_IN, shownTime } from '../hooks/register'
-import type { HologramLayers, PaletteName, PictureSet } from '../hooks/register'
+import { hologramLayers, joinLayers, lookOf, PICTURE_BUILT_IN, shownTime } from '../mod/hooks/register'
+import type { HologramLayers, PaletteName, PictureSet } from '../mod/hooks/register'
 import { engine, start } from './harness'
 
 const SECOND = 1000

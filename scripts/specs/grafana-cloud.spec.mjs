@@ -7,7 +7,9 @@
 // line to stderr as gcx does for an agent, and answers, fails or never answers (alone, or with a
 // child of its own, in its group or out of it), late, or after removing itself, as its folder says,
 // for each of its calls: the contexts, the stack's health, the data sources, the check and the push;
-// at a terminal through script(1). Nothing here reaches a network or a real gcx. A Ctrl-C typed
+// and, for the guided sign-in, gcx's config held as an object it answers its view, its files, its
+// two keys and its own sign-in from; at a terminal through script(1). Nothing here reaches a network
+// or a real gcx: every call's PATH names the fake's folder before the system's alone. A Ctrl-C typed
 // between two of push's steps, when neither a question nor gcx is waiting, cannot be timed from
 // here: that gcx is then never started is held by runGcx run directly.
 import assert from 'node:assert/strict'
@@ -19,9 +21,10 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
-  GCX_SET, GCX_VARIABLES, GRAFANA_OVERRIDES, PASSED, PICKERS, cloudCommand, contextRefusal, contextsArgs, gcxArgs, gcxEnv, gcxLine, gcxSecondsOf, gcxVariableRefusal, healthArgs, keptListed, likely,
-  majorOf, manifestsFor, pickContext, pickSources, plain, pushArgs, pushCount, pushFolder, pushQuestion, pushRows, runGcx, shellArg, shownServer, stacksOf, strayFiles, targetFile, targetOf, targetWrong,
-  validateArgs,
+  BROWSER_WAITS, GCX_SET, GCX_VARIABLES, GRAFANA_OVERRIDES, GRANT, PASSED, PICKERS, SET_ARGS, SIGN_IN_PASSED, SIGN_IN_TIMES, STOP_WAITS, TOKEN_CONTEXT, TOKEN_REFUSAL, byHand, cloudCommand, cloudTokenRefusal,
+  contextRefusal, contextsArgs, filesWhy, gcxArgs, gcxEnv, gcxLeftovers, gcxLine, gcxSecondsOf, gcxUserFiles, gcxVariableRefusal, healthArgs, heldIn, keptListed, likely, loginArgs, majorOf, manifestsFor,
+  pathArgs, pickContext, pickSources, plain, pushArgs, pushCount, pushFolder, pushQuestion, pushRows, runGcx, sameServer, shellArg, shownServer, signInEnv, signInWay, stackAddress, stacksOf, stopWaits,
+  strayFiles, targetFile, targetOf, targetWrong, tokenShaped, validateArgs, viewArgs,
 } from '../lib/grafana-cloud.mjs'
 import { config } from '../lib/grafana.mjs'
 
@@ -123,10 +126,13 @@ test('the target file holds each picker\'s uid alone, and one that cannot set th
 const committed = dir => readdirSync(join(ROOT, dir)).filter(f => f.endsWith('.json')).sort().map(f => ({ file: f, resource: JSON.parse(readFileSync(join(ROOT, dir, f), 'utf8')) }))
 const COMMITTED = () => [...committed('grafana/folders'), ...committed('grafana/dashboards')]
 const TARGET = { metrics: { uid: 'target-prom-a' }, logs: { uid: 'target-logs-a' }, traces: { uid: 'target-traces-a' } }
+// the annotation that asks Grafana for the default rights, by file, and what each of the five copies holds
+const grants = files => files.map(({ file, resource }) => [file, resource.metadata?.annotations?.[GRANT]])
+const FIVE_GRANTED = ['skyggn.json', 'overview.json', 'session.json', 'start.json', 'usage.json'].map(file => [file, 'default'])
 // every picker's `current` of a set of files, by file
 const currents = files => files.map(({ file, resource }) => [file, (resource.spec?.variables ?? []).filter(v => v.kind === 'DatasourceVariable').map(v => [v.spec.name, v.spec.current])])
 
-test('manifestsFor changes nothing but each picker\'s current, which it sets to the target\'s uid with no text', () => {
+test('manifestsFor changes nothing but each picker\'s current, which it sets to the target\'s uid with no text, and the annotation that asks Grafana for the default rights, on every copy', () => {
   const before = COMMITTED()
   const kept = structuredClone(before)
   const out = manifestsFor(before, TARGET)
@@ -137,14 +143,23 @@ test('manifestsFor changes nothing but each picker\'s current, which it sets to 
   assert.deepEqual(currents(before).flatMap(([, ps]) => ps.map(([, c]) => JSON.stringify(c))), Array(9).fill('{"text":"","value":""}'))
   const want = [['metrics', { text: '', value: 'target-prom-a' }], ['logs', { text: '', value: 'target-logs-a' }], ['traces', { text: '', value: 'target-traces-a' }]]
   assert.deepEqual(currents(out), [['skyggn.json', []], ['overview.json', want], ['session.json', want], ['start.json', []], ['usage.json', want]])
-  // with each current put back, every file is the committed one, key for key
+  // each of the five copies asks for the default rights, beside its own annotations; no committed file does
+  assert.equal(GRANT, 'grafana.app/grant-permissions')
+  assert.deepEqual(grants(out), FIVE_GRANTED)
+  assert.deepEqual(grants(before), [['skyggn.json', undefined], ['overview.json', undefined], ['session.json', undefined], ['start.json', undefined], ['usage.json', undefined]])
+  assert.deepEqual(out.slice(1).map(f => f.resource.metadata.annotations['grafana.app/folder']), Array(4).fill('skyggn'))
+  // with each current put back and the annotation taken off, every file is the committed one, key for key
   const back = structuredClone(out)
-  for (const { resource } of back) for (const v of resource.spec?.variables ?? []) if (v.kind === 'DatasourceVariable') v.spec.current = { text: '', value: '' }
+  for (const { resource } of back) {
+    for (const v of resource.spec?.variables ?? []) if (v.kind === 'DatasourceVariable') v.spec.current = { text: '', value: '' }
+    delete resource.metadata.annotations[GRANT]
+    if (!Object.keys(resource.metadata.annotations).length) delete resource.metadata.annotations
+  }
   assert.deepEqual(back, before)
-  // the Folder and start are copies, equal
+  // the Folder and start are copies, the committed ones beside the annotation
   assert.notEqual(out[0].resource, before[0].resource)
-  assert.deepEqual(out[0].resource, before[0].resource)
-  assert.deepEqual(out[3].resource, before[3].resource)
+  assert.deepEqual(out[0].resource, { ...before[0].resource, metadata: { ...before[0].resource.metadata, annotations: { [GRANT]: 'default' } } })
+  assert.deepEqual(out[3].resource, { ...before[3].resource, metadata: { ...before[3].resource.metadata, annotations: { ...before[3].resource.metadata.annotations, [GRANT]: 'default' } } })
   // every query's export label is kept, so an import by hand still asks for each source
   const labels = files => JSON.stringify(files).match(/"grafana\.app\/export-label":"\w+"/g).length
   assert.equal(labels(out), labels(before))
@@ -236,36 +251,64 @@ test('SKYGGN_GRAFANA_GCX_SECONDS: unset or empty is 60, a whole number from 1 to
 // --- the command, with a fake gcx ---
 
 // What the fake gcx answers when its folder says nothing else: one stack, probe, as gcx 1.9.1 lists
-// a context it holds a server for; Grafana 13.3.1's health; a check with no errors; all five pushed.
+// a context it holds a server for; its view, signed in with a token; Grafana 13.3.1's health; a
+// check with no errors; all five pushed.
 const STACK = 'https://stack.example.test'
 const contexts = list => JSON.stringify({ contexts: list.map(([name, server], i) => ({ current: i === 0, name, ...(server ? { server } : {}) })) })
+const TOKEN_VIEW = { version: 1, contexts: { probe: { stack: 'probe' } }, stacks: { probe: { grafana: { server: STACK, token: '**REDACTED**', 'auth-method': 'token' } } }, 'current-context': 'probe' }
 const FAKE_ANSWERS = {
   contexts: { out: contexts([['probe', STACK]]) },
+  view: { out: JSON.stringify(TOKEN_VIEW) },
+  path: { out: '[]' },
   health: { out: JSON.stringify({ commit: 'made-up', database: 'ok', version: '13.3.1' }) },
   validate: { out: 'No errors found.\n' },
   push: { out: '5 resources pushed, 0 errors\n' },
 }
+// What gcx writes as its user file where it finds none, and a fresh gcx's config.
+const GCX_FIRST_FILE = 'version: 1\ncontexts:\n  default: {}\ncurrent-context: default\n'
+const FRESH = { version: 1, contexts: { default: {} }, 'current-context': 'default' }
 
-// A folder holding a fake gcx and what it answers. Its data source list (`datasources list`):
-// `mode` is ok, fail, hang, hang-child or big, `listing` what ok prints. Its other calls answer as
-// `answers.json` in the folder says for each (`contexts`, `health`, `validate`, `push`: `{ mode, code,
-// out, err, delay }`, mode ok, fail, hang, hang-child, escape or big), else as a stack named probe, at
-// https://stack.example.test, on Grafana 13.3.1, whose check finds no errors and which takes all
-// five; `{ vanish: true }` for a call removes the fake after it. A call that fails prints, on stderr,
-// a made-up token as gcx may print its config's lines.
+// A folder holding a fake gcx and what it answers. It writes down each call: its arguments, folder,
+// whole environment, and which of stdin, stdout and stderr is a terminal. Its data source list
+// (`datasources list`): `mode` is ok, fail, hang, hang-child or big, `listing` what ok prints. Its
+// other calls answer as `answers.json` in the folder says for each (`contexts`, `view`, `path`,
+// `set`, `login`, `health`, `validate`, `push`: `{ mode, code, out, err, delay }`), else as a stack
+// named probe, at https://stack.example.test, signed in with a token, on Grafana 13.3.1, whose check
+// finds no errors and which takes all five; `{ vanish: true }` for a call removes the fake after it,
+// and `from: n` keeps an answer to the n-th call of its verb and the later ones.
+// Any call's mode may also be fail, hang, hang-child, escape, big, slow-stop (at SIGINT, ends 1 s
+// later and writes `stopped`), refresh (the same, 3 s later), stubborn (only SIGKILL ends it),
+// stubborn-tmp (the same, after leaving gcx's temporary copy of its config), leader-child (ends at
+// SIGINT, leaving a child of its own in its group that does not); each writes the signals it gets to
+// `signals`, and `ready` once it waits for them. A call that fails prints, on stderr, a made-up token
+// as gcx may print its config's lines. A hint line goes to stderr on every call but the sign-in.
+// With `state.json` in the folder, gcx's config as an object: the contexts, the view (each secret
+// redacted) and the config files listed come from it, `config set` and `login` write it (through a
+// temporary copy beside the user file, then a rename), and a first call makes the user file where
+// gcx would. `login` asks as gcx does, on the terminal it is given: the way (3 picks the token), the
+// token unseen, and grafana.com (3 skips it, 1 is the browser, 2 a token typed unseen); its
+// `answers.json` entry `{ mode, proxy }` picks token, browser, abort, wrong-server, none or fail.
 const MADE_UP_TOKEN = 'glsa_spec_MADEUP_not_a_token'
 function fakeGcx(dir, mode, listing = ONE) {
   const bin = join(dir, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(join(bin, 'gcx'), `#!${process.execPath}
-const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs')
-const { join } = require('node:path')
+const { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
 const here = ${JSON.stringify(bin)}
 const argv = process.argv.slice(2)
-appendFileSync(join(here, 'calls.jsonl'), JSON.stringify({ argv, cwd: process.cwd(), env: process.env, pid: process.pid, ppid: process.ppid, local: existsSync('.gcx.yaml') }) + '\\n')
-process.stderr.write('{"class":"hint","summary":"a hint line, as gcx writes one for an agent"}\\n')
-const verb = argv.includes('list-contexts') ? 'contexts' : argv.includes('/api/health') ? 'health' : argv.includes('validate') ? 'validate' : argv.includes('push') ? 'push' : 'list'
-const told = existsSync(join(here, 'answers.json')) ? JSON.parse(readFileSync(join(here, 'answers.json'), 'utf8'))[verb] ?? {} : {}
+const tty = [0, 1, 2].map(fd => require('node:tty').isatty(fd))
+appendFileSync(join(here, 'calls.jsonl'), JSON.stringify({ argv, cwd: process.cwd(), env: process.env, pid: process.pid, ppid: process.ppid, local: existsSync('.gcx.yaml'), tty }) + '\\n')
+const has = w => argv.includes(w)
+const verb = argv[0] === 'login' ? 'login' : has('config') && has('set') ? 'set' : has('config') && has('view') ? 'view' : has('config') && has('path') ? 'path'
+  : has('list-contexts') ? 'contexts' : has('/api/health') ? 'health' : has('validate') ? 'validate' : has('push') ? 'push' : 'list'
+if (verb !== 'login') process.stderr.write('{"class":"hint","summary":"a hint line, as gcx writes one for an agent"}\\n')
+const asked = existsSync(join(here, 'answers.json')) ? JSON.parse(readFileSync(join(here, 'answers.json'), 'utf8'))[verb] ?? {} : {}
+// which call of its verb this is: an answer with \`from\` holds from that call on
+const countAt = join(here, 'count-' + verb)
+const nth = (existsSync(countAt) ? Number(readFileSync(countAt, 'utf8')) : 0) + 1
+writeFileSync(countAt, String(nth))
+const told = nth >= (asked.from ?? 1) ? asked : {}
 const answer = { ...${JSON.stringify(FAKE_ANSWERS)}[verb], ...told }
 if (verb === 'validate' || verb === 'push') {
   const folder = argv[argv.indexOf('-p') + 1]
@@ -273,10 +316,30 @@ if (verb === 'validate' || verb === 'push') {
 }
 // gone from the PATH for every call after this one
 if (told.vanish) require('node:fs').unlinkSync(join(here, 'gcx'))
-const mode = verb === 'list' ? readFileSync(join(here, 'mode'), 'utf8').trim() : answer.mode ?? 'ok'
-if (mode === 'fail') { process.stderr.write('Error: Authentication failed (made up)\\ntoken: ${MADE_UP_TOKEN}\\n'); process.exit(answer.code ?? 3) }
+// gcx's config, where the folder holds it: its user file in gcx's order, HOME's .config first
+const statePath = join(here, 'state.json')
+const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : undefined
+const homeFile = join(process.env.HOME, '.config', 'gcx', 'config.yaml')
+const files = [homeFile, ...(process.env.XDG_CONFIG_HOME ? [join(process.env.XDG_CONFIG_HOME, 'gcx', 'config.yaml')] : [])]
+const userFile = () => files.find(f => existsSync(f))
+if (state && ['contexts', 'view', 'path', 'set', 'login'].includes(verb) && !userFile()) {
+  mkdirSync(dirname(homeFile), { recursive: true, mode: 0o755 })
+  writeFileSync(homeFile, ${JSON.stringify(GCX_FIRST_FILE)}, { mode: 0o600 })
+}
+const save = () => {
+  const file = userFile() ?? homeFile
+  const tmp = join(dirname(file), 'config.yaml-' + process.pid + '.tmp')
+  writeFileSync(tmp, JSON.stringify(state, null, 2) + '\\n', { mode: 0o600 })
+  renameSync(tmp, file)
+  writeFileSync(statePath, JSON.stringify(state, null, 2))
+}
+const noted = sig => appendFileSync(join(here, 'signals'), sig + '\\n')
+const ready = () => appendFileSync(join(here, 'ready'), verb + '\\n')
+const mode = verb === 'list' ? readFileSync(join(here, 'mode'), 'utf8').trim() : answer.mode ?? (verb === 'login' ? 'token' : 'ok')
+if (verb === 'login' && ['token', 'browser', 'abort', 'wrong-server', 'none', 'fail'].includes(mode)) signIn()
+else if (mode === 'fail') { process.stderr.write('Error: Authentication failed (made up)\\ntoken: ${MADE_UP_TOKEN}\\n'); process.exit(answer.code ?? 3) }
 // never answers, and ends by itself after a minute, so a run that fails leaves none behind for long
-if (mode === 'hang') setTimeout(() => {}, 60000)
+else if (mode === 'hang') { setTimeout(() => {}, 60000); ready() }
 else if (mode === 'hang-child') {
   // a child of its own in gcx's group, which never answers either
   const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
@@ -289,12 +352,109 @@ else if (mode === 'escape') {
   appendFileSync(join(here, 'children'), c.pid + '\\n')
   setTimeout(() => {}, 60000)
 }
+else if (mode === 'slow-stop' || mode === 'refresh') {
+  // ends a while after a SIGINT, as gcx finishes its write; a SIGTERM ends it at once
+  process.on('SIGINT', () => { noted('SIGINT'); setTimeout(() => { writeFileSync(join(here, 'stopped'), verb + '\\n'); process.exit(5) }, mode === 'refresh' ? 3000 : 1000) })
+  setTimeout(() => {}, 60000)
+  ready()
+}
+else if (mode === 'stubborn' || mode === 'stubborn-tmp') {
+  // a write gcx began, cut short: its temporary copy beside the user file
+  if (mode === 'stubborn-tmp') { const at = dirname(userFile() ?? homeFile); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'config.yaml-123456.tmp'), 'a made-up half-written copy\\n', { mode: 0o600 }) }
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => noted(sig))
+  setTimeout(() => {}, 60000)
+  ready()
+}
+else if (mode === 'leader-child') {
+  // a child of its own in gcx's group that does not end at SIGINT, while gcx does
+  const c = require('node:child_process').spawn(process.execPath, ['-e', 'process.on("SIGINT", () => {}); setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  appendFileSync(join(here, 'children'), c.pid + '\\n')
+  process.on('SIGINT', () => { noted('SIGINT'); process.exit(5) })
+  setTimeout(() => {}, 60000)
+  setTimeout(ready, 300)
+}
 else if (mode === 'big') process.stdout.write(Buffer.alloc(17 * 1024 * 1024, 32))
 else if (verb === 'list') process.stdout.write(readFileSync(join(here, 'listing.json')))
+else if (verb === 'set') {
+  const [key, value] = argv.slice(argv.indexOf('set') + 1)
+  if (!(key === 'diagnostics.telemetry' && value === 'disabled') && !(key === 'credentials.keychain' && value === 'off')) { process.stderr.write('Error: invalid path (made up)\\n'); process.exit(2) }
+  if (state) {
+    const [top, leaf] = key.split('.')
+    state[top] = { ...(state[top] ?? {}), [leaf]: value }
+    save()
+    // the user file made a link after the write
+    if (told.link) { const f = userFile(); renameSync(f, f + '.real'); symlinkSync(f + '.real', f) }
+  }
+  process.exit(0)
+}
+else if (state && ['contexts', 'view', 'path'].includes(verb) && told.out === undefined) {
+  const server = c => state.stacks?.[c?.stack]?.grafana?.server
+  const redacted = e => Object.fromEntries(Object.entries(e ?? {}).map(([k, v]) => [k, ['token', 'password', 'oauth-token', 'oauth-refresh-token'].includes(k) && v ? '**REDACTED**' : v]))
+  const out = verb === 'contexts' ? { contexts: Object.entries(state.contexts ?? {}).map(([name, c]) => ({ name, current: state['current-context'] === name, ...(server(c) ? { server: server(c) } : {}) })) }
+    : verb === 'path' ? (userFile() ? [{ path: userFile(), type: 'user', priority: 2, modified: false }] : [])
+    : { ...state,
+      ...(state.stacks ? { stacks: Object.fromEntries(Object.entries(state.stacks).map(([k, s]) => [k, { ...s, ...(s.grafana ? { grafana: redacted(s.grafana) } : {}) }])) } : {}),
+      ...(state.cloud ? { cloud: Object.fromEntries(Object.entries(state.cloud).map(([k, c]) => [k, redacted(c)])) } : {}) }
+  process.stdout.write(JSON.stringify(out), () => process.exit(0))
+}
 else setTimeout(() => {
   // each stream written whole before the exit
   process.stderr.write(answer.err ?? '', () => process.stdout.write(answer.out ?? '', () => process.exit(answer.code ?? 0)))
 }, answer.delay ?? 0)
+
+// gcx login <context> --server <address>, asking as gcx does on the terminal it was given
+function signIn() {
+  const ctx = argv[1]
+  const server = argv[argv.indexOf('--server') + 1]
+  const say = text => process.stderr.write(text)
+  let typed = ''
+  process.stdin.setEncoding('utf8')
+  // one line, or with the terminal raw, what comes before Enter
+  const line = raw => new Promise(done => {
+    const take = () => {
+      const i = raw ? typed.search(/[\\r\\n]/) : typed.indexOf('\\n')
+      if (i < 0) return false
+      const got = typed.slice(0, i)
+      typed = typed.slice(i + 1)
+      process.stdin.off('data', more)
+      process.stdin.pause()
+      done(got)
+      return true
+    }
+    const more = d => { typed += d; take() }
+    if (!take()) { process.stdin.on('data', more); process.stdin.resume() }
+  })
+  // the terminal is raw before the prompt shows, as a real password prompt has it, so a token typed
+  // the moment the prompt shows is never echoed
+  const unseen = async prompt => { process.stdin.setRawMode(true); say(prompt); const got = await line(true); process.stdin.setRawMode(false); say('\\n'); return got }
+  const done = (at, grafana, cloud) => {
+    state.contexts = { ...state.contexts, [ctx]: { stack: ctx, ...(cloud ? { cloud: ctx } : {}) } }
+    state.stacks = { ...state.stacks, [ctx]: { grafana: { server: at, ...grafana } } }
+    if (cloud) state.cloud = { ...state.cloud, [ctx]: cloud }
+    state['current-context'] = ctx
+    save()
+    process.stdout.write('Logged in to ' + at + '\\n', () => process.exit(0))
+  }
+  ;(async () => {
+    if (mode === 'fail') { say('Error: authentication failed (made up)\\n'); process.exit(3) }
+    say('Creating new context "' + ctx + '"\\n')
+    if (mode === 'browser') {
+      say("Opening browser to authenticate...\\nIf browser doesn't open, visit:\\n  https://made-up.example.test/a/grafana-assistant-app/cli/auth\\nVerification code: MADE-UP-CODE\\n")
+      await line()
+      return done(server, { 'auth-method': 'oauth', 'oauth-token': 'gat_spec_MADEUP_access', 'oauth-refresh-token': 'gar_spec_MADEUP_refresh', 'oauth-token-expires-at': '2026-12-13T01:00:00Z', 'oauth-refresh-expires-at': '2027-01-13T00:00:00Z', 'proxy-endpoint': answer.proxy ?? 'https://made-up-assistant.grafana.net' })
+    }
+    say('Authentication method\\n  1. OAuth (browser)\\n  2. OAuth (browser on another computer)\\n  3. Service account token\\n')
+    await line()
+    if (mode === 'abort') { say('Aborted.\\n'); process.exit(0) }
+    const token = await unseen('Service account token: ')
+    say('Also log in to Grafana Cloud (grafana.com)?\\n  1. OAuth (browser)\\n  2. Paste a Cloud Access Policy token\\n  3. Skip\\n')
+    const also = (await line()).trim()
+    let cloud
+    if (also === '1') cloud = { 'auth-method': 'oauth', 'oauth-token': 'gat_spec_MADEUP_cloud' }
+    if (also === '2') cloud = { token: await unseen('Grafana Cloud API token: ') }
+    done(mode === 'wrong-server' ? 'https://other.grafana.net' : server, mode === 'none' ? {} : { token, 'auth-method': 'token' }, cloud)
+  })()
+}
 `)
   chmodSync(join(bin, 'gcx'), 0o755)
   writeFileSync(join(bin, 'mode'), mode)
@@ -346,8 +506,8 @@ function piped(p, args) {
 
 // The command at a terminal (script(1)). `steps` are [what the screen shows next, what is typed,
 // and, for some, what must be so before it is typed], each typed once its pattern shows after the
-// last one. Ends with the command's exit code.
-function atTerminal(p, args, steps = [], shape = c => `exec ${c}`) {
+// last one. Ends with the command's exit code; killed after `cap` ms.
+function atTerminal(p, args, steps = [], shape = c => `exec ${c}`, cap = 20000) {
   return new Promise(done => {
     const command = shape([process.execPath, CLI, ...args].map(a => `'${a}'`).join(' '))
     const child = spawn(SCRIPT, ['-qec', command, '/dev/null'], { cwd: p.repo, env: p.env })
@@ -379,7 +539,7 @@ function atTerminal(p, args, steps = [], shape = c => `exec ${c}`) {
       out += d.toString().replace(/\r/g, '')
       next()
     })
-    const limit = setTimeout(() => child.kill('SIGKILL'), 20000)
+    const limit = setTimeout(() => child.kill('SIGKILL'), cap)
     child.on('close', code => { clearTimeout(limit); done({ code, out, steps: step, ms: Date.now() - started }) })
   })
 }
@@ -435,7 +595,7 @@ test('one terminal is not enough: with stdin a pipe and stdout a terminal, or st
   try {
     const r = await atTerminal(p, ['cloud', 'learn', 'probe'], [[/\[y\/N\] $/, 'n\n']])
     assert.equal(r.code, 0, r.out)
-    assert.equal(callsOf(p.bin).length, 1)
+    assert.deepEqual(callsOf(p.bin).map(c => c.argv), [viewArgs(), gcxArgs('probe')])
   } finally {
     rmSync(p.dir, { recursive: true, force: true })
   }
@@ -456,15 +616,19 @@ test('at a terminal, one source of each type and a yes: the uids alone are kept,
     assert.equal(modeOf(dirname(p.target)), '700')
     // the target file holds no name
     for (const s of ONE.datasources) assert.ok(!readFileSync(p.target, 'utf8').includes(s.name), s.name)
+    // gcx's view first, for how long a stop waits, then the data sources
     const calls = callsOf(p.bin)
-    assert.equal(calls.length, 1)
-    assert.deepEqual(calls[0].argv, ['--context=probe', 'datasources', 'list', '-o', 'json'])
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls.map(c => c.argv), [['--no-color', 'config', 'view', '-o', 'json'], ['--context=probe', 'datasources', 'list', '-o', 'json']])
     // a folder made for the run under the temporary folder, not the repository's, and not the push folder
-    assert.equal(dirname(calls[0].cwd), p.tmp)
-    assert.match(calls[0].cwd.slice(p.tmp.length + 1), /^skyggn-gcx-\w{6}$/)
-    assert.ok(!calls[0].cwd.startsWith(ROOT) && calls[0].cwd !== p.repo)
-    assert.equal(calls[0].local, false)
-    assert.deepEqual(calls[0].env, { PATH: p.env.PATH, HOME: p.env.HOME, XDG_CONFIG_HOME: p.env.XDG_CONFIG_HOME, GCX_TELEMETRY: 'disabled', GCX_NO_UPDATE_NOTIFIER: '1', GCX_AGENT_MODE: 'false' })
+    assert.equal(calls[1].cwd, calls[0].cwd)
+    for (const c of calls) {
+      assert.equal(dirname(c.cwd), p.tmp)
+      assert.match(c.cwd.slice(p.tmp.length + 1), /^skyggn-gcx-\w{6}$/)
+      assert.ok(!c.cwd.startsWith(ROOT) && c.cwd !== p.repo)
+      assert.equal(c.local, false)
+      assert.deepEqual(c.env, { PATH: p.env.PATH, HOME: p.env.HOME, XDG_CONFIG_HOME: p.env.XDG_CONFIG_HOME, GCX_TELEMETRY: 'disabled', GCX_NO_UPDATE_NOTIFIER: '1', GCX_AGENT_MODE: 'false' })
+    }
     // what gcx wrote on its stderr never reaches the terminal
     assert.ok(!r.out.includes('a hint line'), r.out)
     // nothing else was written: the target file alone; no cache folder, and gcx's folder taken away
@@ -575,7 +739,8 @@ test('at a terminal, gcx that fails, never answers, is interrupted, answers no l
       assert.ok(r.out.includes('gcx did not answer in 3 s: nothing written (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)\n'), r.out)
       assert.ok(r.ms < 13000, `${r.ms} ms`)
       nothingWritten(hangs, 'hangs')
-      assert.equal(alive(callsOf(hangs.bin)[0].pid), false, 'the gcx that never answered is killed')
+      assert.deepEqual(verbsOf(hangs.bin), ['view', 'list'])
+      assert.equal(alive(callsOf(hangs.bin)[1].pid), false, 'the gcx that never answered is killed')
       assert.deepEqual(fakesRunning(hangs.bin), [])
     } finally {
       rmSync(hangs.dir, { recursive: true, force: true })
@@ -586,12 +751,13 @@ test('at a terminal, gcx that fails, never answers, is interrupted, answers no l
   ctrlC.env.SKYGGN_GRAFANA_GCX_SECONDS = '60'
   try {
     // typed once gcx runs: once it has written down its call
-    const r = await atTerminal(ctrlC, ['cloud', 'learn', 'probe'], [[/asking gcx for the data sources of context probe \(it has 60 s to answer\)\n/, '\u0003', () => callsOf(ctrlC.bin).length === 1]])
+    const r = await atTerminal(ctrlC, ['cloud', 'learn', 'probe'], [[/asking gcx for the data sources of context probe \(it has 60 s to answer\)\n/, '\u0003', () => callsOf(ctrlC.bin).length === 2]])
     assert.equal(r.code, 1, r.out)
     assert.ok(r.out.endsWith('nothing written\n'), r.out)
     assert.ok(r.ms < 10000, `${r.ms} ms`)
     nothingWritten(ctrlC, 'Ctrl-C')
-    assert.equal(alive(callsOf(ctrlC.bin)[0].pid), false, 'the interrupted gcx is killed')
+    assert.deepEqual(verbsOf(ctrlC.bin), ['view', 'list'])
+    assert.equal(alive(callsOf(ctrlC.bin)[1].pid), false, 'the interrupted gcx is killed')
     assert.deepEqual(fakesRunning(ctrlC.bin), [])
   } finally {
     rmSync(ctrlC.dir, { recursive: true, force: true })
@@ -743,6 +909,7 @@ test('cloud files writes the Folder and the dashboards, each picker set from the
       assert.deepEqual(readdirSync(p.push).sort(), ['overview.json', 'session.json', 'skyggn.json', 'start.json', 'usage.json'])
       const written = ['skyggn.json', 'overview.json', 'session.json', 'start.json', 'usage.json'].map(file => ({ file, resource: JSON.parse(readFileSync(join(p.push, file), 'utf8')) }))
       assert.deepEqual(written, manifestsFor(COMMITTED(), target))
+      assert.deepEqual(grants(written), FIVE_GRANTED, mode)
       for (const f of written) assert.equal(modeOf(join(p.push, f.file)), '600')
       // the committed files are as they were
       assert.deepEqual(currents(COMMITTED()).flatMap(([, ps]) => ps.map(([, c]) => c.value)), Array(9).fill(''))
@@ -915,7 +1082,7 @@ test('a context name with a space: every command learn and files print back quot
     const t = await atTerminal(p, ['cloud', 'learn', 'my stack'], [[/\[y\/N\] $/, 'y\n']])
     assert.equal(t.code, 0, t.out)
     assert.ok(t.out.includes(`kept in ${target}, readable by you alone (mode 600): node scripts/grafana.mjs cloud files 'my stack' writes the dashboards for it\n`), t.out)
-    assert.deepEqual(callsOf(p.bin)[0].argv, ['--context=my stack', 'datasources', 'list', '-o', 'json'])
+    assert.deepEqual(callsOf(p.bin).map(c => c.argv), [viewArgs(), ['--context=my stack', 'datasources', 'list', '-o', 'json']])
     mkdirSync(push, { recursive: true })
     writeFileSync(join(push, 'notes.txt'), 'theirs\n')
     r = await piped(p, ['cloud', 'files', 'my stack'])
@@ -1034,8 +1201,10 @@ function pusher(answers = {}, listing = ONE, seconds = '30') {
   writeFileSync(join(p.bin, 'answers.json'), JSON.stringify(answers))
   return p
 }
-// what each gcx call was, in order
-const verbsOf = bin => callsOf(bin).map(c => (c.argv.includes('list-contexts') ? 'contexts' : c.argv.includes('/api/health') ? 'health' : c.argv.includes('validate') ? 'validate' : c.argv.includes('push') ? 'push' : 'list'))
+// what each gcx call was, in order, as the fake tells them apart
+const verbOf = argv => (argv[0] === 'login' ? 'login' : argv.includes('config') && argv.includes('set') ? 'set' : argv.includes('config') && argv.includes('view') ? 'view' : argv.includes('config') && argv.includes('path') ? 'path'
+  : argv.includes('list-contexts') ? 'contexts' : argv.includes('/api/health') ? 'health' : argv.includes('validate') ? 'validate' : argv.includes('push') ? 'push' : 'list')
+const verbsOf = bin => callsOf(bin).map(c => verbOf(c.argv))
 // the files of the folder gcx was to check or push, as it saw them
 const foldersOf = bin => (existsSync(join(bin, 'folders.jsonl')) ? readFileSync(join(bin, 'folders.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [])
 const FIVE = ['overview.json', 'session.json', 'skyggn.json', 'start.json', 'usage.json']
@@ -1043,6 +1212,18 @@ const ENV = p => ({ PATH: p.env.PATH, HOME: p.env.HOME, XDG_CONFIG_HOME: p.env.X
 // gcx's words, which may hold its config's lines, never on the terminal
 const noGcxWords = out => !out.includes('a hint line') && !out.includes('Authentication failed') && !out.includes(MADE_UP_TOKEN) && !out.includes('No errors found') && !out.includes('resources pushed')
 const SURE = /edits made there included\? \[y\/N\] $/
+// The three lines of the sign-in by hand, as push prints them where it starts no sign-in.
+const BY_HAND = [
+  'sign gcx in by hand, in your own terminal:',
+  '  GCX_TELEMETRY=disabled GCX_NO_UPDATE_NOTIFIER=1 gcx config set diagnostics.telemetry disabled',
+  '  GCX_NO_UPDATE_NOTIFIER=1 gcx config set credentials.keychain off',
+  '  GCX_NO_UPDATE_NOTIFIER=1 gcx login <context> --server https://<stack>.grafana.net',
+].join('\n')
+// None of a secret's spellings is in what was shown: as it is, in lower and upper case, and its
+// first and last twelve characters.
+function noSpelling(out, secret) {
+  for (const s of [secret, secret.toLowerCase(), secret.toUpperCase(), secret.slice(0, 12), secret.slice(-12)]) assert.ok(!out.includes(s), `${JSON.stringify(s)} shown: ${out}`)
+}
 
 test('cloud push at a terminal, the first time: the version, learn\'s picks kept after a yes, the files written and checked, what goes where, and after a second yes the push; every gcx call in one empty folder, removed, with the allow-list alone', { skip: noScript }, async () => {
   const p = pusher()
@@ -1058,12 +1239,15 @@ test('cloud push at a terminal, the first time: the version, learn\'s picks kept
       'Traces (tempo): Target Tempo A (uid target-traces-a), the only one',
       `keep these for context probe in ${p.target}? [y/N] y`,
       `kept in ${p.target}, readable by you alone (mode 600)`,
+      'by hand, cloud learn does this step: node scripts/grafana.mjs cloud learn probe',
       `wrote the 5 files to ${p.push}`,
       'asking probe to check the 5 files (gcx\'s validate)',
       `no errors; what goes to probe, at ${STACK}:`,
       '  the folder skyggn, and in it skyggn-overview, skyggn-session, skyggn-start and skyggn-usage',
       '  each made, or put over the one with the same uid, an edit made there included; nothing is deleted',
       '  each Metrics, Logs and Traces menu on the source picked above',
+      'by hand, the push is:',
+      `  GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe resources push -p ${p.push} --omit-manager-fields`,
       'replace the folder skyggn and its 4 dashboards in probe, edits made there included? [y/N] yes',
       'pushing the 5 to probe',
       'pushed 5 of 5 to probe: one push serves every machine that sends to it',
@@ -1071,7 +1255,7 @@ test('cloud push at a terminal, the first time: the version, learn\'s picks kept
       '',
     ].join('\n'))
     const calls = callsOf(p.bin)
-    assert.deepEqual(calls.map(c => c.argv), [contextsArgs(), healthArgs('probe'), gcxArgs('probe'), validateArgs('probe', p.push), pushArgs('probe', p.push)])
+    assert.deepEqual(calls.map(c => c.argv), [contextsArgs(), viewArgs(), healthArgs('probe'), gcxArgs('probe'), validateArgs('probe', p.push), pushArgs('probe', p.push)])
     // one folder for every call, made for the run under the temporary folder, empty of .gcx.yaml, and taken away
     assert.equal(new Set(calls.map(c => c.cwd)).size, 1)
     assert.equal(dirname(calls[0].cwd), p.tmp)
@@ -1083,6 +1267,7 @@ test('cloud push at a terminal, the first time: the version, learn\'s picks kept
     assert.deepEqual(foldersOf(p.bin), [{ verb: 'validate', folder: p.push, files: FIVE }, { verb: 'push', folder: p.push, files: FIVE }])
     const written = ['skyggn.json', 'overview.json', 'session.json', 'start.json', 'usage.json'].map(file => ({ file, resource: JSON.parse(readFileSync(join(p.push, file), 'utf8')) }))
     assert.deepEqual(written, manifestsFor(COMMITTED(), TARGET))
+    assert.deepEqual(grants(written), FIVE_GRANTED)
     assert.deepEqual(JSON.parse(readFileSync(p.target, 'utf8')), TARGET)
     assert.equal(modeOf(p.target), '600')
     assert.equal(modeOf(p.push), '700')
@@ -1108,14 +1293,18 @@ test('cloud push at a terminal with the target file kept: no learn question, eac
       '  the folder skyggn, and in it skyggn-overview, skyggn-session, skyggn-start and skyggn-usage',
       '  each made, or put over the one with the same uid, an edit made there included; nothing is deleted',
       '  each Metrics, Logs and Traces menu on the source kept for probe (node scripts/grafana.mjs cloud learn probe picks again)',
+      'by hand, the push is:',
+      `  GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe resources push -p ${p.push} --omit-manager-fields`,
       'replace the folder skyggn and its 4 dashboards in probe, edits made there included? [y/N] y',
       'pushing the 5 to probe',
       'pushed 5 of 5 to probe: one push serves every machine that sends to it',
       `open ${STACK}/d/skyggn-overview`,
       '',
     ].join('\n'))
-    assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate', 'push'])
-    assert.ok(callsOf(p.bin).slice(1).every(c => c.argv[0] === '--context=probe'))
+    assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate', 'push'])
+    // gcx's view, read for how long a stop waits, then every call through the context
+    assert.deepEqual(callsOf(p.bin)[1].argv, viewArgs())
+    assert.ok(callsOf(p.bin).slice(2).every(c => c.argv[0] === '--context=probe'))
     assert.deepEqual(JSON.parse(readFileSync(join(p.push, 'session.json'), 'utf8')), manifestsFor(COMMITTED(), target).find(f => f.file === 'session.json').resource)
     // the target file as it was
     assert.deepEqual(JSON.parse(readFileSync(p.target, 'utf8')), target)
@@ -1136,7 +1325,7 @@ test('cloud push writes nothing to the stack without a typed yes: n, Enter, Ctrl
       const r = await atTerminal(p, ['cloud', 'push'], [[SURE, typed]])
       assert.equal(r.code, code, `${JSON.stringify(typed)}: ${r.out}`)
       assert.ok(r.out.endsWith('nothing pushed\n'), r.out)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate'], JSON.stringify(typed))
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate'], JSON.stringify(typed))
       // the push folder and the target file stay
       assert.deepEqual(readdirSync(p.push).sort(), FIVE)
       assert.deepEqual(JSON.parse(readFileSync(p.target, 'utf8')), TARGET)
@@ -1151,7 +1340,7 @@ test('cloud push writes nothing to the stack without a typed yes: n, Enter, Ctrl
       const r = await atTerminal(p, ['cloud', 'push'], [[/keep these for context probe in .*\? \[y\/N\] $/, typed]])
       assert.equal(r.code, code, r.out)
       assert.ok(r.out.endsWith(end), r.out)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list'])
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list'])
       nothingWritten(p, JSON.stringify(typed))
     } finally {
       rmSync(p.dir, { recursive: true, force: true })
@@ -1163,11 +1352,15 @@ test('cloud push takes gcx\'s only stack or the one named, and otherwise refuses
   const sign = 'as docs/grafana.md says (The dashboards in Grafana Cloud)'
   for (const [list, args, line] of [
     [[['probe', STACK], ['other', 'https://other.example.net']], [], 'gcx has 2 stacks, probe and other: name the one to push to, node scripts/grafana.mjs cloud push <context>; nothing written'],
-    [[['default']], [], `gcx has no context with a stack: sign gcx in to yours ${sign}, then run this again; nothing written`],
     [[['default'], ['other', STACK]], ['probe'], 'gcx has no context probe: its stack is other; nothing written'],
-    [[['default']], ['probe'], `gcx has no context probe, and no context with a stack: sign gcx in to yours ${sign}; nothing written`],
+    // a name given with no stack: the three lines by hand, and no sign-in offered
+    [[['default']], ['probe'], `${BY_HAND}\ngcx has no context probe, and no context with a stack: sign gcx in to yours ${sign}; nothing written`],
     [[['probe'], ['other', STACK]], ['probe'], `gcx's context probe has no stack: sign gcx in to yours under that name ${sign}, or name another; nothing written`],
     [[['a/b', STACK]], [], 'a context name with /, \\ or .. is refused: it names a file (node scripts/grafana.mjs cloud push <context>, with the name of a context in gcx\'s config)'],
+    // a stack whose name looks like a token: never taken without its name, never named
+    [[[MADE_UP_TOKEN, STACK]], [], TOKEN_CONTEXT],
+    [[['probe', STACK], [MADE_UP_TOKEN, STACK]], [], 'gcx has 2 stacks, probe and one whose name looks like a token (not shown): name the one to push to, node scripts/grafana.mjs cloud push <context>; nothing written'],
+    [[[MADE_UP_TOKEN.toUpperCase(), STACK], [MADE_UP_TOKEN, STACK]], ['probe'], 'gcx has no context probe: its stacks are 2 whose names look like tokens (not shown); nothing written'],
   ]) {
     const p = pusher({ contexts: { out: contexts(list) } })
     try {
@@ -1175,6 +1368,7 @@ test('cloud push takes gcx\'s only stack or the one named, and otherwise refuses
       assert.equal(r.code, 1, r.out)
       assert.equal(r.out, `${line}\n`)
       assert.deepEqual(verbsOf(p.bin), ['contexts'])
+      noSpelling(r.out, MADE_UP_TOKEN)
       nothingWritten(p, line)
     } finally {
       rmSync(p.dir, { recursive: true, force: true })
@@ -1214,7 +1408,7 @@ test('cloud push refuses a Grafana older than 13, and a context gcx cannot sign 
       const r = await atTerminal(p, ['cloud', 'push'])
       assert.equal(r.code, 1, r.out)
       assert.equal(r.out, `gcx's only stack is probe, at ${STACK}: asking it for its Grafana's version (gcx has 30 s for each answer)\n${line}\n`)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health'])
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health'])
       nothingWritten(p, line)
     } finally {
       rmSync(p.dir, { recursive: true, force: true })
@@ -1226,7 +1420,7 @@ test('cloud push refuses a Grafana older than 13, and a context gcx cannot sign 
     const r = await atTerminal(p, ['cloud', 'push'], [[SURE, 'n\n']])
     assert.equal(r.code, 0, r.out)
     assert.ok(r.out.includes('\nprobe did not say its Grafana\'s version: these dashboards need 13 or newer\nwrote the 5 files to '), r.out)
-    assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate'])
+    assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate'])
   } finally {
     rmSync(p.dir, { recursive: true, force: true })
   }
@@ -1234,7 +1428,7 @@ test('cloud push refuses a Grafana older than 13, and a context gcx cannot sign 
 
 test('cloud push stops when the stack\'s check fails, never asks, never pushes, and names the gcx command that says why', { skip: noScript }, async () => {
   for (const [answer, line] of [
-    [{ mode: 'fail', code: 4 }, push => `probe found errors in the files (gcx exit 4): GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe resources validate -p ${push} names them; nothing pushed`],
+    [{ mode: 'fail', code: 4 }, push => `probe found errors in the files (gcx exit 4): GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe resources validate -p ${push} names them; a 403 on the Folder most likely means the folder skyggn there was made before, by an earlier push with gcx or by hand, with no rights for gcx's service account, so give that account Edit on it (Dashboards, the folder skyggn, Folder actions, Manage permissions); nothing pushed`],
     [{ mode: 'fail', code: 3 }, () => 'probe refused gcx\'s sign-in (gcx exit 3): GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check says why; nothing pushed'],
     [{ mode: 'fail', code: 1 }, () => 'gcx could not have probe check the files (gcx exit 1): GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check says why; nothing pushed'],
     [{ mode: 'hang' }, () => 'gcx did not answer in 3 s: nothing pushed (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)'],
@@ -1248,7 +1442,7 @@ test('cloud push stops when the stack\'s check fails, never asks, never pushes, 
       assert.equal(r.code, 1, r.out)
       assert.ok(r.out.endsWith(`asking probe to check the 5 files (gcx's validate)\n${line(p.push)}\n`), r.out)
       assert.ok(!r.out.includes('[y/N]') && noGcxWords(r.out), r.out)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate'])
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate'])
       assert.deepEqual(readdirSync(p.tmp), [])
       assert.deepEqual(fakesRunning(p.bin), [])
     } finally {
@@ -1260,10 +1454,12 @@ test('cloud push stops when the stack\'s check fails, never asks, never pushes, 
 test('cloud push after the yes: a push gcx did not finish ends 1 in one line saying what is true now, from gcx\'s count when it gave one, and the command that finishes it', { skip: noScript }, async () => {
   const again = 'node scripts/grafana.mjs cloud push probe again'
   const check = 'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check'
+  // a part refused: the folder made before with no rights for the service account first, then an Admin's copy
+  const partial = `most likely the folder skyggn there was made before, by an earlier push with gcx or by hand, with no rights for gcx's service account, so give that account Edit on it (Dashboards, the folder skyggn, Folder actions, Manage permissions); a copy of one of the dashboards that an Admin made at the top of Dashboards also refuses it, so delete that copy (docs/grafana.md, Pushed with gcx, says how to find either); then run ${again}`
   for (const [answer, code, line] of [
-    [{ code: 4, out: '4 resources pushed, 1 errors\n', err: 'warn: 1 resource(s) failed to push\n' }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): a copy an Admin made at the top of Dashboards is often why (docs/grafana.md, Pushed with gcx, says how to find it); delete it there, then run ${again}`],
+    [{ code: 4, out: '4 resources pushed, 1 errors\n', err: 'warn: 1 resource(s) failed to push\n' }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): ${partial}`],
     // the count read on either stream
-    [{ code: 4, out: '', err: '4 resources pushed, 1 errors\n' }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): a copy an Admin made at the top of Dashboards is often why (docs/grafana.md, Pushed with gcx, says how to find it); delete it there, then run ${again}`],
+    [{ code: 4, out: '', err: '4 resources pushed, 1 errors\n' }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): ${partial}`],
     [{ code: 4, out: '' }, 1, `gcx pushed some of the 5 to probe, not all (gcx exit 4): run ${again} to push all 5`],
     // every file refused, the Folder too: the role, not a copy at the top of Dashboards
     [{ code: 4, out: '0 resources pushed, 5 errors\n' }, 1, `probe refused all 5 (gcx exit 4), so nothing is pushed: pushing needs gcx signed in with the Editor role there (docs/grafana.md, Pushed with gcx, step 1); with that role, run ${again}`],
@@ -1274,7 +1470,7 @@ test('cloud push after the yes: a push gcx did not finish ends 1 in one line say
     [{ mode: 'hang' }, 1, `gcx did not finish pushing in 3 s and was stopped: some of the 5 may be in probe; run ${again} to push all 5 (SKYGGN_GRAFANA_GCX_SECONDS gives it longer)`],
     [{ mode: 'big' }, 1, `gcx answered more than a push's count and was stopped: some of the 5 may be in probe; run ${again} to push all 5`],
     // the count kept from the end of a long stderr
-    [{ code: 4, out: '', err: `${'made-up gcx words\n'.repeat(12000)}4 resources pushed, 1 errors\n` }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): a copy an Admin made at the top of Dashboards is often why (docs/grafana.md, Pushed with gcx, says how to find it); delete it there, then run ${again}`],
+    [{ code: 4, out: '', err: `${'made-up gcx words\n'.repeat(12000)}4 resources pushed, 1 errors\n` }, 1, `gcx pushed 4 of the 5 to probe, 1 refused (gcx exit 4): ${partial}`],
     // a count of more than the five sent is no count of them
     [{ code: 0, out: '7 resources pushed, 0 errors\n' }, 1, `gcx counted 7 pushed and 0 refused, more than the 5 it was given (gcx exit 0): some of the 5 may be in probe; run ${again} to push all 5`],
     [{ code: 0, out: '5 resources pushed, 1 errors\n' }, 1, `gcx counted 5 pushed and 1 refused, more than the 5 it was given (gcx exit 0): some of the 5 may be in probe; run ${again} to push all 5`],
@@ -1294,7 +1490,7 @@ test('cloud push after the yes: a push gcx did not finish ends 1 in one line say
       assert.equal(r.code, code, r.out)
       assert.ok(r.out.endsWith(`pushing the 5 to probe\n${line}\n`), r.out)
       assert.ok(noGcxWords(r.out), r.out)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate', 'push'])
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate', 'push'])
       assert.deepEqual(readdirSync(p.tmp), [])
       assert.deepEqual(fakesRunning(p.bin), [])
       // the escaped child holds gcx's streams for 8 s from the push's start: the run ends before
@@ -1328,7 +1524,7 @@ test('cloud push refuses a kept data source the stack no longer lists, a push fo
       const r = await atTerminal(p, ['cloud', 'push'])
       assert.equal(r.code, 1, r.out)
       assert.ok(r.out.endsWith('probe runs Grafana 13.3.1\nprobe lists no prometheus data source with the uid kept for the Metrics menu: node scripts/grafana.mjs cloud learn probe picks again; nothing written\n'), r.out)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list'])
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list'])
       assert.ok(!existsSync(join(p.dir, 'cache')))
     } finally {
       rmSync(p.dir, { recursive: true, force: true })
@@ -1344,7 +1540,7 @@ test('cloud push refuses a kept data source the stack no longer lists, a push fo
     const r = await atTerminal(stray, ['cloud', 'push'])
     assert.equal(r.code, 1, r.out)
     assert.ok(r.out.endsWith(`${stray.push} holds notes.txt, old.json, which cloud push does not write and would push: remove them, then run node scripts/grafana.mjs cloud push probe again; nothing pushed\n`), r.out)
-    assert.deepEqual(verbsOf(stray.bin), ['contexts', 'health', 'list'])
+    assert.deepEqual(verbsOf(stray.bin), ['contexts', 'view', 'health', 'list'])
     assert.deepEqual(readdirSync(stray.push).sort(), ['notes.txt', 'old.json'])
   } finally {
     rmSync(stray.dir, { recursive: true, force: true })
@@ -1413,7 +1609,7 @@ test('cloud push drops what was typed before a question showed: a second y at th
     const r = await atTerminal(p, ['cloud', 'push'], [[/keep these for context probe in .*\? \[y\/N\] $/, 'y\ny\n'], [SURE, 'n\n']])
     assert.equal(r.code, 0, r.out)
     assert.ok(r.out.endsWith('nothing pushed\n'), r.out)
-    assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate'])
+    assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate'])
     // the first y, typed at its own question, kept the picks
     assert.deepEqual(JSON.parse(readFileSync(p.target, 'utf8')), TARGET)
   } finally {
@@ -1441,7 +1637,7 @@ test('cloud push drops what was typed before a question showed: a second y at th
     const r = await atTerminal(q, ['cloud', 'push'], [[/asking probe to check the 5 files \(gcx's validate\)\n/, 'y\n', () => verbsOf(q.bin).includes('validate')], [SURE, 'n\n']])
     assert.equal(r.code, 0, r.out)
     assert.ok(r.out.endsWith('nothing pushed\n'), r.out)
-    assert.deepEqual(verbsOf(q.bin), ['contexts', 'health', 'list', 'validate'])
+    assert.deepEqual(verbsOf(q.bin), ['contexts', 'view', 'health', 'list', 'validate'])
   } finally {
     rmSync(q.dir, { recursive: true, force: true })
   }
@@ -1457,9 +1653,9 @@ test('cloud push ended by SIGTERM or SIGHUP, during a gcx call or at the questio
     return true
   }
   for (const [what, answers, steps, code, end, verbs] of [
-    ['SIGTERM while gcx pushes', { push: { mode: 'hang' } }, p => [[SURE, 'y\n'], [/pushing the 5 to probe\n/, '', signal(p, 'push', 'SIGTERM')]], 143, `pushing the 5 to probe\nstopped while gcx pushed: some of the 5 may be in probe; run ${again} to push all 5\n`, ['contexts', 'health', 'list', 'validate', 'push']],
-    ['SIGTERM while the stack checks the files', { validate: { mode: 'hang' } }, p => [[/asking probe to check/, '', signal(p, 'validate', 'SIGTERM')]], 143, 'asking probe to check the 5 files (gcx\'s validate)\nnothing pushed\n', ['contexts', 'health', 'list', 'validate']],
-    ['SIGHUP at the question', {}, p => [[SURE, '', signal(p, 'validate', 'SIGHUP')]], 129, 'edits made there included? [y/N] \nnothing pushed\n', ['contexts', 'health', 'list', 'validate']],
+    ['SIGTERM while gcx pushes', { push: { mode: 'hang' } }, p => [[SURE, 'y\n'], [/pushing the 5 to probe\n/, '', signal(p, 'push', 'SIGTERM')]], 143, `pushing the 5 to probe\nstopped while gcx pushed: some of the 5 may be in probe; run ${again} to push all 5\n`, ['contexts', 'view', 'health', 'list', 'validate', 'push']],
+    ['SIGTERM while the stack checks the files', { validate: { mode: 'hang' } }, p => [[/asking probe to check/, '', signal(p, 'validate', 'SIGTERM')]], 143, 'asking probe to check the 5 files (gcx\'s validate)\nnothing pushed\n', ['contexts', 'view', 'health', 'list', 'validate']],
+    ['SIGHUP at the question', {}, p => [[SURE, '', signal(p, 'validate', 'SIGHUP')]], 129, 'edits made there included? [y/N] \nnothing pushed\n', ['contexts', 'view', 'health', 'list', 'validate']],
   ]) {
     const p = pusher(answers, ONE, '60')
     try {
@@ -1489,7 +1685,7 @@ test('cloud push gives gcx the folder as it was written, checked and shown: a fi
       const r = await atTerminal(p, ['cloud', 'push'], [[SURE, 'y\n', () => { change(p); return true }]])
       assert.equal(r.code, 1, `${what}: ${r.out}`)
       assert.ok(r.out.endsWith(`[y/N] y\n${p.push} changed after the check: run node scripts/grafana.mjs cloud push probe again; nothing pushed\n`), `${what}: ${r.out}`)
-      assert.deepEqual(verbsOf(p.bin), ['contexts', 'health', 'list', 'validate'], what)
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list', 'validate'], what)
       assert.deepEqual(readdirSync(p.tmp), [], what)
     } finally {
       rmSync(p.dir, { recursive: true, force: true })
@@ -1510,7 +1706,7 @@ test('cloud push refuses a push folder that is a link, a target file it cannot r
     assert.equal(r.code, 1, r.out)
     assert.ok(r.out.endsWith(`probe runs Grafana 13.3.1\n${link.push} is a link, not a folder: nothing pushed\n`), r.out)
     assert.deepEqual(readdirSync(elsewhere), [])
-    assert.deepEqual(verbsOf(link.bin), ['contexts', 'health', 'list'])
+    assert.deepEqual(verbsOf(link.bin), ['contexts', 'view', 'health', 'list'])
   } finally {
     rmSync(link.dir, { recursive: true, force: true })
   }
@@ -1591,5 +1787,924 @@ test('runGcx starts no gcx once a Ctrl-C was noted, and otherwise runs it in the
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// --- the token rule ---
+
+// Words shaped like tokens, each made up, and real context names.
+const TOKEN_WORDS = [
+  'glsa_AbCdEfGhIjKlMnOpQrStUvWxYz012345_0a1b2c3d', 'glsa_x', 'GLSA_short', MADE_UP_TOKEN,
+  'glc_eyJvIjoiMTIzNDU2IiwibiI6InN0YWNrLTEyMzQ1Ni1obS1yZWFkIiwiayI6IkFCQ0RFRkdIIiwibSI6eyJyIjoidXMifX0=',
+  'gat_MadeUpAccessToken0123', 'gar_MadeUpRefresh',
+  'eyJrIjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoiLCJuIjoieCIsImlkIjoxfQ==', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl',
+  'Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MEFCQ0RFRkdISUpL', '0123456789abcdef0123456789abcdef', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6', 'aB3_dEf9-hIj2kLm5nOp8qRs1tUv4wXy7z',
+  // after other text: a scheme, a label, a letter, a variable
+  'Bearer glsa_AbCdEf0123', 'token:glsa_AbCdEf0123', 'xglsa_AbCdEf0123', 'X=glsa_x', 'https://glc_abc@example.net',
+]
+const CONTEXT_NAMES = [
+  'cloud', 'prod-eu', 'my_stack', 'probe', 'my-stack', 'stack_1', 'a.b', 'Prod stack', '.probe', 'default', 'mystack-prod', 'skyggn',
+  'prod-eu-west-2-observability-stack-for-team', 'my-grafana-internal-example-com', 'Team_Prod_Stack_Number_Two_East',
+  'a-really-long-context-name-with-dashes-and-digits-2026', 'ACME-PROD-EU-WEST-2-OBSERVABILITY-01', 'stack.with.dots.MixedCase0123456789xyz',
+]
+
+test('tokenShaped refuses each token form and passes real context names', () => {
+  for (const w of TOKEN_WORDS) assert.equal(tokenShaped(w), true, w)
+  for (const w of CONTEXT_NAMES) assert.equal(tokenShaped(w), false, w)
+  // what the rule costs: names refused though they may be real
+  for (const w of ['eyJupiterStackProduction', 'gar_den-stack', 'gat_e', 'deadbeefdeadbeefdeadbeefdeadbeef', 'Prod0Stack0For0The0Team0Number01']) assert.equal(tokenShaped(w), true, w)
+  // valid: one character short of each length, and one case alone
+  for (const w of ['eyJabcdefghijkl', 'deadbeefdeadbeefdeadbeefdeadbee', 'prod0stack0for0the0team0number01', 'PROD0STACK0FOR0THE0TEAM0NUMBER01']) assert.equal(tokenShaped(w), false, w)
+  for (const w of [undefined, null, 42, ['glsa_x'], { glsa_: 1 }]) assert.equal(tokenShaped(w), false, String(w))
+})
+
+test('cloudTokenRefusal looks at every word, a flag\'s name and a flag\'s value', () => {
+  assert.equal(TOKEN_REFUSAL, "that looks like a token, not a context name (not shown): a token typed on the command line is in your shell's history, so take it out of there, and replace it if others can read that history; cloud takes no token, gcx asks for its own; nothing written")
+  for (const args of [
+    ['push', 'glsa_x'], ['push', 'probe', 'glc_abc'], ['push', '--to=glsa_abc'], ['push', '--glsa_abc'], ['push', '--token'], ['push', '--password=x'], ['push', '--', 'glsa_x'],
+    ['cloud', 'push', MADE_UP_TOKEN], ['--', 'cloud', 'push', MADE_UP_TOKEN], ['files', '0123456789abcdef0123456789abcdef'], ['learn', 'GLSA_MADEUP_upper_SPELLING'],
+    // a flag's value, and a flag's name, that only the parts show: the whole word starts with dashes
+    ['push', '--to=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'], ['push', '--to=gat_MadeUpAccessToken0123'], ['push', '--gat_abc'], ['push', '--Api-Key=x'], ['push', '-key'],
+  ]) assert.equal(cloudTokenRefusal(args), TOKEN_REFUSAL, args.join(' '))
+  for (const args of [['push', 'probe'], ['push', '--yes'], ['learn', 'prod-eu'], ['cloud', 'files', 'my_stack'], ['push', '--to=probe'], ['push', '--'], ['push', '--keep=30'], [], ['push', 'a.b', 'Prod stack']]) assert.equal(cloudTokenRefusal(args), null, args.join(' '))
+  assert.equal(cloudTokenRefusal(undefined), null)
+})
+
+test('stackAddress takes https://<stack>.grafana.net alone, and its refusals hold none of the typed text', () => {
+  for (const [typed, context] of [
+    ['https://probe.grafana.net', 'probe'], ['https://Probe.Grafana.Net/', 'probe'], ['  https://my-stack.grafana.net  ', 'my-stack'],
+    // what a browser's bar holds after the host: dropped
+    ['https://probe.grafana.net/d/skyggn-overview?orgId=1#x', 'probe'], ['https://probe.grafana.net?orgId=1', 'probe'], ['https://probe.grafana.net#top', 'probe'], ['https://a1-b2.grafana.net/x', 'a1-b2'],
+  ]) assert.deepEqual(stackAddress(typed), { address: `https://${context}.grafana.net`, context }, typed)
+  const R1 = 'no address given: nothing written'
+  const R2 = "that looks like a token, not your stack's address (not shown): gcx asks for the token itself, after the yes; nothing written"
+  const R3 = "that is no Grafana Cloud stack's address, https://<stack>.grafana.net (not shown): for another address, sign gcx in by hand as docs/grafana.md says (Pushed with gcx); nothing written"
+  for (const [typed, line] of [
+    ['', R1], ['   ', R1], [undefined, R1],
+    [MADE_UP_TOKEN, R2], ['https://glsa_abc.grafana.net', R2], ['https://probe.grafana.net glc_xyz', R2], ['GLSA_MADEUP_upper_SPELLING', R2], ['https://probe.grafana.net/?t=gat_abc', R2], ['Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MEFCQ0RFRkdISUpL', R2],
+    ['probe.grafana.net', R3], ['http://probe.grafana.net', R3], ['https://probe.grafana.net:443', R3], ['https://probe.grafana.net:8443/x', R3], ['https://u:p@probe.grafana.net', R3], ['https://u@probe.grafana.net', R3],
+    ['https://a.b.grafana.net', R3], ['https://probe.example.net', R3], ['https://-probe.grafana.net', R3], ['https://probe-.grafana.net', R3], ['https://grafana.net', R3],
+    ['https://probe.grafana.net.example.net', R3], ['https://probe.grafana.network', R3], ['https://probe.grafana.net/a b', R3], ['https://probe.grafana.net/\u001b[2J', R3],
+    [`https://p${'x'.repeat(63)}.grafana.net`, R3],
+    // 63 hex digits: a name shaped like a token
+    [`https://${'a'.repeat(63)}.grafana.net`, R3],
+    // the name is token-shaped
+    ['https://0123456789abcdef0123456789abcdef.grafana.net', R3],
+  ]) {
+    const got = stackAddress(typed)
+    assert.deepEqual(got, { refusal: line }, JSON.stringify(typed))
+    const t = String(typed ?? '').trim()
+    if (t) for (const spelling of [t, t.toLowerCase(), t.toUpperCase()]) assert.ok(!got.refusal.includes(spelling), `${got.refusal} holds ${spelling}`)
+  }
+  // valid: 63 letters
+  assert.equal(stackAddress(`https://p${'x'.repeat(62)}.grafana.net`).context, `p${'x'.repeat(62)}`)
+})
+
+test('sameServer compares scheme, host, port and path', () => {
+  for (const [server, address] of [['https://probe.grafana.net', 'https://probe.grafana.net'], ['https://probe.grafana.net/', 'https://probe.grafana.net'], ['https://PROBE.Grafana.net', 'https://probe.grafana.net']]) assert.equal(sameServer(server, address), true, server)
+  for (const server of ['http://probe.grafana.net', 'https://probe.grafana.net:443', 'https://probe.grafana.net/x', 'https://u@probe.grafana.net', 'https://u:p@probe.grafana.net', 'https://probe.grafana.net?a=1',
+    'https://probe.grafana.net#x', 'https://other.grafana.net', 'https://probe.grafana.net.example.net', 'probe.grafana.net', '', 'not an address', undefined, 42]) {
+    assert.equal(sameServer(server, 'https://probe.grafana.net'), false, String(server))
+  }
+  assert.equal(sameServer('https://probe.grafana.net', 'https://probe.grafana.net/x'), false)
+})
+
+test('heldIn: an empty default is nothing; a stack, a cloud entry, a context in use or a keychain choice is something', () => {
+  for (const view of [FRESH, { ...FRESH, diagnostics: { telemetry: 'disabled' }, credentials: { keychain: 'off' } }, { ...FRESH, credentials: { keychain: ' OFF ' } }, { version: 1 }, { ...FRESH, stacks: {}, cloud: {}, resources: { x: 1 } }]) {
+    assert.equal(heldIn(view), false, JSON.stringify(view))
+  }
+  for (const view of [
+    { ...FRESH, stacks: { x: { grafana: { token: '**REDACTED**' } } } }, { ...FRESH, cloud: { x: {} } }, { contexts: { default: { stack: 'x' } } }, { contexts: { a: { datasources: {} } } },
+    { ...FRESH, credentials: { keychain: 'on' } }, { ...FRESH, credentials: { keychain: false } }, { ...FRESH, credentials: 'on' }, { contexts: [] }, { contexts: { default: null } }, { stacks: [] },
+    null, [], 'view', 1,
+  ]) assert.equal(heldIn(view), true, JSON.stringify(view))
+})
+
+test('gcxUserFiles: HOME\'s .config first, then XDG_CONFIG_HOME, macOS\'s Application Support only without it', () => {
+  assert.deepEqual(gcxUserFiles({ XDG_CONFIG_HOME: '/x' }, '/h', 'linux'), ['/h/.config/gcx/config.yaml', '/x/gcx/config.yaml'])
+  assert.deepEqual(gcxUserFiles({}, '/h', 'linux'), ['/h/.config/gcx/config.yaml'])
+  assert.deepEqual(gcxUserFiles({ XDG_CONFIG_HOME: '' }, '/h', 'linux'), ['/h/.config/gcx/config.yaml'])
+  assert.deepEqual(gcxUserFiles({ XDG_CONFIG_HOME: '/h/.config' }, '/h', 'linux'), ['/h/.config/gcx/config.yaml'])
+  assert.deepEqual(gcxUserFiles({}, '/h', 'darwin'), ['/h/.config/gcx/config.yaml', '/h/Library/Application Support/gcx/config.yaml'])
+  assert.deepEqual(gcxUserFiles({ XDG_CONFIG_HOME: '/x' }, '/h', 'darwin'), ['/h/.config/gcx/config.yaml', '/x/gcx/config.yaml'])
+  for (const home of [undefined, '', 42]) assert.deepEqual(gcxUserFiles({ XDG_CONFIG_HOME: '/x' }, home, 'linux'), [], String(home))
+})
+
+test('filesWhy: one plain file of yours, no link above it, the one gcx names', () => {
+  const MANY = 'gcx has more than one config file, or one outside your home folder'
+  const LINK = "gcx's config file, or a folder above it in your home folder, is a link or no plain file or folder"
+  const OWNER = "gcx's config file, or a folder above it, is not yours"
+  const home = '/h'
+  const files = gcxUserFiles({ XDG_CONFIG_HOME: '/h/xdg' }, home, 'linux')
+  const [file, xdgFile] = files
+  const row = path => [{ path, type: 'user', priority: 2, modified: false }]
+  // the paths that are there, each with its kind and owner; anything else is not there
+  const at = table => path => table[path] ?? { kind: 'none' }
+  const mine = { '/h/.config': { kind: 'dir', uid: 7 }, '/h/.config/gcx': { kind: 'dir', uid: 7 }, [file]: { kind: 'file', uid: 7 } }
+  const why = (table, rows, more = {}) => filesWhy({ files, home, uid: 7, look: at(table), rows, ...more })
+  for (const [what, table, rows, want, more] of [
+    ['none found and no rows', {}, [], null],
+    ['one file and its row', mine, row(file), null],
+    ['one file in XDG_CONFIG_HOME under home, and its row', { '/h/xdg': { kind: 'dir', uid: 7 }, '/h/xdg/gcx': { kind: 'dir', uid: 7 }, [xdgFile]: { kind: 'file', uid: 7 } }, row(xdgFile), null],
+    ['no rows asked for', mine, undefined, null],
+    ['the owner not known', { ...mine, [file]: { kind: 'file', uid: 9 } }, row(file), null, { uid: undefined }],
+    ['two found', { ...mine, [xdgFile]: { kind: 'file', uid: 7 } }, row(file), MANY],
+    ['the file a link', { ...mine, [file]: { kind: 'link', uid: 7 } }, row(file), LINK],
+    ['the file a folder', { ...mine, [file]: { kind: 'dir', uid: 7 } }, row(file), LINK],
+    ['~/.config a link', { ...mine, '/h/.config': { kind: 'link', uid: 7 } }, row(file), LINK],
+    ['~/.config/gcx a link', { ...mine, '/h/.config/gcx': { kind: 'link', uid: 7 } }, row(file), LINK],
+    ['~/.config/gcx no folder', { ...mine, '/h/.config/gcx': { kind: 'other', uid: 7 } }, row(file), LINK],
+    ['the file of another uid', { ...mine, [file]: { kind: 'file', uid: 9 } }, row(file), OWNER],
+    ['a folder of another uid', { ...mine, '/h/.config/gcx': { kind: 'dir', uid: 9 } }, row(file), OWNER],
+    ['a row of type system', mine, [{ path: file, type: 'system' }], MANY],
+    ['a row naming another path', mine, row(xdgFile), MANY],
+    ['two rows', mine, [...row(file), ...row(file)], MANY],
+    ['rows that are no list', mine, { path: file }, MANY],
+    ['rows unread', mine, null, MANY],
+    ['one found, no rows', mine, [], MANY],
+    ['a row while none is found', {}, row(file), MANY],
+    ['none found, one asked for', {}, undefined, MANY, { one: true }],
+    ['one found, one asked for', mine, undefined, null, { one: true }],
+  ]) assert.equal(why(table, rows, more), want, what)
+  // the file outside home: gcx's order with XDG_CONFIG_HOME elsewhere
+  const outside = gcxUserFiles({ XDG_CONFIG_HOME: '/elsewhere' }, home, 'linux')
+  assert.equal(filesWhy({ files: outside, home, uid: 7, look: at({ [outside[1]]: { kind: 'file', uid: 7 } }), rows: row(outside[1]) }), MANY)
+  assert.equal(filesWhy({ files: [], home: undefined, uid: 7, look: at({}), rows: [] }), MANY)
+})
+
+test('signInWay reads the way from gcx\'s view, never a value; stopWaits waits long for a browser sign-in', () => {
+  const view = (grafana, cloud) => ({ contexts: { probe: { stack: 'probe', ...(cloud ? { cloud: 'probe' } : {}) } }, stacks: { probe: { grafana: { server: 'https://probe.grafana.net', ...grafana } } }, ...(cloud ? { cloud: { probe: cloud } } : {}) })
+  const BROWSER = { 'auth-method': 'oauth', 'oauth-token': '**REDACTED**', 'oauth-refresh-token': '**REDACTED**', 'proxy-endpoint': 'https://made-up-assistant.grafana.net' }
+  const check = 'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check'
+  const R13 = `gcx's context probe holds no token and no browser sign-in: nothing pushed; ${check} says why`
+  const R14 = `gcx's browser sign-in for probe goes through an address that is not Grafana Cloud's: nothing pushed; ${check} says which`
+  for (const [what, v, want] of [
+    ['a token', view({ token: '**REDACTED**', 'auth-method': 'token' }), { way: 'token', cloud: undefined }],
+    ['a token by its auth-method alone', view({ 'auth-method': 'token' }), { way: 'token', cloud: undefined }],
+    ['a token by its field alone', view({ token: '**REDACTED**' }), { way: 'token', cloud: undefined }],
+    ['the browser by auth-method', view(BROWSER), { way: 'browser', cloud: undefined }],
+    ['the browser by auth-method alone', view({ 'auth-method': ' OAuth ', 'proxy-endpoint': 'https://x.grafana.net' }), { way: 'browser', cloud: undefined }],
+    ['the browser by oauth-token alone', view({ 'oauth-token': '**REDACTED**', 'proxy-endpoint': 'https://x.grafana.net/' }), { way: 'browser', cloud: undefined }],
+    ['the browser before a token', view({ ...BROWSER, token: '**REDACTED**' }), { way: 'browser', cloud: undefined }],
+    ['a token, and grafana.com through the browser', view({ token: '**REDACTED**' }, { 'auth-method': 'oauth', 'oauth-token': '**REDACTED**' }), { way: 'token', cloud: 'browser' }],
+    ['a token, and a Cloud access policy token', view({ token: '**REDACTED**' }, { token: '**REDACTED**' }), { way: 'token', cloud: 'token' }],
+    ['a token, and an empty grafana.com entry', view({ token: '**REDACTED**' }, {}), { way: 'token', cloud: undefined }],
+    ['the browser through 127.0.0.1', view({ ...BROWSER, 'proxy-endpoint': 'http://127.0.0.1:1' }), { refusal: R14 }],
+    ['the browser through another host', view({ ...BROWSER, 'proxy-endpoint': 'https://grafana.net.example.net' }), { refusal: R14 }],
+    ['the browser through no address', view({ 'auth-method': 'oauth' }), { refusal: R14 }],
+    ['neither', view({}), { refusal: R13 }],
+    ['neither, empty fields', view({ token: '', 'oauth-token': '  ' }), { refusal: R13 }],
+    ['the context missing', { contexts: {}, stacks: {} }, { refusal: R13 }],
+    ['no view', null, { refusal: R13 }],
+  ]) {
+    const got = signInWay(v, 'probe')
+    assert.deepEqual(got, want, what)
+    assert.ok(!JSON.stringify(got).includes('REDACTED'), what)
+  }
+  assert.equal(stopWaits(view({ token: '**REDACTED**' }), 'probe'), STOP_WAITS)
+  assert.equal(stopWaits(view(BROWSER), 'probe'), BROWSER_WAITS)
+  assert.equal(stopWaits(view({ token: '**REDACTED**' }, { 'oauth-token': '**REDACTED**' }), 'probe'), BROWSER_WAITS)
+  assert.equal(stopWaits(undefined, 'probe'), BROWSER_WAITS)
+  assert.equal(stopWaits(view({ token: '**REDACTED**' }), 'other'), STOP_WAITS)
+  assert.deepEqual(STOP_WAITS, { term: 2000, kill: 2000 })
+  assert.deepEqual(BROWSER_WAITS, { kill: 35000, say: 'waiting up to 35 s for gcx to end, so it keeps its sign-in' })
+})
+
+test('gcxLeftovers names gcx\'s temporary files alone', () => {
+  assert.deepEqual(gcxLeftovers(['config.yaml', 'config.yaml-restore-4.tmp', 'other.tmp', 'config.yaml.bak', 'config.yaml-123.tmp', 'config.yaml.tmp']), ['config.yaml-123.tmp', 'config.yaml-restore-4.tmp'])
+  assert.deepEqual(gcxLeftovers([]), [])
+})
+
+test('the sign-in\'s arguments and environment: no flag answers for the person, TERM alone added', () => {
+  assert.deepEqual(loginArgs('probe', 'https://probe.grafana.net'), ['login', 'probe', '--server', 'https://probe.grafana.net'])
+  assert.deepEqual(SET_ARGS, [['config', 'set', 'diagnostics.telemetry', 'disabled'], ['config', 'set', 'credentials.keychain', 'off']])
+  assert.deepEqual(viewArgs(), ['--no-color', 'config', 'view', '-o', 'json'])
+  assert.deepEqual(pathArgs(), ['--no-color', 'config', 'path', '-o', 'json'])
+  for (const args of [loginArgs('probe', 'https://probe.grafana.net'), ...SET_ARGS, viewArgs(), pathArgs()]) {
+    for (const never of ['--yes', '-y', '--oauth', '--token', '--cloud-token', '--allow-server-override', '--config', '--context', '--basic-auth']) assert.ok(!args.some(a => a === never || a.startsWith(`${never}=`)), `${args.join(' ')}: ${never}`)
+  }
+  assert.deepEqual(SIGN_IN_PASSED, ['TERM'])
+  assert.equal(SIGN_IN_TIMES, 10)
+  const parent = { PATH: '/p', HOME: '/h', TERM: 'xterm-256color', GRAFANA_TOKEN: MADE_UP_TOKEN, DISPLAY: ':0', LANG: 'C.UTF-8', COLORTERM: 'truecolor', SSH_TTY: '/dev/pts/1' }
+  assert.deepEqual(signInEnv(parent), { ...gcxEnv(parent), TERM: 'xterm-256color' })
+  assert.deepEqual(signInEnv({ PATH: '/p', TERM: '' }), gcxEnv({ PATH: '/p' }))
+  assert.deepEqual(byHand(), [
+    'GCX_TELEMETRY=disabled GCX_NO_UPDATE_NOTIFIER=1 gcx config set diagnostics.telemetry disabled',
+    'GCX_NO_UPDATE_NOTIFIER=1 gcx config set credentials.keychain off',
+    'GCX_NO_UPDATE_NOTIFIER=1 gcx login <context> --server https://<stack>.grafana.net',
+  ])
+  assert.deepEqual(byHand('my stack', 'https://probe.grafana.net'), [
+    'GCX_TELEMETRY=disabled GCX_NO_UPDATE_NOTIFIER=1 gcx config set diagnostics.telemetry disabled',
+    'GCX_NO_UPDATE_NOTIFIER=1 gcx config set credentials.keychain off',
+    "GCX_NO_UPDATE_NOTIFIER=1 gcx login 'my stack' --server https://probe.grafana.net",
+  ])
+})
+
+// --- the stop that waits, runGcx run directly ---
+
+// A fake gcx for runGcx run in this process: PATH names the fake's folder and the system's alone, and
+// HOME, XDG_CONFIG_HOME and XDG_STATE_HOME are scratch folders, each put back after; so no gcx of
+// the machine's is ever run, and no config of a person's is read.
+async function withFake(answers, body) {
+  const dir = scratch()
+  const bin = fakeGcx(dir, 'ok')
+  writeFileSync(join(bin, 'answers.json'), JSON.stringify(answers))
+  const keys = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME']
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  try {
+    Object.assign(process.env, { PATH: `${bin}:/usr/bin:/bin`, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'xdg'), XDG_STATE_HOME: join(dir, 'state') })
+    return await body({ dir, bin })
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    // what the fake left running, by the pids it wrote down
+    for (const c of callsOf(bin)) try { process.kill(c.pid, 'SIGKILL') } catch {}
+    for (const pid of existsSync(join(bin, 'children')) ? readFileSync(join(bin, 'children'), 'utf8').trim().split('\n').map(Number) : []) try { process.kill(pid, 'SIGKILL') } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+const until = async (ok, ms = 10000) => { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise(r => setTimeout(r, 20)) }
+const readyFor = (bin, verb) => existsSync(join(bin, 'ready')) && readFileSync(join(bin, 'ready'), 'utf8').split('\n').includes(verb)
+const signalsOf = bin => (existsSync(join(bin, 'signals')) ? readFileSync(join(bin, 'signals'), 'utf8') : '')
+// runGcx on gcx's contexts, and a Ctrl-C to it once the fake waits: runGcx's own SIGINT listener
+// alone is called, none of this process's others
+async function interrupted(bin, run) {
+  const before = process.listeners('SIGINT')
+  const got = runGcx(contextsArgs(), run)
+  const mine = process.listeners('SIGINT').filter(l => !before.includes(l))
+  assert.equal(mine.length, 1)
+  await until(() => readyFor(bin, 'contexts'))
+  const started = Date.now()
+  mine[0]('SIGINT')
+  return { got: await got, ms: Date.now() - started }
+}
+
+test('runGcx stops gcx with SIGINT and waits for it', { timeout: 30000 }, async () => {
+  await withFake({ contexts: { mode: 'slow-stop' } }, async ({ dir, bin }) => {
+    const run = { cwd: dir, seconds: 30, interrupted: false }
+    const { got } = await interrupted(bin, run)
+    assert.equal(got.how, 'interrupted')
+    assert.equal(run.interrupted, true)
+    assert.ok(existsSync(join(bin, 'stopped')), 'gcx ended by itself, after its write')
+    assert.equal(signalsOf(bin), 'SIGINT\n')
+    assert.equal(got.code, 5)
+    assert.deepEqual(verbsOf(bin), ['contexts'])
+    assert.equal(run.child, undefined)
+    assert.equal(run.stopChild, undefined)
+  })
+})
+
+test('runGcx sends SIGTERM, then SIGKILL, to a gcx that does not end', { timeout: 30000 }, async () => {
+  await withFake({ contexts: { mode: 'stubborn' } }, async ({ dir, bin }) => {
+    const { got, ms } = await interrupted(bin, { cwd: dir, seconds: 30, interrupted: false })
+    assert.equal(got.how, 'interrupted')
+    assert.equal(signalsOf(bin), 'SIGINT\nSIGTERM\n')
+    assert.equal(got.signal, 'SIGKILL')
+    assert.ok(await gone(callsOf(bin)[0].pid), 'gcx is gone')
+    assert.ok(ms >= STOP_WAITS.term + STOP_WAITS.kill - 200, `${ms} ms`)
+    assert.ok(ms < 8000, `${ms} ms`)
+  })
+})
+
+test('runGcx\'s time limit stops gcx the same way', { timeout: 30000 }, async () => {
+  await withFake({ contexts: { mode: 'stubborn' } }, async ({ dir, bin }) => {
+    const started = Date.now()
+    const got = await runGcx(contextsArgs(), { cwd: dir, seconds: 1, interrupted: false })
+    assert.equal(got.how, 'late')
+    assert.equal(signalsOf(bin), 'SIGINT\nSIGTERM\n')
+    assert.ok(await gone(callsOf(bin)[0].pid), 'gcx is gone')
+    assert.ok(Date.now() - started >= 1000 + STOP_WAITS.term + STOP_WAITS.kill - 200)
+  })
+})
+
+test('runGcx waits long for a gcx signed in through the browser, with no SIGTERM, and says so', { timeout: 60000 }, async () => {
+  await withFake({ contexts: { mode: 'refresh' } }, async ({ dir, bin }) => {
+    const { got, ms } = await interrupted(bin, { cwd: dir, seconds: 30, interrupted: false, waits: BROWSER_WAITS })
+    assert.equal(got.how, 'interrupted')
+    // the fake writes its file 3 s after SIGINT, past the 2 s a stop gives a gcx signed in with a token
+    assert.ok(existsSync(join(bin, 'stopped')), 'gcx kept its sign-in')
+    assert.equal(signalsOf(bin), 'SIGINT\n')
+    assert.ok(ms >= 2800 && ms < 10000, `${ms} ms`)
+  })
+})
+
+test('a stop ends the rest of gcx\'s group once gcx has ended', { timeout: 30000 }, async () => {
+  await withFake({ contexts: { mode: 'leader-child' } }, async ({ dir, bin }) => {
+    const { got } = await interrupted(bin, { cwd: dir, seconds: 30, interrupted: false })
+    assert.equal(got.how, 'interrupted')
+    const children = readFileSync(join(bin, 'children'), 'utf8').trim().split('\n').map(Number)
+    assert.equal(children.length, 1)
+    assert.ok(await gone(children[0]), 'the child gcx left in its group is gone')
+  })
+})
+
+test('no spec case reaches a gcx outside the fake: one first on this process\'s PATH, as ~/.local/bin is, is never run', { timeout: 60000 }, async () => {
+  const dir = scratch()
+  const trap = join(dir, 'home', '.local', 'bin')
+  mkdirSync(trap, { recursive: true })
+  writeFileSync(join(trap, 'gcx'), `#!/bin/sh\necho ran >> ${JSON.stringify(join(dir, 'trap-ran'))}\nexit 1\n`)
+  chmodSync(join(trap, 'gcx'), 0o755)
+  const path = process.env.PATH
+  try {
+    process.env.PATH = `${trap}:${path}`
+    // runGcx run here, as the cases above run it
+    await withFake({}, async ({ dir: d, bin }) => {
+      const got = await runGcx(contextsArgs(), { cwd: d, seconds: 30, interrupted: false })
+      assert.equal(got.code, 0)
+      assert.deepEqual(verbsOf(bin), ['contexts'])
+    })
+    // the command, as every person's case runs it
+    const p = pusher()
+    try {
+      const r = await piped(p, ['cloud', 'files', 'probe'])
+      assert.equal(r.code, 1, r.err)
+      if (SCRIPT) {
+        const t = await atTerminal(p, ['cloud', 'push'], [[/\? \[y\/N\] $/, 'n\n']])
+        assert.equal(t.code, 0, t.out)
+        assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health', 'list'])
+      }
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+    assert.ok(!existsSync(join(dir, 'trap-ran')), 'a gcx outside the fake ran')
+    // valid: the trap does run when it is first on the PATH a call is given
+    spawnSync(join(trap, 'gcx'), [], { env: { PATH: '/usr/bin:/bin' } })
+    assert.ok(existsSync(join(dir, 'trap-ran')))
+  } finally {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// --- the guided sign-in, at a terminal ---
+
+// A person for the guided sign-in: gcx's config as `state` (a fresh gcx's by default), its sign-in
+// as `login` says (`{ mode, proxy }`), the other calls as `answers` say, and TERM as a terminal sets
+// it. `gcxDir` is where gcx keeps its user file.
+function signer(login = {}, state = FRESH, answers = {}, seconds = '30') {
+  const p = pusher({ ...answers, login }, ONE, seconds)
+  writeFileSync(join(p.bin, 'state.json'), JSON.stringify(state))
+  p.env.TERM = 'xterm-256color'
+  p.gcxDir = join(p.env.HOME, '.config', 'gcx')
+  return p
+}
+const stateOf = p => JSON.parse(readFileSync(join(p.bin, 'state.json'), 'utf8'))
+const ADDRESS = /\(not shown as you type\): $/
+const START = /start gcx's sign-in\? \[y\/N\] $/
+const KEEP = /keep these for context probe in .*\? \[y\/N\] $/
+// the steps of a sign-in with a token: the address, the yes, then gcx's own questions, the token
+// typed at its unseen prompt; `cloud` is the pick at grafana.com's question (3 skips it)
+const GUIDED = (typed = MADE_UP_TOKEN, cloud = '3') => [
+  [ADDRESS, 'https://probe.grafana.net\n'],
+  [START, 'y\n'],
+  [/ {2}3\. Service account token\n/, '3\n'],
+  [/Service account token: $/, `${typed}\r`],
+  [/ {2}3\. Skip\n/, `${cloud}\n`],
+]
+const PROBE = 'https://probe.grafana.net'
+// what push prints from the offer to the yes, for probe
+const OFFER = [
+  "gcx has no stack yet: cloud push can start gcx's own sign-in, in this terminal",
+  "your stack's address, from your browser's bar (not shown as you type): ",
+  `${PROBE}, as gcx's context probe`,
+  'cloud push runs these, the same as by hand:',
+  '  GCX_TELEMETRY=disabled GCX_NO_UPDATE_NOTIFIER=1 gcx config set diagnostics.telemetry disabled',
+  '  GCX_NO_UPDATE_NOTIFIER=1 gcx config set credentials.keychain off',
+  `  GCX_NO_UPDATE_NOTIFIER=1 gcx login probe --server ${PROBE}`,
+  'keychain off holds for every later gcx sign-in of yours on this machine: gcx keeps each token in its file, where any program you run can read it',
+  'after the yes, gcx asks you itself: pick "Service account token", paste the token of a service account with the role Editor, then pick "Skip"; if gcx asks "Save the context anyway?", answer no',
+]
+// gcx's own words at its sign-in with a token, as the fake asks, with what the terminal echoes
+const GCX_ASKS = [
+  'Creating new context "probe"',
+  'Authentication method',
+  '  1. OAuth (browser)',
+  '  2. OAuth (browser on another computer)',
+  '  3. Service account token',
+  '3',
+  'Service account token: ',
+  'Also log in to Grafana Cloud (grafana.com)?',
+  '  1. OAuth (browser)',
+  '  2. Paste a Cloud Access Policy token',
+  '  3. Skip',
+]
+const SIGNED_VERBS = ['contexts', 'view', 'path', 'set', 'set', 'login', 'contexts', 'view']
+const NO_STACK = 'gcx has no context with a stack: sign gcx in to yours as docs/grafana.md says (The dashboards in Grafana Cloud), then run this again; nothing written'
+// what the gate prints where it offers no sign-in
+const noOffer = why => `cloud push starts gcx's sign-in only where gcx has nothing yet: ${why}\n${BY_HAND}\n${NO_STACK}\n`
+const sends = (p, verb, sig) => () => {
+  if (!readyFor(p.bin, verb)) return false
+  process.kill(callsOf(p.bin).find(c => verbOf(c.argv) === verb).ppid, sig)
+  return true
+}
+
+test('cloud push with gcx\'s empty default: the address unseen, the three lines and the yes, gcx\'s own sign-in with the terminal, then today\'s push', { skip: noScript, timeout: 60000 }, async () => {
+  const p = signer()
+  try {
+    const r = await atTerminal(p, ['cloud', 'push'], [...GUIDED(), [KEEP, 'y\n'], [SURE, 'yes\n']])
+    assert.equal(r.code, 0, r.out)
+    assert.equal(r.out, [
+      ...OFFER,
+      "start gcx's sign-in? [y/N] y",
+      ...GCX_ASKS,
+      '3',
+      `Logged in to ${PROBE}`,
+      'gcx is signed in to probe with a service account token',
+      `gcx's only stack is probe, at ${PROBE}: asking it for its Grafana's version (gcx has 30 s for each answer)`,
+      'probe runs Grafana 13.3.1',
+      'no target file for probe: asking it for its data sources, for the Metrics, Logs and Traces menus',
+      'Metrics (prometheus): Target Prometheus A (uid target-prom-a), the stack\'s default, the only one',
+      'Logs (loki): Target Loki A (uid target-logs-a), the only one',
+      'Traces (tempo): Target Tempo A (uid target-traces-a), the only one',
+      `keep these for context probe in ${p.target}? [y/N] y`,
+      `kept in ${p.target}, readable by you alone (mode 600)`,
+      'by hand, cloud learn does this step: node scripts/grafana.mjs cloud learn probe',
+      `wrote the 5 files to ${p.push}`,
+      'asking probe to check the 5 files (gcx\'s validate)',
+      `no errors; what goes to probe, at ${PROBE}:`,
+      '  the folder skyggn, and in it skyggn-overview, skyggn-session, skyggn-start and skyggn-usage',
+      '  each made, or put over the one with the same uid, an edit made there included; nothing is deleted',
+      '  each Metrics, Logs and Traces menu on the source picked above',
+      'by hand, the push is:',
+      `  GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe resources push -p ${p.push} --omit-manager-fields`,
+      'replace the folder skyggn and its 4 dashboards in probe, edits made there included? [y/N] yes',
+      'pushing the 5 to probe',
+      'pushed 5 of 5 to probe: one push serves every machine that sends to it',
+      `open ${PROBE}/d/skyggn-overview`,
+      '',
+    ].join('\n'))
+    const calls = callsOf(p.bin)
+    assert.deepEqual(calls.map(c => verbOf(c.argv)), [...SIGNED_VERBS, 'health', 'list', 'validate', 'push'])
+    assert.deepEqual(calls.slice(0, 8).map(c => c.argv), [contextsArgs(), viewArgs(), pathArgs(), ...SET_ARGS, loginArgs('probe', PROBE), contextsArgs(), viewArgs()])
+    // the sign-in alone has the terminal, and TERM beside the allow-list
+    for (const c of calls) {
+      const login = verbOf(c.argv) === 'login'
+      assert.deepEqual(c.tty, login ? [true, true, true] : [false, false, false], c.argv.join(' '))
+      assert.deepEqual(c.env, login ? { ...ENV(p), TERM: 'xterm-256color' } : ENV(p), c.argv.join(' '))
+    }
+    // nothing echoed where the address was typed
+    assert.ok(r.out.includes("(not shown as you type): \nhttps://probe.grafana.net, as gcx's context probe\n"), r.out)
+    // the token reached gcx alone: in its file, never on the screen
+    noSpelling(r.out, MADE_UP_TOKEN)
+    const state = stateOf(p)
+    assert.equal(state.stacks.probe.grafana.token, MADE_UP_TOKEN)
+    assert.deepEqual([state.diagnostics, state.credentials, state.contexts.probe], [{ telemetry: 'disabled' }, { keychain: 'off' }, { stack: 'probe' }])
+    assert.deepEqual(readdirSync(p.gcxDir), ['config.yaml'])
+    assert.deepEqual(readdirSync(p.tmp), [])
+    assert.ok(!r.out.includes('a hint line'), r.out)
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+})
+
+test('the sign-in is not started without a typed yes: n, Enter, Ctrl-D and any other word write nothing and end 0; Ctrl-C ends 1, and so does a token pasted there', { skip: noScript, timeout: 120000 }, async () => {
+  const PASTED = 'that looked like a token, and your terminal showed it as you pasted it: clear the screen; gcx asks for the token itself, after the yes; nothing written'
+  for (const [typed, code] of [['n\n', 0], ['\n', 0], ['\u0004', 0], ['sure\n', 0], ['no\n', 0], ['\u0003', 1], [`${MADE_UP_TOKEN}\n`, 1], [`  paste ${MADE_UP_TOKEN.toUpperCase()}\n`, 1]]) {
+    const p = signer()
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], [[ADDRESS, `${PROBE}\n`], [START, typed]])
+      assert.equal(r.code, code, `${JSON.stringify(typed)}: ${r.out}`)
+      assert.ok(r.out.endsWith('nothing written\n') && r.out.includes("start gcx's sign-in? [y/N] "), `${JSON.stringify(typed)}: ${r.out}`)
+      assert.ok(!r.out.includes('Creating new context'), r.out)
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'path'], JSON.stringify(typed))
+      assert.deepEqual(stateOf(p), FRESH)
+      nothingWritten(p, JSON.stringify(typed))
+      // a token at the question: the terminal's echo showed it, and the line after says so without it
+      if (/glsa_/i.test(typed)) assert.ok(r.out.endsWith(`[y/N] ${typed}${PASTED}\n`), r.out)
+      else assert.ok(!r.out.includes(PASTED), r.out)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('Ctrl-C at the address, or more than one line pasted there, asks nothing more and writes nothing', { skip: noScript, timeout: 60000 }, async () => {
+  for (const [typed, line] of [['\u0003', 'nothing written'], [`${PROBE}\nextra\n`, 'more than one line came: nothing written, and nothing of it was shown'], [`${PROBE}\n${MADE_UP_TOKEN}\n`, 'more than one line came: nothing written, and nothing of it was shown']]) {
+    const p = signer()
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], [[ADDRESS, typed]])
+      assert.equal(r.code, 1, r.out)
+      assert.ok(r.out.endsWith(`(not shown as you type): \n${line}\n`), r.out)
+      assert.ok(!r.out.includes('probe.grafana.net') && !r.out.includes('extra'), r.out)
+      noSpelling(r.out, MADE_UP_TOKEN)
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'path'])
+      nothingWritten(p, line)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('each refused address is never shown, and nothing runs after it', { skip: noScript, timeout: 90000 }, async () => {
+  const R2 = "that looks like a token, not your stack's address (not shown): gcx asks for the token itself, after the yes; nothing written"
+  const R3 = "that is no Grafana Cloud stack's address, https://<stack>.grafana.net (not shown): for another address, sign gcx in by hand as docs/grafana.md says (Pushed with gcx); nothing written"
+  for (const [typed, line, state] of [
+    ['', 'no address given: nothing written'],
+    [MADE_UP_TOKEN, R2],
+    ['GLSA_MADEUP_upper_SPELLING', R2],
+    ['http://probe.grafana.net', R3],
+    ['https://probe.grafana.net:443', R3],
+    [PROBE, 'gcx has a context probe already: sign gcx in by hand under another name as docs/grafana.md says (Pushed with gcx); nothing written', { ...FRESH, contexts: { default: {}, probe: {} } }],
+  ]) {
+    const p = signer({}, state)
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], [[ADDRESS, `${typed}\n`]])
+      assert.equal(r.code, 1, r.out)
+      assert.ok(r.out.endsWith(`(not shown as you type): \n${line}\n`), r.out)
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'path'], typed)
+      if (typed.startsWith('http')) for (const s of [typed, typed.toLowerCase(), typed.toUpperCase()]) assert.ok(!r.out.includes(s), r.out)
+      else if (typed) noSpelling(r.out, typed)
+      nothingWritten(p, typed)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('cloud push offers no sign-in on a gcx that holds something, or whose file it cannot check: today\'s line and the three lines by hand', { skip: noScript, timeout: 120000 }, async () => {
+  const HELD = "gcx's config holds a stack, a Grafana Cloud entry, a context in use or a keychain choice other than off"
+  const VIEW = 'gcx config view gave no answer cloud push could read'
+  const MANY = 'gcx has more than one config file, or one outside your home folder'
+  const LINK = "gcx's config file, or a folder above it in your home folder, is a link or no plain file or folder"
+  const twoRows = p => JSON.stringify([{ path: join(p.gcxDir, 'config.yaml'), type: 'user' }, { path: '/etc/xdg/gcx/config.yaml', type: 'system' }])
+  const file = (path, text = GCX_FIRST_FILE) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, { mode: 0o600 }) }
+  for (const [what, why, verbs, state, answers = {}, setup = () => {}] of [
+    ['a stack entry with a token and no server', HELD, ['contexts', 'view'], { ...FRESH, contexts: { default: {}, probe: { stack: 'probe' } }, stacks: { probe: { grafana: { token: MADE_UP_TOKEN } } } }],
+    ['a grafana.com entry', HELD, ['contexts', 'view'], { ...FRESH, cloud: { probe: { token: MADE_UP_TOKEN } } }],
+    ['a context naming no stack there', HELD, ['contexts', 'view'], { ...FRESH, contexts: { default: { stack: 'gone' } } }],
+    ['the keychain turned on', HELD, ['contexts', 'view'], { ...FRESH, credentials: { keychain: 'on' } }],
+    ['gcx config view fails', VIEW, ['contexts', 'view'], FRESH, { view: { mode: 'fail', code: 1 } }],
+    ['gcx config view is no JSON', VIEW, ['contexts', 'view'], FRESH, { view: { out: 'Error: not JSON\n' } }],
+    ['gcx config path lists two rows', MANY, ['contexts', 'view', 'path'], FRESH, {}, p => writeFileSync(join(p.bin, 'answers.json'), JSON.stringify({ login: {}, path: { out: twoRows(p) } }))],
+    ['gcx config path lists a system file', MANY, ['contexts', 'view', 'path'], FRESH, { path: { out: JSON.stringify([{ path: '/etc/xdg/gcx/config.yaml', type: 'system' }]) } }],
+    ['gcx config path fails', MANY, ['contexts', 'view', 'path'], FRESH, { path: { mode: 'fail', code: 1 } }],
+    ['gcx config path is no JSON', MANY, ['contexts', 'view', 'path'], FRESH, { path: { out: 'Error: not JSON\n' } }],
+    ['a file in both of gcx\'s places', MANY, ['contexts', 'view', 'path'], FRESH, {}, p => { file(join(p.gcxDir, 'config.yaml')); file(join(p.env.XDG_CONFIG_HOME, 'gcx', 'config.yaml')) }],
+    ['the user file a link', LINK, ['contexts', 'view', 'path'], FRESH, {}, p => { file(join(p.gcxDir, 'real.yaml')); symlinkSync(join(p.gcxDir, 'real.yaml'), join(p.gcxDir, 'config.yaml')) }],
+    ['$HOME/.config a link', LINK, ['contexts', 'view', 'path'], FRESH, {}, p => { file(join(p.dir, 'elsewhere', 'gcx', 'config.yaml')); mkdirSync(p.env.HOME); symlinkSync(join(p.dir, 'elsewhere'), join(p.env.HOME, '.config')) }],
+  ]) {
+    const p = signer({}, state, answers)
+    try {
+      setup(p)
+      const r = await atTerminal(p, ['cloud', 'push'])
+      assert.equal(r.code, 1, `${what}: ${r.out}`)
+      assert.equal(r.out, noOffer(why), what)
+      assert.deepEqual(verbsOf(p.bin), verbs, what)
+      noSpelling(r.out, MADE_UP_TOKEN)
+      nothingWritten(p, what)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+  // this command's error output elsewhere: gcx's sign-in would write there, so none is offered
+  const p = signer()
+  const err = join(p.dir, 'err.txt')
+  try {
+    const r = await atTerminal(p, ['cloud', 'push'], [], c => `exec ${c} 2>${err}`)
+    assert.equal(r.code, 1, r.out)
+    assert.equal(r.out, `cloud push starts gcx's sign-in only where gcx has nothing yet: this command's error output is not the terminal, where gcx's sign-in writes\n${BY_HAND}\n`)
+    assert.equal(readFileSync(err, 'utf8'), `${NO_STACK}\n`)
+    assert.deepEqual(verbsOf(p.bin), ['contexts'])
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+  // valid: the same gcx with nothing in it is offered the sign-in
+  const fresh = signer()
+  try {
+    const r = await atTerminal(fresh, ['cloud', 'push'], [[ADDRESS, '\u0003']])
+    assert.ok(r.out.startsWith(`${OFFER[0]}\n${OFFER[1]}`), r.out)
+  } finally {
+    rmSync(fresh.dir, { recursive: true, force: true })
+  }
+})
+
+test('cloud push stops when gcx cannot set a key, when its file becomes a link after the sets, and at a Ctrl-C during a set', { skip: noScript, timeout: 60000 }, async () => {
+  const before = [[ADDRESS, `${PROBE}\n`], [START, 'y\n']]
+  for (const [what, answers, more, line] of [
+    ['a set that fails', { set: { mode: 'fail', code: 2 } }, [], 'gcx could not set diagnostics.telemetry (gcx exit 2): GCX_NO_UPDATE_NOTIFIER=1 gcx config check says why; nothing pushed'],
+    ['the file a link after the sets', { set: { link: true } }, [], "gcx's config file, or a folder above it in your home folder, is a link or no plain file or folder, after gcx config set: nothing pushed"],
+    ['a Ctrl-C during a set', { set: { mode: 'slow-stop' } }, p => [[/y\n/, '\u0003', () => readyFor(p.bin, 'set')]], 'nothing pushed'],
+  ]) {
+    const p = signer({}, FRESH, answers)
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], [...before, ...(typeof more === 'function' ? more(p) : more)])
+      assert.equal(r.code, 1, `${what}: ${r.out}`)
+      assert.ok(r.out.endsWith(`\n${line}\n`), `${what}: ${r.out}`)
+      assert.ok(!verbsOf(p.bin).includes('login'), what)
+      assert.ok(noGcxWords(r.out), r.out)
+      assert.ok(!existsSync(join(p.dir, 'cfg')) && !existsSync(join(p.dir, 'cache')), what)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('exit 0 from gcx\'s sign-in is no proof: an abort, another address, or no sign-in in its file stops before the stack is asked', { skip: noScript, timeout: 60000 }, async () => {
+  const check = 'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check'
+  for (const [mode, steps, line, verbs] of [
+    ['abort', GUIDED().slice(0, 3), 'gcx saved no sign-in for probe (gcx exit 0): nothing pushed; run node scripts/grafana.mjs cloud push again to sign in', SIGNED_VERBS.slice(0, 7)],
+    ['wrong-server', GUIDED(), `gcx's context probe is not at ${PROBE}: nothing pushed; ${check} says where it is`, SIGNED_VERBS.slice(0, 7)],
+    ['none', GUIDED(), `gcx's context probe holds no token and no browser sign-in: nothing pushed; ${check} says why`, SIGNED_VERBS],
+  ]) {
+    const p = signer({ mode })
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], steps)
+      assert.equal(r.code, 1, `${mode}: ${r.out}`)
+      assert.ok(r.out.endsWith(`\n${line}\n`), `${mode}: ${r.out}`)
+      assert.deepEqual(verbsOf(p.bin), verbs, mode)
+      noSpelling(r.out, MADE_UP_TOKEN)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('a failed sign-in shows gcx\'s own words, and only that call\'s', { skip: noScript, timeout: 30000 }, async () => {
+  const p = signer({ mode: 'fail' })
+  try {
+    const r = await atTerminal(p, ['cloud', 'push'], GUIDED().slice(0, 2))
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith('[y/N] y\nError: authentication failed (made up)\ngcx did not sign in to probe (gcx exit 3): nothing pushed; what gcx printed above says why\n'), r.out)
+    assert.equal(r.out.split('a hint line').length, 1, r.out)
+    noSpelling(r.out, MADE_UP_TOKEN)
+    assert.deepEqual(verbsOf(p.bin), SIGNED_VERBS.slice(0, 6))
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+})
+
+test('a browser sign-in is said plainly and asked about, and so is a grafana.com sign-in kept beside a token', { skip: noScript, timeout: 120000 }, async () => {
+  const BROWSER_SAID = 'gcx is signed in to probe through your browser: gcx now acts as you there, with your own role, and keeps that sign-in in its file'
+  const GO = /go on with the browser sign-in\? \[y\/N\] $/
+  const browserSteps = [[ADDRESS, `${PROBE}\n`], [START, 'y\n'], [/Verification code: MADE-UP-CODE\n/, '\n']]
+  // a yes goes on to today's push, to its end
+  const yes = signer({ mode: 'browser' })
+  try {
+    const r = await atTerminal(yes, ['cloud', 'push'], [...browserSteps, [GO, 'y\n'], [KEEP, 'y\n'], [SURE, 'y\n']])
+    assert.equal(r.code, 0, r.out)
+    assert.ok(r.out.includes(`\nLogged in to ${PROBE}\n${BROWSER_SAID}\ngo on with the browser sign-in? [y/N] y\ngcx's only stack is probe, at ${PROBE}: asking`), r.out)
+    assert.ok(r.out.endsWith(`open ${PROBE}/d/skyggn-overview\n`), r.out)
+    assert.deepEqual(verbsOf(yes.bin), [...SIGNED_VERBS, 'health', 'list', 'validate', 'push'])
+  } finally {
+    rmSync(yes.dir, { recursive: true, force: true })
+  }
+  for (const [what, login, steps, code, end, verbs] of [
+    ['a no', { mode: 'browser' }, [...browserSteps, [GO, 'n\n']], 0, `${BROWSER_SAID}\ngo on with the browser sign-in? [y/N] n\nnothing pushed: gcx keeps the browser sign-in for probe, and a later cloud push takes it as gcx's only stack; docs/grafana.md says how to sign in with a service account's token instead (Pushed with gcx)\n`, SIGNED_VERBS],
+    ['Ctrl-C at the question', { mode: 'browser' }, [...browserSteps, [GO, '\u0003']], 1, '\nnothing pushed\n', SIGNED_VERBS],
+    ['a sign-in through an address not Grafana Cloud\'s', { mode: 'browser', proxy: 'http://127.0.0.1:1' }, browserSteps, 1, `\ngcx's browser sign-in for probe goes through an address that is not Grafana Cloud's: nothing pushed; GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check says which\n`, SIGNED_VERBS],
+    ['grafana.com through the browser, and a no', {}, [...GUIDED(MADE_UP_TOKEN, '1'), [/kept\? \[y\/N\] $/, 'n\n']], 0, "gcx is signed in to probe with a service account token\ngcx is also signed in to grafana.com for probe through your browser: gcx acts as you there, with your own role, and keeps that sign-in in its file\ngo on with that grafana.com sign-in kept? [y/N] n\nnothing pushed: gcx keeps the grafana.com sign-in for probe, and a later cloud push takes probe as gcx's only stack; docs/grafana.md says how to sign in with Skip at grafana.com instead (Pushed with gcx)\n", SIGNED_VERBS],
+    ['a Cloud access policy token, and a yes', {}, [...GUIDED(MADE_UP_TOKEN, '2'), [/Grafana Cloud API token: $/, 'glc_spec_MADEUP_cap\r'], [/kept\? \[y\/N\] $/, 'y\n'], [KEEP, 'n\n']], 0, 'gcx is signed in to probe with a service account token\ngcx also keeps a Cloud access policy token for probe in its file\ngo on with that grafana.com sign-in kept? [y/N] y\n', [...SIGNED_VERBS, 'health', 'list']],
+  ]) {
+    const p = signer(login)
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], steps)
+      assert.equal(r.code, code, `${what}: ${r.out}`)
+      if (what.endsWith('a yes')) {
+        assert.ok(r.out.includes(end), `${what}: ${r.out}`)
+        assert.ok(r.out.endsWith('nothing kept: nothing pushed\n'), `${what}: ${r.out}`)
+        noSpelling(r.out, 'glc_spec_MADEUP_cap')
+      } else assert.ok(r.out.endsWith(end), `${what}: ${r.out}`)
+      assert.deepEqual(verbsOf(p.bin), verbs, what)
+      noSpelling(r.out, MADE_UP_TOKEN)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('after a guided sign-in, a later stop says nothing pushed, since gcx\'s file was written', { skip: noScript, timeout: 30000 }, async () => {
+  const p = signer({}, FRESH, { health: { mode: 'fail', code: 3 } })
+  try {
+    const r = await atTerminal(p, ['cloud', 'push'], GUIDED())
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith(`asking it for its Grafana's version (gcx has 30 s for each answer)\nprobe refused gcx's sign-in (gcx exit 3): GCX_NO_UPDATE_NOTIFIER=1 gcx --context=probe config check says why; nothing pushed\n`), r.out)
+    assert.deepEqual(verbsOf(p.bin), [...SIGNED_VERBS, 'health'])
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+})
+
+test('a gcx gone before its sign-in, or one that cannot list its contexts or show its view after it, stops before the stack is asked: nothing pushed', { skip: noScript, timeout: 60000 }, async () => {
+  for (const [what, answers, steps, line, verbs] of [
+    ['gcx gone after its second key', { set: { vanish: true, from: 2 } }, GUIDED().slice(0, 2), 'gcx is not on the PATH: install it as docs/grafana.md says (The dashboards in Grafana Cloud), then run this again; nothing pushed', SIGNED_VERBS.slice(0, 5)],
+    ['its contexts failing after the sign-in', { contexts: { from: 2, mode: 'fail', code: 1 } }, GUIDED(), 'gcx did not list its contexts (exit 1): GCX_NO_UPDATE_NOTIFIER=1 gcx config check says why; nothing pushed', SIGNED_VERBS.slice(0, 7)],
+    ['its view failing after the sign-in', { view: { from: 2, mode: 'fail', code: 1 } }, GUIDED(), 'gcx config view gave no answer cloud push could read: nothing pushed', SIGNED_VERBS],
+  ]) {
+    const p = signer({}, FRESH, answers)
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], steps)
+      assert.equal(r.code, 1, `${what}: ${r.out}`)
+      assert.ok(r.out.endsWith(`\n${line}\n`), `${what}: ${r.out}`)
+      assert.equal(r.out.split(line).length, 2, `${what}: ${r.out}`)
+      assert.deepEqual(verbsOf(p.bin), verbs, what)
+      assert.ok(noGcxWords(r.out), `${what}: ${r.out}`)
+      assert.ok(!existsSync(join(p.dir, 'cfg')) && !existsSync(join(p.dir, 'cache')), what)
+      assert.deepEqual(readdirSync(p.tmp), [], what)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('a SIGTERM while the gate reads gcx\'s view: gcx asked to end and waited for, then exit 143 with the run\'s line alone, once', { skip: noScript, timeout: 60000 }, async () => {
+  for (let i = 0; i < 3; i++) {
+    const p = signer({}, FRESH, { view: { mode: 'slow-stop' } })
+    try {
+      // the shell says start, then runs the command in its place
+      const r = await atTerminal(p, ['cloud', 'push'], [[/^start\n/, '', sends(p, 'view', 'SIGTERM')]], c => `echo start; exec ${c}`)
+      assert.equal(r.code, 143, `${i}: ${r.out}`)
+      // neither the gate's reason nor the lines by hand: the flow's own end prints nothing once the run is ending
+      assert.equal(r.out, 'start\nnothing written\n', `${i}: ${r.out}`)
+      assert.equal(signalsOf(p.bin), 'SIGINT\n', i)
+      assert.ok(existsSync(join(p.bin, 'stopped')), `${i}: gcx ended by itself`)
+      assert.deepEqual(verbsOf(p.bin), ['contexts', 'view'], i)
+      assert.deepEqual(readdirSync(p.tmp), [], i)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('a stop during gcx\'s sign-in waits for gcx, and names a temporary file it left', { skip: noScript, timeout: 180000 }, async () => {
+  const R15 = 'stopped while gcx signed in: nothing pushed; run node scripts/grafana.mjs cloud push again'
+  const typedAt = p => [[ADDRESS, `${PROBE}\n`], [START, 'y\n'], [/y\n/, '\u0003', () => readyFor(p.bin, 'login')]]
+  // a Ctrl-C while gcx waits: gcx asked to end, and its end waited for
+  const slow = signer({ mode: 'slow-stop' })
+  try {
+    const r = await atTerminal(slow, ['cloud', 'push'], typedAt(slow))
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith(`\n${R15}\n`), r.out)
+    assert.ok(existsSync(join(slow.bin, 'stopped')), 'gcx ended by itself')
+    assert.equal(signalsOf(slow.bin), 'SIGINT\n')
+    assert.deepEqual(verbsOf(slow.bin), SIGNED_VERBS.slice(0, 6))
+  } finally {
+    rmSync(slow.dir, { recursive: true, force: true })
+  }
+  // a gcx that does not end: SIGTERM, then SIGKILL, and the temporary copy it left named, never deleted
+  const stubborn = signer({ mode: 'stubborn-tmp' })
+  try {
+    const r = await atTerminal(stubborn, ['cloud', 'push'], typedAt(stubborn))
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith(`\ngcx left config.yaml-123456.tmp in ${stubborn.gcxDir}, which may hold a token: delete it\n${R15}\n`), r.out)
+    assert.equal(signalsOf(stubborn.bin), 'SIGINT\nSIGTERM\n')
+    assert.ok(await gone(callsOf(stubborn.bin).at(-1).pid), 'gcx is gone')
+    assert.deepEqual(readdirSync(stubborn.gcxDir).sort(), ['config.yaml', 'config.yaml-123456.tmp'])
+  } finally {
+    rmSync(stubborn.dir, { recursive: true, force: true })
+  }
+  // a sign-in past its limit: ten times gcx's seconds
+  const late = signer({ mode: 'hang' }, FRESH, {}, '1')
+  try {
+    const r = await atTerminal(late, ['cloud', 'push'], [[ADDRESS, `${PROBE}\n`], [START, 'y\n']], undefined, 40000)
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith("\ngcx's sign-in did not end in 10 s and was stopped: nothing pushed; run node scripts/grafana.mjs cloud push again (SKYGGN_GRAFANA_GCX_SECONDS gives it ten times its value)\n"), r.out)
+    assert.ok(r.ms < 15000, `${r.ms} ms`)
+    assert.deepEqual(fakesRunning(late.bin), [])
+  } finally {
+    rmSync(late.dir, { recursive: true, force: true })
+  }
+  // SIGTERM to the command while gcx signs in, five times: gcx asked to end first, then exit 143
+  // with the line printed once
+  for (let i = 0; i < 5; i++) {
+    const p = signer({ mode: 'slow-stop' })
+    try {
+      const r = await atTerminal(p, ['cloud', 'push'], [[ADDRESS, `${PROBE}\n`], [START, 'y\n'], [/y\n/, '', sends(p, 'login', 'SIGTERM')]])
+      assert.equal(r.code, 143, `${i}: ${r.out}`)
+      assert.ok(r.out.endsWith(`[y/N] y\n${R15}\n`), `${i}: ${r.out}`)
+      assert.equal(r.out.split(R15).length, 2, `${i}: ${r.out}`)
+      assert.ok(signalsOf(p.bin).startsWith('SIGINT\n'), i)
+      assert.ok(existsSync(join(p.bin, 'stopped')), `${i}: gcx ended by itself`)
+      assert.ok(await gone(callsOf(p.bin).at(-1).pid), `${i}: gcx is gone`)
+      assert.deepEqual(readdirSync(p.tmp), [], i)
+    } finally {
+      rmSync(p.dir, { recursive: true, force: true })
+    }
+  }
+  // SIGTERM to a gcx that leaves its temporary copy: the run's end names it, once, and the flow
+  // prints nothing of its own once the run is ending
+  const left = signer({ mode: 'stubborn-tmp' })
+  try {
+    const r = await atTerminal(left, ['cloud', 'push'], [[ADDRESS, `${PROBE}\n`], [START, 'y\n'], [/y\n/, '', sends(left, 'login', 'SIGTERM')]])
+    assert.equal(r.code, 143, r.out)
+    assert.ok(r.out.endsWith(`[y/N] y\ngcx left config.yaml-123456.tmp in ${left.gcxDir}, which may hold a token: delete it\n${R15}\n`), r.out)
+    assert.equal(r.out.split('gcx left ').length, 2, r.out)
+    assert.equal(signalsOf(left.bin), 'SIGINT\nSIGTERM\n')
+  } finally {
+    rmSync(left.dir, { recursive: true, force: true })
+  }
+})
+
+test('a stop during any gcx call of cloud push waits for gcx, a while longer for a stack signed in through the browser', { skip: noScript, timeout: 90000 }, async () => {
+  // a Ctrl-C while the stack is asked for its health
+  const health = pusher({ health: { mode: 'slow-stop' } })
+  try {
+    const r = await atTerminal(health, ['cloud', 'push'], [[/for each answer\)\n/, '\u0003', () => readyFor(health.bin, 'health')]])
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith('nothing written\n'), r.out)
+    assert.ok(existsSync(join(health.bin, 'stopped')), 'gcx ended by itself')
+    assert.equal(signalsOf(health.bin), 'SIGINT\n')
+    nothingWritten(health, 'health')
+  } finally {
+    rmSync(health.dir, { recursive: true, force: true })
+  }
+  // SIGTERM while gcx pushes, and a gcx that does not end
+  const push = pusher({ push: { mode: 'stubborn' } }, ONE, '60')
+  try {
+    learned(push)
+    const r = await atTerminal(push, ['cloud', 'push'], [[SURE, 'y\n'], [/pushing the 5 to probe\n/, '', sends(push, 'push', 'SIGTERM')]])
+    assert.equal(r.code, 143, r.out)
+    assert.ok(r.out.endsWith('pushing the 5 to probe\nstopped while gcx pushed: some of the 5 may be in probe; run node scripts/grafana.mjs cloud push probe again to push all 5\n'), r.out)
+    assert.equal(signalsOf(push.bin), 'SIGINT\nSIGTERM\n')
+    assert.ok(await gone(callsOf(push.bin).at(-1).pid), 'gcx is gone')
+    assert.deepEqual(readdirSync(push.tmp), [])
+  } finally {
+    rmSync(push.dir, { recursive: true, force: true })
+  }
+  // a stack signed in through the browser by hand: the stop says it waits, and gcx keeps its write
+  const view = { contexts: { probe: { stack: 'probe' } }, stacks: { probe: { grafana: { server: STACK, 'auth-method': 'oauth', 'oauth-token': '**REDACTED**', 'proxy-endpoint': 'https://made-up-assistant.grafana.net' } } } }
+  const browser = pusher({ view: { out: JSON.stringify(view) }, health: { mode: 'refresh' } })
+  try {
+    const r = await atTerminal(browser, ['cloud', 'push'], [[/for each answer\)\n/, '\u0003', () => readyFor(browser.bin, 'health')]])
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith('\nwaiting up to 35 s for gcx to end, so it keeps its sign-in\nnothing written\n'), r.out)
+    assert.ok(existsSync(join(browser.bin, 'stopped')), 'gcx kept its sign-in')
+    assert.equal(signalsOf(browser.bin), 'SIGINT\n')
+  } finally {
+    rmSync(browser.dir, { recursive: true, force: true })
+  }
+})
+
+// gcx's view of a stack signed in through the browser, by hand
+const BROWSER_VIEW = { contexts: { probe: { stack: 'probe' } }, stacks: { probe: { grafana: { server: STACK, 'auth-method': 'oauth', 'oauth-token': '**REDACTED**', 'proxy-endpoint': 'https://made-up-assistant.grafana.net' } } } }
+
+test('the terminal closed while gcx asks a stack signed in through the browser: the long stop still ends gcx, and the run\'s folder is removed', { skip: noScript, timeout: 90000 }, async () => {
+  const p = pusher({ view: { out: JSON.stringify(BROWSER_VIEW) }, health: { mode: 'stubborn' } })
+  let health
+  try {
+    const command = `exec ${[process.execPath, CLI, 'cloud', 'push'].map(a => `'${a}'`).join(' ')}`
+    const term = spawn(SCRIPT, ['-qec', command, '/dev/null'], { cwd: p.repo, env: p.env })
+    term.stdout.resume()
+    await until(() => readyFor(p.bin, 'health'), 20000)
+    health = callsOf(p.bin).find(c => verbOf(c.argv) === 'health')
+    assert.ok(health, 'gcx was asked for the stack\'s health')
+    // the terminal gone: the command gets SIGHUP, and every write to the terminal fails
+    term.kill('SIGKILL')
+    await until(() => !alive(health.ppid), BROWSER_WAITS.kill + 8000)
+    assert.ok(await gone(health.ppid), 'the command ended')
+    assert.ok(await gone(health.pid), 'gcx was made to end')
+    // the browser's stop: SIGINT, then SIGKILL alone
+    assert.equal(signalsOf(p.bin), 'SIGINT\n')
+    assert.deepEqual(readdirSync(p.tmp), [], "the run's folder removed")
+    assert.deepEqual(verbsOf(p.bin), ['contexts', 'view', 'health'])
+  } finally {
+    for (const pid of health ? [health.pid, health.ppid] : []) try { process.kill(pid, 'SIGKILL') } catch {}
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+})
+
+test('cloud learn reads gcx\'s view first, and waits long for a stack signed in through the browser, with no SIGTERM, and says so', { skip: noScript, timeout: 60000 }, async () => {
+  const p = person('refresh')
+  writeFileSync(join(p.bin, 'answers.json'), JSON.stringify({ view: { out: JSON.stringify(BROWSER_VIEW) } }))
+  try {
+    const r = await atTerminal(p, ['cloud', 'learn', 'probe'], [[/to answer\)\n/, '\u0003', () => readyFor(p.bin, 'list')]])
+    assert.equal(r.code, 1, r.out)
+    assert.ok(r.out.endsWith('\nwaiting up to 35 s for gcx to end, so it keeps its sign-in\nnothing written\n'), r.out)
+    // the fake writes its file 3 s after SIGINT, past the 2 s a stop gives a gcx signed in with a token
+    assert.ok(existsSync(join(p.bin, 'stopped')), 'gcx kept its sign-in')
+    assert.equal(signalsOf(p.bin), 'SIGINT\n')
+    assert.deepEqual(callsOf(p.bin).map(c => c.argv), [viewArgs(), gcxArgs('probe')])
+    nothingWritten(p, 'learn')
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
+  }
+})
+
+test('a word shaped like a token is refused before anything runs, and never printed', async () => {
+  const words = ['glsa_x', 'glc_abc', '0123456789abcdef0123456789abcdef', 'GLSA_MADEUP_upper_SPELLING', MADE_UP_TOKEN, 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl']
+  const p = person('ok')
+  try {
+    for (const args of [
+      ['cloud', 'push', 'glsa_x'], ['cloud', 'push', 'probe', 'glc_abc'], ['cloud', 'push', '--to=glsa_abc'], ['cloud', 'push', '--glsa_abc'], ['cloud', 'push', '--token'], ['cloud', 'push', '--password=x'],
+      ['cloud', 'push', '--', 'glsa_x'], ['cloud', 'files', '0123456789abcdef0123456789abcdef'], ['cloud', 'learn', 'GLSA_MADEUP_upper_SPELLING'], ['cloud', 'files', 'probe', MADE_UP_TOKEN],
+      ['--', 'cloud', 'push', MADE_UP_TOKEN], ['--yes', 'cloud', 'push', MADE_UP_TOKEN], ['cloud', 'push', '--to=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'],
+      // after a flag that takes a value, given without =: cloud is still the first word the parser takes
+      ['--settings', '/nowhere', 'cloud', 'push', MADE_UP_TOKEN], ['--keep', '30', 'cloud', 'files', MADE_UP_TOKEN], ['--identity', 'keep', 'cloud', 'learn', MADE_UP_TOKEN],
+    ]) {
+      const r = await piped(p, args)
+      assert.deepEqual([r.code, r.out, r.err.trim()], [1, '', TOKEN_REFUSAL], args.join(' '))
+      for (const w of words) if (args.some(a => a.includes(w))) noSpelling(r.err, w)
+    }
+    assert.deepEqual(callsOf(p.bin), [])
+    assert.ok(!existsSync(join(p.dir, 'cfg')) && !existsSync(join(p.dir, 'cache')))
+    // real names reach the command's own lines
+    for (const name of ['prod-eu', 'my_stack', 'cloud', 'a-really-long-context-name-with-dashes-and-digits-2026']) {
+      const r = await piped(p, ['cloud', 'files', name])
+      assert.deepEqual([r.code, r.out, r.err.trim()], [1, '', `no target file for context ${name} at ${join(p.dir, 'cfg', 'targets', `${name}.json`)}: node scripts/grafana.mjs cloud learn ${name} writes it`], name)
+    }
+    // a command other than cloud keeps its own line for a token flag
+    const r = await piped(p, ['status', '--token=x'])
+    assert.equal(r.code, 1)
+    assert.notEqual(r.err.trim(), TOKEN_REFUSAL)
+  } finally {
+    rmSync(p.dir, { recursive: true, force: true })
   }
 })

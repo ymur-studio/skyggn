@@ -23,60 +23,16 @@ import { expected } from '../lib/grafana-model.mjs'
 import { decode } from '../lib/otlp.mjs'
 import { loadBoards, panelsOf } from '../lib/dashboard-files.mjs'
 import { ASKS_AT_ONCE, POLL_MS, fill, forwardBatchMs, inOrder, requestOf, targetsOf, triedSince, unfilled } from '../lib/grafana-check.mjs'
+import { composeYaml } from '../lib/compose-yaml.mjs'
 import { callerEnv } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const BASE = join(ROOT, 'grafana', 'docker-compose.yml')
 const OVERRIDE = join(ROOT, 'grafana', 'docker-compose.alloy.yml')
 
-// --- the block YAML compose files are written in: maps, lists of scalars, flow lists, quotes,
-// anchors, aliases and `<<` merges. Enough for these two files, and it refuses what it does not know.
-function yaml(text) {
-  const anchors = {}
-  const lines = text.split('\n').map(l => l.replace(/\s+#.*$/, '').replace(/^#.*$/, '')).map((l, n) => ({ n: n + 1, indent: l.search(/\S/), text: l.trim() })).filter(l => l.text)
-  let i = 0
-  const scalar = raw => {
-    const s = raw.trim()
-    if (/^".*"$/.test(s) || /^'.*'$/.test(s)) return s.slice(1, -1)
-    if (s.startsWith('*')) {
-      if (!(s.slice(1) in anchors)) throw new Error(`no anchor ${s}`)
-      return anchors[s.slice(1)]
-    }
-    if (/^\[.*\]$/.test(s)) return s.slice(1, -1).split(',').map(x => x.trim()).filter(Boolean).map(scalar)
-    if (/^[\[{&|>]/.test(s)) throw new Error(`not read here: ${s}`)
-    return s
-  }
-  function block(indent) {
-    if (lines[i].text.startsWith('- ')) {
-      const list = []
-      while (i < lines.length && lines[i].indent === indent && lines[i].text.startsWith('- ')) list.push(scalar(lines[i++].text.slice(2)))
-      return list
-    }
-    const map = {}
-    while (i < lines.length && lines[i].indent === indent) {
-      const { text: t, n } = lines[i]
-      const m = /^([\w.<-]+):(?:\s+(.*))?$/.exec(t)
-      if (!m) throw new Error(`line ${n}: not read here: ${t}`)
-      i++
-      let value
-      let anchor
-      let rest = m[2] ?? ''
-      if (rest.startsWith('&')) [anchor, rest] = [rest.slice(1).split(/\s+/)[0], rest.slice(1).split(/\s+/).slice(1).join(' ')]
-      if (rest === '') value = i < lines.length && lines[i].indent > indent ? block(lines[i].indent) : null
-      else value = scalar(rest)
-      if (anchor) anchors[anchor] = value
-      if (m[1] === '<<') Object.assign(map, value)
-      else {
-        if (m[1] in map) throw new Error(`line ${n}: ${m[1]} twice`)
-        map[m[1]] = value
-      }
-    }
-    return map
-  }
-  const doc = block(0)
-  if (i !== lines.length) throw new Error(`line ${lines[i].n}: not read here`)
-  return doc
-}
+// --- the block YAML compose files are written in, read by scripts/lib/compose-yaml.mjs, which refuses what it does
+// not know.
+const yaml = composeYaml
 
 // A second -f merged as compose does: image and command replace; volumes and ports are added to
 // the base's; environment and labels are merged by key; a top-level volume joins the project.
@@ -192,9 +148,22 @@ test('the override\'s comment names every variable it reads', () => {
 })
 
 test('the YAML reader refuses what it does not read, so a test above cannot pass on a misread', () => {
-  assert.throws(() => yaml('a:\n  b: {c: 1}\n'), /not read here/)
+  // refused: a flow map entry with no value, a tag, a block scalar, a flow list left open, a key twice, << twice, << of no map
+  for (const text of ['a:\n  b: {c}\n', 'a: !reset []\n', 'a: |\n  b\n', 'a: [b, c\n', 'a: {b: 1, b: 2}\n']) assert.throws(() => yaml(text), /not read here|twice/, text)
   assert.throws(() => yaml('a: 1\na: 2\n'), /twice/)
+  assert.throws(() => yaml('x: &e\n  A: "1"\ny:\n  <<: *e\n  <<: *e\n'), /<< twice/)
+  assert.throws(() => yaml('x: &e "1"\ny:\n  <<: *e\n'), /<< merges what is no map/)
   assert.deepEqual(yaml('x: &e\n  A: "1"\ny:\n  <<: *e\n  B: 2\nz: [p, "q"]\n'), { x: { A: '1' }, y: { A: '1', B: '2' }, z: ['p', 'q'] })
+  // a merge never replaces a key the map gives itself, before or after it; of a list of merged maps the first wins
+  assert.deepEqual(yaml('x: &e\n  A: "1"\ny:\n  A: "2"\n  <<: *e\n'), { x: { A: '1' }, y: { A: '2' } })
+  assert.deepEqual(yaml('x: &e\n  A: "1"\ny:\n  <<: *e\n  A: "2"\n'), { x: { A: '1' }, y: { A: '2' } })
+  assert.deepEqual(yaml('x: &e\n  A: "1"\nw: &f\n  A: "3"\n  C: "4"\ny:\n  <<: [*e, *f]\n'), { x: { A: '1' }, w: { A: '3', C: '4' }, y: { A: '1', C: '4' } })
+  // flow maps and lists inside each other, a key with a slash, an alias in a flow map
+  assert.deepEqual(yaml('x: &e [1]\ntransform/a:\n  m: {k: [1, "2, 3"], n: {o: p}, q: *e}\n'), { x: ['1'], 'transform/a': { m: { k: ['1', '2, 3'], n: { o: 'p' }, q: ['1'] } } })
+  // a list of maps, as compose's long port form writes one; a scalar item with a colon stays a scalar
+  assert.deepEqual(yaml('p:\n  - target: 3000\n    published: "3000"\n  - 0.0.0.0:4319:4318\n  - \'a: b\'\n'), { p: [{ target: '3000', published: '3000' }, '0.0.0.0:4319:4318', 'a: b'] })
+  // planted: a map item's next key indented other than its first
+  assert.throws(() => yaml('p:\n  - target: 3000\n      published: 3000\n'), /not read here/)
 })
 
 // --- the check's pure part ---

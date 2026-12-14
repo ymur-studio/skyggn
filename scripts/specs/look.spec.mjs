@@ -6,9 +6,10 @@
 // rules, no overflow among them) and under its size budget, and so is each with every extra label ticked and its
 // figures at their longest; the lint itself, the reader of a drawing's own width
 // rules (every other @media rule but motion and the color scheme counted as unread), and the picture of a whole
-// window; that the pictures the tests print name the window this library renders them in; and that hooks/look stays
-// pure, keeps its order (the kit under the shared places under the ideas under the index) and says nothing of where it
-// came from.
+// window; that the pictures the tests print name the window this library renders them in; that a look folder that
+// is not there, or a scene that does not load, fails and only a Node with no type stripping skips; and that
+// mod/hooks/look stays pure, keeps its order (the kit under the shared places under the ideas under the index) and
+// says nothing of where it came from.
 // The whole file runs in seconds; it must stay under four minutes of its own processor time.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -42,7 +43,7 @@ import {
 
 const started = process.cpuUsage()
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const LOOK = join(ROOT, 'hooks/look')
+const LOOK = join(ROOT, 'mod/hooks/look')
 const look = await loadLook(LOOK)
 // A machine whose Node cannot load the scenes says so, and every test that needs them shows as skipped with why.
 const needs = look.skipped ? { skip: look.skipped } : {}
@@ -440,6 +441,20 @@ test('the look is pure: nothing imported from outside it, no engine, no clock; a
   ]
 
   for (const [file, source] of inLayer) assert.deepEqual(layerFaults(file, source), [], `${file}: ${source}`)
+})
+
+test('a look folder that is not there, or a scene that does not load, fails; only a Node with no type stripping skips', async () => {
+  // a folder that is not there throws, naming it, with Node's own stripping and with none
+  for (const strip of [undefined, null]) await assert.rejects(loadLook(join(ROOT, 'mod/hooks/look-gone'), { strip }), /ENOENT.*mod\/hooks\/look-gone/, String(strip))
+  // a stripping that throws, as one would on a scene of syntax that cannot be erased: fails, naming the folder and why
+  const refuse = () => { throw new Error('made-up: syntax that cannot be erased') }
+  await assert.rejects(loadLook(LOOK, { strip: refuse }), /^Error: the scenes in .*mod\/hooks\/look did not load in Node v[\d.]+: made-up: syntax that cannot be erased$/)
+  // a Node with no stripping: skipped, with why
+  for (const strip of [0, null, 'stripTypeScriptTypes']) {
+    assert.deepEqual(await loadLook(LOOK, { strip }), { skipped: `Node ${process.version} has no module.stripTypeScriptTypes (22.13 or later has it), so the scenes cannot be loaded` }, String(strip))
+  }
+  // valid: Node's own stripping, where this Node has it, loads the real folder
+  if (!look.skipped) assert.equal(typeof (await loadLook(LOOK)).index.isIdea, 'function')
 })
 
 test('the whole spec keeps under four minutes', () => {

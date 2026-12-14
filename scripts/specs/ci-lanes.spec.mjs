@@ -77,9 +77,9 @@ exit 0
 function madeUp(texts = {}) {
   const top = mkdtempSync(join(tmpdir(), 'skyggn-ci-lanes-'))
   const dir = join(top, 'mod')
-  for (const d of ['.claude-plugin', 'hooks', 'types', 'tests', 'scripts/lib', 'scripts/ci', 'scripts/specs', '.ci']) mkdirSync(join(dir, d), { recursive: true })
+  for (const d of ['.claude-plugin', 'mod/hooks', 'mod/types', 'tests', 'scripts/lib', 'scripts/ci', 'scripts/specs', '.ci']) mkdirSync(join(dir, d), { recursive: true })
   for (const d of ['tmp', 'bin', 'alt']) mkdirSync(join(top, d))
-  for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'hooks/register.tsx', 'types/index.d.ts', 'tests/harness.tsx', 'scripts/specs/a.spec.mjs', 'scripts/specs/b.spec.mjs', '.ci/kept']) writeFileSync(join(dir, f), '')
+  for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'mod/hooks/register.tsx', 'mod/types/index.d.ts', 'tests/harness.tsx', 'scripts/specs/a.spec.mjs', 'scripts/specs/b.spec.mjs', '.ci/kept']) writeFileSync(join(dir, f), '')
   for (const f of MADE_UP_TESTS) writeFileSync(join(dir, 'tests', f), '')
   writeFileSync(join(dir, 'tests/allowed-calls.txt'), 'a\nb\n')
   writeFileSync(join(dir, 'tests/allowed-hooks.txt'), 'tool.call\n')

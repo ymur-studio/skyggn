@@ -2,7 +2,7 @@
 // so that a use written only in a comment is no use. Strings, templates and regular expressions
 // are walked over whole, so a // or /* inside one starts no comment. With `strings`, the text of
 // each string, template and regular expression is blanked too (its quotes, slashes and a
-// template's `${…}` code kept). Pure: the specs that read the files under hooks share it.
+// template's `${…}` code kept). Pure: the specs that read the files under mod/hooks share it.
 export function codeOf(text, strings = false) {
   let out = ''
   let i = 0

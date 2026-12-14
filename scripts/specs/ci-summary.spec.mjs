@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { STEPS, surfacesOf } from '../../hooks/scenarios.ts'
+import { STEPS, surfacesOf } from '../../mod/hooks/scenarios.ts'
 import { verdict } from '../lib/background.mjs'
 import { proofClock, timed } from '../lib/grafana-check.mjs'
 import { RUN_STAGES, specSkips } from '../lib/summary.mjs'
@@ -38,6 +38,7 @@ const GREEN = {
   'agents.json': { missing: '', proofs: Object.fromEntries(real.map(s => [s.id, { status: 'passed', why: 'seen' }])) },
   'workflows.json': { status: 'passed', why: '6 of 6 sessions, with a fake model: stopped and tried again' },
   'backdrop.json': { status: 'passed', why: 'the put-back at a start, and none with no option' },
+  'install.json': { status: 'passed', why: '39 files, equal to mod/; no package manager asked; the foot says skyggn 0.0.0; in a network namespace with loopback alone' },
   'grafana.json': { status: 'passed', why: 'records joined; all panels answered' },
   'grafana-alloy.json': { status: 'passed', why: 'alloy runs; forwarding; an outage' },
 }
@@ -69,6 +70,7 @@ test('a run in which everything passed says so and exits 0', () => {
   // The workflow check proves no step: it has a line of its own, and the step counts are as they were.
   assert.deepEqual(checks['workflows on the real engine'], { status: 'PASSED', why: '6 of 6 sessions, with a fake model: stopped and tried again' })
   assert.deepEqual(checks['backdrop on the real engine'], { status: 'PASSED', why: 'the put-back at a start, and none with no option' })
+  assert.deepEqual(checks['install by name on the real engine'], { status: 'PASSED', why: '39 files, equal to mod/; no package manager asked; the foot says skyggn 0.0.0; in a network namespace with loopback alone' })
   assert.deepEqual(checks['grafana on the real engine'], { status: 'PASSED', why: 'records joined; all panels answered' })
   assert.deepEqual(checks['grafana through alloy'], { status: 'PASSED', why: 'alloy runs; forwarding; an outage' })
   assert.match(text, new RegExp(`^Validated: ${plain.length} of ${STEPS.length} steps$`, 'm'))
@@ -125,7 +127,7 @@ test('an images check that could not run is skipped, with its reason', () => {
 })
 
 // A check that ended before it wrote its file did not pass.
-for (const [file, check] of [['terminal.json', 'real terminal'], ['visual.json', 'hologram images'], ['background.json', 'background tasks on the real engine'], ['workflows.json', 'workflows on the real engine'], ['backdrop.json', 'backdrop on the real engine'], ['grafana.json', 'grafana on the real engine'], ['grafana-alloy.json', 'grafana through alloy']]) {
+for (const [file, check] of [['terminal.json', 'real terminal'], ['visual.json', 'hologram images'], ['background.json', 'background tasks on the real engine'], ['workflows.json', 'workflows on the real engine'], ['backdrop.json', 'backdrop on the real engine'], ['install.json', 'install by name on the real engine'], ['grafana.json', 'grafana on the real engine'], ['grafana-alloy.json', 'grafana through alloy']]) {
   test(`with no ${file}, its check failed and so did the run`, () => {
     const { code, text, checks } = summaryOf({ ...GREEN, [file]: undefined })
     assert.deepEqual(checks[check], { status: 'FAILED', why: 'did not run' })
@@ -156,8 +158,8 @@ test('the agents check fails on a failed proof, and on no proof at all', () => {
 
 test('real-engine checks that were left out are skipped, with the reason', () => {
   const why = 'left out with SKYGGN_SKIP_TERMINAL=1'
-  const { code, text, checks } = summaryOf({ ...GREEN, 'terminal.json': { status: 'skipped', why }, 'background.json': { status: 'skipped', why }, 'agents.json': { missing: why, proofs: {} }, 'workflows.json': { status: 'skipped', why }, 'backdrop.json': { status: 'skipped', why }, 'grafana.json': { status: 'skipped', why }, 'grafana-alloy.json': { status: 'skipped', why } })
-  for (const check of ['real terminal', 'background tasks on the real engine', 'agents on the real engine', 'workflows on the real engine', 'backdrop on the real engine', 'grafana on the real engine', 'grafana through alloy']) assert.deepEqual(checks[check], { status: 'SKIPPED', why })
+  const { code, text, checks } = summaryOf({ ...GREEN, 'terminal.json': { status: 'skipped', why }, 'background.json': { status: 'skipped', why }, 'agents.json': { missing: why, proofs: {} }, 'workflows.json': { status: 'skipped', why }, 'backdrop.json': { status: 'skipped', why }, 'install.json': { status: 'skipped', why }, 'grafana.json': { status: 'skipped', why }, 'grafana-alloy.json': { status: 'skipped', why } })
+  for (const check of ['real terminal', 'background tasks on the real engine', 'agents on the real engine', 'workflows on the real engine', 'backdrop on the real engine', 'install by name on the real engine', 'grafana on the real engine', 'grafana through alloy']) assert.deepEqual(checks[check], { status: 'SKIPPED', why })
   assert.equal(code, 0, text)
 })
 
@@ -180,6 +182,20 @@ test('the alloy check skipped for want of Alloy in the cache says why, shows as 
   assert.deepEqual(checks['grafana through alloy'], { status: 'SKIPPED', why })
   assert.doesNotMatch(text, /PASSED +grafana through alloy/)
   assert.equal(code, 0, text)
+})
+
+test('the install check without tmux, git or pgrep shows as skipped and fails nothing, never as passed; a failed one fails the run', () => {
+  for (const why of ['tmux is not installed', 'git is not installed', 'pgrep is not installed']) {
+    const skipped = summaryOf({ ...GREEN, 'install.json': { status: 'skipped', why } })
+    assert.deepEqual(skipped.checks['install by name on the real engine'], { status: 'SKIPPED', why })
+    assert.doesNotMatch(skipped.text, /PASSED +install by name/)
+    assert.equal(skipped.code, 0, skipped.text)
+  }
+  const why = 'a package manager was asked: npm ci --omit=dev'
+  const failed = summaryOf({ ...GREEN, 'install.json': { status: 'failed', why } })
+  assert.deepEqual(failed.checks['install by name on the real engine'], { status: 'FAILED', why })
+  assert.match(failed.text, /^RESULT: FAIL$/m)
+  assert.equal(failed.code, 1, failed.text)
 })
 
 test('the backdrop check on a build with no theme shows as skipped, says why and fails nothing; a failed one fails the run', () => {
@@ -222,7 +238,7 @@ test('a line every run writes that is missing reads as failed, did not run, and 
     assert.ok(text.includes(fill))
     const planted = join(dir, 'ci-summary.mjs')
     writeFileSync(planted, text.replace(fill, 'const stages = written')
-      .replace("'../hooks/scenarios.ts'", JSON.stringify(pathToFileURL(join(HERE, '../../hooks/scenarios.ts')).href))
+      .replace("'../mod/hooks/scenarios.ts'", JSON.stringify(pathToFileURL(join(HERE, '../../mod/hooks/scenarios.ts')).href))
       .replace("'./lib/summary.mjs'", JSON.stringify(pathToFileURL(join(HERE, '../lib/summary.mjs')).href)))
     const lost = summaryOf({ ...GREEN, 'stages.tsv': `${RUN_LINES.slice(0, 7).join('\n')}\n` }, [], planted)
     assert.equal(lost.code, 0, lost.text)
@@ -388,10 +404,10 @@ function testsStage(version, libText = LIB_SH, { noTmp = false } = {}) {
   const top = mkdtempSync(join(tmpdir(), 'skyggn-ci-tests-spec-'))
   const dir = join(top, 'mod')
   try {
-    for (const d of ['.claude-plugin', 'hooks', 'types', 'tests', '.ci', 'scripts/lib', 'scripts/ci']) mkdirSync(join(dir, d), { recursive: true })
+    for (const d of ['.claude-plugin', 'mod/hooks', 'mod/types', 'tests', '.ci', 'scripts/lib', 'scripts/ci']) mkdirSync(join(dir, d), { recursive: true })
     if (!noTmp) mkdirSync(join(top, 'tmp'))
     writeFileSync(join(dir, 'scripts/ci/lib.sh'), libText)
-    for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'hooks/register.tsx', 'types/index.d.ts', 'tests/harness.tsx']) writeFileSync(join(dir, f), '')
+    for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'mod/hooks/register.tsx', 'mod/types/index.d.ts', 'tests/harness.tsx']) writeFileSync(join(dir, f), '')
     for (const f of MADE_UP_TESTS) writeFileSync(join(dir, 'tests', f), '')
     writeFileSync(join(dir, 'scripts/lib/builds.sh'), BUILDS)
     writeFileSync(join(dir, '.ci/stages.tsv'), '')
@@ -443,7 +459,7 @@ test('ci.sh runs an older build\'s tests from a copy outside the repo without th
   assert.ok(!r.ranIn.startsWith(r.dir + '/'), `ran in ${r.ranIn}, inside the repo`)
   assert.ok(r.copyGone, `the copy ${r.ranIn} is still there`)
   assert.deepEqual(r.left, [...MADE_UP_TESTS, 'harness.tsx'])
-  assert.deepEqual(r.inside, ['.ci', '.claude-plugin', 'hooks', 'package.json', 'scripts', 'tests', 'tsconfig.json', 'types'])
+  assert.deepEqual(r.inside, ['.ci', '.claude-plugin', 'mod', 'package.json', 'scripts', 'tests', 'tsconfig.json'])
 })
 
 test('ci.sh runs each build\'s tests with a throwaway config beside the copy, never the caller\'s, and removes it with the copy', () => {
@@ -516,10 +532,10 @@ function roundsSetUp(versions) {
   libChecked(LIB_SH)
   const top = mkdtempSync(join(tmpdir(), 'skyggn-ci-rounds-spec-'))
   const dir = join(top, 'mod')
-  for (const d of ['.claude-plugin', 'hooks', 'types', 'tests', '.ci', 'scripts/lib', 'scripts/ci']) mkdirSync(join(dir, d), { recursive: true })
+  for (const d of ['.claude-plugin', 'mod/hooks', 'mod/types', 'tests', '.ci', 'scripts/lib', 'scripts/ci']) mkdirSync(join(dir, d), { recursive: true })
   mkdirSync(join(top, 'tmp'))
   writeFileSync(join(dir, 'scripts/ci/lib.sh'), LIB_SH)
-  for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'hooks/register.tsx', 'types/index.d.ts', 'tests/harness.tsx', 'NOTES.md']) writeFileSync(join(dir, f), '')
+  for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'mod/hooks/register.tsx', 'mod/types/index.d.ts', 'tests/harness.tsx', 'NOTES.md']) writeFileSync(join(dir, f), '')
   for (const f of MADE_UP_TESTS) writeFileSync(join(dir, 'tests', f), '')
   writeFileSync(join(dir, 'scripts/lib/builds.sh'), BUILDS)
   writeFileSync(join(dir, '.ci/stages.tsv'), '')
@@ -544,7 +560,7 @@ echo ' 0 fail'
   }) : [])
   return { top, dir, stubs, stubLog, script, runs, tmpLeft: () => readdirSync(join(top, 'tmp')), stages: () => readFileSync(join(dir, '.ci/stages.tsv'), 'utf8'), done: () => rmSync(top, { recursive: true, force: true }) }
 }
-const COPY_TOP = ['.claude-plugin', 'hooks', 'package.json', 'tests', 'tsconfig.json', 'types']
+const COPY_TOP = ['.claude-plugin', 'mod', 'package.json', 'tests', 'tsconfig.json']
 const OLDER_RUN = ['alpha.test.tsx', 'backdrop-older.test.tsx', 'backdrop.test.tsx', 'harness.tsx']
 const NEWER_RUN = ['alpha.test.tsx', 'backdrop-set.test.tsx', 'backdrop-steps.test.tsx', 'backdrop.test.tsx', 'harness.tsx']
 
@@ -657,18 +673,18 @@ const BUILD_LINES = [
 ]
 // The build part's node runs, in order: the marketplace file's warnings, the lists, the terminal check and the type-check, the other
 // real-engine checks, and the images.
-const BUILD_NODE = ['validate-warnings.mjs --marketplace .ci/marketplace.json', 'inbound-hooks.mjs .ci/validate.log', 'validate-warnings.mjs .ci/validate.json', 'terminal-check.mjs', 'type-check.mjs 2.1.318', 'background-check.mjs', 'agent-check.mjs', 'workflow-check.mjs', 'backdrop-check.mjs', 'grafana-check.mjs', 'grafana-alloy-check.mjs', 'visual.mjs .ci/test.log'].map(c => `node scripts/${c}`)
+const BUILD_NODE = ['validate-warnings.mjs --marketplace .ci/marketplace.json', 'inbound-hooks.mjs .ci/validate.log', 'validate-warnings.mjs .ci/validate.json', 'terminal-check.mjs', 'type-check.mjs 2.1.318', 'background-check.mjs', 'agent-check.mjs', 'workflow-check.mjs', 'backdrop-check.mjs', 'install-check.mjs', 'grafana-check.mjs', 'grafana-alloy-check.mjs', 'visual.mjs .ci/test.log'].map(c => `node scripts/${c}`)
 const COMMIT_LINES = ['go\tpassed\tgo1.26.0, 9 tests', 'script specs\tpassed\t']
 const RUN_ONCE = 'left out with SKYGGN_CI_PART=build: run once for this commit, by SKYGGN_CI_PART=commit'
 
-// `texts` puts other text in a file of the run's own: ci.sh or a part file.
-function partRun(part, texts = {}) {
+// `texts` puts other text in a file of the run's own: ci.sh or a part file; `extra` adds to its environment.
+function partRun(part, texts = {}, extra = {}) {
   const top = mkdtempSync(join(tmpdir(), 'skyggn-ci-parts-spec-'))
   const dir = join(top, 'mod')
   try {
-    for (const d of ['.claude-plugin', 'hooks', 'types', 'tests', 'scripts/lib', 'scripts/ci', 'scripts/specs', '.ci']) mkdirSync(join(dir, d), { recursive: true })
+    for (const d of ['.claude-plugin', 'mod/hooks', 'mod/types', 'tests', 'scripts/lib', 'scripts/ci', 'scripts/specs', '.ci']) mkdirSync(join(dir, d), { recursive: true })
     for (const d of ['tmp', 'bin']) mkdirSync(join(top, d))
-    for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'hooks/register.tsx', 'types/index.d.ts', 'tests/harness.tsx', 'scripts/specs/a.spec.mjs', '.ci/kept']) writeFileSync(join(dir, f), '')
+    for (const f of ['tsconfig.json', 'package.json', '.claude-plugin/plugin.json', 'mod/hooks/register.tsx', 'mod/types/index.d.ts', 'tests/harness.tsx', 'scripts/specs/a.spec.mjs', '.ci/kept']) writeFileSync(join(dir, f), '')
     for (const f of MADE_UP_TESTS) writeFileSync(join(dir, 'tests', f), '')
     writeFileSync(join(dir, 'tests/allowed-calls.txt'), 'a\nb\n')
     writeFileSync(join(dir, 'tests/allowed-hooks.txt'), 'tool.call\n')
@@ -679,7 +695,7 @@ function partRun(part, texts = {}) {
       chmodSync(join(top, 'bin', name), 0o755)
     }
     const stubLog = join(top, 'calls.log')
-    const env = callerEnv({ PATH: `${join(top, 'bin')}:${process.env.PATH}`, HOME: top, TMPDIR: join(top, 'tmp'), STUB_LOG: stubLog, SKYGGN_CI_PART: part, SKYGGN_ALT_CLAUDE: 'none', SKYGGN_CLAUDE: undefined, SKYGGN_SKIP_TERMINAL: undefined })
+    const env = callerEnv({ PATH: `${join(top, 'bin')}:${process.env.PATH}`, HOME: top, TMPDIR: join(top, 'tmp'), STUB_LOG: stubLog, SKYGGN_CI_PART: part, SKYGGN_ALT_CLAUDE: 'none', SKYGGN_CLAUDE: undefined, SKYGGN_SKIP_TERMINAL: undefined, ...extra })
     const run = spawnSync('bash', [join(dir, 'scripts/ci.sh')], { cwd: top, encoding: 'utf8', env, timeout: 60_000 })
     const calls = existsSync(stubLog) ? readFileSync(stubLog, 'utf8').trim().split('\n') : []
     const stagesFile = join(dir, '.ci/stages.tsv')
@@ -692,6 +708,7 @@ function partRun(part, texts = {}) {
       stages: existsSync(stagesFile) ? readFileSync(stagesFile, 'utf8').split('\n').filter(Boolean) : undefined,
       kept: existsSync(join(dir, '.ci/kept')),
       tmpLeft: readdirSync(join(top, 'tmp')),
+      records: Object.fromEntries(readdirSync(join(dir, '.ci')).filter(f => f.endsWith('.json')).map(f => [f, readFileSync(join(dir, '.ci', f), 'utf8')])),
     }
   } finally {
     rmSync(top, { recursive: true, force: true })
@@ -703,7 +720,7 @@ test('ci.sh with no part named, and with SKYGGN_CI_PART=all, writes the build pa
     const r = partRun(part)
     assert.equal(r.code, 0, r.out)
     assert.deepEqual(r.stages, [...BUILD_LINES, ...COMMIT_LINES], `part ${part}`)
-    assert.deepEqual(r.claudeCalls, ['claude --version', 'claude plugin validate .claude-plugin/plugin.json', 'claude plugin validate --json .claude-plugin/marketplace.json', 'claude plugin validate --json .claude-plugin/plugin.json', 'claude --version', 'claude plugin test .'], `part ${part}`)
+    assert.deepEqual(r.claudeCalls, ['claude --version', 'claude plugin validate mod/.claude-plugin/plugin.json', 'claude plugin validate .claude-plugin/plugin.json', 'claude plugin validate --json .claude-plugin/marketplace.json', 'claude plugin validate --json mod/.claude-plugin/plugin.json', 'claude --version', 'claude plugin test .'], `part ${part}`)
     assert.deepEqual(r.nodeCalls, [...BUILD_NODE, 'node scripts/go-check.mjs', 'node --test scripts/specs/a.spec.mjs', 'node scripts/ci-summary.mjs'], `part ${part}`)
     assert.deepEqual(r.tmpLeft, [])
   }
@@ -754,6 +771,23 @@ test('the build part writes go and the script specs as skipped, naming why, and 
   assert.ok(CI_SH.includes('if [ "$PART" = build ]; then'))
   const planted = partRun('build', { 'scripts/ci.sh': CI_SH.replace('if [ "$PART" = build ]; then', 'if false; then') })
   assert.deepEqual(planted.stages.slice(-2), COMMIT_LINES)
+})
+
+test('with SKYGGN_SKIP_TERMINAL=1 the build part leaves each real-engine check\'s record, skipped with why, and runs none of them', () => {
+  const r = partRun('build', {}, { SKYGGN_SKIP_TERMINAL: '1' })
+  assert.equal(r.code, 0, r.out)
+  const why = 'left out with SKYGGN_SKIP_TERMINAL=1'
+  for (const f of ['terminal.json', 'background.json', 'workflows.json', 'backdrop.json', 'install.json', 'grafana.json']) {
+    assert.deepEqual(JSON.parse(r.records[f] ?? 'null'), { status: 'skipped', why }, f)
+  }
+  assert.deepEqual(JSON.parse(r.records['agents.json']), { missing: why, proofs: {} })
+  for (const c of ['terminal', 'background', 'agent', 'workflow', 'backdrop', 'install', 'grafana']) assert.ok(!r.nodeCalls.includes(`node scripts/${c}-check.mjs`), c)
+  // planted: the install check's skip record gone
+  const sessions = readFileSync(join(HERE, '../../scripts/ci/sessions.sh'), 'utf8')
+  const line = `  printf '{"status":"skipped","why":"${why}"}' > .ci/install.json\n`
+  assert.ok(sessions.includes(line))
+  const planted = partRun('build', { 'scripts/ci/sessions.sh': sessions.replace(line, '') }, { SKYGGN_SKIP_TERMINAL: '1' })
+  assert.equal(planted.records['install.json'], undefined)
 })
 
 test('ci.sh refuses a part it does not know, in one line, before it touches .ci or runs anything', () => {

@@ -12,13 +12,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const TSC = join(ROOT, 'node_modules/.bin/tsc')
 const ENGINE = join(ROOT, '.claude-plugin/types/tsconfig.json')
 // Without these the type-check itself fails in CI, and says so: a skip here hides nothing.
-const skip = !existsSync(TSC) ? 'run npm install first' : !existsSync(ENGINE) ? 'no engine types yet: load the mod once' : false
+const skip = !existsSync(TSC) ? 'run npm install first' : !existsSync(ENGINE) ? 'no engine types yet: load the repository root once, so its .claude-plugin/types is laid' : false
 
 // Type-checks a copy of the mod's source after `edit` changed one file of it.
 function check(file, edit) {
   const copy = mkdtempSync(join(tmpdir(), 'skyggn-types-'))
   try {
-    for (const dir of ['hooks', 'types']) cpSync(join(ROOT, dir), join(copy, dir), { recursive: true })
+    for (const dir of ['hooks', 'types']) cpSync(join(ROOT, 'mod', dir), join(copy, dir), { recursive: true })
     writeFileSync(join(copy, 'tsconfig.json'), JSON.stringify({ extends: ENGINE, include: ['hooks', 'types'] }))
     const source = readFileSync(join(copy, file), 'utf8')
     assert.notEqual(edit(source), source, `the edit changed nothing in ${file}`)
@@ -106,7 +106,7 @@ for (const name of ['backdrop-set.test.tsx', 'backdrop-steps.test.tsx', 'off-the
   // from the mod and the harness; every import on one line, and none made while it runs; no export from anywhere.
   const imports = file.match(/^import\b.*$/gm) ?? []
   assert.ok(imports.length >= 2)
-  assert.deepEqual(imports.filter(line => !/ from '(?:claude-code\/testing|\.\.\/hooks\/[\w/.-]+|\.\/harness)'$/.test(line)), [])
+  assert.deepEqual(imports.filter(line => !/ from '(?:claude-code\/testing|\.\.\/mod\/hooks\/[\w/.-]+|\.\/harness)'$/.test(line)), [])
   assert.deepEqual(imports.filter(line => line.endsWith("from 'claude-code/testing'") && !/^import \{ (?:expect|mock|test)(?:, (?:expect|mock|test))* \} from/.test(line)), [])
   assert.deepEqual(imports.filter(line => /^import type\b/.test(line) && / from 'claude-code\/testing'$/.test(line)), [])
   assert.doesNotMatch(file, /\b(?:require|import)\s*\(/)

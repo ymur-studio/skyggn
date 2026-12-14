@@ -37,7 +37,7 @@ if [ "\${SKYGGN_CI_PART-}" = build ]; then v="$("$SKYGGN_CLAUDE" --version | cut
 case " \${STUB_EARLY-} " in *" $v "*) exit 2 ;; esac
 case " \${STUB_DEAF-} " in *" $v "*) trap '' INT TERM HUP ;; esac
 has=''
-for f in untracked.txt ignored.txt deleted.txt kept.txt .git .ci/kept node_modules .claude-plugin/types; do
+for f in untracked.txt ignored.txt deleted.txt kept.txt .git .ci/kept node_modules .claude-plugin/types mod/.claude-plugin/types mod/tsconfig.json; do
   if [ -e "$f" ] || [ -L "$f" ]; then has="$has$f,"; fi
 done
 # one write a run, so the lines of builds run at once never mix
@@ -149,10 +149,13 @@ function madeUp({ driver, git = false, systemd = 'stub', real = false, texts = {
   writeFileSync(join(dir, 'scripts/ci/lib.sh'), texts['scripts/ci/lib.sh'] ?? read('scripts/ci/lib.sh'))
   if (real) {
     for (const p of PARTS) writeFileSync(join(dir, `scripts/ci/${p}.sh`), texts[`scripts/ci/${p}.sh`] ?? read(`scripts/ci/${p}.sh`))
-    for (const d of ['hooks', 'types', 'tests']) mkdirSync(join(dir, d))
-    for (const f of ['tsconfig.json', 'package.json', 'hooks/register.tsx', 'types/index.d.ts', 'tests/a.test.tsx', 'tests/allowed-calls.txt', 'tests/allowed-hooks.txt']) writeFileSync(join(dir, f), '')
+    for (const d of ['mod', 'mod/hooks', 'mod/types', 'tests']) mkdirSync(join(dir, d))
+    for (const f of ['tsconfig.json', 'package.json', 'mod/hooks/register.tsx', 'mod/types/index.d.ts', 'tests/a.test.tsx', 'tests/allowed-calls.txt', 'tests/allowed-hooks.txt']) writeFileSync(join(dir, f), '')
   }
   writeFileSync(join(dir, '.claude-plugin/types/version'), 'old\n')
+  // what a session writes in mod/ when it loads mod/ alone, which no copy holds
+  mkdirSync(join(dir, 'mod/.claude-plugin/types'), { recursive: true })
+  for (const f of ['mod/.claude-plugin/types/version', 'mod/tsconfig.json']) writeFileSync(join(dir, f), '')
   for (const f of ['.ci/kept', 'node_modules/kept', 'kept.txt', 'untracked.txt', 'ignored.txt', 'deleted.txt']) writeFileSync(join(dir, f), '')
   const bins = {
     claude: claude('2.1.318'), free: FREE,
@@ -174,7 +177,7 @@ function madeUp({ driver, git = false, systemd = 'stub', real = false, texts = {
   if (git) {
     const genv = { PATH: process.env.PATH, HOME: join(top, 'home'), GIT_CONFIG_NOSYSTEM: '1' }
     const g = (...a) => assert.equal(spawnSync('git', a, { cwd: dir, env: genv, encoding: 'utf8' }).status, 0, a.join(' '))
-    writeFileSync(join(dir, '.gitignore'), 'node_modules\n.ci/\n.claude-plugin/types/\nignored.txt\n')
+    writeFileSync(join(dir, '.gitignore'), 'node_modules\n.ci/\n.claude-plugin/types/\nmod/.claude-plugin/types/\nmod/tsconfig.json\nignored.txt\n')
     g('init', '-q')
     g('add', '.gitignore', 'scripts', 'kept.txt', 'deleted.txt')
     rmSync(join(dir, 'deleted.txt'))
@@ -435,7 +438,7 @@ test('a process left behind that ignores TERM is killed once TERM has had its ti
   assert.deepEqual(planted, p.pids)
 })
 
-test('a git checkout is copied as a commit would hold it, with the uncommitted work; another folder without .git, .ci, node_modules and the types', LONG, () => {
+test('a git checkout is copied as a commit would hold it, with the uncommitted work; another folder without .git, .ci, node_modules, the types and mod/\'s tsconfig.json', LONG, () => {
   const r = driverRun(['builds/2.1.318'], { git: true })
   assert.equal(r.code, 0, r.out)
   const [b] = builds(r)
@@ -451,6 +454,11 @@ test('a git checkout is copied as a commit would hold it, with the uncommitted w
   const listed = 'git ls-files -z --cached --others --exclude-standard'
   assert.ok(driver.includes(listed))
   assert.equal(builds(driverRun(['builds/2.1.318'], { git: true, driver: driver.replace(listed, 'git ls-files -z --cached') }))[0].has, 'kept.txt,node_modules,')
+  // planted: the other folder's copy keeps the types and the tsconfig.json a session wrote in mod/ when the driver
+  // does not remove them
+  const rm = 'rm -rf "$to/.claude-plugin/types" "$to/mod/.claude-plugin/types" "$to/mod/tsconfig.json"'
+  assert.equal(driver.split(rm).length, 2)
+  assert.equal(builds(driverRun(['builds/2.1.318'], { driver: driver.replace(rm, 'rm -rf "$to/.claude-plugin/types"') }))[0].has, 'untracked.txt,ignored.txt,deleted.txt,kept.txt,node_modules,mod/.claude-plugin/types,mod/tsconfig.json,')
 })
 
 test('with no build named: the claude on the PATH, and the newest Desktop build by version when its version differs', LONG, () => {

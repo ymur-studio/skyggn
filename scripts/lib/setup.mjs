@@ -164,11 +164,15 @@ export function settingsFacts({ file, shown, env, home, root, read, real, manife
   // unless the settings turn a clone off (enabledPlugins), which setup leaves as it is
   const { installed, cloneOff } = copiesOf(data)
   Object.assign(facts, { installed, cloneOff })
+  // `own`: this clone's own plugin folder, mod/, which setup replaces with this folder, the clone's root
+  const modAt = real(join(here, 'mod'))
   const entries = String(value ?? '').split(delimiter).filter(Boolean).map(raw => {
     const path = raw === '~' ? home : raw.startsWith('~/') ? join(home, raw.slice(2)) : resolve(raw)
     const at = real(path)
     const m = at && at !== here ? manifest(at) : null
-    return { raw, path, here: at === here, skyggn: m?.name === 'skyggn' ? { version: typeof m.version === 'string' ? m.version : 'version unknown' } : null }
+    const skyggn = m?.name === 'skyggn' ? { version: typeof m.version === 'string' ? m.version : 'version unknown' } : null
+    const own = Boolean(at && modAt && at === modAt && skyggn)
+    return { raw, path, here: at === here, own, skyggn: own ? null : skyggn }
   })
   return { ...facts, value, entries }
 }
@@ -176,8 +180,9 @@ export function settingsFacts({ file, shown, env, home, root, read, real, manife
 // What step 1 says where skyggn installed by name is on: this folder takes its place.
 export const INSTEAD_LINE = `this folder takes the place of skyggn installed by name (${INSTALLED_ID}), whose options and saved picks stay with it`
 
-// Step 1's choice: `{ skip }`, `{ refuse, fatal }` or `{ ask, value, force, lines, no, other }`
-// (`no` the line after a no, `other` the other skyggn a no leaves named); a skip or an ask has `off`
+// Step 1's choice: `{ skip }`, `{ refuse, fatal }` or `{ ask, value, force, lines, no, other, own }`
+// (`no` the line after a no, `other` the other skyggn a no leaves named, `own` true where a no leaves
+// this clone's own mod/ named, which loads); a skip or an ask has `off`
 // too where the settings turn a clone off, the line that says this folder does not load. Every
 // refusal of this step stops setup: a mod that does not load, or a file setup must not write, is the
 // first thing to fix. A folder on the Windows side is written only when asked: --yes refuses it.
@@ -195,13 +200,23 @@ export function settingsStep(s, flags, root) {
   if (others.length) {
     const first = others[0]
     if (flags.yes) return { refuse: `${s.shown} names another skyggn, ${first.raw}: setup in a terminal replaces it, or edit the file`, fatal: true }
-    // the other skyggns go, every other folder stays, and this one takes the first one's place
-    const kept = s.entries.flatMap(e => (e === first ? [root] : e.skyggn ? [] : [e.raw]))
+    // the other skyggns and this clone's own mod/ go, every other folder stays, and this one takes the first one's place
+    const kept = s.entries.flatMap(e => (e === first ? [root] : e.skyggn || e.own ? [] : [e.raw]))
     const value = kept.join(delimiter)
     const other = `${first.raw} (${first.skyggn.version})`
     return {
       ask: `replace ${other} with this folder? [y/N] `, value, force: true, lines: [`${s.shown}: ${KEY_NAME} = ${value}`, ...instead],
       no: `nothing written: ${s.shown} still names ${other}, and Claude Code loads one copy at a time; setup again asks again`, other, ...off,
+    }
+  }
+  // this clone's own mod/ loads the same mod: this folder, the clone's root, takes its place, under --yes too
+  const own = s.entries.find(e => e.own)
+  if (own) {
+    const value = s.entries.flatMap(e => (e === own ? [root] : e.own ? [] : [e.raw])).join(delimiter)
+    return {
+      ask: `replace ${own.raw}, this clone's own plugin folder, with this folder? [y/N] `, value, force: true,
+      lines: [`${s.shown}: ${KEY_NAME} = ${value}`, ...instead],
+      no: `nothing written: ${s.shown} still names ${own.raw}, this clone's own plugin folder, which loads; setup again asks again`, own: true, ...off,
     }
   }
   const no = 'nothing written: setup again asks again, or add it by hand (docs/runbook.md, 2)'
@@ -534,7 +549,7 @@ export async function runSetup(io) {
       if (go === null) return halt(STEP.settings)
       if (!go) {
         say(s.no)
-        Object.assign(left, s.other ? { mod: 'other', other: s.other } : facts1?.installed ? { mod: 'installed' } : { mod: 'not written' })
+        Object.assign(left, s.other ? { mod: 'other', other: s.other } : s.own ? {} : facts1?.installed ? { mod: 'installed' } : { mod: 'not written' })
       } else {
         let done
         try {

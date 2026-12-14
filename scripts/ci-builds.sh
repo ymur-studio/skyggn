@@ -321,7 +321,8 @@ trap 'stop_all 143' TERM
 trap 'stop_all 129' HUP
 
 # A copy of the mod: in a git checkout, what a commit would hold plus the uncommitted work;
-# otherwise the folder without .git, .ci, node_modules and the engine's types. node_modules is a link.
+# otherwise the folder without .git, .ci, node_modules, the engine's types and the tsconfig.json a session
+# writes in mod/ when it loads mod/ alone. node_modules is a link.
 copy_tree() {
   local to="$1" e top=''
   mkdir -p "$to"
@@ -338,7 +339,7 @@ copy_tree() {
       case "$e" in .git | .ci | node_modules) continue ;; esac
       cp -a "$e" "$to/"
     done
-    rm -rf "$to/.claude-plugin/types"
+    rm -rf "$to/.claude-plugin/types" "$to/mod/.claude-plugin/types" "$to/mod/tsconfig.json"
   fi
   if [ -e node_modules ]; then ln -s "$TREE/node_modules" "$to/node_modules"; fi
   [ -f "$to/scripts/ci.sh" ]

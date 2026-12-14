@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -38,10 +38,10 @@ const TOOLS = ['bash', 'sh', 'dirname', 'basename', 'mkdir', 'mktemp', 'ls', 'cp
 function setUp({ systemdRun = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-run-tests-spec-'))
   const mod = join(dir, 'mod')
-  for (const d of ['.claude-plugin', 'hooks', 'types', 'tests/snapshots', 'tests/terminal']) mkdirSync(join(mod, d), { recursive: true })
+  for (const d of ['.claude-plugin', 'mod/hooks', 'mod/types', 'tests/snapshots', 'tests/terminal']) mkdirSync(join(mod, d), { recursive: true })
   writeFileSync(join(mod, '.claude-plugin', 'plugin.json'), '{}')
-  writeFileSync(join(mod, 'hooks', 'register.tsx'), '')
-  writeFileSync(join(mod, 'types', 'index.d.ts'), '')
+  writeFileSync(join(mod, 'mod', 'hooks', 'register.tsx'), '')
+  writeFileSync(join(mod, 'mod', 'types', 'index.d.ts'), '')
   for (const f of ['tsconfig.json', 'package.json']) writeFileSync(join(mod, f), '{}')
   for (const f of ['harness.tsx', 'picture-layers.ts', 'allowed-calls.txt', 'allowed-hooks.txt', 'snapshots/trees.ts', 'terminal/x.txt']) writeFileSync(join(mod, 'tests', f), '')
   writeFileSync(join(mod, 'tests', 'alpha.test.tsx'), '// counts 3 0\n')
@@ -85,6 +85,25 @@ test('a test file that is not there is refused before anything runs', () => {
     const noMod = s.run([], { SRC: join(s.dir, 'nowhere') })
     assert.equal(noMod.status, 2)
     assert.match(noMod.stderr, /^no mod at .*nowhere: SRC names/)
+    // the same mod in the old layout, hooks/ and types/ at its top and no mod/, is no mod either
+    const old = join(s.dir, 'old')
+    cpSync(s.mod, old, { recursive: true })
+    renameSync(join(old, 'mod', 'hooks'), join(old, 'hooks'))
+    renameSync(join(old, 'mod', 'types'), join(old, 'types'))
+    rmSync(join(old, 'mod'), { recursive: true })
+    const oldMod = s.run(['alpha.test.tsx'], { SRC: old, WORK: join(s.dir, 'work') })
+    assert.equal(oldMod.status, 2)
+    assert.equal(oldMod.stderr, `no mod at ${old}: SRC names the folder that holds mod/hooks/ and .claude-plugin/\n`)
+    assert.equal(oldMod.log, '')
+    // and so is one whose mod/ holds no hooks/
+    mkdirSync(join(old, 'mod', 'types'), { recursive: true })
+    const noHooks = s.run(['alpha.test.tsx'], { SRC: old, WORK: join(s.dir, 'work') })
+    assert.equal(noHooks.status, 2)
+    assert.equal(noHooks.stderr, oldMod.stderr)
+    assert.equal(noHooks.log, '')
+    // the mod it was made from runs
+    const twin = s.run(['alpha.test.tsx'], { WORK: join(s.dir, 'work') })
+    assert.equal(twin.status, 0, twin.stderr)
   } finally {
     s.done()
   }
@@ -136,16 +155,41 @@ test('each file runs alone in a copy of the mod with a throwaway config, and the
     const seen = Object.fromEntries(r.log.split('\n').filter(l => !l.startsWith('systemd-run')).filter(Boolean).map(l => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]))
     assert.equal(seen.cwd, join(work, 'run', 'alpha'))
     assert.equal(seen.args, 'plugin test .')
-    assert.deepEqual(seen.top.trim().split(' ').sort(), ['.claude-plugin', 'hooks', 'package.json', 'tests', 'tsconfig.json', 'types'])
+    assert.deepEqual(seen.top.trim().split(' ').sort(), ['.claude-plugin', 'mod', 'package.json', 'tests', 'tsconfig.json'])
     assert.deepEqual(seen.tests.trim().split(' ').sort(), ['allowed-calls.txt', 'allowed-hooks.txt', 'alpha.test.tsx', 'harness.tsx', 'picture-layers.ts', 'snapshots', 'terminal'])
     assert.ok(seen.config.startsWith(join(work, 'cfg') + '/'), seen.config)
-    // nothing is left of the copy or the config; the log stays
-    assert.deepEqual(readdirSync(join(work, 'run')), [])
-    assert.deepEqual(readdirSync(join(work, 'cfg')), [])
+    // nothing is left of the copy or the config; the log stays (what the runner said on stderr is named, so a copy left
+    // behind says why rm did not take it)
+    assert.deepEqual(readdirSync(join(work, 'run')), [], r.stderr)
+    assert.deepEqual(readdirSync(join(work, 'cfg')), [], r.stderr)
     assert.match(readFileSync(join(work, 'logs', 'alpha.test.tsx.log'), 'utf8'), /3 pass/)
     assert.equal(r.stdout, `alpha.test.tsx exit=0 pass=3 fail=0\nTOTAL pass=3 fail=0\nlogs: ${join(work, 'logs')}\n`)
   } finally {
     s.done()
+  }
+})
+
+test('a copy it cannot remove stops the run at once with 2, naming the folder, whether rm fails or is not there', () => {
+  for (const how of ['fails', 'gone']) {
+    const s = setUp()
+    try {
+      const rm = join(s.dir, 'bin', 'rm')
+      rmSync(rm)
+      if (how === 'fails') {
+        writeFileSync(rm, '#!/bin/sh\necho "rm: cannot remove: Device or resource busy" >&2\nexit 1\n')
+        chmodSync(rm, 0o755)
+      }
+      const work = join(s.dir, 'work')
+      const r = s.run(['alpha.test.tsx', 'beta.test.tsx'], { WORK: work })
+      assert.equal(r.status, 2, `${how}: ${r.stderr}`)
+      assert.match(r.stderr, how === 'fails' ? /^rm: cannot remove: Device or resource busy\n/ : /rm: command not found\n/, how)
+      assert.ok(r.stderr.endsWith(`cannot remove ${join(work, 'run', 'alpha')}: it is left behind, so the run stops here\n`), `${how}: ${r.stderr}`)
+      // the file ran and was counted; the next one did not run, and no TOTAL line reads as a whole run
+      assert.equal(r.stdout, 'alpha.test.tsx exit=0 pass=3 fail=0\n', how)
+      assert.ok(existsSync(join(work, 'run', 'alpha')), how)
+    } finally {
+      s.done()
+    }
   }
 })
 

@@ -5,9 +5,9 @@
 // agents and their second tries cut short with nothing started again.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { clearable } from '../hooks/register'
-import { readTree } from '../hooks/scenarios'
-import type { Card, Run } from '../types'
+import { clearable } from '../mod/hooks/register'
+import { readTree } from '../mod/hooks/scenarios'
+import type { Card, Run } from '../mod/types'
 import { keyed, laid } from './harness'
 import { paneLayers } from './picture-layers'
 

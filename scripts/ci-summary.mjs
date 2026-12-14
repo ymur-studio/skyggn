@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { STEPS, surfacesOf } from '../hooks/scenarios.ts'
+import { STEPS, surfacesOf } from '../mod/hooks/scenarios.ts'
 import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
 
 const args = process.argv.slice(2)
@@ -58,6 +58,8 @@ const workflows = json('workflows.json', { status: 'failed', why: 'did not run' 
 stages.push({ name: 'workflows on the real engine', status: workflows.status, why: workflows.why })
 const backdrop = json('backdrop.json', { status: 'failed', why: 'did not run' })
 stages.push({ name: 'backdrop on the real engine', status: backdrop.status, why: backdrop.why })
+const install = json('install.json', { status: 'failed', why: 'did not run' })
+stages.push({ name: 'install by name on the real engine', status: install.status, why: install.why })
 const grafana = json('grafana.json', { status: 'failed', why: 'did not run' })
 stages.push({ name: 'grafana on the real engine', status: grafana.status, why: grafana.why })
 const alloy = json('grafana-alloy.json', { status: 'failed', why: 'did not run' })

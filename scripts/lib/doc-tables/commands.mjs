@@ -1,5 +1,5 @@
 // The block `commands`: the mod's commands, one item a line of what `/skyggn help` prints, from HELP in
-// hooks/register.tsx, read as source text (the file is TypeScript the engine loads, not one node imports).
+// mod/hooks/register.tsx, read as source text (the file is TypeScript the engine loads, not one node imports).
 //
 //   read(root)   { help: [{ command, does }], helpOf }: HELP's lines but the version, and the command
 //                whose `help` word prints them
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const name = 'commands'
-export const SOURCE = join('hooks', 'register.tsx')
+export const SOURCE = join('mod', 'hooks', 'register.tsx')
 
 // HELP's lines as the source writes them, each a quoted string; the version line, a template that
 // begins `skyggn ${`, is left out. A line this cannot read throws, naming it.

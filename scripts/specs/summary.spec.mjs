@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { readdirSync, readFileSync } from 'node:fs'
 
-import { STEPS, VERSION } from '../../hooks/scenarios.ts'
+import { STEPS, VERSION } from '../../mod/hooks/scenarios.ts'
 import { agentsStage, classifySteps, parseTestLog, summarize } from '../lib/summary.mjs'
 
 const surfaces = s => s.surfaces ?? ['terminal', 'desktop']
@@ -111,14 +111,14 @@ test('package.json and its lock give the manifest\'s version', () => {
 test('the manifest says which hosts an http otlpEndpoint may name, the ones the mod takes, as a URL parser reads the host', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
   assert.match(manifest.userConfig.otlpEndpoint.description, / An https address may name any host; an http one only a host that a URL parser reads as 127\.0\.0\.1, localhost or \[::1\]\. /)
-  const code = readFileSync(new URL('../../hooks/export.ts', import.meta.url), 'utf8')
+  const code = readFileSync(new URL('../../mod/hooks/export.ts', import.meta.url), 'utf8')
   assert.match(code, /^const LOOPBACK = \['127\.0\.0\.1', 'localhost', '\[::1\]'\]$/m)
   assert.match(code, /^ {2}if \(url\.protocol === 'http:' && !LOOPBACK\.includes\(url\.hostname\)\) return ''$/m)
 })
 
 test('each address option\'s manifest line names the forms the mod refuses, a backslash and an @ in the path, and how a name or password writes them', async () => {
   const manifest = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
-  const { endpointOf, grafanaOf } = await import('../../hooks/export.ts')
+  const { endpointOf, grafanaOf } = await import('../../mod/hooks/export.ts')
   for (const [name, judge] of [['otlpEndpoint', endpointOf], ['grafanaUrl', grafanaOf]]) {
     assert.match(manifest.userConfig[name].description, / an address holding a \\, or an @ in its path[,:] .*write \/ \\ @ in a name or password as %2F %5C %40\.$/i, name)
     for (const refused of ['https://u:a/b@h.example', 'https://u:a\\b@h.example', 'https://h.example/a@b', 'https://h.example/a\\b']) assert.equal(judge(refused), '', `${name} ${refused}`)

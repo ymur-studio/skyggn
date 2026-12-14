@@ -224,16 +224,24 @@ export const GCX_VIEW = {
   diagnostics: { telemetry: 'disabled' },
   credentials: { keychain: 'off' },
 }
+// The same for a stack signed in through the browser, as gcx 1.9.1's login keeps it: auth-method
+// oauth, both sign-in fields redacted, the address gcx's sign-in goes through, and no token.
+export const GCX_VIEW_BROWSER = {
+  ...GCX_VIEW,
+  stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'oauth', 'oauth-token': '**REDACTED**', 'oauth-refresh-token': '**REDACTED**', 'proxy-endpoint': 'https://made-up-assistant.grafana.net' } } },
+}
 // The user file gcx writes when a config command finds no layer: 61 bytes, mode 600.
 export const GCX_FIRST_FILE = 'version: 1\ncontexts:\n  default: {}\ncurrent-context: default\n'
 
 // A `gcx`, answering as gcx 1.9.1 does:
 // - `--version`: its version line;
 // - `config path -o json`: the layers it reads, each as gcx types it: GCX_CONFIG alone (explicit)
-//   when set; else `.gcx.yaml` in its working folder (local), the user file under XDG_CONFIG_HOME or
-//   ~/.config (user), the system files under each of XDG_CONFIG_DIRS or /etc/xdg (system);
+//   when set; else `.gcx.yaml` in its working folder (local), the user file in gcx's order, the
+//   first found of ~/.config/gcx/config.yaml and XDG_CONFIG_HOME's gcx/config.yaml (user), the
+//   system files under each of XDG_CONFIG_DIRS or /etc/xdg (system);
 // - `config view -o json`: `view`; `config current-context`: the view's current context;
-// - any config command that finds no layer first writes the user file, as the real one does.
+// - any config command that finds no layer first writes the user file in ~/.config/gcx, as the
+//   real one does.
 // `mode`: ok, fail (exit 1), stderr (exit 1 naming the view's server and current context, as a
 // failing gcx may), or one of HANGS; `modes` may give one of those to a single call, keyed by its
 // words ('--version', 'config path', 'config view').
@@ -246,7 +254,8 @@ const view = ${JSON.stringify(view)}
 const key = args[0] === '--version' ? '--version' : args.slice(0, 2).join(' ')
 const mode = ${JSON.stringify(modes)}[key] ?? ${JSON.stringify(mode)}
 const there = f => { try { return fs.statSync(f).isFile() } catch { return false } }
-const userFile = path.join(e.XDG_CONFIG_HOME || path.join(e.HOME || '/nonexistent', '.config'), 'gcx', 'config.yaml')
+const homeFile = path.join(e.HOME || '/nonexistent', '.config', 'gcx', 'config.yaml')
+const userFile = [homeFile, ...(e.XDG_CONFIG_HOME ? [path.join(e.XDG_CONFIG_HOME, 'gcx', 'config.yaml')] : [])].find(there) ?? homeFile
 const layers = () => {
   if (e.GCX_CONFIG) return there(e.GCX_CONFIG) ? [{ path: e.GCX_CONFIG, type: 'explicit', priority: 0 }] : []
   const out = []

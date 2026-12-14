@@ -32,11 +32,10 @@ export const says = () => [
   { file: RUNBOOK, says: '### Once for each Cloud stack', why: 'the dashboards: once for each Cloud stack, not each machine' },
   { file: RUNBOOK, says: "from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards", why: 'updating: the dashboards pushed again to each Cloud stack that has them' },
   { file: RUNBOOK, says: 'and names `cloud push` for the dashboards in Grafana Cloud (section 6, step 7), which it never runs.', why: "setup's step 4, or Alloy alone's last lines: it names cloud push and never runs it" },
-  { file: RUNBOOK, says: 'then run `node scripts/grafana.mjs cloud push` in your own terminal.', why: 'step 7: cloud push needs a terminal of your own, and refuses without one' },
-  { file: RUNBOOK, says: '`cloud push` takes gcx\'s only context with a stack; with several, name one: `cloud push <context>`.', why: 'cloud push with no name: gcx\'s only stack, never its current one (pickContext)' },
-  { file: RUNBOOK, says: 'The first time on this machine for a context, it lists the stack\'s data sources', why: 'cloud push: the picks are asked on a machine with no target file for that context, not once for each stack' },
-  { file: RUNBOOK, says: "Where a menu has several, the stack's own, `grafanacloud-<stack>-prom` (`-logs`, `-traces`), comes first, and Enter takes it.", why: "cloud push: Grafana Cloud's own form listed first (pickSources), so Enter takes it" },
-  { file: RUNBOOK, says: 'with `y`; a no pushes nothing.', why: 'cloud push: a no at the question pushes nothing (exit 0)' },
+  { file: RUNBOOK, says: 'then run `node scripts/grafana.mjs cloud push` in your own terminal', why: 'step 7: cloud push needs a terminal of your own, and refuses without one' },
+  { file: RUNBOOK, says: "The first time, it asks your stack's address, `https://<stack>.grafana.net`, not shown as you type.", why: "step 7: the guided sign-in's first question, the address asked unseen (askHidden)" },
+  { file: RUNBOOK, says: "At `start gcx's sign-in? [y/N]`, type `y`, not the token.", why: "step 7: the yes before gcx's own sign-in, whose own prompt takes the token; a token pasted at the yes is refused (signIn)" },
+  { file: RUNBOOK, says: "Where a data source menu has several, Enter takes your stack's own.", why: "cloud push: Grafana Cloud's own form listed first (pickSources), so Enter takes it" },
   { file: RUNBOOK, says: 'The dashboards need nothing from this machine once another pushed them (step 7).', why: 'machine two: the dashboards are the Cloud stack\'s, pushed once from any one machine' },
   { file: RUNBOOK, says: 'is lost; the same holds whenever Windows stops its Linux side.', why: 'Alloy alone down once Windows stops its Linux side' },
   { file: RUNBOOK, says: "Setup writes the settings of that Claude Code, in the Linux home; the Desktop app on Windows reads the Windows side's settings, which setup does not write.", why: 'Windows: setup writes the Linux side\'s settings alone' },
@@ -44,7 +43,8 @@ export const says = () => [
   { file: RUNBOOK, says: "it shows the line and asks `write it? [y/N]`, and its first write keeps a copy beside the file, `settings.json.before-skyggn-setup`.", why: "setup asks before it writes the settings, and keeps a copy (COPY_SUFFIX)" },
   { file: RUNBOOK, says: "asks `write these? [y/N]` (answer `y`), and at its first write keeps a copy beside the file, `settings.json.before-skyggn-grafana`.", why: 'start asks before it writes the settings, and keeps a copy (copyOf)' },
   { file: RUNBOOK, says: "Open it: there is no login, and only this machine can reach it.", why: 'Grafana on 127.0.0.1 with no login' },
-  { file: RUNBOOK, says: "Each update fetches the developer packages from npm again, [with their install scripts off](https://code.claude.com/docs/en/plugins/loading#limits-on-the-dependency-install); the mod loads none of them", why: 'what an update of the install by name reaches, its install scripts off as Claude Code\'s page on loading says, linked on those words' },
+  { file: RUNBOOK, says: "Each update copies the new `mod` folder alone and fetches nothing from npm", why: "what an update of the install by name reaches: mod/ alone, and no npm (the README says why; plugin-folder.spec.mjs holds mod/)" },
+  { file: RUNBOOK, says: "From a clone, doctor's `mod` line ends with `move this folder's hooks/ out of it` when a `hooks/hooks.json` at the clone's top names a hooks module beside `mod/hooks/hooks.json`: where the settings name the clone, Claude Code loads neither.", why: "a hooks/hooks.json left at a clone's top: doctor's leftover line, its end quoted (quoted holds it to doctor.mjs; doctor.spec.mjs holds when it shows)" },
   { file: RUNBOOK, says: "Doctor prints none of the remote's address, id, label or token, nor a gcx server or context; it opens neither the token file nor gcx's config files, and changes none of skyggn's, Claude Code's or gcx's files.", why: "what doctor prints, opens and changes (doctor.mjs's head)" },
   { file: RUNBOOK, says: "It asks Docker's daemon (this machine's unless `DOCKER_HOST` or the Docker context points elsewhere) and the stack on 127.0.0.1, runs `claude` and gcx here, gcx with its telemetry off, and never asks the remote.", why: "what doctor asks, and the remote never (cleanGcxEnv's GCX_TELEMETRY)" },
   { file: RUNBOOK, says: "deletes the stack's volumes, and those of every clone run under the same compose project name.", why: 'the take-down: down -v reaches every clone under one compose project' },
@@ -54,11 +54,14 @@ export const says = () => [
 // plant each back, in the file it was in.
 export const notSaid = [
   { re: /names the one in force on its `Setting sources` line/, why: "/status naming the source of every env key" },
+  { re: /\b(?:otherwise|each time)\b[^.;]*\bprints the three (?:gcx )?lines\b/i, why: "cloud push's lines by hand said wider than where gcx has no stack: a context with a stack is pushed, with no lines by hand (pushFlow)" },
   { re: /\bstays? loaded\b/i, why: "setup's no as keeping the other copy loaded, which it does not see" },
   { re: /\b(?:loaded|loads?) (?:in (?:its|this folder's) place|another (?:copy of )?skyggn)\b|\b(?:another (?:copy|skyggn)|the other copy)\b[^.;:]*\b(?:is|are|still|remains?|left) loaded\b|\b(?:another (?:copy(?: of skyggn)?|skyggn)|the other copy) (?:still )?loaded\b|\b(?:is|are|still|remains?|left) loaded\b[^.;:]*\b(?:another (?:copy|skyggn)|the other copy)\b/i, why: "another copy as loaded, where setup and doctor say the settings name it" },
 ]
 export const notSaidBack = [
   [RUNBOOK, '`/status` in Claude Code names the one in force on its `Setting sources` line'],
+  [RUNBOOK, "Where gcx has no stack yet and nothing in its file, `cloud push` starts gcx's own sign-in, and gcx asks for the token itself; otherwise it prints the three gcx lines to run by hand."],
+  ['docs/grafana.md', 'Nor where a context is named on its command line. Each time it prints the three lines by hand and stops.'],
   [RUNBOOK, "A no keeps the other copy, and setup says it stays loaded."],
   [RUNBOOK, "the mod not loaded, another copy loaded in its place, or no Claude Code here yet."],
   [RUNBOOK, "`one copy at a time`: another skyggn is loaded there"],
@@ -70,6 +73,7 @@ export const notSaidBack = [
 // The pointers in words to this page: the file a pointer is in, words of its line, the file it points at and words that
 // file must hold (a heading where it names one).
 export const pointers = [
+  { file: 'scripts/lib/doc-tables/reach-levels.mjs', near: '[The runbook, section 9](docs/runbook.md#9-taking-it-down)', to: RUNBOOK, holds: '## 9. Taking it down' },
   { file: 'CLAUDE.md', near: '`docs/runbook.md` takes a person through it', to: RUNBOOK, holds: '## 2. Install the mod' },
   { file: 'scripts/lib/grafana.mjs', near: 'and one on the Windows side reads its own (docs/runbook.md, 1)', to: RUNBOOK, holds: 'Where doctor\'s `claude` line says `none in the Linux side`, install Claude Code in the Linux side' },
   { file: 'scripts/lib/setup.mjs', near: 'or add it by hand (docs/runbook.md, 2)', to: RUNBOOK, holds: '## 2. Install the mod' },
@@ -99,7 +103,7 @@ export const CLOUD = { heading: /^## \d+\. A remote: Grafana Cloud$/, step: 'sen
 export const PUSH_STEP = {
   step: /^7\. Put the \w+ dashboards into your Grafana Cloud stack/,
   want: [
-    '](grafana.md#the-dashboards-in-grafana-cloud)', '`node scripts/grafana.mjs cloud push`', '](grafana.md#pushed-with-gcx)', 'or gcx step by step',
+    '](grafana.md#the-dashboards-in-grafana-cloud)', '`node scripts/grafana.mjs cloud push`', '](grafana.md#pushed-with-gcx)', '](grafana.md#step-by-step-with-gcx)',
     "Grafana's **Import** page", '](grafana.md#imported-by-hand)',
   ],
 }

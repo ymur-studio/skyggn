@@ -34,7 +34,7 @@ There are two ways.
 5. Open a new thread. A thread that was open before may not know skyggn's commands.
    - In a terminal, `◈ skyggn  [ open ]` stands above the prompt from the start.
    - In a Desktop app that reads the settings setup wrote (not on Windows: section 1), `◈ skyggn` and its **open** button stand there from your first message on.
-6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.18.0`.
+6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.19.0`.
 
 ## 3. First look
 
@@ -83,9 +83,9 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 
 ### Once for each Cloud stack
 
-7. Put the four dashboards into your Grafana Cloud stack ([The dashboards in Grafana Cloud](grafana.md#the-dashboards-in-grafana-cloud)), from any one machine with a clone, and again after each update of skyggn (section 7). Pushed: install gcx and sign it in to the stack, as the first steps of [Pushed with gcx](grafana.md#pushed-with-gcx) say, then run `node scripts/grafana.mjs cloud push` in your own terminal. By hand: each file through Grafana's **Import** page ([Imported by hand](grafana.md#imported-by-hand)), or gcx step by step, as Pushed with gcx says.
-   - `cloud push` takes gcx's only context with a stack; with several, name one: `cloud push <context>`. The first time on this machine for a context, it lists the stack's data sources for the **Metrics**, **Logs** and **Traces** menus. Where a menu has several, the stack's own, `grafanacloud-<stack>-prom` (`-logs`, `-traces`), comes first, and Enter takes it. Answer `keep these for context <context> in <file>? [y/N]` with `y`.
-   - Answer `replace the folder skyggn and its 4 dashboards in <context>, edits made there included? [y/N]` with `y`; a no pushes nothing. It ends `pushed 5 of 5 to <context>: one push serves every machine that sends to it`, then the overview's address in your stack.
+7. Put the four dashboards into your Grafana Cloud stack ([The dashboards in Grafana Cloud](grafana.md#the-dashboards-in-grafana-cloud)), from any one machine with a clone, and again after each update of skyggn (section 7). Pushed: make a service account with the role Editor and its token, install gcx, then run `node scripts/grafana.mjs cloud push` in your own terminal, as [Pushed with gcx](grafana.md#pushed-with-gcx) says. By hand: each file through Grafana's **Import** page ([Imported by hand](grafana.md#imported-by-hand)), or [step by step with gcx](grafana.md#step-by-step-with-gcx).
+   - The first time, it asks your stack's address, `https://<stack>.grafana.net`, not shown as you type. At `start gcx's sign-in? [y/N]`, type `y`, not the token. In gcx's menus pick "Service account token", paste the token, then pick "Skip".
+   - Where a data source menu has several, Enter takes your stack's own. Then type `y` at `keep these for context <context> in <file>? [y/N]`, and again at `replace the folder skyggn and its 4 dashboards in <context>, edits made there included? [y/N]`. It ends `pushed 5 of 5 to <context>: one push serves every machine that sends to it`, then the overview's address in your stack.
 
 ### Alloy alone
 
@@ -98,12 +98,12 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 
 ## 7. Updating
 
-skyggn installed by name: `claude plugin update skyggn@skyggn`. The new version loads in the next session. Each update fetches the developer packages from npm again, [with their install scripts off](https://code.claude.com/docs/en/plugins/loading#limits-on-the-dependency-install); the mod loads none of them ([What it can reach](../README.md#what-it-can-reach-and-how-to-check)). The rest of this section is for a clone.
+skyggn installed by name: `claude plugin update skyggn@skyggn`. The new version loads in the next session. Each update copies the new `mod` folder alone and fetches nothing from npm ([What it can reach](../README.md#what-it-can-reach-and-how-to-check)). The rest of this section is for a clone.
 
 1. `git pull` in its folder. With a dashboard of your own changed, settle its Go, then run `go generate ./...` ([the dashboards' runbook](dashboards.md)): the JSON is made from the Go, so take either side of a conflict there.
 2. Run `/reload-plugins` in each open thread: an open thread runs the version it loaded until then. The pane's foot shows which.
 3. With the stack, run `node scripts/grafana.mjs start` again. It restarts what changed, and the data stays.
-4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards (section 6, step 7). With gcx by hand, `cloud files <context>` and the gcx line it prints; imported by hand, import the four files again.
+4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards (section 6, step 7). Step by step with gcx, `cloud files <context>` and the gcx line it prints; imported by hand, import the four files again.
 
 ## 8. Troubleshooting
 
@@ -115,6 +115,7 @@ Doctor prints none of the remote's address, id, label or token, nor a gcx server
   - In a terminal, `/plugin`'s `mods active` line names the mods the session loaded.
   - `claude plugin test`, run from a folder with no mod, tells whether mods can load here.
   - Check that this folder's trust prompt was accepted, and that the session was not started with `claude --safe-mode`.
+  - From a clone, doctor's `mod` line ends with `move this folder's hooks/ out of it` when a `hooks/hooks.json` at the clone's top names a hooks module beside `mod/hooks/hooks.json`: where the settings name the clone, Claude Code loads neither. Move that `hooks` folder out of the clone, then open a new thread.
   - The debug log (`claude --debug`) has a line starting `hooks module` for a mod it refused ([Claude Code's troubleshooting](https://code.claude.com/docs/en/plugins/mods/troubleshoot)).
   - On Windows, the Desktop app reads the Windows side's settings, not the Linux side's (section 1): use Claude Code in a terminal in the Linux side.
 - **A background task or a workflow run keeps reading as running after it ended**, on a Team or Enterprise login or a machine with managed settings: Claude Code's built-in guard passes over the hook skyggn reads for it ([Known limits](guide.md#known-limits)).
@@ -132,18 +133,18 @@ Doctor prints none of the remote's address, id, label or token, nor a gcx server
 
 In this order, as far as you want to go. Every command runs from a clone of skyggn (section 2).
 
-1. **Stop forwarding:** `node scripts/grafana.mjs start --local` keeps Alloy, `start --plain` stops it too. Alloy alone refuses `start --local` and `start --plain`: `stop` stops it, and `start --stores on` runs the whole stack in its place. `token --remove` deletes the token file, and `label --none` takes the label off.
+1. **Stop forwarding:** `node scripts/grafana.mjs start --local` keeps Alloy, `start --plain` stops it too. Alloy alone refuses `start --local` and `start --plain`: `stop` stops it, and `start --stores on` runs the whole stack in its place. `token --remove` deletes the token file, and `label --none` takes the label off. What was already sent stays at the remote.
 2. **Stop sending:** `node scripts/grafana.mjs off` (or `off --reports` for the reports alone), then `/reload-plugins` in each open thread. A thread already running keeps Claude Code's own export until it ends; a new thread starts without it.
 3. **Stop the stack:** `node scripts/grafana.mjs stop` takes its keys out of the settings, then stops the stack. The data stays.
 4. **Delete the data**, in the data folder, `~/.local/share/skyggn/grafana`:
    - Natively, `node scripts/grafana.mjs reset` says what it would delete, and `reset --yes` deletes it.
    - Under Docker, `docker compose -f grafana/docker-compose.yml -f grafana/docker-compose.alloy.yml down -v` deletes the stack's volumes, and those of every clone run under the same compose project name. Then `node scripts/grafana.mjs reset --yes` deletes what `start` wrote into the data folder.
 5. **Delete the programs:** natively the cache, `~/.cache/skyggn/grafana`, by hand; under Docker the images named in `grafana/docker-compose.yml` and `grafana/docker-compose.alloy.yml`, which `docker image ls` lists, by hand; the dashboards written for a Grafana Cloud stack, `~/.cache/skyggn/push/`, by hand.
-6. **Delete the stack's choices and the token:** `~/.config/skyggn/`, by hand. With gcx, its own config file, which `gcx config path` names, holds the service account's token: delete it by hand too.
+6. **Delete the stack's choices and the token:** `~/.config/skyggn/`, by hand. With gcx, its own config file, which `gcx config path` names, holds gcx's sign-in, a service account's token or a browser sign-in: delete it by hand too.
 7. **In a thread:** press `forget default` in the look fold, and pick `off` in its backdrop menu. Each thread's presses stay in Claude Code's plugin store, in a file under `~/.claude/plugins/store/`: `skyggn_skyggn-<hash>.json` for skyggn installed by name, and `skyggn_inline-<hash>.json` for a clone. It outlasts an update and an uninstall: delete it by hand.
 8. **Remove the mod:** installed by name, `claude plugin uninstall skyggn@skyggn`: it deletes `pluginConfigs."skyggn@skyggn"`, and keeps the store file above and the marketplace entry, which [the README's Remove](../README.md#the-mod-alone) takes out. A clone: take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file, with `pluginConfigs.skyggn`, `pluginConfigs."skyggn@inline"` and, if you set it, `enabledPlugins."skyggn@inline"`, then open new threads. Then delete the files the stack's command wrote beside the settings file: its copy, `settings.json.before-skyggn-grafana`, and its mark, `settings.json.made-by-skyggn-grafana`, if there. Setup's copy, `settings.json.before-skyggn-setup`, goes too, if there.
 
-In a Grafana Cloud stack, the folder `skyggn` and its four dashboards stay until you delete them there. So does the service account gcx used, and in the Cloud portal each machine's access policy token: delete them there to revoke them.
+In a Grafana Cloud stack, the folder `skyggn` and its four dashboards stay until you delete them there. So does the service account gcx used, or the browser sign-in gcx made, and in the Cloud portal each machine's access policy token: delete them there to revoke them.
 
 `/skyggn off` hides skyggn in one thread and removes nothing.
 

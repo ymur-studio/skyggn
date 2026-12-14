@@ -26,7 +26,7 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { atEnd, cleanGcxEnv, run, stopOnSignals } from './child.mjs'
-import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from './grafana-cloud.mjs'
+import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxUserFiles, gcxVariableRefusal, isSet, targetFile } from './grafana-cloud.mjs'
 import {
   ALONE_KEPT, ALONE_SHOWN, DOWNLOAD, VERSIONS, ALLOY, CLONE_HOW, INSTALLED_ID, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
   listWords, managedRead, managedSaid, managedUnreadLine, managedSettingsFile, mb, nativeDataIn, nodeLine, nodeOld, onWindowsSide, othersCan, parseSettings, readSaved, shellPath, startWay, tokenCommand,
@@ -55,7 +55,7 @@ export const VALUES = {
   native: ['ready', 'none', 'some', 'notar', 'elsewhere'],
   docker: ['ok', 'both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'],
   claude: ['tested', 'between', 'older', 'newer', 'unknown', 'none-mac', 'none-desktop', 'none-wsl', 'none'],
-  mod: ['loads', 'installed', 'both', 'absent', 'other', 'unreadable', 'configdir'],
+  mod: ['loads', 'installed', 'both', 'absent', 'other', 'unreadable', 'configdir', 'leftover'],
   options: ['none', 'set', 'wrong'],
   stack: ['native', 'docker', 'other', 'down', 'partial', 'strange', 'slow', 'failed', 'unwanted'],
   export: ['on', 'part', 'elsewhere', 'off-up', 'off-down', 'unknown', 'managed'],
@@ -74,7 +74,7 @@ export const FIXES = {
   native: ['notar'],
   docker: ['both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'],
   claude: ['none-wsl', 'none'],
-  mod: ['absent', 'other', 'unreadable', 'configdir'],
+  mod: ['absent', 'other', 'unreadable', 'configdir', 'leftover'],
   options: ['wrong'],
   stack: ['partial', 'slow', 'failed'],
   export: ['managed'],
@@ -174,10 +174,14 @@ function modFacts(io, paths) {
     inside: insideInstalled(rootReal, env, home, p => realOf(fs, p)), installed: false, cloneOff: false,
   }
   const expand = p => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p)
+  // `own`: this clone's own plugin folder, mod/, which loads the same mod and is no other copy
+  const modReal = realOf(fs, join(io.root, 'mod'))
   const entriesOf = value => String(value).split(delimiter).filter(Boolean).map(p => {
     const at = resolve(expand(p))
     const real = realOf(fs, at)
-    return { path: at, isThis: real === rootReal, other: real === rootReal ? null : skyggnAt(fs, real) }
+    const skyggn = real === rootReal ? null : skyggnAt(fs, real)
+    const own = real === modReal && skyggn !== null
+    return { path: at, isThis: real === rootReal, own, other: own ? null : skyggn }
   })
   let text
   try {
@@ -204,6 +208,20 @@ function modFacts(io, paths) {
   return out
 }
 
+// A hooks/hooks.json at this clone's top that names a module, beside mod/hooks/hooks.json: Claude Code then
+// loads neither module. Its path, or null. A copy installed by name has no mod/, so its own hooks/hooks.json,
+// which is the mod's, gives null.
+function leftoverHooks(fs, root) {
+  const file = join(root, 'hooks', 'hooks.json')
+  if (!isFile(fs, join(root, 'mod', 'hooks', 'hooks.json')) || !isFile(fs, file)) return null
+  try {
+    const modules = JSON.parse(fs.readFileSync(file, 'utf8'))?.modules
+    return Array.isArray(modules) && modules.length > 0 ? file : null
+  } catch {
+    return null
+  }
+}
+
 // What the manifest says each option is: { name: { type, options } }.
 function optionTypes(fs, root) {
   try {
@@ -213,26 +231,35 @@ function optionTypes(fs, root) {
   }
 }
 
-// The files gcx reads its config from, by stat alone: [{ type, file, mode }] in gcx's order, and
-// the working folder's .gcx.yaml, which gcx reads only when run from there.
+// The files gcx reads its config from, by stat alone: [{ type, file, mode }] in gcx's order; the
+// other user files found, which gcx does not read, as `ignored` ([{ file, mode }]); and the working
+// folder's .gcx.yaml, which gcx reads only when run from there. gcx's user file is the first found
+// of gcxUserFiles: HOME's .config first, then XDG_CONFIG_HOME's folder (on macOS without it,
+// Application Support's); gcx reads that one alone.
 function gcxLayers(io) {
   const { fs, env, home, platform } = io
   const out = []
-  const add = (type, file) => {
+  const ignored = []
+  const fileOf = file => {
     const st = statOf(fs, file)
-    if (st?.isFile()) out.push({ type, file, mode: st.mode & 0o777 })
+    return st?.isFile() ? { file, mode: st.mode & 0o777 } : undefined
+  }
+  const add = (type, file) => {
+    const f = fileOf(file)
+    if (f) out.push({ type, ...f })
   }
   if (isSet(env, 'GCX_CONFIG')) add('explicit', resolve(env.GCX_CONFIG))
   else {
     add('local', join(io.root, '.gcx.yaml'))
-    // assumed, not run: Go's os.UserConfigDir on macOS; gcx's own guide names ~/.config/gcx/config.yaml alone
-    if (platform === 'darwin') add('user', join(home, 'Library', 'Application Support', 'gcx', 'config.yaml'))
-    add('user', join(isSet(env, 'XDG_CONFIG_HOME') ? env.XDG_CONFIG_HOME : join(home, '.config'), 'gcx', 'config.yaml'))
+    for (const f of gcxUserFiles(env, home, platform).map(fileOf).filter(Boolean)) {
+      if (out.some(l => l.type === 'user')) ignored.push(f)
+      else out.push({ type: 'user', ...f })
+    }
     for (const d of (isSet(env, 'XDG_CONFIG_DIRS') ? env.XDG_CONFIG_DIRS : '/etc/xdg').split(':').filter(Boolean)) add('system', join(d, 'gcx', 'config.yaml'))
   }
   const here = join(io.cwd, '.gcx.yaml')
   const workdir = resolve(io.cwd) !== resolve(io.root) && isFile(fs, here) ? here : null
-  return { layers: out.filter((l, i) => out.findIndex(x => x.file === l.file) === i), workdir }
+  return { layers: out.filter((l, i) => out.findIndex(x => x.file === l.file) === i), ignored, workdir }
 }
 
 // gcx's answers: its version, then, on Linux and where a config file it reads is there, `config path`
@@ -247,9 +274,9 @@ async function gcxFacts(io, path) {
   try {
     tmp = fs.mkdtempSync(join(under, 'skyggn-doctor-'))
   } catch (err) {
-    const { layers, workdir } = gcxLayers(io)
+    const { layers, ignored, workdir } = gcxLayers(io)
     const failed = { under, code: err.code ?? 'an error' }
-    return { gcx: { path, version: null, tmpFailed: failed }, config: { layers, workdir, ran: false, paths: null, view: null, ms: io.waits.gcxConfig, mac: io.platform === 'darwin', tmpFailed: failed } }
+    return { gcx: { path, version: null, tmpFailed: failed }, config: { layers, ignored, workdir, ran: false, paths: null, view: null, ms: io.waits.gcxConfig, mac: io.platform === 'darwin', tmpFailed: failed } }
   }
   const remove = () => fs.rmSync(tmp, { recursive: true, force: true })
   const drop = atEnd(remove)
@@ -257,12 +284,12 @@ async function gcxFacts(io, path) {
     const env = cleanGcxEnv(io.env, tmp)
     const ask = (args, ms) => io.run(path, args, { env, cwd: io.root, ms })
     const version = await ask(['--version'], io.waits.gcx)
-    const { layers, workdir } = gcxLayers(io)
+    const { layers, ignored, workdir } = gcxLayers(io)
     const gate = io.platform === 'linux' && layers.length > 0
     let paths = null
     let view = null
     if (gate) [paths, view] = await Promise.all([ask(['config', 'path', '-o', 'json'], io.waits.gcxConfig), ask(['config', 'view', '-o', 'json'], io.waits.gcxConfig)])
-    return { gcx: { path, version, ms: io.waits.gcx }, config: { layers, workdir, ran: gate, paths, view, ms: io.waits.gcxConfig, mac: io.platform === 'darwin' } }
+    return { gcx: { path, version, ms: io.waits.gcx }, config: { layers, ignored, workdir, ran: gate, paths, view, ms: io.waits.gcxConfig, mac: io.platform === 'darwin' } }
   } finally {
     drop()
     remove()
@@ -374,7 +401,7 @@ export function gather(io) {
     claude: claudePath
       ? io.run(claudePath, ['--version'], { env, ms: io.waits.claude }).then(answer => ({ path: claudePath, answer, ms: io.waits.claude }))
       : Promise.resolve({ path: null, desktop: desktopFolders(io.platform, home).some(d => Boolean(statOf(fs, d)?.isDirectory())) }),
-    mod: { ...mod, text: undefined },
+    mod: { ...mod, text: undefined, leftover: leftoverHooks(fs, io.root) },
     optionTypes: optionTypes(fs, io.root),
     wanted: saved.exists || exportToThis,
     way: saved.data.way,
@@ -452,7 +479,7 @@ const allUp = s => Boolean(s.json) && up(s).length === s.json.services.length
 // and as status says it, for those after.
 const aloneSaved = f => f.stores === 'off'
 const aloneNow = s => s.json?.stores === 'off'
-// What skyggn runs by for an option it cannot take, as hooks/register.tsx reads each: its default
+// What skyggn runs by for an option it cannot take, as mod/hooks/register.tsx reads each: its default
 // (the manifest's, '' as none), but backdropCopies, which takes a count of 1 to 3 as a word or a
 // number. A true or false option of another type is never read: Claude Code does not load skyggn.
 function takes(name, value, t) {
@@ -490,7 +517,7 @@ function exportOf(s, f) {
 // Whether the copy installed by name is the one that loads: doctor runs from it, or the settings turn
 // it on, and no clone is named, or the one named is turned off.
 function installedLoads(m) {
-  const clone = m.entries.some(e => e.isThis || e.other)
+  const clone = m.entries.some(e => e.isThis || e.own || e.other)
   return m.inside || m.installed ? !clone || m.cloneOff : false
 }
 
@@ -592,18 +619,30 @@ const JUDGE = {
       const where = m.installed ? `on in ${file}` : `${m.exists ? `not on in ${file}` : `and ${file} is not there`}; an install for one project is in that project's settings, which doctor does not read`
       return { kind: 'installed', text: `this folder is skyggn installed by name (${INSTALLED_ID}), ${where}; the stack needs a clone: ${CLONE_HOW}` }
     }
+    const named = m.entries.some(e => e.isThis)
+    // a hooks module at this clone's top, beside mod/'s: Claude Code loads neither once this folder is named
+    if (m.leftover) {
+      const loads = named ? 'so Claude Code loads neither' : `so Claude Code would load neither once ${SETUP} names this folder`
+      return { kind: 'leftover', text: `${tilde(m.leftover, f.home)} names a hooks module beside mod/hooks/hooks.json, ${loads}: move this folder's hooks/ out of it` }
+    }
     const others = m.entries.filter(e => e.other)
     if (others.length) {
       const o = others[0]
-      return { kind: 'other', text: `${file} names ${m.entries.some(e => e.isThis) ? 'this folder and ' : ''}another skyggn, ${tilde(o.path, f.home)} (${o.other}): one copy at a time` }
+      return { kind: 'other', text: `${file} names ${named ? 'this folder and ' : ''}another skyggn, ${tilde(o.path, f.home)} (${o.other}): one copy at a time` }
     }
-    const named = m.entries.some(e => e.isThis)
+    const own = m.entries.find(e => e.own)
     // a clone turned off (enabledPlugins): the installed copy loads in this folder's place, or none does
     if (m.cloneOff && m.installed) return { kind: 'installed', text: cloneOffLine(file, true, named) }
     if (m.cloneOff && named) return { kind: 'absent', text: cloneOffLine(file, false, true) }
+    if (m.cloneOff && own) return { kind: 'absent', text: cloneOffLine(file, false) }
     if (named) {
       if (m.installed) return { kind: 'both', text: `${file} names this folder, which loads in place of skyggn installed by name (${INSTALLED_ID})` }
       return { kind: 'loads', text: `${file} names this folder; /plugin's mods active line tells whether mods load` }
+    }
+    // this clone's own mod/ alone: it loads; setup names this folder, the clone's root, in its place
+    if (own) {
+      const instead = m.installed ? ` in place of skyggn installed by name (${INSTALLED_ID})` : ''
+      return { kind: m.installed ? 'both' : 'loads', text: `${file} names this clone's own plugin folder, ${tilde(own.path, f.home)}, which loads${instead}; ${SETUP} names this folder, the clone's root, in its place` }
     }
     if (m.installed) return { kind: 'installed', text: `skyggn installed by name (${INSTALLED_ID}) loads, by ${file}; ${SETUP} loads this folder in its place, which the stack needs` }
     const project = 'an install by name for one project is in that project\'s settings, which doctor does not read'
@@ -761,6 +800,14 @@ const JUDGE = {
       }
     }
     if (!fixes.length) out[0] += `, mode ${(c.layers.find(x => x.type !== 'system') ?? c.layers[0]).mode.toString(8)}`
+    // a user file gcx does not read may still hold an old token: its mode is named when others can read it
+    for (const l of c.ignored ?? []) {
+      const shown = tilde(l.file, f.home)
+      if (l.mode & 0o044) {
+        out.push(`another user file, ${shown}, which gcx does not read, is mode ${l.mode.toString(8)} and can be read by others: chmod 600 ${shellPath(shown)}, or delete it`)
+        fixes.push('mode')
+      } else out.push(`another user file, ${shown}, which gcx does not read`)
+    }
     if (c.layers.some(l => l.type === 'local')) {
       out.push('a .gcx.yaml in this folder overrides the user file for gcx run from here (cloud push never reads it)')
       fixes.push('local')
@@ -785,9 +832,14 @@ const JUDGE = {
     }
     const keychain = view.credentials?.keychain
     out.push(keychain === 'off' || keychain === false ? 'keychain off' : keychain === undefined ? 'keychain not set' : 'keychain on')
+    // how the current context signs in, as cloud push reads it: its auth-method first, then a field
+    // gcx keeps for that way that is not empty; a value is never read further
     const ctx = view.contexts?.[view['current-context']]
-    const token = view.stacks?.[ctx?.stack]?.grafana?.token
-    out.push(typeof token === 'string' && token !== '' ? 'the current context has a token' : 'the current context has no token')
+    const entry = view.stacks?.[ctx?.stack]?.grafana
+    const filled = v => typeof v === 'string' && v !== ''
+    const method = String(entry?.['auth-method'] ?? '').trim().toLowerCase()
+    if (method === 'oauth' || filled(entry?.['oauth-token']) || filled(entry?.['oauth-refresh-token'])) out.push('the current context is signed in through the browser, as you')
+    else out.push(method === 'token' || filled(entry?.token) ? 'the current context has a token' : 'the current context has no token')
     // a config path that failed says why, once every name it could hold is known
     if (c.paths && !ended(c.paths)) out.push(`gcx config path gave nothing: ${whyNot(c.paths, c.ms)}${firstLine(c.paths.stderr) ? ` (${firstLine(c.paths.stderr).slice(0, 120)})` : ''}`)
     return { kind: fixes[0] ?? 'ok', text: [...out, ...note].join('; ') }

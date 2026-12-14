@@ -4,9 +4,9 @@
 // of the call it watched.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { readTree } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
-import type { Card, Demo, Run, Task } from '../types'
+import { readTree } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
+import type { Card, Demo, Run, Task } from '../mod/types'
 import { bandOn, command, drive, keyed, laid, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

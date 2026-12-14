@@ -14,7 +14,7 @@ import {
 import { CLI, callerEnv, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import {
   scratch, NO_CONFIG, cli, startAs, running, cliAsync, COMPOSE, startCase, lines, SCRIPT, servedStack, alloyCase, procText, pidOf, exeOf, stopServed,
-  waitingMetrics, envOf, fileOfAnother, NO_FILE_OF_ANOTHER,
+  waitingMetrics, envOf, fileOfAnother, NO_FILE_OF_ANOTHER, storeData, dataFiles,
 } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -127,7 +127,7 @@ test('a person\'s own account switch, true or false, is theirs under drop and un
   }
 })
 
-test('start, with the person\'s own account switch: the stack comes up, nothing refused, their value left and said once; stop leaves it', { timeout: 120_000 }, async () => {
+test('start, with the person\'s own account switch: the stack comes up, nothing refused, their value left and said once; stop leaves it, and every file of the data', { timeout: 120_000 }, async () => {
   const c = await alloyCase('absent')
   const s = servedStack(c.dir)
   try {
@@ -141,9 +141,13 @@ test('start, with the person\'s own account switch: the stack comes up, nothing 
     const up = await s.run(['up', '--identity', 'keep'], { ...c.env, SKYGGN_GRAFANA_SETTINGS: c.file })
     assert.equal(up.code, 0, up.err + up.out)
     assert.ok(!up.out.includes('follows the choice'), up.out)
+    // the stores' data, which stop leaves until a person deletes it
+    storeData(c.env.SKYGGN_GRAFANA_DATA)
+    const kept = dataFiles(c.env.SKYGGN_GRAFANA_DATA)
     const stopped = await s.run(['stop', '--settings', c.file], c.env)
     assert.equal(stopped.code, 0, stopped.err + stopped.out)
     assert.ok(lines(stopped.out).includes('  kept env.OTEL_METRICS_INCLUDE_ACCOUNT_UUID = "true" (yours)'), stopped.out)
+    assert.deepEqual(dataFiles(c.env.SKYGGN_GRAFANA_DATA), kept, 'every file of the data folder stays as it was, but the pids under run/')
     assert.deepEqual(JSON.parse(readFileSync(c.file, 'utf8')), { env: { OTEL_METRICS_INCLUDE_ACCOUNT_UUID: 'true' } })
   } finally {
     await stopServed(c)

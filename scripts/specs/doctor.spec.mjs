@@ -15,7 +15,7 @@ import { run } from '../lib/child.mjs'
 import { BACKDROP_FROM, FIXES, LINES, TESTED, VALUES, WAITS, doctor, gather, judge, judgeLine, scrub, secretsOf, summary } from '../lib/doctor.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from '../lib/grafana-cloud.mjs'
 import { DOWNLOAD, SERVICES, config, configDirRefusal, managedLine, managedOffLine, mb } from '../lib/grafana.mjs'
-import { GCX_VERSION, GCX_VIEW, doctorRun, fakeClaude, fakeDocker, fakeGcx, lineOf, pause, program, readLogger, userFile, world } from './fakes.mjs'
+import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeClaude, fakeDocker, fakeGcx, lineOf, pause, program, readLogger, userFile, world } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MANIFEST = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'))
@@ -77,7 +77,7 @@ function base() {
     uid: 1000,
     bin: { path: `${HOME}/.npm/bin/skyggn`, real: `${HERE}/scripts/grafana.mjs`, kind: 'this' },
     gcx: { path: '/usr/local/bin/gcx', version: ok(GCX_VERSION), ms: 10000 },
-    gcxConfig: { layers: [{ type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }], workdir: null, ran: true, paths: ok('[{"type":"user"}]'), view: ok(JSON.stringify(GCX_VIEW)), ms: 10000, mac: false },
+    gcxConfig: { layers: [{ type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }], ignored: [], workdir: null, ran: true, paths: ok('[{"type":"user"}]'), view: ok(JSON.stringify(GCX_VIEW)), ms: 10000, mac: false },
     gcxEnv: gcxEnvOf({}),
     managed: { file: '/etc/claude-code/managed-settings.json', env: {} },
     cloud: { dir: `${HOME}/.config/skyggn/targets`, files: [{ name: 'made-up.json', mode: 0o600 }] },
@@ -98,6 +98,7 @@ const PROJECT = 'an install by name for one project is in that project\'s settin
 const status = s => f => Object.assign(f, { status: s })
 const view = v => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok(JSON.stringify(v)) } })
 const layers = (...l) => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, layers: l } })
+const ignored = (...l) => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, ignored: l } })
 const noGcx = f => Object.assign(f, { gcx: { path: null }, gcxConfig: null })
 // gather's gcxEnv fact for an environment, as gather makes it
 const gcxEnvOf = env => ({ set: [...GCX_VARIABLES, ...GRAFANA_OVERRIDES].filter(k => isSet(env, k)), refusal: gcxVariableRefusal(env), config: isSet(env, 'GCX_CONFIG'), telemetry: env.GCX_TELEMETRY, dnt: env.DO_NOT_TRACK })
@@ -237,6 +238,19 @@ const CASES = [
   ['mod', 'other', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: HERE, isThis: true, other: null }, { path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] } }), /names this folder and another skyggn/],
   ['mod', 'unreadable', true, f => Object.assign(f, { mod: { ...f.mod, error: `${HOME}/.claude/settings.json is not valid JSON` } }), /^~\/\.claude\/settings\.json is not valid JSON: fix it, then run this again$/],
   ['mod', 'configdir', true, f => Object.assign(f, { mod: { ...f.mod, configDir: configDirRefusal({ CLAUDE_CONFIG_DIR: '/home/you/claude-alt' }) } }), /^CLAUDE_CONFIG_DIR is set, so Claude Code reads its settings in \/home\/you\/claude-alt: put export SKYGGN_GRAFANA_SETTINGS=\/home\/you\/claude-alt\/settings\.json in your shell's profile, so every command writes the file Claude Code reads$/],
+  // a hooks/hooks.json left at this clone's top beside mod/'s: neither module loads, whether the settings name this
+  // folder, name it beside skyggn installed by name, or do not name it yet
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither: move this folder's hooks\/ out of it$/],
+  ['mod', 'leftover', true, installed({ leftover: `${HERE}/hooks/hooks.json` }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither: move this folder's hooks\/ out of it$/],
+  // ... where this folder is not named, Claude Code would load neither once setup names it
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [], leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: move this folder's hooks\/ out of it$/],
+  ['mod', 'leftover', true, installed({ entries: [], leftover: `${HERE}/hooks/hooks.json` }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: /],
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }], leftover: `${HERE}/hooks/hooks.json` } }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: /],
+  // this clone's own mod/ named: it loads, and is no other copy; setup names the clone's root in its place
+  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads; node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place$/],
+  ['mod', 'both', false, installed({ entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads in place of skyggn installed by name \(skyggn@skyggn\); node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place$/],
+  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: HERE, isThis: true, own: false, other: null }, { path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this folder; /],
+  ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, cloneOff: true, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so this folder does not load: take enabledPlugins\."skyggn@inline" out$/],
   ['options', 'none', false, f => f, /^none set$/],
   ['options', 'set', false, options({ palette: 'ember', hideAfterMinutes: 5, otlpReports: false }), /^3 set, each of its type$/],
   ['options', 'wrong', true, options({ otlpReports: 'true' }), /^otlpReports is "true", not true or false: Claude Code will not load skyggn with it$/],
@@ -358,6 +372,23 @@ const CASES = [
   ['gcx', 'none', false, noGcx, /^not on the PATH \(optional: needed only to push the dashboards to Grafana Cloud, docs\/grafana\.md\)$/],
   ['gcx config', 'ok', false, f => f, /^the user file, mode 600; telemetry disabled; keychain off; the current context has a token$/],
   ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: undefined, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example' } } } }), /^the user file, mode 600; telemetry disabled; keychain not set; the current context has no token$/],
+  // the way the current context signs in: auth-method first, then a field of that way that is not empty
+  ['gcx config', 'ok', false, view(GCX_VIEW_BROWSER), /^the user file, mode 600; telemetry disabled; keychain off; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'oauth' } } } }), /; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': ' OAuth ' } } } }), /; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-token': '**REDACTED**' } } } }), /; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-refresh-token': '**REDACTED**' } } } }), /; the current context is signed in through the browser, as you$/],
+  // a browser sign-in wins over a token left beside it; auth-method token with the token field dropped is a token
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', token: '**REDACTED**', 'auth-method': 'oauth' } } } }), /; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'token' } } } }), /^the user file, mode 600; telemetry disabled; keychain off; the current context has a token$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': '', 'oauth-token': '' } } } }), /; the current context has no token$/],
+  // the browser's fields of another stack, not the current context's, say nothing of it
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW_BROWSER, stacks: { ...GCX_VIEW_BROWSER.stacks, 'made-up': { grafana: { server: 'https://made-up-stack.example' } }, other: GCX_VIEW_BROWSER.stacks['made-up'] } }), /; the current context has no token$/],
+  // a user file gcx does not read: named, and to fix when others can read it
+  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o600 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read; telemetry disabled; keychain off; the current context has a token$/],
+  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o620 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read; telemetry disabled;/],
+  ['gcx config', 'mode', true, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o644 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read, is mode 644 and can be read by others: chmod 600 ~\/xdg\/gcx\/config\.yaml, or delete it; telemetry disabled; keychain off; the current context has a token$/],
+  ['gcx config', 'mode', true, ignored({ file: `${HOME}/my xdg/gcx/config.yaml`, mode: 0o640 }), /; another user file, ~\/my xdg\/gcx\/config\.yaml, which gcx does not read, is mode 640 and can be read by others: chmod 600 ~\/'my xdg\/gcx\/config\.yaml', or delete it;/],
   ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: { keychain: 'on' } }), /; keychain on;/],
   ['gcx config', 'ok', false, f => Object.assign(view({ ...GCX_VIEW, diagnostics: undefined })(f), { gcxEnv: { ...f.gcxEnv, telemetry: 'disabled' } }), /; telemetry disabled by GCX_TELEMETRY;/],
   ['gcx config', 'ok', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, workdir: `${HOME}/work/.gcx.yaml` } }), /; a \.gcx\.yaml in the working folder: gcx reads it when run from there$/],
@@ -427,7 +458,7 @@ const CASES = [
 // The kinds that are to fix, as the table of doctor's lines says: FIXES must be this.
 const TO_FIX = {
   node: ['old'], system: ['windows-side'], native: ['notar'], docker: ['both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'], claude: ['none-wsl', 'none'],
-  mod: ['absent', 'other', 'unreadable', 'configdir'], options: ['wrong'], stack: ['partial', 'slow', 'failed'], export: ['managed'], records: [],
+  mod: ['absent', 'other', 'unreadable', 'configdir', 'leftover'], options: ['wrong'], stack: ['partial', 'slow', 'failed'], export: ['managed'], records: [],
   remote: ['refused', 'silent', 'idle'], 'token file': ['refused'], bin: [], gcx: [], 'gcx config': ['telemetry', 'mode', 'local'],
   'gcx env': ['config', 'context', 'server', 'token', 'override'], cloud: ['mode'],
 }
@@ -455,6 +486,13 @@ test('every value of every line, against whether it is to fix', () => {
   // ... and with skyggn installed by name, alone, beside this folder, or doctor run from it
   for (const mod of [{ installed: true, entries: [] }, { installed: true }, { installed: true, inside: true, entries: [] }]) {
     const lines = judge(installed(mod)(base()))
+    assert.equal(summary(lines), 'nothing to fix', JSON.stringify(mod))
+  }
+  // ... and with this clone's own mod/ named, alone or beside the root, or beside skyggn installed by name
+  const own = { path: `${HERE}/mod`, isThis: false, own: true, other: null }
+  for (const mod of [{ entries: [own] }, { entries: [{ path: HERE, isThis: true, other: null }, own] }, { installed: true, entries: [own] }]) {
+    const f = base()
+    const lines = judge(Object.assign(f, { mod: { ...f.mod, ...mod } }))
     assert.equal(summary(lines), 'nothing to fix', JSON.stringify(mod))
   }
 })
@@ -590,6 +628,90 @@ test('mod: the key as this folder, as ~/, through a link, among others; another 
     assert.match(cd.text, /^CLAUDE_CONFIG_DIR is set, so Claude Code reads its settings in \S+\/claude: put export SKYGGN_GRAFANA_SETTINGS=\S+\/claude\/settings\.json in your shell's profile/)
     // set to the empty string it is not set: the default file is read
     assert.equal((await lineIn(ioOf(w, { env: { ...configDir, CLAUDE_CONFIG_DIR: '' } }), 'mod')).kind, 'absent')
+  } finally {
+    w.done()
+  }
+})
+
+test('mod: this clone\'s own mod/ named, alone or beside the root, loads and is not another skyggn; another clone\'s mod/ is', async () => {
+  const w = world()
+  try {
+    const write = dirs => writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: dirs } }))
+    const io = ioOf(w)
+    const mod = async () => lineIn(io, 'mod')
+    const own = join(w.root, 'mod')
+    mkdirSync(join(own, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(own, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'skyggn', version: '0.18.0' }))
+    // mod/ alone: one copy, which loads; setup names the clone's root in its place
+    write(own)
+    const alone = await mod()
+    assert.deepEqual([alone.kind, alone.fix], ['loads', false], alone.text)
+    assert.equal(alone.text, `${w.env.SKYGGN_GRAFANA_SETTINGS} names this clone's own plugin folder, ${own}, which loads; node scripts/grafana.mjs setup names this folder, the clone's root, in its place`)
+    // ... through a link, and as ~/ where the home holds the clone
+    const inHome = join(w.home, 'tools', 'skyggn')
+    mkdirSync(dirname(inHome), { recursive: true })
+    symlinkSync(w.root, inHome)
+    write('~/tools/skyggn/mod')
+    assert.deepEqual([(await mod()).kind, (await mod()).fix], ['loads', false])
+    // the root and mod/ both named: it loads, as with the root alone
+    write(`${w.root}:${own}`)
+    const both = await mod()
+    assert.deepEqual([both.kind, both.fix], ['loads', false], both.text)
+    assert.doesNotMatch(both.text, /another skyggn|one copy at a time/)
+    // valid siblings: another clone's mod/ is another skyggn, and a mod/ here with no skyggn manifest is no copy
+    const other = join(w.dir, 'old-skyggn', 'mod')
+    mkdirSync(join(other, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(other, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'skyggn', version: '0.14.0' }))
+    write(other)
+    const elsewhere = await mod()
+    assert.deepEqual([elsewhere.kind, elsewhere.fix], ['other', true])
+    assert.match(elsewhere.text, new RegExp(`names another skyggn, ${other} \\(0\\.14\\.0\\): one copy at a time$`))
+    writeFileSync(join(own, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'another' }))
+    write(own)
+    assert.deepEqual([(await mod()).kind, (await mod()).fix], ['absent', true])
+  } finally {
+    w.done()
+  }
+})
+
+test('mod: a hooks/hooks.json at this clone\'s top that names a module beside mod/\'s is to fix; one that names none, or a copy with no mod/, is not', async () => {
+  const w = world()
+  try {
+    writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: w.root } }))
+    const io = ioOf(w)
+    const mod = async () => { const l = await lineIn(io, 'mod'); return [l.kind, l.fix] }
+    const left = join(w.root, 'hooks', 'hooks.json')
+    const put = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text) }
+    // mod/'s own hooks file alone: it loads
+    put(join(w.root, 'mod', 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./register.tsx'] }))
+    assert.deepEqual(await mod(), ['loads', false])
+    // planted: an untracked hooks/hooks.json at the clone's top that names a module
+    put(left, JSON.stringify({ description: 'skyggn hooks module', modules: ['./register.tsx'] }))
+    const line = await lineIn(io, 'mod')
+    assert.deepEqual([line.kind, line.fix], ['leftover', true])
+    assert.equal(line.text, `${left} names a hooks module beside mod/hooks/hooks.json, so Claude Code loads neither: move this folder's hooks/ out of it`)
+    // ... spelled another way: another module's name, two modules, the keys in another order, no spaces
+    for (const modules of [['./old.tsx'], ['./register.tsx', './b.tsx']]) {
+      put(left, JSON.stringify({ modules, description: 'x' }))
+      assert.deepEqual(await mod(), ['leftover', true], JSON.stringify(modules))
+    }
+    put(left, '{\n  "modules" : [ "./register.tsx" ]\n}\n')
+    assert.deepEqual(await mod(), ['leftover', true], 'with spaces')
+    // this folder not named: Claude Code would load neither once setup names it
+    writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: join(w.dir, 'elsewhere') } }))
+    const unnamed = await lineIn(io, 'mod')
+    assert.deepEqual([unnamed.kind, unnamed.fix], ['leftover', true])
+    assert.equal(unnamed.text, `${left} names a hooks module beside mod/hooks/hooks.json, so Claude Code would load neither once node scripts/grafana.mjs setup names this folder: move this folder's hooks/ out of it`)
+    writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: w.root } }))
+    // valid, the same shape: a file that names no module, an empty list, a string, a file that is not JSON
+    for (const text of ['{"description":"x"}', '{"modules":[]}', '{"modules":"./register.tsx"}', 'not json']) {
+      put(left, text)
+      assert.deepEqual(await mod(), ['loads', false], text)
+    }
+    // a copy installed by name: its own hooks/hooks.json is the mod's, and it has no mod/
+    put(left, JSON.stringify({ modules: ['./register.tsx'] }))
+    rmSync(join(w.root, 'mod'), { recursive: true, force: true })
+    assert.deepEqual(await mod(), ['loads', false])
   } finally {
     w.done()
   }
@@ -955,16 +1077,94 @@ test('no gcx: gcx config and cloud print –, and gcx env still names a GRAFANA_
   }
 })
 
-test('gcx on macOS: no config command, and the layer under Application Support is found by stat', async () => {
+test('gcx on macOS: no config command, and the layer under Application Support is found by stat, without XDG_CONFIG_HOME and after HOME\'s .config', async () => {
   const w = world()
   try {
     const gcx = fakeGcx(w.bin)
     const f = join(w.home, 'Library', 'Application Support', 'gcx', 'config.yaml')
     mkdirSync(dirname(f), { recursive: true })
     writeFileSync(f, 'version: 1\n', { mode: 0o600 })
-    const l = await lineIn(ioOf(w, { platform: 'darwin', arch: 'arm64' }), 'gcx config')
+    const { XDG_CONFIG_HOME, ...noXdg } = w.env
+    const mac = env => ioOf(w, { env, platform: 'darwin', arch: 'arm64' })
+    const l = await lineIn(mac(noXdg), 'gcx config')
     assert.deepEqual([l.kind, l.text], ['mac', 'the user file, mode 600; telemetry and the token not checked on macOS'])
     assert.deepEqual(gcxCalls(gcx), ['--version'])
+    // with XDG_CONFIG_HOME set, gcx reads its folder, not Application Support's
+    assert.equal(XDG_CONFIG_HOME, join(w.home, '.config'))
+    const xdg = await lineIn(mac(w.env), 'gcx config')
+    assert.deepEqual([xdg.kind, xdg.text], ['none', 'none (optional: needed only to push the dashboards to Grafana Cloud, docs/grafana.md)'])
+    // HOME's .config comes first: Application Support's file is one gcx does not read
+    userFile(w)
+    const both = await lineIn(mac(noXdg), 'gcx config')
+    assert.deepEqual([both.kind, both.text], ['mac', 'the user file, mode 600; another user file, ~/Library/Application Support/gcx/config.yaml, which gcx does not read; telemetry and the token not checked on macOS'])
+  } finally {
+    w.done()
+  }
+})
+
+test('gcx config: gcx\'s user file in gcx\'s order, HOME\'s .config first, then XDG_CONFIG_HOME\'s; another found is named, with its mode when others can read it', async () => {
+  const w = world()
+  try {
+    const gcx = fakeGcx(w.bin)
+    const env = { ...w.env, XDG_CONFIG_HOME: join(w.home, 'xdg') }
+    const io = ioOf(w, { env })
+    const xdgFile = join(w.home, 'xdg', 'gcx', 'config.yaml')
+    const put = mode => { mkdirSync(dirname(xdgFile), { recursive: true }); writeFileSync(xdgFile, 'version: 1\n', { mode }); chmodSync(xdgFile, mode) }
+    // only XDG_CONFIG_HOME's file: it is the user file, and its mode is checked
+    put(0o644)
+    const only = await lineIn(io, 'gcx config')
+    assert.deepEqual([only.kind, only.fix], ['mode', true])
+    assert.match(only.text, /^the user file; the user file is mode 644: chmod 600 ~\/xdg\/gcx\/config\.yaml; telemetry disabled; keychain off; the current context has a token$/)
+    assert.ok(!existsSync(join(w.home, '.config', 'gcx', 'config.yaml')), 'a file made in HOME\'s .config')
+    put(0o600)
+    const alone = await lineIn(io, 'gcx config')
+    assert.deepEqual([alone.kind, alone.text], ['ok', 'the user file, mode 600; telemetry disabled; keychain off; the current context has a token'])
+    // both: HOME's .config is the one gcx reads; the other is named, and to fix while others can read it
+    userFile(w)
+    put(0o644)
+    const both = await lineIn(io, 'gcx config')
+    assert.deepEqual([both.kind, both.fix], ['mode', true])
+    assert.equal(both.text, 'the user file, mode 600; another user file, ~/xdg/gcx/config.yaml, which gcx does not read, is mode 644 and can be read by others: chmod 600 ~/xdg/gcx/config.yaml, or delete it; telemetry disabled; keychain off; the current context has a token')
+    put(0o600)
+    const quiet = await lineIn(io, 'gcx config')
+    assert.deepEqual([quiet.kind, quiet.fix], ['ok', false])
+    assert.equal(quiet.text, 'the user file, mode 600; another user file, ~/xdg/gcx/config.yaml, which gcx does not read; telemetry disabled; keychain off; the current context has a token')
+    // the user file gcx reads at mode 644, the other at 600: the first is the one to fix
+    userFile(w, 0o644)
+    const read = await lineIn(io, 'gcx config')
+    assert.match(read.text, /^the user file; the user file is mode 644: chmod 600 ~\/\.config\/gcx\/config\.yaml; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read; /)
+    // gcx's own config path names the file doctor names
+    assert.ok(gcx.calls().some(c => c.args.join(' ') === 'config path -o json'))
+  } finally {
+    w.done()
+  }
+})
+
+test('doctor\'s fake gcx: its user file in gcx\'s order, and the first one it makes in HOME\'s .config', () => {
+  const w = world()
+  try {
+    fakeGcx(w.bin)
+    const env = { ...w.env, XDG_CONFIG_HOME: join(w.home, 'xdg') }
+    const homeFile = join(w.home, '.config', 'gcx', 'config.yaml')
+    const xdgFile = join(w.home, 'xdg', 'gcx', 'config.yaml')
+    const pathOf = () => {
+      const r = spawnSync(join(w.bin, 'gcx'), ['config', 'path', '-o', 'json'], { env, cwd: w.dir, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(r.stdout).filter(l => l.type === 'user').map(l => l.path)
+    }
+    // no file: the first is made in HOME's .config, mode 600, never in XDG_CONFIG_HOME's folder
+    assert.deepEqual(pathOf(), [homeFile])
+    assert.equal(statSync(homeFile).mode & 0o777, 0o600)
+    assert.ok(!existsSync(xdgFile))
+    // XDG_CONFIG_HOME's file alone is the one read
+    rmSync(homeFile)
+    mkdirSync(dirname(xdgFile), { recursive: true })
+    writeFileSync(xdgFile, 'version: 1\n', { mode: 0o600 })
+    assert.deepEqual(pathOf(), [xdgFile])
+    assert.ok(!existsSync(homeFile), 'a file made beside the one found')
+    // both: HOME's .config wins
+    writeFileSync(homeFile, 'version: 1\n', { mode: 0o600 })
+    assert.deepEqual(pathOf(), [homeFile])
   } finally {
     w.done()
   }
@@ -1442,7 +1642,7 @@ function spawnRead(files, nodeOptions, env) {
   return spawnSync(process.execPath, ['-e', `for (const f of ${JSON.stringify(files)}) require('fs').readFileSync(f)`], { env: { ...env, NODE_OPTIONS: nodeOptions } }).status
 }
 
-test('a token file of mode 000 is judged by its mode, with no error of a read', { timeout: 30_000, skip: process.getuid?.() === 0 ? 'in a user namespace as root a mode-000 file of one\'s own is readable, so this proves nothing there' : false }, async () => {
+test('a token file of mode 000 is judged by its mode, with no error of a read', { timeout: 30_000, skip: process.getuid?.() === 0 ? 'as root a mode keeps nothing out' : false }, async () => {
   const w = world()
   try {
     const env = program(w)

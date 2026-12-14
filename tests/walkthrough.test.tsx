@@ -1,9 +1,9 @@
 // The walkthrough runs the same steps in the pane. Run and Skip, the result, and a person's say.
 import { expect, test } from 'claude-code/testing'
 
-import { eyeChecks, LOOK_FOLD, STEPS, stepById, surfacesOf } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
-import type { Walk } from '../types'
+import { eyeChecks, LOOK_FOLD, STEPS, stepById, surfacesOf } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
+import type { Walk } from '../mod/types'
 import { bandOn, command, drive, engine, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

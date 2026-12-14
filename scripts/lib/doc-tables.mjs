@@ -2,7 +2,8 @@
 // and a line `<!-- /doc-tables:NAME -->`, with one blank line inside each marker. Only what lies between
 // the two markers is the generator's (scripts/doc-tables.mjs); the rest of the page is written by hand.
 // Each block is one module under scripts/lib/doc-tables/, giving `name`, `read(root)` (the code or
-// data it is made from) and `make(data)` (its Markdown, pure). Pure but for the reads of the repo's files.
+// data it is made from) and `make(data)` (its Markdown, pure), and may give `files(data)` (whole files it
+// writes beside the pages, by path: { path: text }, pure). Pure but for the reads of the repo's files.
 //
 //   BLOCKS                    the blocks by name
 //   pagesOf(root)             the Markdown pages that ship, relative to root: those at the root, in
@@ -11,17 +12,20 @@
 //                             their marker lines (0-based), and each marker that is not one of a pair; a
 //                             marker in the page's code (fenced, indented or a code span) is its text
 //   madeOf(root, names)       { name: markdown } for each name, made from the tree at root
+//   filesOf(root, names)      { path: text }: the whole files of each named block that gives them
+//   filesWrong(root, files)   each such file at root that is not what the generator makes of the code
 //   fill(text, made)          the page with each block's inside written again: { text, wrong }
 //   blocksWrong(pages, made)  each page's marker that is not one of a pair, each name no block has,
 //                             and each block whose inside is not what the generator makes of the code
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as commands from './doc-tables/commands.mjs'
 import * as gcxVariables from './doc-tables/gcx-variables.mjs'
+import * as reachLevels from './doc-tables/reach-levels.mjs'
 import * as settings from './doc-tables/settings.mjs'
 
-export const BLOCKS = Object.fromEntries([commands, settings, gcxVariables].map(b => [b.name, b]))
+export const BLOCKS = Object.fromEntries([commands, settings, gcxVariables, reachLevels].map(b => [b.name, b]))
 
 export function pagesOf(root) {
   const md = dir => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter(f => f.endsWith('.md')).sort().map(f => (dir ? `${dir}/${f}` : f)) : [])
@@ -68,6 +72,18 @@ export function markersOf(text) {
 
 export function madeOf(root, names = Object.keys(BLOCKS)) {
   return Object.fromEntries(names.filter(n => BLOCKS[n]).map(n => [n, BLOCKS[n].make(BLOCKS[n].read(root))]))
+}
+
+export function filesOf(root, names = Object.keys(BLOCKS)) {
+  return Object.assign({}, ...names.filter(n => BLOCKS[n]?.files).map(n => BLOCKS[n].files(BLOCKS[n].read(root))))
+}
+
+export function filesWrong(root, files) {
+  return Object.entries(files).flatMap(([path, text]) => {
+    const there = join(root, path)
+    if (!existsSync(there)) return [`${path}: no such file; node scripts/doc-tables.mjs writes it`]
+    return readFileSync(there, 'utf8') === text ? [] : [`${path} is not what node scripts/doc-tables.mjs makes of the code`]
+  })
 }
 
 // A block's inside as the generator writes it: a blank line, its Markdown, a blank line.

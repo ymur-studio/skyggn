@@ -5,10 +5,10 @@
 // remembered, so nothing goes twice. The pane's foot says how sending goes, and a toast each flip.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { BATCH, POINT_MS, PROGRESS_MS, SESSION_SIG, WAITING_KEPT, agentName, agentRecord, addressOf, backlog, backoff, batchOf, bodyOf, delivered, digest, endpointOf, givenAs, grafanaOf, grafanaSays, hasSession, isDue, isGiven, isPointDue, keptOf, metricsOf, pointBody, shownAddress, pickOf, projectOf, queued, readApart, reportsOn, runRecord, sessionKey, sessionRecord, sessionStart, taskRecord, tidyTold, toldAfter, trimmed } from '../hooks/export'
-import type { Rules } from '../hooks/export'
-import { VERSION } from '../hooks/scenarios'
-import type { Card, Told } from '../types'
+import { BATCH, POINT_MS, PROGRESS_MS, SESSION_SIG, WAITING_KEPT, agentName, agentRecord, addressOf, backlog, backoff, batchOf, bodyOf, delivered, digest, endpointOf, givenAs, grafanaOf, grafanaSays, hasSession, isDue, isGiven, isPointDue, keptOf, metricsOf, pointBody, shownAddress, pickOf, projectOf, queued, readApart, reportsOn, runRecord, sessionKey, sessionRecord, sessionStart, taskRecord, tidyTold, toldAfter, trimmed } from '../mod/hooks/export'
+import type { Rules } from '../mod/hooks/export'
+import { VERSION } from '../mod/hooks/scenarios'
+import type { Card, Told } from '../mod/types'
 import { BODY, command, keyed, laid, wrapped } from './harness'
 
 const SECOND = 1000

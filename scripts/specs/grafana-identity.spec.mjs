@@ -420,7 +420,7 @@ test('the docs name no build, round or who runs a check', () => {
   }
 })
 
-test('each start that changes --identity under running sessions is said to add a jump, never only the first', () => {
+test('each start that changes --identity while such sessions are at work is said to add a jump, never only the first', () => {
   assert.doesNotMatch(userDocs(), GRAFANA_SAYS.laterStarts)
   assert.match(read(GRAFANA), GRAFANA_SAYS.eachStart)
   assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, GRAFANA_SAYS.oneTime)

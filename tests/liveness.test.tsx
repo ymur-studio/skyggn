@@ -2,8 +2,8 @@
 // a resumed agent leaves out, a loop of parents, and what ended a failed run.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { readTree } from '../hooks/scenarios'
-import type { Card } from '../types'
+import { readTree } from '../mod/hooks/scenarios'
+import type { Card } from '../mod/types'
 import { bandOn, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

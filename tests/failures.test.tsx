@@ -2,9 +2,9 @@
 // shows, what needs the person, and the one press that goes to it.
 import { expect, test } from 'claude-code/testing'
 
-import { cells, needsYou } from '../hooks/register'
-import { demoCards, readTree, scenarioById } from '../hooks/scenarios'
-import type { Card, Task, View } from '../types'
+import { cells, needsYou } from '../mod/hooks/register'
+import { demoCards, readTree, scenarioById } from '../mod/hooks/scenarios'
+import type { Card, Task, View } from '../mod/types'
 import { BODY, bandOn, command, engine, keyed, laid, paneOn, start } from './harness'
 
 const SECOND = 1000

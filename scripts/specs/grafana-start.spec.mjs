@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 
 import { INSIDE_INSTALLED, INSTALLED_ALONE, NOTHING_TO_SEND, NO_REMOTE_ALONE, SERVICES, agreed, exportKeys, settingsOn, dockerVerdict, managedLine, managedOffLine, managedTelemetryOff } from '../lib/grafana.mjs'
 import { CLI, callerEnv, freeOffset, endAll as killAll, pause } from './fakes.mjs'
-import { scratch, NO_CONFIG, cli, startAs, binOf, running, cliAsync, strangerStack, COMPOSE, startCase, lines, SCRIPT, alloyCase, servedStack, stubDocker } from './grafana-fakes.mjs'
+import { scratch, NO_CONFIG, cli, startAs, binOf, running, cliAsync, strangerStack, COMPOSE, startCase, lines, SCRIPT, alloyCase, servedStack, stubDocker, storeData, dataFiles } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(CLI), '..')
 
@@ -591,7 +591,7 @@ const SESSIONS = 'sessions already running keep their export until they end, and
 const BEFORE = '{\n    "model": "opus",\n    "env": {\n        "FOO": "1"\n    }\n}\n'
 
 for (const named of [true, false]) {
-  test(`start, then the undo line it prints (${named ? 'with --settings' : 'the file from the environment'}), takes the export out and stops the native stack, the collector first`, async () => {
+  test(`start, then the undo line it prints (${named ? 'with --settings' : 'the file from the environment'}), takes the export out and stops the native stack, the collector first, and every file of the data stays`, async () => {
     const c = await startCase('absent')
     const pids = []
     try {
@@ -609,6 +609,9 @@ for (const named of [true, false]) {
       assert.deepEqual(args, named ? ['stop', '--settings', c.file] : ['stop'])
       const added = lines(r.out).filter(l => l.startsWith('  + ')).map(l => l.slice(4, l.indexOf(' = ')))
       assert.ok(added.includes('pluginConfigs.skyggn.options.grafanaUrl'))
+      // the stores' data, which stop leaves until a person deletes it (the README's levels: "the data stays")
+      storeData(data)
+      const kept = dataFiles(data)
       const s = await cliAsync(args, env)
       assert.equal(s.code, 0, s.err)
       assert.equal(s.err, '')
@@ -624,6 +627,7 @@ for (const named of [true, false]) {
       for (const p of pids) assert.ok(!running(p), `pid ${p} stopped`)
       assert.equal(readFileSync(log, 'utf8').trim().split('\n')[0], 'otelcol')
       assert.ok(existsSync(join(data, '.skyggn-grafana')), 'the data stays')
+      assert.deepEqual(dataFiles(data), kept, 'every file of the data folder stays as it was, but the pids under run/')
       // a second stop finds nothing to do
       const again = await cliAsync(args, env)
       assert.equal(again.code, 0, again.err)

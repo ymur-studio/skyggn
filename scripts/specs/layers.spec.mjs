@@ -1,7 +1,7 @@
 // No Svg the pane or the band draws carries a key of its own. A picture's Svg is the only child of
 // a keyed Box, which keeps its place; the drawn tree keeps no Svg's key, so no test of the mod can
-// see one, and the text of the two files is the one place to hold it. In `hooks/pane.tsx` and
-// `hooks/band.tsx` the picture is drawn between the line comments `// LAYERS-BEGIN` and
+// see one, and the text of the two files is the one place to hold it. In `mod/hooks/pane.tsx` and
+// `mod/hooks/band.tsx` the picture is drawn between the line comments `// LAYERS-BEGIN` and
 // `// LAYERS-END`, each once: every `<Svg` element of either file stands there, with no `key`
 // attribute and no spread (`{...props}` could carry one), at least four in the pane (the three
 // layers and the joined picture) and one in the band (its strip). Each element is read from `<Svg`
@@ -97,7 +97,7 @@ export function svgFaults(text, file, least) {
 
 test('no Svg the pane or the band draws carries a key, each between its file\'s markers', () => {
   for (const [file, least] of Object.entries(FILES)) {
-    assert.deepEqual(svgFaults(readFileSync(join(ROOT, file), 'utf8'), file, least), [], file)
+    assert.deepEqual(svgFaults(readFileSync(join(ROOT, 'mod', file), 'utf8'), file, least), [], file)
   }
 })
 

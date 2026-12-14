@@ -208,7 +208,7 @@ tests_on() {
   copy="$work/mod"
   cfg="$work/config"
   mkdir "$copy" "$cfg"
-  cp -a .claude-plugin hooks types tsconfig.json package.json tests "$copy/"
+  cp -a .claude-plugin mod tsconfig.json package.json tests "$copy/"
   while IFS= read -r f; do
     if [ -f "$copy/tests/$f" ]; then
       rm "$copy/tests/$f"

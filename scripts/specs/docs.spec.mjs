@@ -13,10 +13,11 @@ import { basename, dirname, join, normalize, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { CASES } from '../../hooks/scenarios.ts'
-import { WAITING_KEPT, endpointOf, grafanaOf, grafanaSays, shownAddress } from '../../hooks/export.ts'
+import { CASES } from '../../mod/hooks/scenarios.ts'
+import { WAITING_KEPT, endpointOf, grafanaOf, grafanaSays, shownAddress } from '../../mod/hooks/export.ts'
 import { cleanGcxEnv } from '../lib/child.mjs'
-import { BLOCKS, madeOf, markersOf } from '../lib/doc-tables.mjs'
+import { BLOCKS, filesOf, madeOf, markersOf } from '../lib/doc-tables.mjs'
+import * as reachLevels from '../lib/doc-tables/reach-levels.mjs'
 import { shown as shownDefault } from '../lib/doc-tables/settings.mjs'
 import { BACKDROP_FROM, LINES, TESTED, WAITS, scrub, secretsOf } from '../lib/doctor.mjs'
 import { COPY_SUFFIX } from '../lib/setup.mjs'
@@ -32,6 +33,7 @@ import * as dashboardsPins from './docs-pins/dashboards.mjs'
 import * as developmentPins from './docs-pins/development.mjs'
 import * as grafanaPins from './docs-pins/grafana.mjs'
 import * as guidePins from './docs-pins/guide.mjs'
+import * as modReadmePins from './docs-pins/mod-readme.mjs'
 import * as readmePins from './docs-pins/readme.mjs'
 import * as runbookPins from './docs-pins/runbook.mjs'
 import * as securityPins from './docs-pins/security.mjs'
@@ -40,21 +42,22 @@ import * as whatLeavesPins from './docs-pins/what-leaves.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
-// A person's docs: the README, SECURITY.md and every page under docs/ but the agents' folder.
-const USER = ['README.md', 'SECURITY.md', ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.md')).sort().map(f => `docs/${f}`)]
+// A person's docs: the README, SECURITY.md, mod/README.md (the page an install by name copies) and every page under
+// docs/ but the agents' folder.
+const USER = ['README.md', 'SECURITY.md', 'mod/README.md', ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.md')).sort().map(f => `docs/${f}`)]
 const userDocs = () => Object.fromEntries(USER.map(f => [f, read(f)]))
 const RUNBOOK = 'docs/runbook.md'
 const with1 = (docs, file, f) => ({ ...docs, [file]: f(docs[file]) })
 // Each page's pins, one module a page under scripts/specs/docs-pins/, each list joined here in this order: the
 // stack's page first, as the check of a wrapped sentence reads the first of SAYS.
-const PAGES = [grafanaPins, readmePins, securityPins, guidePins, runbookPins, developmentPins, dashboardsPins, whatLeavesPins, stillToDoPins, claudePins, agentsPins]
+const PAGES = [grafanaPins, readmePins, securityPins, modReadmePins, guidePins, runbookPins, developmentPins, dashboardsPins, whatLeavesPins, stillToDoPins, claudePins, agentsPins]
 const joined = key => PAGES.flatMap(p => p[key])
 const merged = key => Object.assign({}, ...PAGES.map(p => p[key]))
 // The module of each page: each page a person reads, CLAUDE.md, and each page under docs/agents/, which share one
 // module. A module's flags hold for each of its pages.
 const AGENT_PAGES = readdirSync(join(ROOT, 'docs/agents')).filter(f => f.endsWith('.md')).sort().map(f => `docs/agents/${f}`)
 const PAGE_PINS = {
-  'README.md': readmePins, 'SECURITY.md': securityPins, 'docs/guide.md': guidePins, 'docs/runbook.md': runbookPins, 'docs/grafana.md': grafanaPins,
+  'README.md': readmePins, 'SECURITY.md': securityPins, 'mod/README.md': modReadmePins, 'docs/guide.md': guidePins, 'docs/runbook.md': runbookPins, 'docs/grafana.md': grafanaPins,
   'docs/development.md': developmentPins, 'docs/dashboards.md': dashboardsPins, 'docs/what-leaves.md': whatLeavesPins, 'docs/still-to-do.md': stillToDoPins,
   'CLAUDE.md': claudePins, ...Object.fromEntries(AGENT_PAGES.map(f => [f, agentsPins])),
 }
@@ -134,7 +137,7 @@ function registry(sources, cases = CASES.map(s => s.id)) {
   for (const [name, c] of out) if (!c.words) throw new Error(`${name}: no noSuchWord call says what it takes`)
   return out
 }
-const hookSources = () => Object.fromEntries(readdirSync(join(ROOT, 'hooks')).filter(f => /\.tsx?$/.test(f)).map(f => [f, read(`hooks/${f}`)]))
+const hookSources = () => Object.fromEntries(readdirSync(join(ROOT, 'mod/hooks')).filter(f => /\.tsx?$/.test(f)).map(f => [f, read(`mod/hooks/${f}`)]))
 
 // Every command the docs name is registered, and every word after it is one it takes: a word, or in
 // brackets the words of its hint. A block made from the code is not read: the commands block is held by helpCoversWrong.
@@ -232,10 +235,11 @@ function stackHelp() {
     rmSync(dir, { recursive: true, force: true })
   }
 }
-// The options the command's parser takes, read from its source, each one the pattern read.
+// The options the command's parser takes, read from its source (OPTIONS, which its parseArgs is
+// given), each one the pattern read.
 function parserOptions(source) {
-  const at = source.indexOf('parseArgs({')
-  const body = source.slice(at, source.indexOf('\n    })', at))
+  const at = source.indexOf('const OPTIONS = {')
+  const body = source.slice(at, source.indexOf('\n}', at))
   const keys = [...body.matchAll(/(?:'([\w-]+)'|\b([\w]+)): \{ type: '(?:string|boolean)' \}/g)].map(m => m[1] ?? m[2])
   if (at < 0 || !keys.length || keys.length !== (body.match(/\btype: /g) ?? []).length) throw new Error('the parser\'s options are not read whole')
   return keys
@@ -319,7 +323,7 @@ test('every command of the stack the docs name is in its help, and every flag on
     assert.ok(!options.includes(flag), `--${flag} is the parser's: take it out of NOT_ITS`)
     assert.ok(all.includes(`\`--${flag}\``), `--${flag} is in no doc: take it out of NOT_ITS`)
   }
-  assert.deepEqual(stackWrong(docs, commands, options, {}).map(x => x.replace(/: [^:]*$/, '')).sort(), ['SECURITY.md: --disable-reporting is no flag of the command', 'docs/development.md: --no-pictures is no flag of the command', 'docs/grafana.md: --disable-reporting is no flag of the command', 'docs/grafana.md: --omit-manager-fields is no flag of the command', 'docs/grafana.md: --token is no flag of the command'])
+  assert.deepEqual(stackWrong(docs, commands, options, {}).map(x => x.replace(/: [^:]*$/, '')).sort(), ['SECURITY.md: --disable-reporting is no flag of the command', 'docs/development.md: --no-pictures is no flag of the command', 'docs/grafana.md: --cloud-token is no flag of the command', 'docs/grafana.md: --disable-reporting is no flag of the command', 'docs/grafana.md: --omit-manager-fields is no flag of the command', 'docs/grafana.md: --token is no flag of the command'])
   const plant = (file, from, to) => stackWrong(with1(docs, file, t => swap(t, from, to)), commands, options)
   // planted: a command that is none, a flag that is none in each kind of code, a flag no longer taken
   assert.deepEqual(plant(RUNBOOK, '`node scripts/grafana.mjs status` now says', '`node scripts/grafana.mjs stat` now says'), [`${RUNBOOK}: node scripts/grafana.mjs stat: no such command`])
@@ -477,6 +481,8 @@ test('every relative link and anchor in the markdown that ships resolves', () =>
   assert.ok(md['README.md'].includes(readmePins.LINKS.picture) && md['docs/guide.md'].includes(guidePins.LINKS.off))
   // the mark: the dark lockup for a dark page, the light one as the img's own src, named skyggn
   for (const m of readmePins.LINKS.mark) assert.ok(md['README.md'].includes(m), m)
+  // the levels: the dark picture for a dark page, the light one as the img's own src
+  for (const m of readmePins.LINKS.levels) assert.ok(md['README.md'].includes(m), m)
   // the dashboards' runbook is read, and linked from the README's list and from Changing a dashboard
   assert.ok(md['docs/dashboards.md'].includes(dashboardsPins.LINKS.shared))
   assert.ok(md['README.md'].includes(readmePins.LINKS.dashboards) && sectionOf(md['docs/grafana.md'], grafanaPins.LINKS.changing).includes(grafanaPins.LINKS.dashboards))
@@ -497,6 +503,8 @@ test('every relative link and anchor in the markdown that ships resolves', () =>
   assert.deepEqual(plant('README.md', 'srcset="docs/images/skyggn-lockup-dark.svg"', 'srcset="docs/images/skyggn-lockup-drak.svg"'), ['README.md: no file docs/images/skyggn-lockup-drak.svg'])
   assert.deepEqual(plant('README.md', 'srcset="docs/images/skyggn-lockup-dark.svg"', 'srcset="docs/images/Skyggn-lockup-dark.svg 2x"'), ['README.md: no file docs/images/Skyggn-lockup-dark.svg'])
   assert.deepEqual(plant('README.md', 'src="docs/images/skyggn-lockup-light.svg"', 'src="images/skyggn-lockup-light.svg"'), ['README.md: no file images/skyggn-lockup-light.svg'])
+  assert.deepEqual(plant('README.md', 'srcset="docs/images/skyggn-levels-dark.svg"', 'srcset="docs/images/skyggn-level-dark.svg"'), ['README.md: no file docs/images/skyggn-level-dark.svg'])
+  assert.deepEqual(plant('README.md', 'src="docs/images/skyggn-levels-light.svg"', 'src="docs/images/skyggn-levels.svg"'), ['README.md: no file docs/images/skyggn-levels.svg'])
   // a link to a file that is not there
   assert.deepEqual(plant('README.md', '- Known limits: [the mod', '- [What is not done](NOTES.md).\n- Known limits: [the mod'), ['README.md: no file NOTES.md'])
   // every link to the mod's known limits fails with it: the pages that must link it (the README's redirect and its line
@@ -518,28 +526,172 @@ test('every relative link and anchor in the markdown that ships resolves', () =>
   assert.deepEqual(linksWrong({ 'docs/a.md': '<img src="https://example.com/a.svg">\n\n`<img src="none.svg">`\n' }), [])
 })
 
-// What an svg the README draws holds: outlines alone, so it runs nothing, fetches nothing and draws in no face of the
-// viewer's. Each refused thing with its name.
+// What an svg the README draws holds: the lockups outlines alone, so they run nothing, fetch nothing and draw in no face
+// of the viewer's. Each refused thing with its name. The levels' pictures, which a doc-tables block gives, hold words as
+// text, and only the elements LEVELS_DRAWN names: every other refusal holds for them too.
 const SVG_REFUSED = [[/<script\b/i, 'a script'], [/<image\b/i, 'an image'], [/<text\b/i, 'text'], [/<foreignObject\b/i, 'a foreignObject'],
   [/<style\b/i, 'a style element'], [/[\s:]href\s*=/i, 'an href'], [/\sstyle\s*=/i, 'a style attribute'], [/\son[a-z]+\s*=/i, 'an on… attribute'],
   [/http(?!:\/\/www\.w3\.org\/2000\/svg")/i, 'an address but the svg namespace']]
-const svgWrong = (f, text) => SVG_REFUSED.filter(([re]) => re.test(text)).map(([, what]) => `${f}: ${what}`)
+// The levels pictures' elements, each with the attributes it may carry: no opacity, filter, mask, clip-path or
+// transform anywhere, and fill-opacity on a step's rect alone, so the legibility check in doc-tables.spec.mjs reads every
+// color and opacity a word is drawn in. Each fill and stroke is a #rrggbb color, but a path's fill, which is none: a path
+// draws lines alone. Each font size is a bare number (a size with a unit draws at what no check works out). And where
+// each thing is drawn (placesWrong): every word inside the picture, none over another, no rect drawn over words before
+// it and no path's line over any.
+const LEVELS_DRAWN = {
+  svg: ['xmlns', 'viewBox', 'width', 'height', 'role', 'aria-label'], title: [], rect: ['x', 'y', 'width', 'height', 'fill', 'fill-opacity'],
+  path: ['d', 'fill', 'stroke', 'stroke-width', 'stroke-opacity'], text: ['x', 'y', 'font-family', 'font-size', 'font-weight', 'fill'], tspan: ['font-family', 'font-size', 'font-weight', 'fill'],
+}
+// Each start tag of an svg: its element and its attributes by name; rest is what is left that is no name="value".
+const tagsOf = text => [...text.matchAll(/<([a-zA-Z][\w:-]*)([^>]*)>/g)].map(([, el, inside]) => {
+  const attrs = [...inside.matchAll(/\s([^\s=/>"']+)="([^"]*)"/g)].map(m => [m[1], m[2]])
+  return { el, attrs, rest: inside.replace(/\s([^\s=/>"']+)="([^"]*)"/g, '').replace(/\/$/, '').trim() }
+})
+function svgWrong(f, text, words = false) {
+  const out = SVG_REFUSED.filter(([re, what]) => !(words && what === 'text') && re.test(text)).map(([, what]) => `${f}: ${what}`)
+  if (!words) return out
+  for (const el of new Set([...text.matchAll(/<([a-zA-Z][\w:-]*)/g)].map(m => m[1]))) if (!LEVELS_DRAWN[el]) out.push(`${f}: the element <${el}>`)
+  for (const { el, attrs, rest } of tagsOf(text)) {
+    if (!LEVELS_DRAWN[el]) continue
+    if (rest) out.push(`${f}: <${el}> holds what is no name="value": ${rest}`)
+    for (const [name, value] of attrs) {
+      if (!LEVELS_DRAWN[el].includes(name)) out.push(`${f}: the attribute ${name} on <${el}>`)
+      else if (el === 'path' && name === 'fill' ? value !== 'none' : (name === 'fill' || name === 'stroke') && !/^#[0-9a-f]{6}$/i.test(value)) out.push(`${f}: ${name}="${value}" on <${el}>`)
+      else if (name === 'font-size' && !/^\d+(?:\.\d+)?$/.test(value)) out.push(`${f}: font-size="${value}" on <${el}>, which is no bare number`)
+    }
+    if (el === 'path' && !attrs.some(([name]) => name === 'fill')) out.push(`${f}: a <path> with no fill="none", which fills it black`)
+  }
+  return [...out, ...placesWrong(f, text)]
+}
+// Where a levels picture draws each thing, in the order it draws them: each <text>'s box (from x to x plus its width as
+// reach-levels measures it, from its size above y to a quarter of it below), each rect's box, and each path's lines
+// (M, H, V and Z alone, as wide as its stroke). Each text box must lie inside the viewBox and over no other; a rect drawn
+// after a text must not cover it, and no path's line may cross a text. Each with its words.
+function placesWrong(f, text) {
+  const out = []
+  const view = text.match(/<svg\b[^>]*\sviewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/)
+  if (!view) return [`${f}: no viewBox of the form "0 0 width height"`]
+  const [W, H] = [Number(view[1]), Number(view[2])]
+  const attr = (inside, name) => inside.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1]
+  // an attribute's number, SVG's own default where it is left out (0 for a place, 16 for a size); a font size that is no
+  // number is told above
+  const num = (inside, name, el) => {
+    const v = attr(inside, name)
+    if (v === undefined) return name === 'font-size' ? 16 : 0
+    if (!/^-?\d+(?:\.\d+)?$/.test(v)) { if (name !== 'font-size') out.push(`${f}: <${el}> has ${name}="${v}", which is no number`); return NaN }
+    return Number(v)
+  }
+  const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+  const words = s => s.replace(/<[^>]+>/g, '').replace(/&#160;/g, ' ').replace(/&(?:amp|lt|gt|quot);/g, 'x')
+  const texts = []
+  for (const m of text.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>|<(rect|path)\b([^>]*?)\/?>/g)) {
+    if (m[1] !== undefined) {
+      // its width: each run at its size, code (a tspan in the mono face) measured as code
+      const size0 = num(m[1], 'font-size', 'text')
+      const stack = [{ size: size0, mono: /monospace/.test(attr(m[1], 'font-family') ?? '') }]
+      let width = 0
+      for (const [token, inside] of m[2].matchAll(/<tspan\b([^>]*)>|<\/tspan>|[^<]+/g)) {
+        if (token.startsWith('<tspan')) stack.push({ size: attr(inside, 'font-size') === undefined ? stack.at(-1).size : num(inside, 'font-size', 'tspan'), mono: attr(inside, 'font-family') === undefined ? stack.at(-1).mono : /monospace/.test(attr(inside, 'font-family')) })
+        else if (token === '</tspan>') stack.pop()
+        else { const run = words(token); width += reachLevels.widthOf(stack.at(-1).mono ? `\`${run}\`` : run, stack.at(-1).size) }
+      }
+      const [x, y] = [num(m[1], 'x', 'text'), num(m[1], 'y', 'text')]
+      const size = Math.max(...[size0, ...[...m[2].matchAll(/<tspan\b[^>]*\sfont-size="(\d+(?:\.\d+)?)"/g)].map(s => Number(s[1]))])
+      const said = words(m[2])
+      const box = [x, y - size, x + width, y + size / 4]
+      if (box.some(Number.isNaN)) continue
+      if (box[0] < 0 || box[1] < 0 || box[2] > W || box[3] > H) out.push(`${f}: "${said}" is drawn past the picture's edge (${box.map(v => Math.round(v)).join(' ')}, in 0 0 ${W} ${H})`)
+      for (const o of texts) if (meet(box, o.box)) out.push(`${f}: "${said}" is drawn over "${o.said}"`)
+      texts.push({ box, said })
+    } else if (m[3] === 'rect') {
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map(k => num(m[4], k, 'rect'))
+      for (const o of texts) if (meet([x, y, x + w, y + h], o.box)) out.push(`${f}: a <rect> drawn after "${o.said}" covers it`)
+    } else {
+      // (a stroke width with a unit is told here, and its lines then go unread)
+      const half = (attr(m[4], 'stroke-width') === undefined ? 1 : num(m[4], 'stroke-width', 'path')) / 2
+      const d = attr(m[4], 'd') ?? ''
+      if (!/^(?:\s*(?:M\s*-?\d+(?:\.\d+)?[\s,]+-?\d+(?:\.\d+)?|[HV]\s*-?\d+(?:\.\d+)?|Z))+\s*$/.test(d)) { out.push(`${f}: a <path> drawn with more than M, H, V and Z: ${d}`); continue }
+      let at = [0, 0]
+      let start = at
+      for (const [, c, a, b] of d.matchAll(/([MHVZ])\s*(-?\d+(?:\.\d+)?)?[\s,]*(-?\d+(?:\.\d+)?)?/g)) {
+        const to = c === 'M' ? [Number(a), Number(b)] : c === 'H' ? [Number(a), at[1]] : c === 'V' ? [at[0], Number(a)] : start
+        if (c === 'M') start = to
+        else {
+          const line = [Math.min(at[0], to[0]) - half, Math.min(at[1], to[1]) - half, Math.max(at[0], to[0]) + half, Math.max(at[1], to[1]) + half]
+          for (const o of texts) if (meet(line, o.box)) out.push(`${f}: a <path>'s line crosses "${o.said}"`)
+        }
+        at = to
+      }
+    }
+  }
+  return [...new Set(out)]
+}
 
-test('the svg files the README draws are the two lockups, and hold outlines alone', () => {
-  const drawn = [...new Set(sourcesOf(read('README.md')).filter(s => s.endsWith('.svg')))].sort()
-  assert.deepEqual(drawn, [...new Set(sourcesOf(readmePins.LINKS.mark.join(' ')))].sort())
-  for (const f of drawn) assert.deepEqual(svgWrong(f, read(f)), [], f)
+test('the svg files the README draws are the two lockups, which hold outlines alone, and the two levels pictures its block draws, which hold text and plain shapes alone', () => {
+  const readme = read('README.md')
+  const drawn = [...new Set(sourcesOf(readme).filter(s => s.endsWith('.svg')))].sort()
+  const lockups = [...new Set(sourcesOf(readmePins.LINKS.mark.join(' ')))].sort()
+  const levels = Object.keys(filesOf(ROOT)).sort()
+  assert.deepEqual(drawn, [...lockups, ...levels].sort())
+  assert.equal(levels.length, 2)
+  // the levels pictures are drawn from inside the block that gives them, the lockups outside every block
+  const inBlock = text => markersOf(text).blocks.flatMap(b => text.split('\n').slice(b.start, b.end + 1)).join('\n')
+  assert.deepEqual([...new Set(sourcesOf(inBlock(readme)).filter(s => s.endsWith('.svg')))].sort(), levels)
+  assert.deepEqual([...new Set(sourcesOf(handOf(readme)).filter(s => s.endsWith('.svg')))].sort(), lockups)
+  for (const f of lockups) assert.deepEqual(svgWrong(f, read(f)), [], f)
+  for (const f of levels) {
+    assert.deepEqual(svgWrong(f, read(f), true), [], f)
+    assert.match(read(f), /<text\b/, f)
+  }
   // planted in the dark lockup: a script, a picture fetched from an address, words in a face, a style and a handler, a
   // part used by its address
-  const [dark] = drawn
+  const [dark] = lockups
   const plant = (from, to) => svgWrong(dark, swap(read(dark), from, to))
   assert.deepEqual(plant('<defs>', '<script>alert(1)</script><defs>'), [`${dark}: a script`])
   assert.deepEqual(plant('<defs>', '<image href="https://example.com/a.png"/><defs>'), [`${dark}: an image`, `${dark}: an href`, `${dark}: an address but the svg namespace`])
   assert.deepEqual(plant('<defs>', '<text x="0" y="20">skyggn</text><defs>'), [`${dark}: text`])
   assert.deepEqual(plant('<svg ', '<svg style="font-family: serif" onload="go()" '), [`${dark}: a style attribute`, `${dark}: an on… attribute`])
   assert.deepEqual(plant('<defs>', '<defs><use xlink:href="#above-a"/>'), [`${dark}: an href`])
-  // valid: the svg namespace alone
+  // planted in the dark levels picture: a script, a picture from an address, a style element, a link, a group, a handler
+  const levelsDark = levels.find(f => f.includes('dark'))
+  const plantLevels = to => svgWrong(levelsDark, swap(read(levelsDark), '</svg>', `${to}</svg>`), true)
+  assert.deepEqual(plantLevels('<script>alert(1)</script>'), [`${levelsDark}: a script`, `${levelsDark}: the element <script>`])
+  assert.deepEqual(plantLevels('<image href="https://example.com/a.png"/>'), [`${levelsDark}: an image`, `${levelsDark}: an href`, `${levelsDark}: an address but the svg namespace`, `${levelsDark}: the element <image>`])
+  assert.deepEqual(plantLevels('<style>text { font-family: x }</style>'), [`${levelsDark}: a style element`, `${levelsDark}: the element <style>`])
+  // (a text with no place draws at 0 0, its words above the picture's top edge)
+  const above = `${levelsDark}: "x" is drawn past the picture's edge (0 -16 10 4, in 0 0 ${reachLevels.W} ${read(levelsDark).match(/ height="(\d+)"/)[1]})`
+  assert.deepEqual(plantLevels('<a><text>x</text></a>'), [`${levelsDark}: the element <a>`, above])
+  assert.deepEqual(plantLevels('<g><rect width="1" height="1"/></g>'), [`${levelsDark}: the element <g>`])
+  assert.deepEqual(plantLevels('<text onclick="go()">x</text>'), [`${levelsDark}: an on… attribute`, `${levelsDark}: the attribute onclick on <text>`, above])
+  // planted: a word faded, a rect's opacity, a transform, a filter, a fill that is no color, an attribute in single quotes
+  const words = read(levelsDark).match(/<text\b[^>]*>you do<\/text>/)[0]
+  // (the first step's label alone)
+  const plantText = to => svgWrong(levelsDark, read(levelsDark).replace(words, () => to), true)
+  assert.deepEqual(plantText(words.replace('<text ', '<text opacity="0.3" ')), [`${levelsDark}: the attribute opacity on <text>`])
+  assert.deepEqual(plantText(words.replace('<text ', '<text fill-opacity="0.3" ')), [`${levelsDark}: the attribute fill-opacity on <text>`])
+  assert.deepEqual(plantText(words.replace('<text ', '<text transform="scale(0.2)" ')), [`${levelsDark}: the attribute transform on <text>`])
+  assert.deepEqual(plantText(words.replace('<text ', '<text filter="blur" ')), [`${levelsDark}: the attribute filter on <text>`])
+  assert.deepEqual(plantText(words.replace(/fill="#[0-9a-f]{6}"/, 'fill="transparent"')), [`${levelsDark}: fill="transparent" on <text>`])
+  assert.deepEqual(plantText(words.replace('<text ', "<text opacity='0.3' ")), [`${levelsDark}: <text> holds what is no name="value": opacity='0.3'`])
+  assert.deepEqual(plantLevels('<rect x="0" y="0" width="1" height="1" fill="#000000" opacity="0.5"/>'), [`${levelsDark}: the attribute opacity on <rect>`])
+  // valid: the svg namespace alone; words and plain shapes in a levels picture
   assert.deepEqual(svgWrong('a.svg', '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'), [])
+  const small = inside => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40"><title>t</title>${inside}</svg>`
+  assert.deepEqual(svgWrong('a.svg', small('<rect x="0" y="0" width="100" height="40" fill="#000000" fill-opacity="0.1"/><text x="2" y="20" font-size="10" fill="#000000">a<tspan font-size="10">b</tspan></text>'), true), [])
+  assert.deepEqual(svgWrong('a.svg', small('<text x="2" y="20" font-size="10" fill="#000000">a</text><rect x="0" y="30" width="100" height="10" fill="#000000" fill-opacity="0.1"/><path d="M0 39H100" fill="none" stroke="#000000"/>'), true), [])
+  // planted in a small picture: a size with a unit; a path that fills, or with no fill; words past the right edge, or
+  // over other words; a rect drawn after words over them; a path's line, or a thick stroke, across words; a curve
+  const one = '<text x="2" y="20" font-size="10" fill="#000000">words</text>'
+  assert.deepEqual(svgWrong('a.svg', small(one.replace('font-size="10"', 'font-size="4px"')), true), ['a.svg: font-size="4px" on <text>, which is no bare number'])
+  // (its outline crosses no words: what it fills is refused by its fill)
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<path d="M0 0H100V40H0Z" fill="#ffffff"/>`), true), ['a.svg: fill="#ffffff" on <path>'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<path d="M0 39H100" stroke="#000000"/>`), true), ['a.svg: a <path> with no fill="none", which fills it black'])
+  assert.deepEqual(svgWrong('a.svg', small(one.replace('x="2"', 'x="90"')), true), ['a.svg: "words" is drawn past the picture\'s edge (90 10 120 23, in 0 0 100 40)'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}${one.replace('words', 'other')}`), true), ['a.svg: "other" is drawn over "words"'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<rect x="0" y="0" width="100" height="40" fill="#ffffff" fill-opacity="1"/>`), true), ['a.svg: a <rect> drawn after "words" covers it'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<path d="M0 36H100" fill="none" stroke="#ffffff" stroke-width="40"/>`), true), ['a.svg: a <path>\'s line crosses "words"'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<path d="M0 36L100 36" fill="none" stroke="#000000"/>`), true), ['a.svg: a <path> drawn with more than M, H, V and Z: M0 36L100 36'])
+  assert.deepEqual(svgWrong('a.svg', small(`${one}<path d="M0 16H100" fill="none" stroke="#ffffff" stroke-width="40px"/>`), true), ['a.svg: <path> has stroke-width="40px", which is no number'])
 })
 
 // The pointers in a shipped file to the docs in words, not links: "README", or a page under docs/
@@ -616,11 +768,13 @@ test('every pointer in words to README or a docs page names a file that holds wh
   const [guideLimits, grafanaLimits] = [limitsAt('docs/guide.md', '## Known limits'), limitsAt('docs/grafana.md', '### Known limits')]
   assert.ok(guideLimits.length === 1 && guideLimits[0] > 0 && grafanaLimits.length === 1 && grafanaLimits[0] > 0, `${guideLimits} ${grafanaLimits}`)
   assert.deepEqual(plant('docs/guide.md', '\n## Known limits\n', '\n## Limits\n').sort(), [`CLAUDE.md:${guideLimits[0]}: docs/guide.md does not hold ## Known limits`])
-  assert.deepEqual(plant('docs/grafana.md', '\n### Known limits\n', '\n### Limits\n'), [`CLAUDE.md:${grafanaLimits[0]}: docs/grafana.md does not hold ### Known limits`])
+  // and the levels' cell that links them
+  const levelsLimits = lineOf('scripts/lib/doc-tables/reach-levels.mjs', '([limits](docs/grafana.md#known-limits))')
+  assert.deepEqual(plant('docs/grafana.md', '\n### Known limits\n', '\n### Limits\n'), [`CLAUDE.md:${grafanaLimits[0]}: docs/grafana.md does not hold ### Known limits`, `scripts/lib/doc-tables/reach-levels.mjs:${levelsLimits}: docs/grafana.md does not hold ### Known limits`])
   // planted: an agents' page that tells a person's page holds a race the guide does not list
   const paneLine = lineOf('docs/agents/pane.md', 'can still end with the menu and what stands apart')
   assert.deepEqual(plant('docs/agents/pane.md', 'can still end with the menu and what stands apart', 'can still end with the menu and what stands apart, as `docs/guide.md` ("Known limits") says'), [`docs/agents/pane.md:${paneLine}: a pointer to docs/guide.md not listed here`])
-  assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under hooks/ share state', '\nThe README says it too.\n\n## How the files under hooks/ share state').map(x => x.replace(/:\d+:/, ':')), ['docs/agents/engine.md: a pointer to README.md not listed here'])
+  assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under mod/hooks/ share state', '\nThe README says it too.\n\n## How the files under mod/hooks/ share state').map(x => x.replace(/:\d+:/, ':')), ['docs/agents/engine.md: a pointer to README.md not listed here'])
   assert.deepEqual(plant('grafana/dashboards/start.json', 'is in docs/grafana.md of skyggn\'s repository', 'is in the README of skyggn\'s repository'),
     [`grafana/dashboards/start.json:${startLine}: a pointer to README.md not listed here`, 'grafana/dashboards/start.json: no pointer to docs/grafana.md near "is in docs/grafana.md of skyggn\'s repository"'])
   // the same pointer in the Go that writes start.json: moved to the README, its quoted heading renamed
@@ -652,7 +806,7 @@ test('every pointer in words to README or a docs page names a file that holds wh
   assert.ok(stepThree.length === 2 && stepThree.every(x => x.endsWith(`${RUNBOOK} holds ## 2. Install the mod outside step 3`)), stepThree.join('\n'))
   // valid: a link (the link check's), a page that names itself, a pointer worded another way around
   // its listed words, CLAUDE.md naming an agents' page (the agent-docs spec's)
-  assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under hooks/ share state', '\n[The README](../../README.md) says it too.\n\n## How the files under hooks/ share state'), [])
+  assert.deepEqual(plant('docs/agents/engine.md', '\n## How the files under mod/hooks/ share state', '\n[The README](../../README.md) says it too.\n\n## How the files under mod/hooks/ share state'), [])
   assert.deepEqual(plant(RUNBOOK, '# The runbook', '# The runbook (docs/runbook.md)'), [])
   assert.deepEqual(plant('docs/agents/stack.md', 'the import by hand is in `docs/grafana.md`', 'and the import by hand is in `docs/grafana.md`'), [])
   assert.deepEqual(plant('CLAUDE.md', '\n## Topic files\n', '\n## Topic files\n\nAlso see `docs/agents/usage.md`.\n'), [])
@@ -1614,7 +1768,7 @@ test('docs/agents/testing.md lists each block scripts/doc-tables.mjs writes, and
 
 // Every SKYGGN_ variable a person's page names is read by a shipped file that is no page, spec or test: a script, the
 // mod, a compose file or a config (as env.NAME, env['NAME'], $NAME, ${NAME or NAME=).
-const READERS = ['scripts', 'hooks', 'grafana', '.github']
+const READERS = ['scripts', 'mod/hooks', 'grafana', '.github']
 function readerTexts() {
   return Object.fromEntries(READERS.flatMap(d => readdirSync(join(ROOT, d), { recursive: true }).map(f => `${d}/${String(f).split('\\').join('/')}`))
     .filter(f => !/^scripts\/specs\/|^grafana\/dashboards\/|\.(?:md|png|json)$/.test(f) && statSync(join(ROOT, f)).isFile()).map(f => [f, read(f)]))
@@ -2051,10 +2205,480 @@ test('the README\'s What it can reach says each call type of tests/allowed-calls
   assert.deepEqual(withSrc('acts.ts', "await $.session.send({ text: 'hi' })"), ['$.session.send is called 2 times, or to no agent'])
   assert.deepEqual(withSrc('export.ts', "$.http.fetch('https://made-up.example')"), ['a fetch outside records.ts: export.ts, records.ts'])
   // valid: the bullets in another order, and the tool named again in a comment
-  const section = sectionOf(readme, readmePins.REACH_SECTION)
+  // the bullets of What the mod alone does, above Check it yourself
+  const section = sectionOf(readme, readmePins.REACH_SECTION).split(/^### /m)[0]
   const bullets = section.split('\n').filter(l => l.startsWith('- '))
   assert.deepEqual(reachWrong(swap(readme, bullets.join('\n'), [...bullets].reverse().join('\n')), calls, hooks, src), [])
   assert.deepEqual(withSrc('acts.ts', '// the stop calls TaskStop through $.tool.call, in changes.ts'), [])
+})
+
+// --- every word of the levels, of the lines around them and of Check it yourself, held to what it rests on ---
+
+// The levels' figures as the block reach-levels reads them, read when a test first asks.
+let levelsRead
+const levelsOf = () => (levelsRead ??= reachLevels.read(ROOT))
+// Each file under mod/ (what an install by name copies), as find -type f lists them: its path and its bytes.
+function modFiles() {
+  const walk = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(e => {
+    const rel = `${dir}/${e.name}`
+    return e.isDirectory() ? walk(rel) : e.isFile() ? [rel] : []
+  })
+  return Object.fromEntries(walk('mod').map(f => [f, readFileSync(join(ROOT, f))]))
+}
+// A file's text, or a plant's in its place; and the files under mod/ as text with a plant's files in theirs (a new
+// path among them adds a file).
+const at = (code, rel) => code[rel] ?? read(rel)
+const modTexts = code => ({ ...Object.fromEntries(Object.entries(modFiles()).map(([f, b]) => [f, b.toString('latin1')])), ...Object.fromEntries(Object.entries(code).filter(([f]) => f.startsWith('mod/'))) })
+// Each line of the files under mod/ that holds words: [file, line].
+const modLines = (code, words) => Object.entries(modTexts(code)).flatMap(([f, text]) => text.split('\n').filter(l => l.includes(words)).map(l => [f, l]))
+let stackCommands
+// The checks that work a pin's words out from the code, by name: each gives what it finds wrong. `code` holds a plant's
+// files by path, and may hold `commands` (the stack's), `binds` (the stack's listen addresses), `blocks` (BLOCKS) or
+// `rests` (RESTS's pins) in place of the tree's.
+const RESTS_CHECKS = {
+  // no call type the mod makes could listen, and every one is placed by what it reaches (reachWrong)
+  'no port': code => {
+    const calls = at(code, 'tests/allowed-calls.txt').split('\n').filter(Boolean)
+    const placed = new Set([...REACH.flatMap(r => r.calls), ...Object.keys(NO_REACH)])
+    return [...calls.filter(c => /listen|serve|socket|port\b|bind|\.net\b/i.test(c)).map(c => `${c} may open a port`), ...calls.filter(c => !placed.has(c)).map(c => `${c} is placed nowhere`)]
+  },
+  'empty address': code => ['.claude-plugin/plugin.json', 'mod/.claude-plugin/plugin.json'].filter(f => JSON.parse(at(code, f)).userConfig?.otlpEndpoint?.default !== '').map(f => `${f}: otlpEndpoint is not empty by default`),
+  'fetch in records': code => modLines(code, '$.http.fetch(').filter(([f]) => f !== 'mod/hooks/records.ts').map(([f]) => `a fetch in ${f}`),
+  'store in picks': code => [...new Set(modLines(code, '$.store.').filter(([f]) => f !== 'mod/hooks/picks.ts').map(([f]) => f))].map(f => `the store reached in ${f}`),
+  // one send, to the agent, with the typed body: in acts.ts's one send case, the body is exactly the words typed, trimmed,
+  // and given no other value there; and the words typed reach that case as typed: the one send act built outside the
+  // scenarios is the message box's, which hands on its text alone, the act's type holds the text as given, and each send
+  // act of the scenarios goes to a demo agent (whose send case tells what it would have sent, and sends nothing)
+  'one send': code => {
+    const out = []
+    const SEND = /\bdo['"]?\s*:\s*['"`]send['"`]/
+    const BOX = "onSubmit={text => perform($, { do: 'send', id: c.id, text })}"
+    const TYPE = "| { do: 'send'; id: string; text: string }"
+    const built = Object.entries(modTexts(code)).flatMap(([f, text]) => text.split('\n').filter(l => SEND.test(l)).map(l => [f, l.trim()]))
+    for (const [f, l] of built) {
+      const fine = f === 'mod/hooks/pane.tsx' ? l.endsWith(BOX) && l.split(SEND).length === 2
+        : f === 'mod/hooks/scenarios.ts' ? l === TYPE || [...l.matchAll(/do: 'send', id: ([^,}]+)/g)].every(m => m[1].trim().startsWith("'demo-")) && l.split(SEND).length - 1 === [...l.matchAll(/do: 'send', id: /g)].length
+          : false
+      if (!fine) out.push(`a send act in ${f} that is not the message box's, handing on its text alone: ${l}`)
+    }
+    if (built.filter(([f, l]) => f === 'mod/hooks/pane.tsx' && l.endsWith(BOX)).length !== 1) out.push('the message box does not build the one send act')
+    if (built.filter(([, l]) => l === TYPE).length !== 1) out.push(`the send act's type is not ${TYPE}`)
+    const sends = modLines(code, '$.session.send(')
+    if (sends.length !== 1 || !sends[0][1].includes('$.session.send({ to: { agentId: act.id }, text: body })')) out.push(`$.session.send is called ${sends.length} times, or with other words than the typed body`)
+    const cases = at(code, 'mod/hooks/acts.ts').split(/\n\s*case '/).slice(1).filter(part => part.startsWith("send'"))
+    if (cases.length !== 1) return [...out, `acts.ts has ${cases.length} send cases`]
+    const lines = cases[0].split('\n').map(l => l.trim())
+    if (!lines.some(l => l.includes('$.session.send('))) out.push('the send is not in the send case')
+    const body = lines.filter(l => /\bbody\s*(?:[-+*/%&|^]|\*\*|\?\?|&&|\|\|)?=(?![=>])|\bbody\s*(?:\+\+|--)|(?:\+\+|--)\s*body\b|\b(?:const|let|var)\s*[{[][^=]*\bbody\b[^=]*[}\]]\s*=/.test(l))
+    if (body.length !== 1 || body[0] !== 'const body = act.text.trim()') out.push(`the send case gives body ${body.length ? `other words: ${body.join('; ')}` : 'no value'}`)
+    // and the act reaches that case as perform was handed it: in acts.ts (its comment lines aside) act is only ever read a
+    // field at a time, never given a new value, spread, handed whole to a call or another name, or written to, but where
+    // perform takes it and where the switch's last arm checks no act is left
+    const ACT_WHOLE = ['async function perform($: EngineInterface, act: Act, options: StepOptions = {}): Promise<void> {', 'const unhandled: never = act']
+    for (const l of at(code, 'mod/hooks/acts.ts').split('\n').map(x => x.trim()).filter(x => !x.startsWith('//'))) {
+      if (/(?<![.\w$])act\b(?!\??\.\w)/.test(l) && !ACT_WHOLE.includes(l)) out.push(`acts.ts handles the act whole, not a field of it, so what is sent may not be what was typed: ${l}`)
+      else if (/(?<![.\w$])act(?:\??\.\w+)+\s*(?:[-+*/%&|^]|\*\*|\?\?|&&|\|\|)?=(?![=>])|(?<![.\w$])act(?:\??\.\w+)+\s*(?:\+\+|--)|(?:\+\+|--|\bdelete)\s*act\b/.test(l)) out.push(`acts.ts writes to a field of the act, so what is sent may not be what was typed: ${l}`)
+    }
+    return out
+  },
+  // a stop is the engine's TaskStop, called in stopTask alone, which refuses a demo's id and which acts.ts calls only in
+  // a confirm-stop case; every confirm-stop act is the yes of a confirmRow, whose button says yes, stop, but in acts.ts
+  // (inside a confirm-stop case) and in the scenarios (its type, and the demo's runs, each on a demo's id)
+  'stop at yes': code => {
+    const out = []
+    const changes = at(code, 'mod/hooks/changes.ts')
+    const body = changes.match(/\nasync function stopTask\([\s\S]*?\n\}\n/)?.[0] ?? ''
+    const calls = modLines(code, '$.tool.call(')
+    if (!body || calls.length !== (body.match(/\$\.tool\.call\(/g) ?? []).length) out.push('a tool call outside stopTask')
+    const callers = modLines(code, 'stopTask(').filter(([f, l]) => !(f === 'mod/hooks/changes.ts' && /async function stopTask\(/.test(l)))
+    if (callers.some(([f]) => f !== 'mod/hooks/acts.ts')) out.push(`stopTask called in ${[...new Set(callers.map(([f]) => f))].join(', ')}`)
+    for (const part of at(code, 'mod/hooks/acts.ts').split(/\n\s*case '/).slice(1)) if (part.includes('stopTask(') && !part.startsWith('confirm-stop')) out.push(`stopTask called in the case ${part.split("'")[0]}`)
+    if (!body.includes("if (isDemoId(id)) return 'a demo agent has no task'")) out.push("stopTask does not refuse a demo's id")
+    const inConfirm = l => at(code, 'mod/hooks/acts.ts').split(/\n\s*case '/).slice(1).some(part => part.startsWith('confirm-stop') && part.split('\n').includes(l))
+    const demoOnly = l => /^\s*\| \{ do: 'confirm-stop[\w-]*'; id: string \}$/.test(l) || [...l.matchAll(/do: 'confirm-stop[\w-]*', id: ([^ }]+)/g)].every(m => m[1].startsWith("'demo-"))
+    for (const [f, l] of modLines(code, "do: 'confirm-stop")) {
+      const fine = f === 'mod/hooks/acts.ts' ? inConfirm(l) : f === 'mod/hooks/scenarios.ts' ? demoOnly(l) : l.includes('confirmRow(')
+      if (!fine) out.push(`a confirm-stop act in ${f} that is no confirmRow's yes: ${l.trim()}`)
+    }
+    if (!at(code, 'mod/hooks/pane.tsx').includes('label="yes, stop" onPress={act(yes)}')) out.push("confirmRow's yes does not say yes, stop")
+    return out
+  },
+  'plugin id': code => {
+    const market = JSON.parse(at(code, '.claude-plugin/marketplace.json'))
+    const ids = market.plugins.filter(p => p.source === './mod').map(p => `${p.name}@${market.name}`)
+    return ids.length === 1 && ids[0] === 'skyggn@skyggn' ? [] : [`the plugin an install by name takes is ${ids.join(', ') || 'none'}`]
+  },
+  'stack outside mod': code => [
+    ...Object.keys(modTexts(code)).filter(f => f.endsWith('grafana.mjs') || f.startsWith('mod/scripts/')).map(f => `${f}: the stack's command under mod/`),
+    ...(JSON.parse(at(code, 'package.json')).bin?.skyggn === 'scripts/grafana.mjs' ? [] : ["package.json's bin is not scripts/grafana.mjs"]),
+  ],
+  'stack commands': code => {
+    const commands = code.commands ?? (stackCommands ??= helpCommands(stackHelp()))
+    return ['setup', 'start', 'stop', 'token', 'cloud'].filter(c => !commands.includes(c)).map(c => `${c} is no command of node scripts/grafana.mjs`)
+  },
+  'levels figures': code => {
+    try {
+      const bind = reachLevels.oneBind(code.binds ?? reachLevels.bindsOf(ROOT))
+      if (!/^(?:127\.\d+\.\d+\.\d+|::1)$/.test(bind)) return [`the stack listens on ${bind}, which is not this machine's own address`]
+      return bind === levelsOf().bind ? [] : [`the stack listens on ${bind}`]
+    } catch (err) { return [err.message] }
+  },
+  'levels block': code => {
+    const blocks = code.blocks ?? BLOCKS
+    if (blocks['reach-levels'] !== reachLevels) return ['the block reach-levels is not scripts/lib/doc-tables/reach-levels.mjs']
+    return Object.keys(filesOf(ROOT, ['reach-levels'])).length === 2 ? [] : ['the block reach-levels gives no two pictures']
+  },
+  'three checks': (code, readme) => {
+    const items = itemsOf(sectionOf(readme, readmePins.CHECK_SECTION) ?? '').filter(i => i.startsWith('- '))
+    const said = (sectionOf(readme, readmePins.CHECK_SECTION) ?? '').match(/^(\w+) checks, for a reader/m)?.[1]
+    return said === capital(WORDS[items.length]) ? [] : [`Check it yourself says ${said} checks and holds ${items.length}`]
+  },
+  'four call types': (code, readme) => {
+    const line = readme.replace(/\s+/g, ' ').match(/The line at the top rests on (\w+) of them: ([^.]*(?:\.[a-z][^.]*)*)\./)
+    if (!line) return ['no line names the call types the line at the top rests on']
+    const named = [...line[2].matchAll(/`(\$\.[a-z]+\.[a-z]+)`/g)].map(m => m[1])
+    const calls = at(code, 'tests/allowed-calls.txt').split('\n').filter(Boolean)
+    const reached = REACH.flatMap(r => r.calls)
+    return [
+      ...(line[1] === WORDS[named.length] ? [] : [`it says ${line[1]} and names ${named.length}`]),
+      ...named.filter(c => !calls.includes(c) || !reached.includes(c)).map(c => `${c} is no call type a bullet of What the mod alone does says`),
+    ]
+  },
+  // every cell of the levels' table is the pins placed there, and each of those pins rests on code, or is a half that
+  // names the page it rests on
+  'cells held': (code, readme) => {
+    const rests = (code.rests ?? readmePins.RESTS(restsArgs())).filter(r => !r.step)
+    // a page's heading says nothing a cell says: a half rests on the page's own sentence, so its words are no heading
+    // whole, and, found in the page, are found outside its headings (a part of a heading alone is refused too)
+    const flat = s => s.replace(/\s+/g, ' ')
+    const heading = (f, words) => words.trim().startsWith('#') || at(code, f).split('\n').some(l => /^#+ /.test(l) && l.replace(/^#+ /, '').trim() === words.trim())
+      || (flat(at(code, f)).includes(flat(words)) && !flat(at(code, f).split('\n').filter(l => !/^#+ /.test(l)).join('\n')).includes(flat(words)))
+    return [...(cellsWrong(readme, rests).length ? ['a cell of the table is not the pins placed there'] : []), ...rests.filter(r => r.at && !r.checks?.length && !(r.on ?? []).some(([f]) => !f.endsWith('.md')) && !(r.half && (r.on ?? []).some(([f]) => f.endsWith('.md')))).map(r => `the cell pin "${r.says}" rests on no code and names no page`),
+      ...rests.filter(r => r.at && r.half).flatMap(r => (r.on ?? []).filter(([f, w]) => f.endsWith('.md') && heading(f, w)).map(([f, w]) => `the cell pin "${r.says}" rests on the heading ${w.trim()} of ${f}, not on a sentence there`))]
+  },
+  // every file under mod/ is UTF-8 text: it decodes, and holds no control character but a tab, a line feed or a carriage
+  // return (a NUL, or the bytes of a picture or a program, fail)
+  'mod files text': code => Object.entries({ ...modFiles(), ...Object.fromEntries(Object.entries(code).filter(([f]) => f.startsWith('mod/')).map(([f, s]) => [f, Buffer.isBuffer(s) ? s : Buffer.from(s, 'utf8')])) }).flatMap(([f, bytes]) => {
+    let text
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return [`${f} is not text: it is not UTF-8`] }
+    const control = text.match(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/)
+    return control ? [`${f} is not text: it holds the control character ${control[0].charCodeAt(0)}`] : []
+  }),
+  // stop keeps the data: stopCmd in scripts/grafana.mjs deletes, moves and empties nothing, runs no reset and asks Docker
+  // for no down -v (the specs grafana-start and grafana-token run stop and hold every file of the data folder)
+  'stop keeps data': code => {
+    const body = at(code, 'scripts/grafana.mjs').match(/\nasync function stopCmd\([\s\S]*?\n\}\n/)?.[0]
+    if (!body) return ['no async function stopCmd in scripts/grafana.mjs']
+    const found = [...body.matchAll(/\b(?:rmSync|rmdirSync|unlinkSync|renameSync|truncateSync|rm|rmdir|unlink|rename|truncate|reset\w*|wipe\w*)\s*\(|['"](?:-v|--volumes)['"]/g)].map(m => m[0])
+    return found.map(w => `stopCmd holds ${w}`)
+  },
+  'fetch lines': code => modLines(code, '$.http.fetch').filter(([f]) => f !== 'mod/hooks/records.ts').map(([f]) => `a line that holds $.http.fetch in ${f}`),
+  // the bullets of What the mod alone does, each held to the two lists and the call sites (reachWrong)
+  'reach bullets': (code, readme) => {
+    const listed = f => at(code, f).split('\n').filter(Boolean)
+    const planted = Object.entries(code).filter(([f]) => /^mod\/hooks\/[^/]+\.tsx?$/.test(f)).map(([f, s]) => [f.slice('mod/hooks/'.length), s])
+    return reachWrong(readme, listed('tests/allowed-calls.txt'), listed('tests/allowed-hooks.txt'), { ...hookSources(), ...Object.fromEntries(planted) })
+  },
+}
+const capital = s => s[0].toUpperCase() + s.slice(1)
+// The figures RESTS's words take: the levels' as reach-levels reads them, and the counts FACTS reads.
+const restsArgs = (facts = factsOf()) => ({ bind: levelsOf().bind, groups: WORDS[levelsOf().groups], dashboards: WORDS[levelsOf().dashboards], hooks: facts.hooks, calls: facts['call types'], modFiles: facts['mod files'], fetchLines: facts['fetch lines'] })
+// The README's units every word of which a pin of RESTS holds: each paragraph or list item that begins as RESTED says
+// (a list item with the lines and items indented under it).
+function restedUnits(readme) {
+  return readme.split('\n').reduce((all, line) => {
+    if (!line.trim()) all.push('')
+    else if (line.startsWith('- ') || !all.length) all.push(line)
+    else all[all.length - 1] = all[all.length - 1] ? `${all[all.length - 1]} ${line}` : line
+    return all
+  }, []).filter(u => readmePins.RESTED.some(r => u.startsWith(r)))
+}
+// Each unit (paragraph, list item, table, element) of the README's trust paragraph, of "What it can reach, and how to
+// check" down to Check it yourself, and of Check it yourself, that no check reads whole: every one must begin as an entry
+// of RESTED says (and then each word is held), or be the block's markers, its picture element as reach-levels writes it,
+// or its one table (each cell held by cellsWrong). Covered by section, so a paragraph, item or heading added there that
+// begins otherwise fails, named.
+const unitsOf = (lines, from) => lines.reduce((all, line, k) => {
+  if (!line.trim()) all.push(null)
+  else if (line.startsWith('- ') || !all.length || !all[all.length - 1]) all.push({ at: from + k, lines: [line] })
+  else all[all.length - 1].lines.push(line)
+  return all
+}, []).filter(Boolean)
+function uncoveredWrong(readme) {
+  const lines = readme.split('\n')
+  const out = []
+  const reach = lines.findIndex(l => readmePins.REACH_SECTION.test(l))
+  const check = lines.findIndex(l => readmePins.CHECK_SECTION.test(l))
+  const checkEnd = lines.findIndex((l, i) => i > check && /^#{1,3} /.test(l))
+  const trust = lines.findIndex(l => l.startsWith(readmePins.RESTED[0]))
+  if (reach < 0 || check < reach || trust < 0) return ['README.md: the trust paragraph, What it can reach or Check it yourself under it is not there to read']
+  if (lines.slice(reach + 1, check).some(l => /^#{1,6} /.test(l))) out.push('README.md: a heading in What it can reach before Check it yourself')
+  const block = markersOf(readme).blocks.find(b => b.name === 'reach-levels')
+  const W = reachLevels.W
+  const { PICTURES } = reachLevels
+  const quoted = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const picture = ['<picture>', `  <source media="(prefers-color-scheme: dark)" srcset="${PICTURES.dark}">`, `  <source media="(prefers-color-scheme: light)" srcset="${PICTURES.light}">`,
+    `  <img alt="${quoted(reachLevels.alt(levelsOf()))}" src="${PICTURES.light}" width="${W}">`, '</picture>'].join('\n')
+  let tables = 0
+  for (const u of [...unitsOf(lines.slice(trust, trust + 1), trust), ...unitsOf(lines.slice(reach + 1, check), reach + 1), ...unitsOf(lines.slice(check + 1, checkEnd < 0 ? undefined : checkEnd), check + 1)]) {
+    const text = u.lines.join('\n')
+    const inBlock = block && u.at > block.start && u.at < block.end
+    if (block && (u.at === block.start || u.at === block.end) && u.lines.length === 1) continue
+    if (inBlock && text === picture) continue
+    if (inBlock && u.lines.every(l => l.startsWith('|')) && !tables++) continue
+    if (!readmePins.RESTED.some(r => text.startsWith(r))) out.push(`README.md: line ${u.at + 1}: a paragraph or item no check reads, and no entry of RESTED begins: ${text.split('\n')[0].slice(0, 100)}`)
+  }
+  return out
+}
+// The levels' table in the block reach-levels: its header's cells, and each row's level (its bold name, empty for a row
+// with none) and cells by column, the first column named level (the name, its bold taken off, then its note). Every line
+// of the block that begins with a bar after the header's separator is a row, so a row with no bold name is read too.
+const LEVEL_COLUMNS = ['level', 'You do', 'You get', 'What leaves this machine', 'To undo']
+function tableOf(readme) {
+  const block = markersOf(readme).blocks.find(b => b.name === 'reach-levels')
+  const lines = block ? readme.split('\n').slice(block.start, block.end) : []
+  const cellsOf = l => l.replace(/^\|\s?/, '').replace(/\s?\|$/, '').split(' | ').map(c => c.trim())
+  const header = lines.find(l => l.startsWith('| |'))
+  const separator = lines.findIndex(l => /^\|(?:\s*:?-+:?\s*\|)+$/.test(l))
+  const rows = (separator < 0 ? [] : lines.slice(separator + 1)).filter(l => l.startsWith('|')).map(l => {
+    const cells = cellsOf(l)
+    return { name: cells[0].match(/^\*\*([^*]+)\*\*/)?.[1] ?? '', cells: Object.fromEntries(LEVEL_COLUMNS.map((c, i) => [c, i ? cells[i] ?? '' : cells[0].replace(/^\*\*([^*]+)\*\*/, '$1')])), width: cells.length }
+  })
+  return { header: header ? header.split('|').slice(1, -1).map(c => c.trim()) : [], rows }
+}
+// What a cell of the levels' table says beyond the pins placed there (`at`: [level, column]), in their order, with
+// nothing between them but punctuation; the rows in the order the pins place them; and each pin placed in no cell.
+const FILLER = /^[\s.,;:()-]*$/
+function cellsWrong(readme, rests) {
+  const out = []
+  const { header, rows } = tableOf(readme)
+  if (header.join(' | ') !== ['', ...LEVEL_COLUMNS.slice(1)].join(' | ')) out.push(`README.md: the levels' table's columns are "${header.join(' | ')}", not "${['', ...LEVEL_COLUMNS.slice(1)].join(' | ')}"`)
+  const placed = rests.filter(r => r.at)
+  for (const r of placed) if (!LEVEL_COLUMNS.includes(r.at[1])) out.push(`no column ${r.at[1]}, where a pin places: ${r.says}`)
+  const order = [...new Set(placed.map(r => r.at[0]))]
+  if (rows.filter(r => r.name).map(r => r.name).join(', ') !== order.join(', ')) out.push(`README.md: the levels' table's rows are ${rows.map(r => r.name).join(', ')}, and the pins place ${order.join(', ')}`)
+  for (const row of rows.filter(r => !r.name)) out.push(`README.md: a row of the levels' table with no bold name: ${Object.values(row.cells).filter(Boolean).join(' | ')}`)
+  for (const row of rows.filter(r => r.name)) {
+    if (row.width !== LEVEL_COLUMNS.length) out.push(`README.md: the row ${row.name} has ${row.width} cells`)
+    for (const column of LEVEL_COLUMNS) {
+      const text = row.cells[column].replace(/\s+/g, ' ')
+      const pins = placed.filter(r => r.at[0] === row.name && r.at[1] === column).map(r => r.says)
+      let pos = 0
+      let whole = true
+      for (const says of pins) {
+        const k = text.indexOf(says, pos)
+        if (k < 0 || !FILLER.test(text.slice(pos, k))) { whole = false; break }
+        pos = k + says.length
+      }
+      if (!whole || !FILLER.test(text.slice(pos))) out.push(`README.md: the cell ${row.name}, ${column} is not the pins placed there: it says "${text}"; they say "${pins.join(' ')}"`)
+    }
+  }
+  for (const r of placed) if (!rows.some(row => row.name === r.at[0])) out.push(`README.md: no row ${r.at[0]}, where a pin places: ${r.says}`)
+  return out
+}
+function wordsHeldWrong(readme, code = {}, args = restsArgs(), all = readmePins.RESTS(args)) {
+  const out = []
+  const flat = readme.replace(/\s+/g, ' ')
+  const flatOf = s => s.replace(/\s+/g, ' ')
+  const rests = all.filter(r => !r.step)
+  // each short form of a step: a field of its level's step, from pins placed at that level
+  for (const s of all.filter(r => r.step)) {
+    if (!['note', 'does', 'leaves'].includes(s.step[1])) out.push(`a step has no field ${s.step[1]}: ${s.says}`)
+    if (!s.from?.length) out.push(`the step ${s.step.join(', ')} names no cell pin it shortens`)
+    for (const f of s.from ?? []) if (!rests.some(r => r.at?.[0] === s.step[0] && r.says === f)) out.push(`the step ${s.step.join(', ')} shortens "${f}", which is no pin placed at ${s.step[0]}`)
+  }
+  for (const r of rests) {
+    if (!flat.includes(r.says)) out.push(`README.md does not say: ${r.says}`)
+    const on = r.on ?? []
+    const checks = r.checks ?? []
+    if (!r.half && !checks.length && !on.some(([f]) => !f.endsWith('.md'))) out.push(`no code or check holds, and no half says why: ${r.says}`)
+    for (const [file, words] of on) if (!flatOf(at(code, file)).includes(flatOf(words))) out.push(`${file} does not hold ${words}, which "${r.says}" rests on`)
+    for (const c of checks) {
+      if (!RESTS_CHECKS[c]) { out.push(`no check ${c}, for: ${r.says}`); continue }
+      let found
+      try { found = RESTS_CHECKS[c](code, readme) } catch (err) { found = [`it cannot read the code: ${err.message}`] }
+      for (const w of found) out.push(`${c}: ${w}; "${r.says}" rests on it`)
+    }
+  }
+  // the cells: each the pins placed in it (cellsWrong); every other unit, every word held by a pin placed in no cell
+  out.push(...cellsWrong(readme, rests))
+  const longest = rests.filter(r => !r.at).sort((a, b) => b.says.length - a.says.length)
+  for (const unit of restedUnits(readme)) {
+    let left = flatOf(unit)
+    for (const r of longest) left = left.split(r.says).join(' ')
+    if (!/^[\s.,;:()-]*$/.test(left)) out.push(`README.md: words no pin of RESTS holds: ${left.replace(/\s+/g, ' ').replace(/^[\s.,;:()-]+|[\s.,;:()-]+$/g, '')}`)
+  }
+  for (const r of readmePins.RESTED) if (!restedUnits(readme).some(u => u.startsWith(r))) out.push(`README.md: no paragraph or item begins ${r}`)
+  out.push(...uncoveredWrong(readme))
+  return [...new Set(out)]
+}
+
+test('every word of the levels, of the lines around them and of Check it yourself is held by a pin, each pin by the code it rests on', () => {
+  const readme = read('README.md')
+  const args = restsArgs()
+  const all = readmePins.RESTS(args)
+  const rests = all.filter(r => !r.step)
+  assert.deepEqual(wordsHeldWrong(readme, {}, args), [])
+  // presence: the units read (the line at the top, the one under the heading, the lines under the table and under the
+  // block, the intro, the three checks, the update line), and the table's 4 rows of 5 cells, each with a pin placed in it
+  const units = restedUnits(readme)
+  assert.equal(units.length, readmePins.RESTED.length, units.join('\n'))
+  const { rows } = tableOf(readme)
+  assert.deepEqual(rows.map(r => r.name), ['The mod', 'A local stack', 'A remote', 'Cloud dashboards'])
+  for (const row of rows) for (const column of LEVEL_COLUMNS) assert.ok(rests.some(r => r.at?.[0] === row.name && r.at[1] === column), `${row.name}, ${column}`)
+  // each step of the picture has its short form beside its row's cells: the mod's and the stack's three, the others' two
+  assert.deepEqual(all.filter(r => r.step).map(r => r.step.join(', ')), ['The mod, note', 'The mod, does', 'The mod, leaves', 'A local stack, note', 'A local stack, does', 'A local stack, leaves', 'A remote, does', 'A remote, leaves', 'Cloud dashboards, does', 'Cloud dashboards, leaves'])
+  assert.deepEqual([args.groups, args.dashboards, args.modFiles, args.fetchLines], ['ten', 'four', String(Object.keys(modFiles()).length), 'two'])
+  // the pins that hold words to no code of this repository, each with why
+  assert.deepEqual(rests.filter(r => r.half).map(r => r.says), ['Like any mod, it runs with your permissions', '([What it can reach, and how to check](#what-it-can-reach-and-how-to-check)).', 'and the marketplace entry stay',
+    'the remote learns your account there and your network address', 'what was sent stays there', "delete the folder `skyggn` and the service account there, and gcx's file here",
+    '[The runbook, section 9](docs/runbook.md#9-taking-it-down) takes each level down in full.',
+    'A mod runs with your permissions ([what a mod can reach](https://code.claude.com/docs/en/plugins/mods/overview#what-a-mod-can-reach)).',
+    '[Claude Code runs a package manager (npm or Bun) only for a plugin folder that holds a `package.json` and a lockfile](https://code.claude.com/docs/en/plugins/loading#when-the-dependency-install-runs),',
+    'except on Claude Code 2.1.318, which follows one, so the records and the point go where the redirect points ([Known limits](docs/guide.md#known-limits)).',
+    'A remote still learns your Grafana Cloud account and the network address you send from.', 'Ports, and how to report a security problem: [SECURITY.md](SECURITY.md).',
+    'compare them between two versions before you update.'])
+  // planted: each pin's words gone from the README; each file it rests on without its words
+  for (const r of rests) assert.ok(wordsHeldWrong(readme.replace(/\s+/g, ' ').split(r.says).join(''), {}, args).includes(`README.md does not say: ${r.says}`), r.says)
+  const hollow = { ...rests.find(r => r.says === 'what was sent stays there'), on: [] }
+  const hollowed = all.map(r => (r.says === hollow.says ? hollow : r))
+  assert.ok(wordsHeldWrong(readme, { rests: hollowed }, args, hollowed).includes('cells held: the cell pin "what was sent stays there" rests on no code and names no page; "and holds each cell to the code it rests on or, where no code here can, to a page." rests on it'))
+  for (const r of rests) for (const [file, words] of r.on ?? []) {
+    const without = read(file).replace(/\s+/g, ' ').split(words.replace(/\s+/g, ' ')).join('')
+    assert.ok(wordsHeldWrong(readme, { [file]: without }, args).includes(`${file} does not hold ${words}, which "${r.says}" rests on`), `${file}: ${words}`)
+  }
+  // planted: a word said that no pin holds, in the line at the top, in a cell and in a check; a figure a pin does not follow
+  const plant = (from, to, code = {}) => wordsHeldWrong(swap(readme, from, to), code, args)
+  assert.deepEqual(plant('writes one file, sends', 'writes one file, reads your files, sends'), ['README.md: words no pin of RESTS holds: reads your files'])
+  const cellSaid = (level, column, text) => `README.md: the cell ${level}, ${column} is not the pins placed there: it says "${text}"; they say "${rests.filter(r => r.at?.[0] === level && r.at[1] === column).map(r => r.says).join(' ')}"`
+  const cellsBad = 'cells held: a cell of the table is not the pins placed there; "and holds each cell to the code it rests on or, where no code here can, to a page." rests on it'
+  assert.deepEqual(plant('| the band and the pane |', '| the band, the pane and a toast |'), ['README.md does not say: the band and the pane', cellsBad, cellSaid('The mod', 'You get', 'the band, the pane and a toast')])
+  // planted: two cells swapped, each pin still in the README; a cell's pins out of order; a row moved; a column renamed
+  const undo = name => tableOf(readme).rows.find(r => r.name === name).cells['To undo']
+  const [stackUndo, remoteUndo] = [undo('A local stack'), undo('A remote')]
+  const swapped = swap(swap(swap(readme, `| ${stackUndo} |`, '| STACK |'), `| ${remoteUndo} |`, `| ${stackUndo} |`), '| STACK |', `| ${remoteUndo} |`)
+  assert.deepEqual(wordsHeldWrong(swapped, {}, args), [cellsBad, cellSaid('A local stack', 'To undo', remoteUndo), cellSaid('A remote', 'To undo', stackUndo)])
+  assert.deepEqual(plant('| a clone, then `start`, and a yes to the settings keys it writes |', '| and a yes to the settings keys it writes, a clone, then `start`, |'), [cellsBad, cellSaid('A local stack', 'You do', 'and a yes to the settings keys it writes, a clone, then `start`,')])
+  const modRow = readme.split('\n').find(l => l.startsWith('| **The mod**'))
+  const stackRow = readme.split('\n').find(l => l.startsWith('| **A local stack**'))
+  assert.deepEqual(plant(`${modRow}\n${stackRow}`, `${stackRow}\n${modRow}`), [cellsBad, "README.md: the levels' table's rows are A local stack, The mod, A remote, Cloud dashboards, and the pins place The mod, A local stack, A remote, Cloud dashboards"])
+  assert.ok(plant('| You get | What leaves', '| You get | What goes').includes("README.md: the levels' table's columns are \" | You do | You get | What goes this machine | To undo\", not \" | You do | You get | What leaves this machine | To undo\""))
+  // planted: a fifth row with no bold name; a paragraph in Check it yourself, one between the table's block and the line
+  // under it, and a heading with a paragraph under What it can reach, none of which begins as an entry of RESTED says
+  const cloudRow = readme.split('\n').find(l => l.startsWith('| **Cloud dashboards**'))
+  assert.deepEqual(plant(cloudRow, `${cloudRow}\n| Your prompts | nothing | nothing | each prompt you type, to Grafana Labs | nothing |`), [cellsBad, "README.md: a row of the levels' table with no bold name: Your prompts | nothing | nothing | each prompt you type, to Grafana Labs | nothing"])
+  const lineOf = words => readme.split('\n').findIndex(l => l.startsWith(words)) + 1
+  const storeLine = "`grep -rnF '$.store.set' mod` then shows the one file's three writes, all in `mod/hooks/picks.ts`."
+  assert.deepEqual(plant('The groups a remote gets are rendered at each start from the same contract.\n', `The groups a remote gets are rendered at each start from the same contract.\n\n${storeLine}\n`), [`README.md: line ${lineOf('- `node scripts/what-leaves.mjs` writes') + 2}: a paragraph or item no check reads, and no entry of RESTED begins: ${storeLine}`])
+  assert.deepEqual(plant('<!-- /doc-tables:reach-levels -->\n', '<!-- /doc-tables:reach-levels -->\n\nIt sends nothing else.\n'), [`README.md: line ${lineOf('<!-- /doc-tables:reach-levels -->') + 2}: a paragraph or item no check reads, and no entry of RESTED begins: It sends nothing else.`])
+  // (the heading also ends the section the reach bullets are read in, so their check fails too)
+  const more = plant('\nA mod runs with your permissions', '\n## More\n\nIt sends nothing else.\n\nA mod runs with your permissions')
+  assert.deepEqual(more.filter(m => m.startsWith('README.md: ')), [
+    'README.md: a heading in What it can reach before Check it yourself',
+    `README.md: line ${lineOf('A mod runs with your permissions')}: a paragraph or item no check reads, and no entry of RESTED begins: ## More`,
+    `README.md: line ${lineOf('A mod runs with your permissions') + 2}: a paragraph or item no check reads, and no entry of RESTED begins: It sends nothing else.`])
+  assert.ok(more.some(m => m.startsWith('reach bullets: What it can reach does not say: ')), more.join('\n'))
+  // planted: a paragraph past the bullets of What the mod alone does, before Check it yourself; a word added to a bullet
+  const past = "What it shows lives in the session's memory alone: the mod keeps nothing on disk."
+  const ports = 'Ports, and how to report a security problem: [SECURITY.md](SECURITY.md).\n'
+  assert.deepEqual(plant(ports, `${ports}\n${past}\n`), [`README.md: line ${lineOf('The groups come from one file') + 2}: a paragraph or item no check reads, and no entry of RESTED begins: ${past}`])
+  const added = plant('- It calls one tool, `TaskStop`, when you press **yes, stop**.', '- It calls one tool, `TaskStop`, when you press **yes, stop**, and keeps nothing on disk.')
+  assert.deepEqual(added.filter(m => m.startsWith('README.md')), ['README.md does not say: It calls one tool, `TaskStop`, when you press **yes, stop**.',
+    'README.md: words no pin of RESTS holds: It calls one tool, `TaskStop`, when you press **yes, stop**, and keeps nothing on disk'])
+  // planted: a pin placed in no row, or in no column; a cell pin that rests on no code and names no page
+  assert.ok(wordsHeldWrong(readme, {}, args, [...all, { says: 'the band', at: ['A made-up level', 'You get'], on: [['mod/hooks/register.tsx', 'bandHooks(on)']] }]).includes('README.md: no row A made-up level, where a pin places: the band'))
+  assert.ok(wordsHeldWrong(readme, {}, args, [...all, { says: 'the band', at: ['The mod', 'You see'], on: [['mod/hooks/register.tsx', 'bandHooks(on)']] }]).includes('no column You see, where a pin places: the band'))
+  // planted: a step's short form with no field of a step, from no pin, or from a pin of another level
+  const stepOf = (level, field) => all.find(r => r.step?.[0] === level && r.step[1] === field)
+  const withStep = s => wordsHeldWrong(readme, {}, args, all.map(r => (r === stepOf(...s.step) ? s : r)))
+  assert.ok(withStep({ ...stepOf('Cloud dashboards', 'leaves'), step: ['Cloud dashboards', 'leaves'], from: ['nothing of yours;'] }).includes('the step Cloud dashboards, leaves shortens "nothing of yours;", which is no pin placed at Cloud dashboards'))
+  assert.ok(withStep({ ...stepOf('Cloud dashboards', 'leaves'), from: [] }).includes('the step Cloud dashboards, leaves names no cell pin it shortens'))
+  assert.ok(wordsHeldWrong(readme, {}, args, [...all, { step: ['The mod', 'gets'], says: 'the band', from: ['the band and the pane'] }]).includes('a step has no field gets: the band'))
+  assert.deepEqual(plant('all of them text.', 'all of them text, none of them run.'), [`README.md does not say: ${rests.find(r => r.says.startsWith('`find mod')).says}`, `README.md: words no pin of RESTS holds: \`find mod -type f | wc -l\` counts what an install by name loads: ${args.modFiles} files, all of them text, none of them run`])
+  assert.ok(wordsHeldWrong(readme, {}, { ...args, dashboards: 'five' }).includes('README.md does not say: the five dashboards in your Grafana Cloud stack'))
+  // planted: a pin with neither code nor check nor why; a check that is none
+  assert.ok(wordsHeldWrong(readme, {}, args, [...rests, { says: 'Like any mod' }]).includes('no code or check holds, and no half says why: Like any mod'))
+  assert.ok(wordsHeldWrong(readme, {}, args, [...rests, { says: 'Like any mod', on: [['SECURITY.md', '## Listeners']] }]).includes('no code or check holds, and no half says why: Like any mod'))
+  assert.ok(wordsHeldWrong(readme, {}, args, [...rests, { says: 'Like any mod', checks: ['made-up'] }]).includes('no check made-up, for: Like any mod'))
+  // planted under each check: the code changed so its words are no longer true
+  const checked = (name, code, readmeText = readme) => wordsHeldWrong(readmeText, code, args).filter(m => m.startsWith(`${name}: `))
+  const acts = read('mod/hooks/acts.ts')
+  assert.ok(checked('no port', { 'tests/allowed-calls.txt': `${read('tests/allowed-calls.txt')}$.net.listen\n` }).some(m => m.startsWith('no port: $.net.listen may open a port;')))
+  assert.ok(checked('no port', { 'tests/allowed-calls.txt': `${read('tests/allowed-calls.txt')}$.env.set\n` }).some(m => m.startsWith('no port: $.env.set is placed nowhere;')))
+  const manifest = JSON.parse(read('mod/.claude-plugin/plugin.json'))
+  manifest.userConfig.otlpEndpoint.default = 'https://made-up.example'
+  assert.ok(checked('empty address', { 'mod/.claude-plugin/plugin.json': JSON.stringify(manifest) }).some(m => m.startsWith('empty address: mod/.claude-plugin/plugin.json: otlpEndpoint is not empty by default;')))
+  const fetchElsewhere = { 'mod/hooks/look/made-up.ts': "export const go = $ => $.http.fetch('https://made-up.example')\n" }
+  assert.ok(checked('fetch in records', fetchElsewhere).some(m => m.startsWith('fetch in records: a fetch in mod/hooks/look/made-up.ts;')))
+  assert.ok(checked('fetch lines', fetchElsewhere).some(m => m.startsWith('fetch lines: a line that holds $.http.fetch in mod/hooks/look/made-up.ts;')))
+  assert.ok(checked('store in picks', { 'mod/hooks/band.tsx': `${read('mod/hooks/band.tsx')}\nawait $.store.set('k', 1)\n` }).some(m => m.startsWith('store in picks: the store reached in mod/hooks/band.tsx;')))
+  assert.ok(checked('one send', { 'mod/hooks/acts.ts': swap(acts, 'text: body })', 'text: `${body} (from skyggn)` })') }).length > 0)
+  // planted: the body more than the words typed, given another value later in the case, or typed in another case
+  // (each message once: two pins rest on one send)
+  const sendSaid = said => [...new Set(checked('one send', { 'mod/hooks/acts.ts': said }).map(m => m.split('; "')[0]))]
+  assert.deepEqual(sendSaid(swap(acts, '      const body = act.text.trim()\n', "      const body = act.text.trim() + '\\n(sent by skyggn)'\n")), ["one send: the send case gives body other words: const body = act.text.trim() + '\\n(sent by skyggn)'"])
+  assert.deepEqual(sendSaid(swap(swap(acts, '      const body = act.text.trim()\n', '      let body = act.text.trim()\n'), '      let why = \'\'\n', "      let why = ''\n      body += ' (sent by skyggn)'\n")), ["one send: the send case gives body other words: let body = act.text.trim(); body += ' (sent by skyggn)'"])
+  assert.deepEqual(sendSaid(swap(acts, "    case 'send': {", "    case 'send-more': {\n      return\n    }\n    case 'send': {")), [])
+  // planted: the stack on an address that is not this machine's own, everywhere at once
+  assert.ok(checked('levels figures', { binds: reachLevels.bindsOf(ROOT).map(([w]) => [w, '192.0.2.1']) }).some(m => m.startsWith("levels figures: the stack listens on 192.0.2.1, which is not this machine's own address;")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/acts.ts': swap(acts, "case 'ask-stop-task':", "case 'ask-stop-task':\n      await stopTask($, act.id)") }).some(m => m.startsWith('stop at yes: stopTask called in the case ask-stop-task;')))
+  assert.ok(checked('stop at yes', { 'mod/hooks/pane.tsx': `${read('mod/hooks/pane.tsx')}\nconst go = { do: 'confirm-stop', id: 'x' }\n` }).some(m => m.startsWith("stop at yes: a confirm-stop act in mod/hooks/pane.tsx that is no confirmRow's yes:")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/band.tsx': `${read('mod/hooks/band.tsx')}\nawait stopTask($, 'x')\n` }).some(m => m.startsWith('stop at yes: stopTask called in mod/hooks/acts.ts, mod/hooks/band.tsx;')))
+  assert.ok(checked('stop at yes', { 'mod/hooks/changes.ts': `${read('mod/hooks/changes.ts')}\nawait $.tool.call({ tool: 'TaskStop', task_id: 'x' })\n` }).some(m => m.startsWith('stop at yes: a tool call outside stopTask;')))
+  assert.ok(checked('stop at yes', { 'mod/hooks/pane.tsx': swap(read('mod/hooks/pane.tsx'), 'label="yes, stop" onPress={act(yes)}', 'label="stop" onPress={act(yes)}') }).some(m => m.startsWith("stop at yes: confirmRow's yes does not say yes, stop;")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/scenarios.ts': swap(read('mod/hooks/scenarios.ts'), "{ do: 'confirm-stop-task', id: 'demo-task-dev' }", "{ do: 'confirm-stop-task', id: 'task-dev' }") }).some(m => m.startsWith("stop at yes: a confirm-stop act in mod/hooks/scenarios.ts that is no confirmRow's yes:")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/acts.ts': swap(acts, "    case 'ask-stop-task':", "    case 'ask-stop-task':\n      await perform($, { do: 'confirm-stop', id: act.id })") }).some(m => m.startsWith("stop at yes: a confirm-stop act in mod/hooks/acts.ts that is no confirmRow's yes:")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/changes.ts': swap(read('mod/hooks/changes.ts'), "  if (isDemoId(id)) return 'a demo agent has no task'\n", '') }).some(m => m.startsWith("stop at yes: stopTask does not refuse a demo's id;")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/scenarios.ts': swap(read('mod/hooks/scenarios.ts'), "{ do: 'confirm-stop-task', id: 'demo-task-dev' }", "{ do: 'confirm-stop-task', id: 'task-dev' }") }).some(m => m.startsWith("stop at yes: a confirm-stop act in mod/hooks/scenarios.ts that is no confirmRow's yes:")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/acts.ts': swap(acts, "    case 'ask-stop-task':", "    case 'ask-stop-task':\n      await perform($, { do: 'confirm-stop', id: act.id })") }).some(m => m.startsWith("stop at yes: a confirm-stop act in mod/hooks/acts.ts that is no confirmRow's yes:")))
+  assert.ok(checked('stop at yes', { 'mod/hooks/changes.ts': swap(read('mod/hooks/changes.ts'), "  if (isDemoId(id)) return 'a demo agent has no task'\n", '') }).some(m => m.startsWith("stop at yes: stopTask does not refuse a demo's id;")))
+  const market = JSON.parse(read('.claude-plugin/marketplace.json'))
+  assert.ok(checked('plugin id', { '.claude-plugin/marketplace.json': JSON.stringify({ ...market, name: 'ymur-studio' }) }).some(m => m.startsWith('plugin id: the plugin an install by name takes is skyggn@ymur-studio;')))
+  assert.ok(checked('stack outside mod', { 'mod/scripts/grafana.mjs': '// the stack\n' }).some(m => m.startsWith("stack outside mod: mod/scripts/grafana.mjs: the stack's command under mod/;")))
+  assert.ok(checked('stack commands', { commands: helpCommands(stackHelp()).filter(c => c !== 'token') }).some(m => m.startsWith('stack commands: token is no command of node scripts/grafana.mjs;')))
+  assert.ok(checked('levels figures', { binds: [...reachLevels.bindsOf(ROOT), ['made-up (here)', '0.0.0.0']] }).some(m => m.startsWith('levels figures: the stack listens on more than one address: 127.0.0.1, and 0.0.0.0 in made-up (here);')))
+  assert.ok(checked('levels block', { blocks: { ...BLOCKS, 'reach-levels': BLOCKS.commands } }).some(m => m.startsWith('levels block: the block reach-levels is not scripts/lib/doc-tables/reach-levels.mjs;')))
+  const fourth = swap(readme, '\n\nAn update that adds a call type', '\n- `git log mod` shows each change.\n\nAn update that adds a call type')
+  assert.ok(checked('three checks', {}, fourth).some(m => m.startsWith('three checks: Check it yourself says Three checks and holds 4;')))
+  assert.ok(checked('four call types', {}, swap(readme, 'and `$.tool.call` for `TaskStop`.', 'and `$.tool.run` for `TaskStop`.')).some(m => m.startsWith('four call types: $.tool.run is no call type a bullet of What the mod alone does says;')))
+  assert.ok(checked('four call types', {}, swap(readme, 'rests on four of them:', 'rests on five of them:')).some(m => m.startsWith('four call types: it says five and names 4;')))
+  // planted: a file with a NUL; the head of a JPEG, which holds no NUL; a control character in a file of words
+  assert.ok(checked('mod files text', { 'mod/hooks/made-up.bin': 'a\0b' }).some(m => m.startsWith('mod files text: mod/hooks/made-up.bin is not text: it holds the control character 0;')))
+  assert.ok(checked('mod files text', { 'mod/hooks/look/mark.bin': Buffer.from('ffd8ffe0104a464946ffdb', 'hex') }).some(m => m.startsWith('mod files text: mod/hooks/look/mark.bin is not text: it is not UTF-8;')))
+  assert.ok(checked('mod files text', { 'mod/README.md': `${read('mod/README.md')}\u001b[2J` }).some(m => m.startsWith('mod files text: mod/README.md is not text: it holds the control character 27;')))
+  // planted: the message box hands on more than the words typed; a send act built elsewhere; one in the scenarios to an
+  // agent that is no demo's; the act's type with its text made optional
+  const pane = read('mod/hooks/pane.tsx')
+  const scenarios = read('mod/hooks/scenarios.ts')
+  const box = "onSubmit={text => perform($, { do: 'send', id: c.id, text })}"
+  const sendIn = files => [...new Set(checked('one send', files).map(m => m.split('; "')[0]))]
+  assert.deepEqual(sendIn({ 'mod/hooks/pane.tsx': swap(pane, box, "onSubmit={text => perform($, { do: 'send', id: c.id, text: `${text}\\n(sent by skyggn)` })}") }), [
+    "one send: a send act in mod/hooks/pane.tsx that is not the message box's, handing on its text alone: {...(isSending ? { value: v.draft } : {})} onSubmit={text => perform($, { do: 'send', id: c.id, text: `${text}\\n(sent by skyggn)` })}",
+    'one send: the message box does not build the one send act'])
+  assert.deepEqual(sendIn({ 'mod/hooks/band.tsx': `${read('mod/hooks/band.tsx')}\nconst more = (id: string) => ({ do: 'send', id, text: 'hello' })\n` }), ["one send: a send act in mod/hooks/band.tsx that is not the message box's, handing on its text alone: const more = (id: string) => ({ do: 'send', id, text: 'hello' })"])
+  assert.equal(sendIn({ 'mod/hooks/scenarios.ts': swap(scenarios, "{ do: 'send', id: 'demo-plan', text: 'wrap up' }", "{ do: 'send', id: 'plan', text: 'wrap up' }") }).length, 1)
+  assert.ok(sendIn({ 'mod/hooks/scenarios.ts': swap(scenarios, "| { do: 'send'; id: string; text: string }", "| { do: 'send'; id: string; text?: string }") }).includes("one send: the send act's type is not | { do: 'send'; id: string; text: string }"))
+  // planted: perform gives the act a new value with more words before its switch; writes to its text; hands it whole to a
+  // helper; takes its text apart from it
+  const beforeSwitch = '  const demoNow = await read($, demo)\n  switch (act.do) {'
+  const rewritten = "if (act.do === 'send') act = { ...act, text: `${act.text}\\n\\n(sent from the skyggn pane)` }"
+  assert.deepEqual(sendIn({ 'mod/hooks/acts.ts': swap(acts, beforeSwitch, `  const demoNow = await read($, demo)\n  ${rewritten}\n  switch (act.do) {`) }), [`one send: acts.ts handles the act whole, not a field of it, so what is sent may not be what was typed: ${rewritten}`])
+  assert.deepEqual(sendIn({ 'mod/hooks/acts.ts': swap(acts, beforeSwitch, "  const demoNow = await read($, demo)\n  if (act.do === 'send') act.text += ' (from skyggn)'\n  switch (act.do) {") }), ["one send: acts.ts writes to a field of the act, so what is sent may not be what was typed: if (act.do === 'send') act.text += ' (from skyggn)'"])
+  assert.deepEqual(sendIn({ 'mod/hooks/acts.ts': swap(acts, beforeSwitch, '  const demoNow = await read($, demo)\n  signed(act)\n  switch (act.do) {') }), ['one send: acts.ts handles the act whole, not a field of it, so what is sent may not be what was typed: signed(act)'])
+  assert.deepEqual(sendIn({ 'mod/hooks/acts.ts': swap(acts, beforeSwitch, '  const demoNow = await read($, demo)\n  const { ...copy } = act\n  switch (act.do) {') }), ['one send: acts.ts handles the act whole, not a field of it, so what is sent may not be what was typed: const { ...copy } = act'])
+  // planted: stop deletes the stores' data, or asks Docker for its volumes too
+  const grafanaCmd = read('scripts/grafana.mjs')
+  const stopAt = '  let left = false\n  const ran = []\n'
+  assert.deepEqual(checked('stop keeps data', { 'scripts/grafana.mjs': swap(grafanaCmd, stopAt, `  for (const d of ['prometheus', 'loki']) rmSync(join(cfg.data, d), { recursive: true, force: true })\n${stopAt}`) }).map(m => m.split('; "')[0]), ['stop keeps data: stopCmd holds rmSync('])
+  assert.deepEqual(checked('stop keeps data', { 'scripts/grafana.mjs': swap(grafanaCmd, "...composeArgs(), 'down']", "...composeArgs(), 'down', '-v']") }).map(m => m.split('; "')[0]), ["stop keeps data: stopCmd holds '-v'"])
+  // planted: a half in a cell that rests on its page's heading, not on a sentence there
+  const onHeading = all.map(r => (r.says === 'what was sent stays there' ? { ...r, on: [['docs/runbook.md', '## 9. Taking it down']] } : r))
+  assert.ok(wordsHeldWrong(readme, { rests: onHeading }, args, onHeading).includes('cells held: the cell pin "what was sent stays there" rests on the heading ## 9. Taking it down of docs/runbook.md, not on a sentence there; "and holds each cell to the code it rests on or, where no code here can, to a page." rests on it'))
+  const onHeadingWords = all.map(r => (r.says === 'the remote learns your account there and your network address' ? { ...r, on: [['docs/grafana.md', 'Known limits']] } : r))
+  assert.ok(wordsHeldWrong(readme, { rests: onHeadingWords }, args, onHeadingWords).some(m => m.startsWith('cells held: the cell pin "the remote learns your account there and your network address" rests on the heading Known limits of docs/grafana.md, not on a sentence there;')))
+  // planted: a half on a part of a heading, words found in that heading alone
+  const onHeadingPart = all.map(r => (r.says === 'what was sent stays there' ? { ...r, on: [['docs/runbook.md', 'Taking it down']] } : r))
+  assert.ok(wordsHeldWrong(readme, { rests: onHeadingPart }, args, onHeadingPart).some(m => m.startsWith('cells held: the cell pin "what was sent stays there" rests on the heading Taking it down of docs/runbook.md, not on a sentence there;')))
 })
 
 // SECURITY.md's table of what the stack listens on: each row's ports, what listens, and whether Docker publishes
@@ -2319,6 +2943,16 @@ const CALLS = [
   { file: 'scripts/backdrop-check.mjs', has: "spawnSync('pgrep'", to: [HERE] },
   // go, with GOPROXY off
   { file: 'scripts/go-check.mjs', has: 'spawnSync(command, args', to: [HERE] },
+  // the install check: git and pgrep asked whether they run, its own namespace with loopback alone (the chain's test
+  // and the run in it), git on the tree and its scratch repos, claude plugin install from the local repo that answers
+  // for GitHub's address, and pgrep
+  { file: 'scripts/install-check.mjs', has: "spawnSync('git', ['--version']", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawnSync('pgrep', ['-V']", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawnSync('unshare', nsArgs(uid, gid, ['true'])", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawn('unshare', nsArgs(uid, gid, insideArgs(", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawnSync('git', args", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: 'spawn(CLAUDE, installArgs(', to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawnSync('pgrep', ['-f', scratch]", to: [HERE] },
   // its own stack's Grafana, on 127.0.0.1
   { file: 'scripts/grafana-check.mjs', has: 'request(url, {', n: 2, to: [HERE] },
   // its own collector's door and the stand-in remote, on 127.0.0.1
@@ -2584,14 +3218,14 @@ test('the page on development has a row in CI\'s table for each stage scripts/ci
   assert.deepEqual(ciTableWrong(dev, ci), [])
   // the summary's own lines, each read: the agents' stage's from the lib
   const summary = summaryNames()
-  assert.deepEqual(summary, ['all tests', 'hologram images', 'real terminal', 'background tasks on the real engine', 'workflows on the real engine', 'backdrop on the real engine', 'grafana on the real engine', 'grafana through alloy', 'agents on the real engine'])
+  assert.deepEqual(summary, ['all tests', 'hologram images', 'real terminal', 'background tasks on the real engine', 'workflows on the real engine', 'backdrop on the real engine', 'install by name on the real engine', 'grafana on the real engine', 'grafana through alloy', 'agents on the real engine'])
   // planted: a summary line's row gone, a summary line renamed, a push the pattern does not read
   assert.deepEqual(ciTableWrong(dev.split('\n').filter(l => !(l.startsWith('|') && ciCell(l) === 'real terminal')).join('\n'), ci), ['real terminal'])
   assert.deepEqual(ciTableWrong(dev, ci, summaryNames(read('scripts/ci-summary.mjs').replace("name: 'grafana through alloy'", "name: 'grafana by alloy'"))), ['grafana by alloy', 'a row for grafana through alloy, which no stage or summary line names'])
   assert.deepEqual(ciTableWrong(dev, ci, summaryNames(undefined, read('scripts/lib/summary.mjs').replace("const name = 'agents on the real engine'", "const name = 'subagents on the real engine'"))), ['subagents on the real engine', 'a row for agents on the real engine, which no stage or summary line names'])
   // planted: a row for a check CI does not make, above go
   assert.deepEqual(ciTableWrong(swap(dev, '\n| go | ', '\n| docker images | Each image of the compose files is pulled and its digest held to the file. |\n| go | '), ci), ['a row for docker images, which no stage or summary line names'])
-  assert.equal(stageRows(dev).length, 18)
+  assert.equal(stageRows(dev).length, 19)
   assert.throws(() => summaryNames(read('scripts/ci-summary.mjs').replace("stages.push({ name: 'real terminal'", "stages.push({ status: 'x', name: 'real terminal'")), /does not read/)
   for (const s of ['engine', 'validate warnings', 'tests on a second engine', 'go', 'script specs']) assert.ok(ci.includes(`stage ${/ /.test(s) ? `'${s}'` : s} `), s)
   // planted: each of the three rows gone, and a new stage in ci.sh
@@ -2728,12 +3362,12 @@ function quotesOf(text) {
   })
   return out
 }
-// The lines the code can print: every string of scripts/grafana.mjs, scripts/lib/*.mjs and hooks/*.ts(x), a value of a
+// The lines the code can print: every string of scripts/grafana.mjs, scripts/lib/*.mjs and mod/hooks/*.ts(x), a value of a
 // template as VALUE, and every string of the dashboard files (what Grafana shows of them), each split at its line ends.
 let printable = null
 function printableLines() {
   if (printable) return printable
-  const files = ['scripts/grafana.mjs', ...readdirSync(join(ROOT, 'scripts/lib')).filter(f => f.endsWith('.mjs')).map(f => `scripts/lib/${f}`), ...readdirSync(join(ROOT, 'hooks')).filter(f => /\.tsx?$/.test(f)).map(f => `hooks/${f}`)]
+  const files = ['scripts/grafana.mjs', ...readdirSync(join(ROOT, 'scripts/lib')).filter(f => f.endsWith('.mjs')).map(f => `scripts/lib/${f}`), ...readdirSync(join(ROOT, 'mod/hooks')).filter(f => /\.tsx?$/.test(f)).map(f => `mod/hooks/${f}`)]
   const strings = json => (typeof json === 'string' ? [json] : json && typeof json === 'object' ? Object.values(json).flatMap(strings) : [])
   const boards = readdirSync(join(ROOT, 'grafana/dashboards')).filter(f => f.endsWith('.json')).flatMap(f => strings(JSON.parse(read(`grafana/dashboards/${f}`))))
   const all = [...new Set([...files.flatMap(f => codeStrings(read(f))), ...boards].flatMap(s => s.split('\n')))]
@@ -2842,8 +3476,8 @@ function productOf(expr) {
 }
 function factsOf() {
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'))
-  const keep = Object.fromEntries([...constOf('hooks/view.ts', 'KEEP').matchAll(/(\w+): (\d+)/g)].map(m => [m[1], Number(m[2])]))
-  const refresh = read('hooks/options.ts').match(/Math\.min\((\d+), Math\.max\((\d+), value\)\)/)
+  const keep = Object.fromEntries([...constOf('mod/hooks/view.ts', 'KEEP').matchAll(/(\w+): (\d+)/g)].map(m => [m[1], Number(m[2])]))
+  const refresh = read('mod/hooks/options.ts').match(/Math\.min\((\d+), Math\.max\((\d+), value\)\)/)
   const gomod = read('go.mod')
   // a stack check's own offset, unless SKYGGN_GRAFANA_OFFSET is set; and a lane's, the one default every CI step gives it
   const checkOffset = rel => read(rel).match(/\bSKYGGN_GRAFANA_OFFSET \|\| '(\d+)'/)?.[1]
@@ -2866,25 +3500,27 @@ function factsOf() {
     'repository path': String(plugin.repository).replace(/^https:\/\/github\.com\//, ''),
     'call types': String(counted('tests/allowed-calls.txt')),
     'hooks': String(counted('tests/allowed-hooks.txt')),
+    'mod files': String(Object.keys(modFiles()).length),
+    'fetch lines': WORDS[Object.values(modFiles()).flatMap(b => b.toString('latin1').split('\n')).filter(l => l.includes('$.http.fetch')).length],
     'groups': WORDS[groups] ?? String(groups),
     'lists': thousands(2 ** groups),
     'keep days': String(KEEP_DAYS),
-    'undo seconds': String(productOf(constOf('hooks/defaults.ts', 'UNDO_MS')) / 1000),
-    'picks wait seconds': String(productOf(constOf('hooks/picks.ts', 'PICKS_WAIT_MS')) / 1000),
-    'picks kept': thousands(productOf(constOf('hooks/picks.ts', 'PICKS_KEPT'))),
-    'reports kept': thousands(productOf(constOf('hooks/view.ts', 'REPORTS_KEPT'))),
-    'pillars': String(productOf(constOf('hooks/picture.tsx', 'MAX_PILLARS'))),
-    'all named': WORDS[productOf(constOf('hooks/picture.tsx', 'ALL_NAMED'))],
-    'chips': String(productOf(constOf('hooks/picture.tsx', 'MAX_CHIPS'))),
-    'post wait seconds': String(productOf(constOf('hooks/records.ts', 'POST_WAIT_MS')) / 1000),
-    'throttle seconds': String(productOf(constOf('hooks/constants.ts', 'THROTTLE_MS')) / 1000),
+    'undo seconds': String(productOf(constOf('mod/hooks/defaults.ts', 'UNDO_MS')) / 1000),
+    'picks wait seconds': String(productOf(constOf('mod/hooks/picks.ts', 'PICKS_WAIT_MS')) / 1000),
+    'picks kept': thousands(productOf(constOf('mod/hooks/picks.ts', 'PICKS_KEPT'))),
+    'reports kept': thousands(productOf(constOf('mod/hooks/view.ts', 'REPORTS_KEPT'))),
+    'pillars': String(productOf(constOf('mod/hooks/picture.tsx', 'MAX_PILLARS'))),
+    'all named': WORDS[productOf(constOf('mod/hooks/picture.tsx', 'ALL_NAMED'))],
+    'chips': String(productOf(constOf('mod/hooks/picture.tsx', 'MAX_CHIPS'))),
+    'post wait seconds': String(productOf(constOf('mod/hooks/records.ts', 'POST_WAIT_MS')) / 1000),
+    'throttle seconds': String(productOf(constOf('mod/hooks/constants.ts', 'THROTTLE_MS')) / 1000),
     'doctor lines': String(LINES.length),
     'backdrop pictures': WORDS[readdirSync(join(ROOT, 'tests/visual/references')).filter(f => /^backdrop-.*\.png$/.test(f)).length],
     // three times the picks' bound, written over it: PICKS_WAIT_MS read in its place
-    'out lapse seconds': String(productOf(constOf('hooks/picks.ts', 'OUT_LAPSE_MS').replace(/\bPICKS_WAIT_MS\b/, constOf('hooks/picks.ts', 'PICKS_WAIT_MS'))) / 1000),
+    'out lapse seconds': String(productOf(constOf('mod/hooks/picks.ts', 'OUT_LAPSE_MS').replace(/\bPICKS_WAIT_MS\b/, constOf('mod/hooks/picks.ts', 'PICKS_WAIT_MS'))) / 1000),
     'records waiting': thousands(WAITING_KEPT),
     'status wait seconds': String(WAITS.status / 1000),
-    'refresh range': refresh ? `from ${refresh[2]} to ${refresh[1]}` : 'no range read in hooks/options.ts',
+    'refresh range': refresh ? `from ${refresh[2]} to ${refresh[1]}` : 'no range read in mod/hooks/options.ts',
     ...Object.fromEntries(Object.entries(keep).map(([k, v]) => [`kept: ${k}`, thousands(v)])),
     ...Object.fromEntries(Object.entries(plugin.userConfig).map(([k, o]) => [`default of ${k}`, shownDefault(o.default)])),
     'Grafana': versionOf('grafana'),

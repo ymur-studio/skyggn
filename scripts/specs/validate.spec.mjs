@@ -46,8 +46,8 @@ test('the approved list is kept in the order the check sorts by, so a diff shows
   assert.equal(new Set(approved).size, approved.length)
 })
 
-// The report of `claude plugin validate --json .claude-plugin/plugin.json` as the tested builds give it, cut to what the
-// warnings are read from, its top keys in their order. The earlier build (2.1.318) has no hosts, no module's uses and
+// The report of `claude plugin validate --json mod/.claude-plugin/plugin.json` as the tested builds give it, cut to what the
+// warnings are read from, its top keys in their order. ROOT stands for the plugin's folder, mod/. The earlier build (2.1.318) has no hosts, no module's uses and
 // nothing of what the mod provides or runs; the later (2.1.335 and on) adds them all, and its hosts are not declared.
 const ROOT = '/repo'
 const CATCHES = ['tool.call', 'prompt.submit', 'classic.Stop', 'agent.spawn'].map(hook => ({ module: './register.tsx', pattern: hook, hook, hasCatch: false }))
@@ -61,7 +61,6 @@ const report = later => ({
   target: `${ROOT}/.claude-plugin/plugin.json`,
   manifest: { file: `${ROOT}/.claude-plugin/plugin.json`, type: 'plugin', errors: [], warnings: [], notes: ['types ./types/index.d.ts declares on $: nothing'], gatingHooks: [], ...(later ? { wasm: [], modules: [] } : {}) },
   contents: [
-    { file: `${ROOT}/CLAUDE.md`, type: 'plugin', errors: [], warnings: [{ path: 'root', message: ROOTED, code: null }], notes: [], gatingHooks: [], ...(later ? { wasm: [], modules: [] } : {}) },
     { file: `${ROOT}/hooks/hooks.json`, type: 'hooks', errors: [], warnings: [], notes: ['./register.tsx hooks: tool.call'], gatingHooks: CATCHES, ...(later ? { wasm: [], modules: [{ module: './register.tsx', uses: { events: ['tool.call'], calls: ['ui.toast'] } }] } : {}) },
   ],
   ...(later ? {
@@ -95,19 +94,17 @@ const market = later => ({
 
 test('the warnings are read from the report\'s errors, warnings, gating hooks, hosts and directory findings, and nothing else is', () => {
   const earlier = [
-    `CLAUDE.md: root: ${ROOTED}`,
     './register.tsx gating hook without .catch: tool.call', './register.tsx gating hook without .catch: prompt.submit',
     './register.tsx gating hook without .catch: classic.Stop', './register.tsx gating hook without .catch: agent.spawn',
     '.claude-plugin/plugin.json icon: No icon (ICON_MISSING)',
   ]
   assert.deepEqual(warningsOf(report(false)), earlier)
   assert.deepEqual(warningsOf(JSON.stringify(report(false))), earlier)
-  assert.deepEqual(warningsOf(report(true)), [...earlier.slice(0, 5), 'Hosts not declared: hooks/register.tsx (process)', 'Hosts not declared: hooks/register.tsx (url)', earlier[5]])
+  assert.deepEqual(warningsOf(report(true)), [...earlier.slice(0, 4), 'Hosts not declared: hooks/register.tsx (process)', 'Hosts not declared: hooks/register.tsx (url)', earlier[4]])
   // Notes, a module's uses, the advice, a gating hook with a catch and declared hosts are not warnings.
   const quiet = withAdded(true, it => {
-    it.contents[1].gatingHooks = CATCHES.map(hook => ({ ...hook, hasCatch: true }))
+    it.contents[0].gatingHooks = CATCHES.map(hook => ({ ...hook, hasCatch: true }))
     it.hosts.declared.plugin = true
-    it.contents[0].warnings = []
     it.directory.findings = []
   })
   assert.deepEqual(warningsOf(quiet), [])
@@ -121,7 +118,8 @@ test('each tested build\'s warnings are on the known list, and every line of the
 
 test('a new warning, an error, a fifth gating hook, one with a matcher or in another module, a new host, a new finding or a list this reader does not know is new, though the rest are known', () => {
   const more = withAdded(true, it => {
-    it.contents[0].warnings.push({ path: 'commands', message: 'a command file with no description', code: null })
+    // mod/ holds no CLAUDE.md, so a CLAUDE.md at its top gives new warnings, the root one among them
+    it.contents.unshift({ file: `${ROOT}/CLAUDE.md`, type: 'plugin', errors: [], warnings: [{ path: 'commands', message: 'a command file with no description', code: null }, { path: 'root', message: ROOTED, code: null }], notes: [], gatingHooks: [] })
     it.manifest.errors.push({ path: 'name', message: 'name is missing', code: 'NAME_MISSING' })
     it.contents[1].gatingHooks.push({ module: './register.tsx', pattern: 'turn.step', hook: 'turn.step', hasCatch: false })
     it.contents[1].gatingHooks.push({ module: './register.tsx', pattern: 'tool.call{tool=Bash}', hook: 'tool.call{tool=Bash}', hasCatch: false })
@@ -142,6 +140,7 @@ test('a new warning, an error, a fifth gating hook, one with a matcher or in ano
   assert.deepEqual(judgeWarnings(warningsOf(more), KNOWN).filter(w => !w.known).map(w => w.warning), [
     '.claude-plugin/plugin.json: errors: name: name is missing (NAME_MISSING)',
     'CLAUDE.md: commands: a command file with no description',
+    `CLAUDE.md: root: ${ROOTED}`,
     `CLAUDE.md: root: Something else. ${ROOTED}`,
     './register.tsx gating hook without .catch: turn.step',
     './register.tsx gating hook without .catch: tool.call{tool=Bash}',
@@ -169,8 +168,8 @@ test('the mod provides its one module and nothing else, and nothing runs beside 
   assert.deepEqual(judgedNew(withAdded(true, it => { it.provides.panels = ['a panel'] })), ['provides panels: a panel'])
   assert.deepEqual(judgedNew(withAdded(true, it => { it.runs.optionDefaults.push({ path: 'userConfig.palette', message: 'a default that runs' }) })), ['runs optionDefaults: userConfig.palette: a default that runs'])
   assert.deepEqual(judgedNew(withAdded(true, it => { it.runs.entries = ['an entry'] })), ['runs entries: an entry'])
-  // The earlier build gives neither, and its warnings are its six alone.
-  assert.equal(warningsOf(report(false)).length, 6)
+  // The earlier build gives neither, and its warnings are its five alone.
+  assert.equal(warningsOf(report(false)).length, 5)
 })
 
 test('a report whose top holds a key this reader does not know, or whose provides or runs is of another shape, is refused', () => {
@@ -238,11 +237,15 @@ function judgeFile(args, it) {
 
 test('validate-warnings.mjs holds the plugin report to the known list, and with --marketplace the marketplace report to none', () => {
   assert.equal(judgeFile([], report(true)).code, 0)
-  assert.equal(judgeFile([], report(true)).out.length, 8)
+  const plain = judgeFile([], report(true))
+  assert.equal(plain.out.length, 7)
   assert.deepEqual(judgeFile(['--marketplace'], market(true)), { code: 0, out: [] })
   // a warning on the plugin's known list is new in the marketplace's report
-  const rooted = withAdded(true, it => { it.contents.push({ file: `${ROOT}/CLAUDE.md`, type: 'plugin', errors: [], warnings: [{ path: 'root', message: ROOTED, code: null }], notes: [], gatingHooks: [] }) }, market)
-  assert.deepEqual(judgeFile(['--marketplace'], rooted), { code: 1, out: [`new: CLAUDE.md: root: ${ROOTED}`] })
+  const gating = withAdded(true, it => { it.contents.push({ file: `${ROOT}/hooks/hooks.json`, type: 'hooks', errors: [], warnings: [], notes: [], gatingHooks: [CATCHES[0]] }) }, market)
+  assert.deepEqual(judgeFile(['--marketplace'], gating), { code: 1, out: ['new: ./register.tsx gating hook without .catch: tool.call'] })
+  // a CLAUDE.md at the plugin's top is new in the plugin's report, since mod/ holds none
+  const rooted = withAdded(true, it => { it.contents.unshift({ file: `${ROOT}/CLAUDE.md`, type: 'plugin', errors: [], warnings: [{ path: 'root', message: ROOTED, code: null }], notes: [], gatingHooks: [] }) })
+  assert.deepEqual(judgeFile([], rooted), { code: 1, out: [`new: CLAUDE.md: root: ${ROOTED}`, ...plain.out] })
   // a report of the other file, or of another shape, is unread: exit 2
   assert.equal(judgeFile([], market(true)).code, 2)
   assert.equal(judgeFile(['--marketplace'], report(true)).code, 2)
@@ -254,18 +257,21 @@ test('a report of another shape is refused, never read as one with no warnings: 
   const text = 'Validating plugin: /repo/CLAUDE.md\n\n⚠ Found 1 warning:\n\n  > root: CLAUDE.md at the plugin root is not loaded as project context.\n'
   for (const other of [text, '{}', '{"manifest":{}}', '{"contents":[]}', '{"manifest":[],"contents":[]}', 'null', '']) assert.throws(() => warningsOf(other), String(other).slice(0, 30))
   // A list of a file given as something else is refused too.
-  assert.throws(() => warningsOf(withAdded(true, it => { it.contents[1].warnings = { a: { message: 'x' } } })))
+  assert.throws(() => warningsOf(withAdded(true, it => { it.contents[0].warnings = { a: { message: 'x' } } })), /hooks\/hooks\.json holds warnings as no list/)
 })
 
 test('CI validates each file by its path, and reads the warnings from the reports as data, which no terminal changes', () => {
   // the head of a run, scripts/ci/head.sh, holds the lines at its top level
   const ci = readFileSync(new URL('../ci/head.sh', import.meta.url), 'utf8')
+  // mod/'s manifest first: it is the one an install ships, so its report gives the lists and the warnings.
+  // The root's, which a clone loads, must pass too.
   const lines = [
-    '"$CLAUDE" plugin validate .claude-plugin/plugin.json > .ci/validate.log 2>&1; VALIDATED=$?',
+    '"$CLAUDE" plugin validate mod/.claude-plugin/plugin.json > .ci/validate.log 2>&1; VALIDATED=$?',
+    '"$CLAUDE" plugin validate .claude-plugin/plugin.json > .ci/validate-root.log 2>&1 || VALIDATED=1',
     '"$CLAUDE" plugin validate --json .claude-plugin/marketplace.json > .ci/marketplace.json 2> .ci/marketplace-json.err || VALIDATED=1',
     'node scripts/validate-warnings.mjs --marketplace .ci/marketplace.json > .ci/marketplace.txt || VALIDATED=1',
-    "if [ \"$VALIDATED\" = 0 ]; then stage validate passed; else stage validate failed 'see .ci/validate.log and .ci/marketplace.txt'; fi",
-    '"$CLAUDE" plugin validate --json .claude-plugin/plugin.json > .ci/validate.json 2> .ci/validate-json.err',
+    "if [ \"$VALIDATED\" = 0 ]; then stage validate passed; else stage validate failed 'see .ci/validate.log, .ci/validate-root.log and .ci/marketplace.txt'; fi",
+    '"$CLAUDE" plugin validate --json mod/.claude-plugin/plugin.json > .ci/validate.json 2> .ci/validate-json.err',
   ]
   const code = ci.split('\n').filter(line => !line.startsWith('#'))
   const at = code.indexOf(lines[0])
@@ -277,9 +283,16 @@ test('CI validates each file by its path, and reads the warnings from the report
   assert.doesNotMatch(ci, /plugin validate (--json )?\.( |$)/m)
   // the stage is written once
   assert.equal(ci.match(/stage validate /g).length, 2)
+  // the reports the lists and the warnings are read from are written once each, so no later line puts the
+  // root's in mod/'s place: a redirect is counted with a space or none, a quote or none, ./ or none
+  const writes = name => code.filter(line => new RegExp(`>\\s*["']?(\\./)?\\.ci/${name.replaceAll('.', '\\.')}(?![\\w.-])`).test(line)).length
+  assert.equal(writes('validate.json'), 1)
+  assert.equal(writes('validate.log'), 1)
+  // from the block on, the lines that run claude are the block's own four
+  assert.deepEqual(code.slice(at).filter(line => line.includes('CLAUDE')), lines.filter(line => line.includes('CLAUDE')))
 })
 
-test('the marketplace file lists the mod alone, from the repo\'s own folder, under the name the install takes', () => {
+test('the marketplace file lists the mod alone, from the repo\'s mod/ folder, under the name the install takes', () => {
   const plugin = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
   const file = JSON.parse(readFileSync(new URL('../../.claude-plugin/marketplace.json', import.meta.url), 'utf8'))
   // skyggn@skyggn: the plugin's name, then the marketplace's
@@ -290,7 +303,7 @@ test('the marketplace file lists the mod alone, from the repo\'s own folder, und
   assert.equal(file.plugins.length, 1)
   const [entry] = file.plugins
   assert.equal(entry.name, plugin.name)
-  assert.equal(entry.source, './')
+  assert.equal(entry.source, './mod')
   // plugin.json alone holds the version: an entry's version is ignored at install, and validate warns only when it differs
   assert.equal('version' in entry, false)
   assert.equal('version' in file, false)

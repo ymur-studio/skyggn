@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { loadLook, SCENE_BUDGET } from './lib/look.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const LOOK = join(ROOT, 'hooks/look')
+const LOOK = join(ROOT, 'mod/hooks/look')
 const args = process.argv.slice(2)
 const flag = name => {
   const at = args.indexOf(name)

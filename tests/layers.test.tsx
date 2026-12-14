@@ -2,9 +2,9 @@
 // what it never does, and the one Svg they join into.
 import { expect, test } from 'claude-code/testing'
 
-import { FLOOR_ALT, HOLOGRAM_ALT, hologramLayers, HOVER_ALT, joinLayers, lookOf } from '../hooks/register'
-import type { HologramLayers } from '../hooks/register'
-import { demoCards, demoRuns, demoTasks, SCENARIOS } from '../hooks/scenarios'
+import { FLOOR_ALT, HOLOGRAM_ALT, hologramLayers, HOVER_ALT, joinLayers, lookOf } from '../mod/hooks/register'
+import type { HologramLayers } from '../mod/hooks/register'
+import { demoCards, demoRuns, demoTasks, SCENARIOS } from '../mod/hooks/scenarios'
 import { command, engine, paneOn, start } from './harness'
 import { JOINED_BOX, LAYER_BOXES, paneLayers } from './picture-layers'
 

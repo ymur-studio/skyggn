@@ -47,7 +47,7 @@ import { verdict } from './lib/background.mjs'
 import { WORKER, asked } from './lib/agents.mjs'
 import { bashInBackground, sse } from './lib/fake-model.mjs'
 import { loadBoard, loadBoards } from './lib/dashboard-files.mjs'
-import { ASKED, ASKS_AT_ONCE, FOREIGN, LOCAL_UIDS, MACHINE_PANELS, MACHINE_PICKS, MOVED_TO, MUST_HAVE_DATA, NAMES, POLL_MS, TIMELINE, TWO_MACHINES, askDashboard, configDirOf, dashboardPath, costCounterSeen, factsMissing, identityWrong, inOrder, lokiNames, machineLabelSeen, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, newest, offeredBy, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, proofClock, promNames, provisionedWrong, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, seriesOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, timed, tookSaid, twoMachinesBody, unfilled, workflowScript } from './lib/grafana-check.mjs'
+import { ASKED, ASKS_AT_ONCE, FOREIGN, LOCAL_UIDS, MACHINE_PANELS, MACHINE_PICKS, MOVED_TO, MUST_HAVE_DATA, NAMES, POLL_MS, TIMELINE, TWO_MACHINES, askDashboard, configDirOf, dashboardPath, costCounterSeen, factsMissing, identityWrong, inOrder, lokiNames, machineLabelSeen, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, movedInto, newest, offeredBy, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, proofClock, promNames, provisionedWrong, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, seriesOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, timed, tookSaid, twoMachinesBody, unfilled, workflowScript } from './lib/grafana-check.mjs'
 import { identityTick, pairWrong } from './lib/grafana-alloy-check.mjs'
 import { PORTS, VERSIONS, config, familyMatcher, identityIn, readContract } from './lib/grafana.mjs'
 import { startSession, toolsMissing, wait } from './lib/session.mjs'
@@ -156,7 +156,7 @@ function answer(req, body, res) {
     if (block.type !== 'tool_result') continue
     state.answered[block.tool_use_id] = true
     // Where the move took the shell.
-    if (block.tool_use_id === STEPS.move.id) state.movedTo = JSON.stringify(block.content)
+    if (block.tool_use_id === STEPS.move.id) state.movedTo = block.content
   }
   // The shell's end reaches the main loop as a notification naming it.
   if (new RegExp(`<task-notification>(?:(?!</task-notification>).)*${NAMES.shell}`).test(text)) state.shellEnded = true
@@ -265,7 +265,7 @@ try {
   await run('agent', () => state.reported.work, 60000)
   await run('workflow', () => state.reported.one && state.reported.two, 60000)
   // The shell moves, and the mod is loaded again: what it is handed then is the moved folder.
-  await run('move', () => state.movedTo.includes(`/${MOVED_TO}`), 30000)
+  await run('move', () => movedInto(state.movedTo, MOVED_TO), 30000)
   await reload()
   await run('shell', () => state.shellEnded, 30000)
   await run('fail', () => state.failedAsked >= 1 && state.answered[STEPS.fail.id], 60000)

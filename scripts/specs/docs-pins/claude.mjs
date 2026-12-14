@@ -8,8 +8,9 @@ export const flags = { oneList: true, quoted: true, blockCap: true, blocks: [] }
 // a bound, or what a rule of the page rests on. Its argument holds the values built from the code.
 export const says = () => [
   { file: "CLAUDE.md", says: "Keep each process under 1.5 GB, and run one heavy job at a time", why: "the memory caps: each process, and one heavy job at a time" },
-  { file: "CLAUDE.md", says: "A public version is tagged with `claude plugin tag`", why: "the version's tag" },
+  { file: "CLAUDE.md", says: "A public version is tagged with `claude plugin tag mod`", why: "the version's tag, read from mod/'s manifest" },
   { file: "CLAUDE.md", says: "`scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part", why: "the map: grafana-cloud.mjs holds the three cloud commands, push among them" },
+  { file: "CLAUDE.md", says: "The root's manifest is `mod/`'s but that it names `mod/hooks/hooks.json` and `mod/types/index.d.ts`, so a clone loads the same files; an option goes in both.", why: "the two manifests: key for key the same but the hooks key and the types path (plugin-folder.spec.mjs), so an option goes in both" },
 ]
 
 // The wider claims, refused in every Markdown file that ships, each named by what it would claim; and the lines that

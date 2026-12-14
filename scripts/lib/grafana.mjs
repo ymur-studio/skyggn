@@ -493,7 +493,8 @@ export function commands(cfg, bins, conf) {
         `--storage.tsdb.path=${join(cfg.data, 'prometheus')}`,
         `--storage.tsdb.retention.time=${cfg.retentionDays}d`,
         '--web.enable-otlp-receiver',
-        // a 0 at each series' start, so increase() counts a session from its first token
+        // a 0 at a series' start, so increase() counts a session from its first token: measured for OTLP on
+        // 3.16.0 (the flag's page names scrape formats), for a series that starts within about an hour of the newest sample
         '--enable-feature=created-timestamp-zero-ingestion',
         // a web page gets no Access-Control-Allow-Origin: the flag is a whole-text match, and no browser
         // sends this origin; Grafana asks from its own server
@@ -818,13 +819,13 @@ export function holdsOurs(text, keys) {
 }
 
 // What /skyggn-grafana says while skyggn's otlpEndpoint holds an address it does not send to (grafanaSays in
-// hooks/export.ts; grafana-stack.spec holds the two equal): NOT_SENDING_APART for a form a reader and a URL parser
+// mod/hooks/export.ts; grafana-stack.spec holds the two equal): NOT_SENDING_APART for a form a reader and a URL parser
 // read apart, NOT_SENDING for any other.
 export const NOT_SENDING = 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]'
 export const NOT_SENDING_APART = 'not sending: otlpEndpoint holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 
 // Whether an option's value is an http or https address that holds a \, or an @ after the first / past //, as
-// the mod reads it (readApart in hooks/export.ts, which grafana-stack.spec holds equal).
+// the mod reads it (readApart in mod/hooks/export.ts, which grafana-stack.spec holds equal).
 export function readApart(value) {
   if (typeof value !== 'string') return false
   const given = value.trim()
@@ -832,7 +833,7 @@ export function readApart(value) {
   return given.includes('\\') || given.replace(/^https?:\/\//, '').split('/').slice(1).join('/').includes('@')
 }
 
-// Whether skyggn sends to its otlpEndpoint option, by the mod's own rule (endpointOf in hooks/export.ts, which
+// Whether skyggn sends to its otlpEndpoint option, by the mod's own rule (endpointOf in mod/hooks/export.ts, which
 // grafana-stack.spec holds equal): http or https, plain visible ASCII with a host and nothing after the path, no
 // backslash and no @ after the first / past //, then the host a URL parser reads, as the engine's fetch reads
 // it: any host for https, this computer's own for http.
@@ -865,7 +866,7 @@ export function exportState(text, port, { installed = false } = {}) {
   const options = (installed ? copies.installedOptions : copies.cloneOptions) ?? {}
   const option = options.otlpEndpoint
   const where = url => (String(url).replace(/\/+$/, '').replace(/\/v1\/logs$/, '') === mine ? url : `${url} (not this stack)`)
-  // an option of blanks alone is empty, as /skyggn-grafana reads it (isGiven in hooks/export.ts)
+  // an option of blanks alone is empty, as /skyggn-grafana reads it (isGiven in mod/hooks/export.ts)
   const given = typeof option === 'string' && option.trim() !== ''
   const sending = given && skyggnSends(option)
   // skyggn counts the option only when it is exactly true, and only beside an address it sends to

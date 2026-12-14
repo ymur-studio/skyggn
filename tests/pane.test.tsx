@@ -3,10 +3,10 @@
 // agent's way to its run's stop; and a legend of the marks the rows use.
 import { expect, test } from 'claude-code/testing'
 
-import { DESK_COLUMNS, cells, clearable, FLOOR_ALT, HOLOGRAM_ALT, HOVER_ALT } from '../hooks/register'
-import { fmtTok } from '../hooks/view'
-import { SCENARIOS, VERSION, demoCards, readTree, scenarioById } from '../hooks/scenarios'
-import type { Card } from '../types'
+import { DESK_COLUMNS, cells, clearable, FLOOR_ALT, HOLOGRAM_ALT, HOVER_ALT } from '../mod/hooks/register'
+import { fmtTok } from '../mod/hooks/view'
+import { SCENARIOS, VERSION, demoCards, readTree, scenarioById } from '../mod/hooks/scenarios'
+import type { Card } from '../mod/types'
 import { BODY, command, engine, keyed, laid, stable, start, wrapped } from './harness'
 import { paneLayers } from './picture-layers'
 

@@ -3,7 +3,7 @@
 // the time the last refresh told.
 import { expect, test } from 'claude-code/testing'
 
-import { refreshEvery, shownTime } from '../hooks/register'
+import { refreshEvery, shownTime } from '../mod/hooks/register'
 import { bandOn, engine, keyed, laid, paneOn, spawnReal, start, stepReal } from './harness'
 import { paneLayers } from './picture-layers'
 

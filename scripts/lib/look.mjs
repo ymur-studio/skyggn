@@ -1,4 +1,4 @@
-// The backdrop's ideas, loaded into Node and checked by their source: hooks/look/ with its types taken out, every
+// The backdrop's ideas, loaded into Node and checked by their source: mod/hooks/look/ with its types taken out, every
 // drawing linted against what the engine refuses in a Backdrop (and what the scenes promise besides), and a window of
 // the app drawn with a scene behind it, dark or light, for a picture a person looks at.
 //
@@ -50,13 +50,14 @@ export async function settle() {
 }
 
 /**
- * Loads hooks/look/ as the mod ships it: each `.ts` file with its types taken out by Node itself (a scene keeps to
+ * Loads mod/hooks/look/ as the mod ships it: each `.ts` file with its types taken out by Node itself (a scene keeps to
  * syntax that can simply be erased), imported from a scratch folder that is removed at once. Answers
- * `{ kit, place, index }`, or `{ skipped }` saying why this Node cannot load them.
+ * `{ kit, place, index }`, or `{ skipped }` when this Node has no `module.stripTypeScriptTypes`: the one reason it
+ * skips. A folder that is not there throws, whatever the Node; a scene that does not load throws, naming the folder.
+ * `strip` stands in for Node's own, for the spec.
  */
-export async function loadLook(lookDir) {
-  const strip = nodeModule.stripTypeScriptTypes
-
+export async function loadLook(lookDir, { strip = nodeModule.stripTypeScriptTypes } = {}) {
+  const files = readdirSync(lookDir).filter(name => name.endsWith('.ts'))
   if (typeof strip !== 'function') return { skipped: `Node ${process.version} has no module.stripTypeScriptTypes (22.13 or later has it), so the scenes cannot be loaded` }
   const scratch = mkdtempSync(join(tmpdir(), 'skyggn-look-'))
   const warn = process.emitWarning
@@ -64,7 +65,7 @@ export async function loadLook(lookDir) {
   try {
     // Node warns once that the stripping is experimental: said by this tool's own words instead.
     process.emitWarning = () => {}
-    for (const file of readdirSync(lookDir).filter(name => name.endsWith('.ts'))) {
+    for (const file of files) {
       const js = strip(readFileSync(join(lookDir, file), 'utf8'))
 
       writeFileSync(join(scratch, file.replace(/\.ts$/, '.mjs')), js.replace(/from '(\.\/[^']+)'/g, "from '$1.mjs'"))
@@ -75,7 +76,7 @@ export async function loadLook(lookDir) {
 
     return { kit, place, index }
   } catch (error) {
-    return { skipped: `the scenes did not load in Node ${process.version}: ${String(error?.message ?? error)}` }
+    throw new Error(`the scenes in ${lookDir} did not load in Node ${process.version}: ${String(error?.message ?? error)}`)
   } finally {
     process.emitWarning = warn
     rmSync(scratch, { recursive: true, force: true })
@@ -148,7 +149,7 @@ export function lintScene(svg, limit = SOURCE_LIMIT) {
   return faults
 }
 
-// What no file of hooks/look may say, in code, a string or a comment: where a scene came from and who looked at it,
+// What no file of mod/hooks/look may say, in code, a string or a comment: where a scene came from and who looked at it,
 // as words a person reading the mod later cannot place (a whole word, or its plural: `house` inside a longer word is
 // not it), a round named by its number in figures or in words, and the name of a build stage (in either case) or track.
 const UNSAID = [
@@ -177,7 +178,7 @@ const IMPURE = [
 ]
 
 /**
- * What keeps one file of hooks/look from being pure, or says what it must not: each fault in words, none when clean.
+ * What keeps one file of mod/hooks/look from being pure, or says what it must not: each fault in words, none when clean.
  * Every module it names (an import, an export from, a bare import) must be a file beside it: `./name`, in single quotes.
  */
 export function impurities(source) {
@@ -204,12 +205,12 @@ export function importsOf(source) {
   return [...String(source).matchAll(named)].map(found => found[1])
 }
 
-// The order the files of hooks/look stand in: the kit under the shared places under the ideas under the index. The
+// The order the files of mod/hooks/look stand in: the kit under the shared places under the ideas under the index. The
 // kit imports nothing; the shared places and every idea import only the kit; the index takes any of them.
 const LAYER = { kit: [], place: ["'./kit'"], index: undefined }
 
 /**
- * What breaks that order in one file of hooks/look, named by its file name (`kit.ts`, `place.ts`, `index.ts`, or an
+ * What breaks that order in one file of mod/hooks/look, named by its file name (`kit.ts`, `place.ts`, `index.ts`, or an
  * idea's): each module it names that its layer may not take, in words; none when it keeps to its layer.
  */
 export function layerFaults(file, source) {

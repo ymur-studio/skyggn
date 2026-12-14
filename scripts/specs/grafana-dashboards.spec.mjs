@@ -1857,9 +1857,9 @@ test('Agents at work counts the agents not yet over in each interval, by project
   const ended = `sum ${PER_AGENT} (count_over_time(${AGENT_RECORDS} | state=~"${OVER}" [30m] offset $__interval))`
   assert.equal(bare(p.queries[0].spec.expr), `count by (project) (${seen} unless ${ended})`)
   assert.equal(p.fieldConfig.defaults.decimals, 0)
-  const states = /export type AgentState = ([^\n]+)/.exec(readFileSync(new URL('../../types/index.d.ts', import.meta.url), 'utf8'))[1].match(/'(\w+)'/g).map(x => x.slice(1, -1))
+  const states = /export type AgentState = ([^\n]+)/.exec(readFileSync(new URL('../../mod/types/index.d.ts', import.meta.url), 'utf8'))[1].match(/'(\w+)'/g).map(x => x.slice(1, -1))
   assert.deepEqual(states.filter(x => x !== 'running').sort(), OVER.split('|').sort())
-  assert.match(readFileSync(new URL('../../hooks/export.ts', import.meta.url), 'utf8'), /if \(c\.status !== 'running'\) return c\.status\n/)
+  assert.match(readFileSync(new URL('../../mod/hooks/export.ts', import.meta.url), 'utf8'), /if \(c\.status !== 'running'\) return c\.status\n/)
 })
 
 test("Agent tokens adds each agent's growth from its last total before the interval, or from nothing", () => {
@@ -2153,7 +2153,7 @@ function startClaimsWrong(d) {
   const changes = text('Changes').match(/\*\*(\w+)\*\* marks/)?.[1]
   if (!annotationsOf(byUid('skyggn-usage')).some(a => a.name === changes && a.query?.spec?.tags?.includes('skyggn'))) out.push('Changes: no such marks on the usage dashboard')
   const record = text('Reading a record')
-  if (!record.includes("Claude Code's records carry no level, so Grafana shows theirs as unknown; skyggn's carry one.") || !readFileSync(new URL('hooks/export.ts', REPO), 'utf8').includes('severityText: rec.severity')) out.push('Reading a record: the level not as sent')
+  if (!record.includes("Claude Code's records carry no level, so Grafana shows theirs as unknown; skyggn's carry one.") || !readFileSync(new URL('mod/hooks/export.ts', REPO), 'utf8').includes('severityText: rec.severity')) out.push('Reading a record: the level not as sent')
   return out
 }
 

@@ -13,8 +13,10 @@ import { codeOf } from '../lib/code.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const SOURCE = /\.[cm]?[jt]sx?$/
-const allIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
-const read = file => readFileSync(join(ROOT, file), 'utf8')
+// The mod's own folder: its files are named here by their path inside it.
+const MOD = join(ROOT, 'mod')
+const allIn = dir => readdirSync(join(MOD, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
+const read = file => readFileSync(join(MOD, file), 'utf8')
 
 // The contract's keys: the `skyggn:` block of PluginState in types/index.d.ts.
 function contractKeys(types) {

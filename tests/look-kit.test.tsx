@@ -5,16 +5,16 @@
 // themselves; `scripts/specs/look.spec.mjs` lints and measures them.)
 import { expect, test } from 'claude-code/testing'
 
-import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode, isCopies, isIdea, nameOf } from '../hooks/look'
-import type { Picks } from '../hooks/look'
-import * as aurora from '../hooks/look/aurora'
-import * as eitr from '../hooks/look/eitr'
-import { custom, stronger } from '../hooks/look/hue'
-import { CASES, DETAILS, FIXED_KNOBS, PALETTES, both, compactAt, esc, heat, heated, isBufferTold, isLight, knobsOf, n, op, percentWord, tokensWord, windowName } from '../hooks/look/kit'
-import type { Data, Knobs, Options, Palette, SceneModule } from '../hooks/look/kit'
-import * as plumb from '../hooks/look/open'
-import { PLACES, fits, isPlace, placed } from '../hooks/look/place'
-import * as rivers from '../hooks/look/rivers'
+import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode, isCopies, isIdea, nameOf } from '../mod/hooks/look'
+import type { Picks } from '../mod/hooks/look'
+import * as aurora from '../mod/hooks/look/aurora'
+import * as eitr from '../mod/hooks/look/eitr'
+import { custom, stronger } from '../mod/hooks/look/hue'
+import { CASES, DETAILS, FIXED_KNOBS, PALETTES, both, compactAt, esc, heat, heated, isBufferTold, isLight, knobsOf, n, op, percentWord, tokensWord, windowName } from '../mod/hooks/look/kit'
+import type { Data, Knobs, Options, Palette, SceneModule } from '../mod/hooks/look/kit'
+import * as plumb from '../mod/hooks/look/open'
+import { PLACES, fits, isPlace, placed } from '../mod/hooks/look/place'
+import * as rivers from '../mod/hooks/look/rivers'
 
 const ROLES: (keyof Palette)[] = ['ground', 'deep', 'ink', 'cool', 'warm', 'near', 'alarm', 'workflow']
 const HEX = /(^| )#[0-9a-f]{6}$/

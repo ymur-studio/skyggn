@@ -2,8 +2,8 @@
 // names are what scripts/ci.sh counts, so a step only reads as validated if its test passed.
 import { expect, test } from 'claude-code/testing'
 
-import { DONE_GROUP, SCENARIOS, STEPS, demoTasks, eyeChecks, judge, readTree, scenarioById, stepById, surfacesOf, uiAct } from '../hooks/scenarios'
-import type { Act, Check } from '../hooks/scenarios'
+import { DONE_GROUP, SCENARIOS, STEPS, demoTasks, eyeChecks, judge, readTree, scenarioById, stepById, surfacesOf, uiAct } from '../mod/hooks/scenarios'
+import type { Act, Check } from '../mod/hooks/scenarios'
 import { bandOn, command, drive, engine, keyed, paneOn, readings, start } from './harness'
 
 for (const step of STEPS.filter(s => s.needs === 'none')) {

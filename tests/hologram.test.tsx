@@ -3,9 +3,9 @@
 // stands on a crowded floor, what moves, what height means, who is named, and what hovering shows.
 import { expect, test } from 'claude-code/testing'
 
-import { dropShared, HOLOGRAM_ALT, hologramLayers, joinLayers, lookOf, PALETTE_NAMES, PICTURE_BUILT_IN, shownTime } from '../hooks/register'
-import type { HologramLayers, PictureSet } from '../hooks/register'
-import { demoCards, demoRuns, demoTasks, SCENARIOS } from '../hooks/scenarios'
+import { dropShared, HOLOGRAM_ALT, hologramLayers, joinLayers, lookOf, PALETTE_NAMES, PICTURE_BUILT_IN, shownTime } from '../mod/hooks/register'
+import type { HologramLayers, PictureSet } from '../mod/hooks/register'
+import { demoCards, demoRuns, demoTasks, SCENARIOS } from '../mod/hooks/scenarios'
 import { command, engine, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

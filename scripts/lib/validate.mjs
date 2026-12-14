@@ -44,11 +44,11 @@ export function stateOf(log) {
 // The warnings validate gives, from its report as data (`claude plugin validate --json <file>`), each as one line of text:
 // every error and warning of the manifest and of each file it read, each gating hook it lists without a `.catch`,
 // its hosts not declared, each of the plugin directory's findings, what the mod provides beyond its one module,
-// hooks/register.tsx (or that module missing), and each item of what runs beside it. A list on a file, or of what
+// hooks/register.tsx (its path inside mod/, or that module missing), and each item of what runs beside it. A list on a file, or of what
 // it provides or runs, that this reader does not know counts too, item by item, so a build that adds one fails the
 // check until the list is read here. Notes, a module's uses and the advice are not warnings. The text validate
 // prints is not read: its marks change with the terminal (`❯` in one, `>` in another).
-// `kind` is the manifest the report must be of: `plugin` (.claude-plugin/plugin.json) or `marketplace`
+// `kind` is the manifest the report must be of: `plugin` (mod/.claude-plugin/plugin.json, the shipped one) or `marketplace`
 // (.claude-plugin/marketplace.json, which provides nothing itself). Throws on a report with no manifest or no
 // contents list, of another kind, or with a key at its top that this reader does not know, so a report of another
 // shape fails the check and never reads as no warnings.

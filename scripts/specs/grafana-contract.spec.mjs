@@ -438,10 +438,10 @@ test('a masked name goes masked with its record, its whole value with names', ()
   assert.equal(masksWrong(changed(c => { named(c, 'subagent_completed').attributes.push({ key: 'gen_ai.response.model', type: 'string', class: 'name', place: 'record', meaning: 'the model that answered', mask: 'model-arn' }) })), '')
 })
 
-// The keys hooks/export.ts can write, read off its source: each record's fields, what every record
+// The keys mod/hooks/export.ts can write, read off its source: each record's fields, what every record
 // carries, the session's point and the resource.
 function mine() {
-  const src = read('hooks/export.ts')
+  const src = read('mod/hooks/export.ts')
   const fn = name => { const at = src.indexOf(`export function ${name}(`); return src.slice(at, src.indexOf('\nexport ', at + 1)) }
   const fields = text => [...text.matchAll(/\['([A-Za-z0-9_.]+)', /g)].map(m => m[1])
   const attrs = text => [...text.matchAll(/attr\('([A-Za-z0-9_.]+)'/g)].map(m => m[1])
@@ -471,7 +471,7 @@ test('every attribute the mod\'s own sender can write is in the contract, on its
     const r = recordOf('logs', 'skyggn', kind)
     for (const key of m[kind]) assert.ok(r.attributes.some(a => a.key === key), `${kind} ${key}`)
     // and nothing the sender cannot write
-    for (const a of r.attributes) assert.ok(m[kind].includes(a.key), `${kind} ${a.key} is in the contract, not in hooks/export.ts`)
+    for (const a of r.attributes) assert.ok(m[kind].includes(a.key), `${kind} ${a.key} is in the contract, not in mod/hooks/export.ts`)
   }
   const point = recordOf('metrics', 'skyggn', 'skyggn.session.info')
   assert.deepEqual(point.attributes.map(a => a.key).sort(), [...m.point].sort())

@@ -1,5 +1,7 @@
 node_modules
 .claude-plugin/types/
+mod/.claude-plugin/types/
+mod/tsconfig.json
 *.actual.png
 *.actual.txt
 .ci/

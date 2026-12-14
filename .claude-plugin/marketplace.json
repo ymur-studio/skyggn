@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "skyggn",
-      "source": "./"
+      "source": "./mod"
     }
   ]
 }

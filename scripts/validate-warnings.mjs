@@ -2,7 +2,7 @@
 // Prints each warning `claude plugin validate --json` gave, one per line, known or new, and exits 1 on a
 // new one: a warning stands only where it is a line of tests/known-warnings.txt, whole or as its first sentence. A report it
 // cannot read prints why and exits 2, so it never passes as one with no warnings.
-// The report is of .claude-plugin/plugin.json; with --marketplace it is of .claude-plugin/marketplace.json, and no
+// The report is of mod/.claude-plugin/plugin.json, the manifest that ships; with --marketplace it is of .claude-plugin/marketplace.json, and no
 // warning of it is known.
 //
 //   node scripts/validate-warnings.mjs <validate --json report>

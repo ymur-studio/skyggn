@@ -9,9 +9,9 @@
 // the commands' words in commands.test.tsx.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { cells, inForce, tidyChosen, tidyDefault } from '../hooks/register'
-import type { Given } from '../hooks/register'
-import { CASES, LOOK_FOLD, SCENARIOS, eyeChecks, stepById } from '../hooks/scenarios'
+import { cells, inForce, tidyChosen, tidyDefault } from '../mod/hooks/register'
+import type { Given } from '../mod/hooks/register'
+import { CASES, LOOK_FOLD, SCENARIOS, eyeChecks, stepById } from '../mod/hooks/scenarios'
 import { askedIds, bandOn, command, drive, engine, keyed, laid, paneOn, resettable, spawnReal, stable, start, store, wrapped } from './harness'
 
 const KEY = 'look-picks-1'

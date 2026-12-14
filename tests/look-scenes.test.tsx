@@ -10,17 +10,17 @@
 // engine holds a Backdrop to and refuses what breaks one; 2.1.318's kit checks only its length.
 import { expect, test } from 'claude-code/testing'
 
-import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode } from '../hooks/look'
-import type { Idea, Picks } from '../hooks/look'
-import * as aurora from '../hooks/look/aurora'
-import * as eitr from '../hooks/look/eitr'
-import { HUE_NAMES, HUES, custom, hexOf, inGamut, lchOf, strengthOf, stronger } from '../hooks/look/hue'
-import type { Hue } from '../hooks/look/hue'
-import { both, PALETTES } from '../hooks/look/kit'
-import type { Copies, Data, Detail, Knobs, Palette, Place, SceneModule, UsageWindow } from '../hooks/look/kit'
-import * as plumb from '../hooks/look/open'
-import { PLACES, placed } from '../hooks/look/place'
-import * as rivers from '../hooks/look/rivers'
+import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode } from '../mod/hooks/look'
+import type { Idea, Picks } from '../mod/hooks/look'
+import * as aurora from '../mod/hooks/look/aurora'
+import * as eitr from '../mod/hooks/look/eitr'
+import { HUE_NAMES, HUES, custom, hexOf, inGamut, lchOf, strengthOf, stronger } from '../mod/hooks/look/hue'
+import type { Hue } from '../mod/hooks/look/hue'
+import { both, PALETTES } from '../mod/hooks/look/kit'
+import type { Copies, Data, Detail, Knobs, Palette, Place, SceneModule, UsageWindow } from '../mod/hooks/look/kit'
+import * as plumb from '../mod/hooks/look/open'
+import { PLACES, placed } from '../mod/hooks/look/place'
+import * as rivers from '../mod/hooks/look/rivers'
 
 // The runner has it, the mod's types don't: a mod has no console.
 declare const console: { log: (line: string) => void }

@@ -1,7 +1,8 @@
 // The shape of what agents read: CLAUDE.md is a short core with a map, and the rest is in topic
 // files under docs/agents that nothing loads unasked. Pure: it reads files and runs nothing.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -14,14 +15,16 @@ const CORE = 'CLAUDE.md'
 const TOPICS = 'docs/agents'
 const MAX_LINES = 151 // CLAUDE.md stays under this many lines: 150 or fewer
 const MAX_LINE = 400 // and no line of it longer than a few sentences
-const LIMIT = 1200 // no file under hooks/ longer than this, unless CLAUDE.md lists it as an exception
+const LIMIT = 1200 // no file under mod/hooks/ longer than this, unless CLAUDE.md lists it as an exception
 const EXCEPTIONS = '## Over the line limit'
 const MAP = '## The map'
 const LIST = '## Topic files'
+// The mod's code folder, named from the repo's root as the pages name it.
+const HOOKS = 'mod/hooks'
 
 const filesIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true })
   .flatMap(e => (e.isDirectory() ? filesIn(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
-// Under hooks/, a dotfile (an editor's swap file, a .DS_Store) is no part of the mod, unless it
+// Under mod/hooks/, a dotfile (an editor's swap file, a .DS_Store) is no part of the mod, unless it
 // ends as a source file does.
 const shown = name => !name.startsWith('.') || /\.[cm]?[jt]sx?$/.test(name)
 const hooksIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).filter(e => shown(e.name))
@@ -71,15 +74,18 @@ test('no topic file is called CLAUDE.md, so nothing loads one unasked, and each 
   }
 })
 
-test('the map names every file under hooks/, a folder by its name with its files in a topic file', () => {
+test('the map names every file under mod/hooks/, a folder by its name with its files in a topic file', () => {
   // Only the map counts: a file named in a working rule or an exception is not mapped.
   const text = section(MAP)
   const docs = topics().map(read).join('\n')
-  for (const e of readdirSync(join(ROOT, 'hooks'), { withFileTypes: true }).filter(e => shown(e.name))) {
-    if (e.isFile()) assert.ok(text.includes(`\`hooks/${e.name}\``), `the map in CLAUDE.md does not name hooks/${e.name}`)
+  const entries = readdirSync(join(ROOT, HOOKS), { withFileTypes: true }).filter(e => shown(e.name))
+  // presence: the folder read is the mod's, 26 files and the look folder
+  assert.ok(entries.length >= 20, `${entries.length} entries under ${HOOKS}`)
+  for (const e of entries) {
+    if (e.isFile()) assert.ok(text.includes(`\`${HOOKS}/${e.name}\``), `the map in CLAUDE.md does not name ${HOOKS}/${e.name}`)
     else {
-      assert.ok(text.includes(`\`hooks/${e.name}/\``), `the map in CLAUDE.md does not name the folder hooks/${e.name}/`)
-      for (const f of hooksIn(`hooks/${e.name}`)) assert.ok(docs.includes(`\`${f}\``), `no topic file names ${f}`)
+      assert.ok(text.includes(`\`${HOOKS}/${e.name}/\``), `the map in CLAUDE.md does not name the folder ${HOOKS}/${e.name}/`)
+      for (const f of hooksIn(`${HOOKS}/${e.name}`)) assert.ok(docs.includes(`\`${f}\``), `no topic file names ${f}`)
     }
   }
 })
@@ -101,20 +107,50 @@ test('each area of the map names its topic file, and every test or spec it names
   for (const f of named) assert.ok(existsSync(join(ROOT, f)), `the map names ${f}, which is not there`)
 })
 
-test('every file under hooks/ that CLAUDE.md or a topic file names exists', () => {
-  for (const f of [CORE, ...topics()]) {
-    for (const [, path] of read(f).matchAll(/`(hooks\/[\w./-]*)`/g)) {
-      assert.ok(existsSync(join(ROOT, path)), `${f} names ${path}, which is not there`)
-      if (path.endsWith('/')) assert.ok(statSync(join(ROOT, path)).isDirectory(), `${f} names ${path} as a folder`)
+// Each path of the mod that a page gives as a whole code span, one starting hooks/, types/, mod/hooks/ or mod/types/,
+// and what is wrong with it, as file: path: fault. A path written from inside the mod (`hooks/x`, `types/x`) is not
+// named in full; a path not there, or a folder that is a file, is wrong too. `named` counts the paths read.
+export function modPathsWrong(docs, exists = p => existsSync(join(ROOT, p)), isDir = p => statSync(join(ROOT, p)).isDirectory()) {
+  const out = []
+  let named = 0
+  for (const [f, text] of Object.entries(docs)) {
+    for (const [, path] of text.matchAll(/`((?:mod\/)?(?:hooks|types)\/[\w./-]*)`/g)) {
+      named++
+      if (!path.startsWith('mod/')) out.push(`${f}: ${path}: not named in full, as mod/${path}`)
+      else if (!exists(path)) out.push(`${f}: ${path}: not there`)
+      else if (path.endsWith('/') && !isDir(path)) out.push(`${f}: ${path}: named as a folder`)
     }
   }
+  return { named, out }
+}
+
+test('every file under mod/hooks/ or mod/types/ that CLAUDE.md or a topic file names exists, each named in full', () => {
+  const docs = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
+  const { named, out } = modPathsWrong(docs)
+  assert.deepEqual(out, [])
+  // presence: the pages name the mod's files over a hundred times
+  assert.ok(named >= 100, `${named} paths of the mod named`)
+  // planted: a file that is not there, a file and a folder written from inside the mod, the types the same way,
+  // a file named as a folder (not there, as the system reads it), and a folder that is a file
+  const at = text => modPathsWrong({ ...docs, 'docs/agents/x.md': text }).out
+  assert.deepEqual(at('`mod/hooks/nope.ts`'), ['docs/agents/x.md: mod/hooks/nope.ts: not there'])
+  assert.deepEqual(at('`hooks/register.tsx`'), ['docs/agents/x.md: hooks/register.tsx: not named in full, as mod/hooks/register.tsx'])
+  assert.deepEqual(at('`hooks/look/`'), ['docs/agents/x.md: hooks/look/: not named in full, as mod/hooks/look/'])
+  assert.deepEqual(at('`types/index.d.ts`'), ['docs/agents/x.md: types/index.d.ts: not named in full, as mod/types/index.d.ts'])
+  assert.deepEqual(at('`mod/hooks/register.tsx/`'), ['docs/agents/x.md: mod/hooks/register.tsx/: not there'])
+  assert.deepEqual(modPathsWrong({ 'docs/agents/x.md': '`mod/hooks/a.ts/`' }, () => true, () => false).out, ['docs/agents/x.md: mod/hooks/a.ts/: named as a folder'])
+  // valid: a folder of the mod, its types, and its code folder itself
+  assert.deepEqual(at('`mod/hooks/look/`, `mod/types/index.d.ts` and `mod/hooks/`'), [])
 })
 
-test('no file under hooks/ is over 1,200 lines unless CLAUDE.md lists it as an exception with its reason', () => {
+test('no file under mod/hooks/ is over 1,200 lines unless CLAUDE.md lists it as an exception with its reason', () => {
   // An exception's reason may go on over the indented lines below it.
-  const entries = items(section(EXCEPTIONS)).map(item => item.match(/^`(hooks\/[^`]+)`:? *(.*)$/) ?? [item, item, ''])
+  const entries = items(section(EXCEPTIONS)).map(item => item.match(/^`(mod\/hooks\/[^`]+)`:? *(.*)$/) ?? [item, item, ''])
   const listed = new Map(entries.map(([, path, why]) => [path, why]))
-  for (const f of hooksIn('hooks')) {
+  const files = hooksIn(HOOKS)
+  // presence: every file of the mod's code is read, 26 and the look folder's 8
+  assert.ok(files.length >= 30, `${files.length} files under ${HOOKS}`)
+  for (const f of files) {
     const n = lineCount(f)
     if (n <= LIMIT) continue
     assert.ok(listed.has(f), `${f} has ${n} lines and is not listed under "${EXCEPTIONS}"`)
@@ -188,7 +224,13 @@ test('a pointer to a heading renamed or gone, or to a page that is no topic file
 // --- every code name the agents' docs give is in the tree ---
 
 // Where a code name has to be found: the folders that hold the code, its types, tests and stack, and the hosted workflow.
-const CODE_DIRS = ['hooks', 'types', 'scripts', 'tests', 'internal', 'cmd', 'grafana', '.github']
+const CODE_DIRS = ['mod/hooks', 'mod/types', 'scripts', 'tests', 'internal', 'cmd', 'grafana', '.github']
+// The folder whose paths count beside those of CODE_DIRS and docs/: the mod's own, its manifest, README, LICENSE and
+// NOTICE among them, none of them code.
+const PATH_DIRS = ['mod']
+// What a session writes in mod/ when it loads mod/ alone: the engine's types and a tsconfig.json. Neither is a path or
+// code of the repo's, as license.spec.mjs and .gitignore leave them out too.
+const ENGINE_WRITES = new Set(['mod/.claude-plugin/types', 'mod/tsconfig.json'])
 // The names the docs give that are not skyggn's own text, each with where it lives.
 export const OUTSIDE_NAMES = {
   'run/identity': "a file in the stack's data folder, written at run time; the code joins it from `run` and `identity`",
@@ -243,15 +285,21 @@ export function namesWrong(docs, tree, allowed = OUTSIDE_NAMES) {
 // The text of a file of the code as found reads it: a spec's or a test's script without its strings,
 // comments and regular expressions, and every other file whole.
 const codeText = (f, text) => (/^(scripts\/specs|tests)\/.*\.(mjs|js|ts|tsx)$/.test(f) ? codeOf(text, true) : text)
-// The tree as namesWrong reads it: every file and folder's path, and the text of the code (this
-// spec left out, since its allow list names every outside name).
-function theTree() {
-  const walk = dir => readdirSync(join(ROOT, dir), { withFileTypes: true })
-    .flatMap(e => (e.name === 'node_modules' ? [] : e.isDirectory() ? [`${dir}/${e.name}/`, ...walk(`${dir}/${e.name}`)] : [`${dir}/${e.name}`]))
-  const inDirs = CODE_DIRS.filter(d => existsSync(join(ROOT, d))).flatMap(d => [`${d}/`, ...walk(d)])
-  const paths = [...inDirs, ...walk('docs'), ...readdirSync(ROOT, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)].map(p => p.replace(/\/$/, ''))
+// The tree at `root` as namesWrong reads it: the path of every file and folder in CODE_DIRS, PATH_DIRS and docs/ and of
+// each file at the top, and the text of the code, the files of CODE_DIRS (this spec left out, since its allow list names
+// every outside name). What ENGINE_WRITES names is neither.
+function theTree(root = ROOT) {
+  const walk = dir => readdirSync(join(root, dir), { withFileTypes: true }).flatMap(e => {
+    const rel = `${dir}/${e.name}`
+    return e.name === 'node_modules' || ENGINE_WRITES.has(rel) ? [] : e.isDirectory() ? [`${rel}/`, ...walk(rel)] : [rel]
+  })
+  // each folder named is there: one missing would take its names out of the tree unseen
+  for (const d of [...CODE_DIRS, ...PATH_DIRS]) assert.ok(existsSync(join(root, d)), `${d}/ is not there`)
+  const inDirs = CODE_DIRS.flatMap(d => [`${d}/`, ...walk(d)])
+  const tops = readdirSync(root, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)
+  const paths = [...new Set([...PATH_DIRS.flatMap(d => [`${d}/`, ...walk(d)]), ...inDirs, ...walk('docs'), ...tops].map(p => p.replace(/\/$/, '')))]
   const self = 'scripts/specs/agent-docs.spec.mjs'
-  const code = inDirs.filter(f => !f.endsWith('/') && f !== self && !/\.png$/.test(f)).map(f => codeText(f, readFileSync(join(ROOT, f), 'utf8'))).join('\n')
+  const code = inDirs.filter(f => !f.endsWith('/') && f !== self && !/\.png$/.test(f)).map(f => codeText(f, readFileSync(join(root, f), 'utf8'))).join('\n')
   return { paths, code }
 }
 
@@ -259,6 +307,31 @@ test('every code name in backticks in CLAUDE.md and docs/agents is in the tree, 
   const docs = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
   assert.ok(codeNames(Object.values(docs).join('\n')).length > 300, 'the docs give a few hundred code names')
   assert.deepEqual(namesWrong(docs, theTree()), [])
+})
+
+test('the tree reads mod/hooks and mod/types as code and all of mod/ for paths, but never the types or the tsconfig.json a session writes in mod/', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-agent-docs-'))
+  try {
+    for (const d of [...CODE_DIRS, ...PATH_DIRS, 'docs', 'mod/.claude-plugin/types/claude-code']) mkdirSync(join(dir, d), { recursive: true })
+    const files = {
+      'mod/hooks/a.ts': 'export const madeUpHook = 1\n', 'mod/types/index.d.ts': 'export type MadeUpType = 1\n',
+      'mod/.claude-plugin/plugin.json': '{ "madeUpKey": 1 }\n', 'mod/README.md': 'madeUpReadme\n', 'mod/LICENSE': 'x\n',
+      'mod/.claude-plugin/types/claude-code/index.d.ts': 'export type MadeUpEngine = 1\n', 'mod/tsconfig.json': '{ "madeUpConfig": 1 }\n',
+    }
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text)
+    const tree = theTree(dir)
+    // the code: what mod/hooks and mod/types hold, and nothing else of mod/
+    for (const name of ['madeUpHook', 'MadeUpType']) assert.ok(tree.code.includes(name), name)
+    for (const name of ['madeUpKey', 'madeUpReadme', 'MadeUpEngine', 'madeUpConfig']) assert.ok(!tree.code.includes(name), name)
+    // the paths: every file of mod/ but what a session writes there
+    for (const p of ['mod', 'mod/hooks/a.ts', 'mod/types/index.d.ts', 'mod/.claude-plugin', 'mod/.claude-plugin/plugin.json', 'mod/README.md', 'mod/LICENSE']) assert.ok(tree.paths.includes(p), p)
+    assert.deepEqual(tree.paths.filter(p => p.startsWith('mod/.claude-plugin/types') || p.startsWith('mod/tsconfig')), [])
+    // so a doc that names the engine's own type or the session's tsconfig.json finds neither, and the shipped files are found
+    assert.deepEqual(namesWrong({ 'docs/agents/a.md': '`MadeUpEngine` `mod/tsconfig.json` `madeUpReadme`' }, tree, {}), ['MadeUpEngine', 'mod/tsconfig.json', 'madeUpReadme'].map(n => `docs/agents/a.md:1: ${n}`))
+    assert.deepEqual(namesWrong({ 'docs/agents/a.md': '`madeUpHook` `MadeUpType` `mod/README.md` `mod/LICENSE` `mod/.claude-plugin/plugin.json`' }, tree, {}), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('a code name the tree does not have fails, as do a stale or bare allow-list entry; the names the tree has pass', () => {

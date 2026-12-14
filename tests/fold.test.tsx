@@ -9,14 +9,14 @@
 // asks for it.
 import { expect, test } from 'claude-code/testing'
 
-import { HUE_NAMES } from '../hooks/look/hue'
-import type { Hue } from '../hooks/look/hue'
-import { customLook, dotOf } from '../hooks/palette'
-import type { HueKey, Look } from '../hooks/palette'
-import { cells, inForce, lookOf, tidyChosen } from '../hooks/register'
-import type { Given } from '../hooks/register'
-import { eyeChecks, LOOK_FOLD, STEPS, TOUR } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
+import { HUE_NAMES } from '../mod/hooks/look/hue'
+import type { Hue } from '../mod/hooks/look/hue'
+import { customLook, dotOf } from '../mod/hooks/palette'
+import type { HueKey, Look } from '../mod/hooks/palette'
+import { cells, inForce, lookOf, tidyChosen } from '../mod/hooks/register'
+import type { Given } from '../mod/hooks/register'
+import { eyeChecks, LOOK_FOLD, STEPS, TOUR } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
 import { askedIds, bandOn, command, drive, engine, keyed, laid, paneOn, readings, start, store, wrapped } from './harness'
 import { paneLayers } from './picture-layers'
 

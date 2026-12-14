@@ -15,7 +15,8 @@
 # The build gate (scripts/lib/builds.sh): a file this build cannot run is left out with a line saying so.
 # A file named that this build cannot run is refused, and so is a folder whose every file was left out.
 #
-# Prints one line a file and a TOTAL line; exits 1 when any test failed, 2 when it could not run.
+# Prints one line a file and a TOTAL line; exits 1 when any test failed, 2 when it could not run,
+# and 2 at once, naming the folder, when a copy or a config it made cannot be removed.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="${SRC:-$(dirname "$HERE")}"
@@ -23,8 +24,14 @@ TESTS="${TESTS:-$SRC/tests}"
 CL="${SKYGGN_CLAUDE:-claude}"
 CAP="${SKYGGN_TEST_MEMORY:-1400M}"
 fail() { echo "$*" >&2; exit 2; }
+# removes each folder named, and stops the run, naming the one left, when rm leaves it (rm says why above)
+remove() {
+  rm -rf "$@"
+  local p
+  for p in "$@"; do if [ -e "$p" ] || [ -L "$p" ]; then fail "cannot remove $p: it is left behind, so the run stops here"; fi; done
+}
 
-[ -d "$SRC/hooks" ] && [ -d "$SRC/.claude-plugin" ] || fail "no mod at $SRC: SRC names the folder that holds hooks/ and .claude-plugin/"
+[ -d "$SRC/mod/hooks" ] && [ -d "$SRC/.claude-plugin" ] || fail "no mod at $SRC: SRC names the folder that holds mod/hooks/ and .claude-plugin/"
 command -v "$CL" > /dev/null 2>&1 || fail "no claude to run: $CL is not found (SKYGGN_CLAUDE names one)"
 # shellcheck source=lib/builds.sh
 . "$HERE/lib/builds.sh"
@@ -75,9 +82,9 @@ mkdir -p "$OUT" "$WORK/run" "$WORK/cfg" || fail "cannot make $WORK and $OUT"
 TP=0; TF=0
 for f in "${FILES[@]}"; do
   W="$WORK/run/$(basename "$f" .test.tsx)"
-  rm -rf "$W"; mkdir -p "$W/tests"
+  remove "$W"; mkdir -p "$W/tests"
   # the mod, the harness and what the tests read beside them, then the one file
-  cp -a "$SRC/.claude-plugin" "$SRC/hooks" "$SRC/types" "$SRC/tsconfig.json" "$SRC/package.json" "$W/"
+  cp -a "$SRC/.claude-plugin" "$SRC/mod" "$SRC/tsconfig.json" "$SRC/package.json" "$W/"
   cp -a "$SRC/tests/harness.tsx" "$SRC/tests/picture-layers.ts" "$SRC/tests/snapshots" "$SRC/tests/allowed-calls.txt" "$SRC/tests/allowed-hooks.txt" "$W/tests/"
   [ -d "$SRC/tests/terminal" ] && cp -a "$SRC/tests/terminal" "$W/tests/"
   cp -a "$TESTS/$f" "$W/tests/"
@@ -89,7 +96,7 @@ for f in "${FILES[@]}"; do
   TP=$((TP + ${P:-0})); TF=$((TF + ${F:-0}))
   if [ "$ec" != 0 ] && [ "${F:-0}" = 0 ]; then TF=$((TF + 1)); echo "  ^ exited $ec with no fail count (over the cap and killed?)"
   elif [ -z "$P" ] && [ "${F:-0}" = 0 ]; then TF=$((TF + 1)); echo "  ^ printed no counts: no test ran"; fi
-  rm -rf "$W" "$CFG"
+  remove "$W" "$CFG"
 done
 # only the logs of the files this run ran: one left out may have an older log in OUT, from another build
 for f in "${FILES[@]}"; do cat "$OUT/$f.log"; done > "$OUT/all.log" 2> /dev/null

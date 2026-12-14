@@ -52,7 +52,15 @@ export function settingsFor(otlpHttpPort, { identity = 'drop' } = {}) {
 
 // Where the check moves the session's shell, with a `cd` in a Bash call, before it reloads the
 // mod: a folder of the repo, so the move holds, whose name is not the project's.
-export const MOVED_TO = 'hooks'
+export const MOVED_TO = 'mod'
+
+// Whether the answer to the move's Bash call printed a folder that ends with `/` and `folder`. The
+// answer is text or a list of blocks; each line is read alone, so a folder under it, or one whose
+// name only begins with it, is not the move.
+export function movedInto(content, folder) {
+  const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map(b => (typeof b?.text === 'string' ? b.text : '')).join('\n') : ''
+  return text.split('\n').some(line => line.trim().endsWith(`/${folder}`))
+}
 
 // The throwaway settings once more, with one option changed: written while the session runs, it
 // loads the mod again within about a second, as /reload-plugins does in a thread.

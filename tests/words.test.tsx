@@ -2,8 +2,8 @@
 // cleaned and cut, kept in session state and nowhere else, and forgotten with the agent.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { readTree } from '../hooks/scenarios'
-import type { Card } from '../types'
+import { readTree } from '../mod/hooks/scenarios'
+import type { Card } from '../mod/types'
 import { command, keyed, laid, paneOn, start } from './harness'
 
 const SECOND = 1000

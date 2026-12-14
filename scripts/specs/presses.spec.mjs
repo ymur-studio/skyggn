@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hooks')
+const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'mod', 'hooks')
 const strip = nodeModule.stripTypeScriptTypes
 const skip = typeof strip === 'function' ? false : `Node ${process.version} has no module.stripTypeScriptTypes (22.13 or later has it)`
 const scratch = mkdtempSync(join(tmpdir(), 'skyggn-presses-'))

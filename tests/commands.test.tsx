@@ -5,7 +5,7 @@
 // on again and says so; the off words never turn it on.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { CASES, VERSION } from '../hooks/scenarios'
+import { CASES, VERSION } from '../mod/hooks/scenarios'
 import { askedIds, bandOn, command, engine, keyed, paneOn, spawnReal, start, store } from './harness'
 
 const ALONE = '{"type":"Box","part":{"plugin":"test"}}'

@@ -2862,14 +2862,46 @@ async function cloudCmd(words, flags) {
   if (refused) stop(refused)
   let cfg
   try { cfg = config() } catch (err) { stop(err.message) }
-  const io = { ask, stop, Stop, clearStale, SECRET_FS, committed }
+  const io = { ask, askUnseen, stop, Stop, clearStale, SECRET_FS, committed }
   if (verb === 'push') return lib.cloudPush(io, cfg, name)
   return verb === 'learn' ? lib.cloudLearn(io, cfg, name) : lib.cloudFiles(io, cfg, name)
+}
+
+// The flags the command's parser takes.
+const OPTIONS = {
+  settings: { type: 'string' }, yes: { type: 'boolean' }, force: { type: 'boolean' },
+  'no-traces': { type: 'boolean' }, details: { type: 'boolean' }, reports: { type: 'boolean' },
+  'claude-only': { type: 'boolean' }, 'skyggn-only': { type: 'boolean' },
+  docker: { type: 'boolean' }, native: { type: 'boolean' }, keep: { type: 'string' },
+  alloy: { type: 'boolean' }, plain: { type: 'boolean' }, local: { type: 'boolean' },
+  to: { type: 'string' }, user: { type: 'string' }, 'token-file': { type: 'string' },
+  identity: { type: 'string' }, share: { type: 'string' }, machine: { type: 'string' }, gpu: { type: 'string' }, stores: { type: 'string' },
+  at: { type: 'string' }, label: { type: 'string' },
+  none: { type: 'boolean' }, stdin: { type: 'boolean' }, remove: { type: 'boolean' },
+  json: { type: 'boolean' },
+}
+
+// The first word the parser takes as a positional: the word after --, else the first that is no
+// flag and no value of a flag of OPTIONS that takes one, given without =.
+function firstWord(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--') return argv[i + 1]
+    if (!a.startsWith('-') || a === '-') return a
+    if (a.startsWith('--') && !a.includes('=') && OPTIONS[a.slice(2)]?.type === 'string') i += 1
+  }
+  return undefined
 }
 
 async function main() {
   // parseArgs takes a negative number for another flag, and of two --keep keeps the last in silence
   const argv = process.argv.slice(2)
+  // a word shaped like a token after cloud is refused before the parser or any other line can
+  // print it: cloud is the first word the parser takes as no flag's (firstWord)
+  if (firstWord(argv) === 'cloud') {
+    const token = (await cloudLib()).cloudTokenRefusal(argv)
+    if (token) stop(token)
+  }
   ranAs = ['node scripts/grafana.mjs', ...argv.map(a => shellArg(hideSecrets(a)))].join(' ')
   // a token on the command line is refused before the parser can print any of it
   let tokenAt = '~/.config/skyggn/remote.token'
@@ -2890,21 +2922,7 @@ async function main() {
   if (/^-\d/.test(after)) stop(`--keep takes a whole number of days from 1 to 3650, not "${after}"`)
   let parsed
   try {
-    parsed = parseArgs({
-      allowPositionals: true,
-      options: {
-        settings: { type: 'string' }, yes: { type: 'boolean' }, force: { type: 'boolean' },
-        'no-traces': { type: 'boolean' }, details: { type: 'boolean' }, reports: { type: 'boolean' },
-        'claude-only': { type: 'boolean' }, 'skyggn-only': { type: 'boolean' },
-        docker: { type: 'boolean' }, native: { type: 'boolean' }, keep: { type: 'string' },
-        alloy: { type: 'boolean' }, plain: { type: 'boolean' }, local: { type: 'boolean' },
-        to: { type: 'string' }, user: { type: 'string' }, 'token-file': { type: 'string' },
-        identity: { type: 'string' }, share: { type: 'string' }, machine: { type: 'string' }, gpu: { type: 'string' }, stores: { type: 'string' },
-        at: { type: 'string' }, label: { type: 'string' },
-        none: { type: 'boolean' }, stdin: { type: 'boolean' }, remove: { type: 'boolean' },
-        json: { type: 'boolean' },
-      },
-    })
+    parsed = parseArgs({ allowPositionals: true, options: OPTIONS })
   } catch (err) {
     // parseArgs's own words for a missing value are long and odd
     if (err.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' && /'--keep\b/.test(err.message)) keepFlag('')

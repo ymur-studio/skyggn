@@ -1,9 +1,9 @@
 // The demo's promises: labeled, no model calls, no mixing, nothing left behind.
 import { expect, test } from 'claude-code/testing'
 
-import { cells } from '../hooks/register'
-import { CASES, SCENARIOS, STEPS } from '../hooks/scenarios'
-import type { Card, Run, Task } from '../types'
+import { cells } from '../mod/hooks/register'
+import { CASES, SCENARIOS, STEPS } from '../mod/hooks/scenarios'
+import type { Card, Run, Task } from '../mod/types'
 import { bandOn, command, engine, keyed, laid, paneOn, spawnReal, stable, start, stepReal } from './harness'
 
 const MINUTE = 60 * 1000

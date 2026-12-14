@@ -2,13 +2,13 @@
 // chosen palette by role, on Desktop and in the terminal, and `grid` is the default.
 import { expect, test } from 'claude-code/testing'
 
-import { IDEAS } from '../hooks/look'
-import { PALETTES } from '../hooks/look/kit'
-import { HUE_NAMES } from '../hooks/look/hue'
-import type { Hue } from '../hooks/look/hue'
-import { backdropColorsOf, bandColorsOf, bandLookOf, colorsOf, customLook, dotOf, drawnKeys, HUE_KEYS, huesMoved, LOOK_KEYS, paneColorsOf, paneLookOf, tidyChosen } from '../hooks/palette'
-import { inForce, PALETTE_NAMES, lookOf, paletteOf, shownKeys, tidyDefault } from '../hooks/register'
-import type { Given, Look } from '../hooks/register'
+import { IDEAS } from '../mod/hooks/look'
+import { PALETTES } from '../mod/hooks/look/kit'
+import { HUE_NAMES } from '../mod/hooks/look/hue'
+import type { Hue } from '../mod/hooks/look/hue'
+import { backdropColorsOf, bandColorsOf, bandLookOf, colorsOf, customLook, dotOf, drawnKeys, HUE_KEYS, huesMoved, LOOK_KEYS, paneColorsOf, paneLookOf, tidyChosen } from '../mod/hooks/palette'
+import { inForce, PALETTE_NAMES, lookOf, paletteOf, shownKeys, tidyDefault } from '../mod/hooks/register'
+import type { Given, Look } from '../mod/hooks/register'
 import { bandOn, command, engine, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

@@ -4,10 +4,10 @@
 // behind the figures, and the rows of the look fold that leave the floor as it is, are held here alone.
 import { expect, test } from 'claude-code/testing'
 
-import { levelsOf, levelWord, measureOf, pictureTokens } from '../hooks/register'
-import { demoCards, LOOK_FOLD, scenarioById } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
-import { fmtTok } from '../hooks/view'
+import { levelsOf, levelWord, measureOf, pictureTokens } from '../mod/hooks/register'
+import { demoCards, LOOK_FOLD, scenarioById } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
+import { fmtTok } from '../mod/hooks/view'
 import { command, drive, engine, paneOn, start } from './harness'
 import { paneLayers } from './picture-layers'
 

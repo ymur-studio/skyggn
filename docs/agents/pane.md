@@ -6,16 +6,16 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 ### What a thread keeps
 
-- The look fold's presses are kept in the untagged `chosen` atom, a field for each key of `LOOK_KEYS` (`hooks/palette.ts`), each unset until pressed.
+- The look fold's presses are kept in the untagged `chosen` atom, a field for each key of `LOOK_KEYS` (`mod/hooks/palette.ts`), each unset until pressed.
 - `off` is no key of `LOOK_KEYS`: `tidyChosen` keeps it only as exactly `true`, `tidyDefault` drops it, and make default never saves it (test `off`).
 - A hue is kept by its name, never as a color, and `extras` as a list of the words of `EXTRAS`. A value not of its key's shape drops alone, so a record another version stored never breaks a read (test `palette`).
 - The values each key takes are in the comment of `tidyChosen`, and the built-in of each key with no option in the comment of `inForce` (tests `palette`, `fold`).
 
 ### What wins
 
-- The pane, the band and the Backdrop hook call `drawnLook` (`hooks/state.ts`) before they draw. It reads the picks with the held default and the options through `inForce`: for each key alone the thread's press, else the default made in the fold, else the option (`limits`).
+- The pane, the band and the Backdrop hook call `drawnLook` (`mod/hooks/state.ts`) before they draw. It reads the picks with the held default and the options through `inForce`: for each key alone the thread's press, else the default made in the fold, else the option (`limits`).
 - It gives the pane's look and the band's (`paneLook`, `bandLook`), sets `look` to the pane's, and gives the pane's `PictureSet` (tests `palette`, `backdrop`). `openButton` is never a thread's pick: it is the default's, else the option.
-- A press is the thread's until the person changes it: `hooks/picks.ts` keeps it in the store under the thread's id (`look-picks-1`), so it outlasts a reload and a resume. How the store is read and capped is in `engine.md`, "The store".
+- A press is the thread's until the person changes it: `mod/hooks/picks.ts` keeps it in the store under the thread's id (`look-picks-1`), so it outlasts a reload and a resume. How the store is read and capped is in `engine.md`, "The store".
 - A press rewrites only this thread's entry and keeps every other as stored, only its shape checked, a key this version does not know too (test `backdrop`).
 - A demo step that sets `bandPicture` wins over every pick of the band's picture.
 - While a demo a step loaded is on (a walkthrough step, a tour stop or an eye check), the pane draws its picture with `PICTURE_BUILT_IN` until `wipeDemo`. The fold still shows the thread's own, and a press then is the thread's own and is kept. A demo from the menu or `/skyggn-demo` draws the rows in force (test `walkthrough`).
@@ -23,13 +23,13 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 ### A start's put-back
 
-- The start's put-back (`restore` in `hooks/backdrop.tsx`) writes no atom, so once its set has answered it asks for a redraw (`$.ui.invalidate`), and a fold drawn before it shows what stands.
+- The start's put-back (`restore` in `mod/hooks/backdrop.tsx`) writes no atom, so once its set has answered it asks for a redraw (`$.ui.invalidate`), and a fold drawn before it shows what stands.
 - A press of an idea whose set throws writes nothing, so it asks for a redraw too, and the menu shows what stands (the act `backdrop` in `perform`).
 - How long a start waits for its reads and that set is in `engine.md`, "The bounds".
 
 ### Presses that set the theme again
 
-- These set the standing idea's theme again (`setAgain` in `hooks/backdrop.tsx`), after the pick is written:
+- These set the standing idea's theme again (`setAgain` in `mod/hooks/backdrop.tsx`), after the pick is written:
   - a press of `backdrop colors` (the act `colors`);
   - a press of `pane colors` (the act `palette`) while `backdrop colors` is `as pane` (the value `palette`);
   - a dot (the act `hue`) that moved a hue the backdrop's pair is drawn in (`hueKeysOf`): `context` or `week` at `custom`, or `paneAccent` or `paneUsage` while `backdrop colors` is `as pane` and the pane is custom.
@@ -40,16 +40,16 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 ### The fold's rows
 
-- The fold's own open state is `LOOK_FOLD` in the open list. Its rows, in order and by surface, are in the comment above the look fold in `paneHooks` (`hooks/pane.tsx`); test `fold` and the snapshots hold them.
+- The fold's own open state is `LOOK_FOLD` in the open list. Its rows, in order and by surface, are in the comment above the look fold in `paneHooks` (`mod/hooks/pane.tsx`); test `fold` and the snapshots hold them.
 - That comment stops at the pane's colors. Under them come the pane's picture rows, `look-scale` and `look-fresh` on every surface and `look-motion` on Desktop while the pane's picture is drawn (test `rows-picture`); then `look-default-make` and `look-default-forget` when they stand, `look-turn-off`, and `look-config` last.
 - Every row is a Box of its own stable key, so a press never leaves the focus on nothing (Focus and presses, below).
-- Every word of the fold is in `hooks/legend.ts`: `LOOK_WORDS`, `HUE_WORDS`, `EXTRA_WORDS`, `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`, and the extra labels' boxes come from `extraDrawn`.
+- Every word of the fold is in `mod/hooks/legend.ts`: `LOOK_WORDS`, `HUE_WORDS`, `EXTRA_WORDS`, `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`, and the extra labels' boxes come from `extraDrawn`.
 - A dot row's eight Buttons are `look-hue-<key>-<hue>`, each one `●` in the color that hue gives the row, the hue in force `variant="primary"` (tests `fold`, `backdrop-set`).
 - In the terminal a dot row, and `look-fresh` where its values do not fit beside the name, is a column Box with its Buttons or values set in under the name (test `fold`).
 
 ### The extra labels row
 
-- The row offers the words the drawing writes for the idea drawn, in the order of `EXTRAS` (`extrasOffered` in `hooks/palette.ts`, from `detailsDrawn`), so a press reaches exactly the words the drawing then writes.
+- The row offers the words the drawing writes for the idea drawn, in the order of `EXTRAS` (`extrasOffered` in `mod/hooks/palette.ts`, from `detailsDrawn`), so a press reaches exactly the words the drawing then writes.
 - What the session tells is `toldOf` at the pane's shown clock, over `usageShown`, which the fold reads only with `usage` on and no demo on show (`usage.md`, "The extra labels").
 - A word offered is a Button `look-extra-<word>`; every other word is dim italic Text under the same key, which no press reaches.
 - The dim `look-extras-note` (`extrasNote`) names each word not offered under the first reason `whyNotDrawn` finds. The reasons and their order are in `pictures.md`, "The backdrop's kit" (tests `backdrop`, `backdrop-set`).
@@ -86,9 +86,9 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 ### Off in a thread
 
-- While the thread is off (`isOff` in `hooks/state.ts`), the Pane hook draws only one row, `skyggn-off`: a dim line and the Button `skyggn-on` (`turn on`), in a Box that wraps. The AbovePrompt hook draws nothing of its own and hands on the engine's row (test `off`).
+- While the thread is off (`isOff` in `mod/hooks/state.ts`), the Pane hook draws only one row, `skyggn-off`: a dim line and the Button `skyggn-on` (`turn on`), in a Box that wraps. The AbovePrompt hook draws nothing of its own and hands on the engine's row (test `off`).
 - The fold's last press, `look-turn-off` (the act `turn-off`), stands under the default's rows, so make default's note still says only the rows above it (tests `fold`, `off`).
-- Every way off or on (`/skyggn`, the fold's press, `turn on`, a demo, the tour and the walkthrough) goes through `turnSkyggn` in `hooks/acts.ts`.
+- Every way off or on (`/skyggn`, the fold's press, `turn on`, a demo, the tour and the walkthrough) goes through `turnSkyggn` in `mod/hooks/acts.ts`.
 
 ## Drawing the pane and the band
 
@@ -100,7 +100,7 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 - With a draft in the prompt, neither that call nor a click on a pane Button gives the pane the keys (`isFocused` stays false, and typing joins the draft); a click on an Input does, and keeps them through a redraw that changes its placeholder. A redraw with an unchanged `value` leaves what the person typed alone.
 - So in the terminal the message box stays drawn and says `click here to type` until `isFocused`. Desktop's field takes its keys where it is clicked.
 - `e.props.view.agentId` is the agent whose transcript is in view, and the prompt's next Enter goes to it. When `$.ui.view` will not switch, its answer holds a `deny`.
-- TaskStop carries `consent`: the person's press in fixed words and the engine's id (`stopTask` in `hooks/changes.ts`). Make the call from the pressed element's own closure, before it returns: the engine may count consent only there.
+- TaskStop carries `consent`: the person's press in fixed words and the engine's id (`stopTask` in `mod/hooks/changes.ts`). Make the call from the pressed element's own closure, before it returns: the engine may count consent only there.
 - In the test kit `ui.find({ key })` finds no Text: a line that needs a key is a Box holding a Text.
 
 ### The terminal
@@ -114,7 +114,7 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 ### The band's row
 
-- The band's row (`bandRow` in `hooks/band.tsx`) ends in one Box: what needs the person (`skyggn-need`), the Button `skyggn-open`, then the clear or its undo.
+- The band's row (`bandRow` in `mod/hooks/band.tsx`) ends in one Box: what needs the person (`skyggn-need`), the Button `skyggn-open`, then the clear or its undo.
 - Too narrow, the need's name is cut, then counted, and last only its mark and count stay. Down to its floor `skyggn-open`, the need's mark, the live count and DEMO never go; narrower still the row is drawn as short as it gets, and the terminal cuts its right end (test `band`).
 - While the band is hidden, Claude Code's own survey is not in the row (`hasSurvey`), and `openButtonInForce()` is true, the hook draws `skyggn-idle` (`idleRow`): the band's lead with nothing of its own (`bandCells`), then `skyggn-open`, the same key as the band's. Nothing else joins it (test `band`).
 - Its press is `reveal` with `look: true` on Desktop, which opens the look fold only while nothing needs the person, and plain `reveal` elsewhere, the phone too, where the pane opens with the fold shut (tests `band`, `fold`).
@@ -125,8 +125,8 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 - A `ui.render` hook is drawn again on each write of an atom it read and on each `$.ui.invalidate`, and on Desktop on a scroll of the pane.
 - A redraw that changes a frame's `source` loads it again (`pictures.md`, "Drawing on each surface"), and a redraw may reset Box `hover` lighting. So the pictures hold no time that moves and change only with what they show (tests `still`, `pane-layers`).
-- The poller ticks every second and asks for a redraw only where `clockSays` (`hooks/clock.ts`) differs from the last tick: each time it tells goes by the shown clock, and each state (quiet, hidden) by the true clock (test `refresh`). With nothing running it redraws only to hide the band on time and to drop an undo.
-- Every draw tells time by `shownTime(now)` in `hooks/options.ts` (its comment says why): the true clock rounded down to `refreshSeconds`, so the Svg sources of draws between two refreshes are byte-identical.
+- The poller ticks every second and asks for a redraw only where `clockSays` (`mod/hooks/clock.ts`) differs from the last tick: each time it tells goes by the shown clock, and each state (quiet, hidden) by the true clock (test `refresh`). With nothing running it redraws only to hide the band on time and to drop an undo.
+- Every draw tells time by `shownTime(now)` in `mod/hooks/options.ts` (its comment says why): the true clock rounded down to `refreshSeconds`, so the Svg sources of draws between two refreshes are byte-identical.
 - What each thing is (quiet, stale, hidden, the undo's `UNDO_MS`) and every time written goes by the true clock. A demo's clock stands still, so nothing redraws it by the clock.
 - No `ui.render` gets a prop about the pointer, hover or the window's focus, on Pane or AbovePrompt, and a Pane's `isFocused` is the keyboard only. So a redraw cannot wait for the pointer to leave, and a `Client` cannot help, since it cannot hold the Svg.
 

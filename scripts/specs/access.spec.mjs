@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { hooksOf, stateOf } from '../lib/validate.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
+// The mod's own folder: its files are named here by their path inside it, hooks/<file>, as validate names them.
+const MOD = join(ROOT, 'mod')
 const CLAUDE = process.env.SKYGGN_CLAUDE || 'claude'
 // Every source file of the mod, so a count holds over all of them: the files beside
 // register.tsx in the order they load (each after every file it imports), register.tsx, then
@@ -21,11 +23,11 @@ const PLACED = ['constants.ts', 'defaults.ts', 'palette.ts', 'options.ts', 'text
 const PURE = ['export.ts', 'scenarios.ts']
 // A source file by any ending the engine could load: .ts, .tsx, .js, .jsx and their m and c kinds.
 const SOURCE = /\.[cm]?[jt]sx?$/
-const BESIDE = readdirSync(join(ROOT, 'hooks'), { withFileTypes: true }).filter(entry => entry.isFile() && SOURCE.test(entry.name) && entry.name !== 'register.tsx' && !PURE.includes(entry.name)).map(entry => entry.name).sort()
+const BESIDE = readdirSync(join(MOD, 'hooks'), { withFileTypes: true }).filter(entry => entry.isFile() && SOURCE.test(entry.name) && entry.name !== 'register.tsx' && !PURE.includes(entry.name)).map(entry => entry.name).sort()
 const MOVED = [...PLACED, ...BESIDE.filter(file => !PLACED.includes(file)), 'register.tsx'].map(file => `hooks/${file}`)
-const allIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
+const allIn = dir => readdirSync(join(MOD, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
 const FILES = [...MOVED, ...allIn('hooks').filter(file => !MOVED.includes(file))]
-const SOURCES = FILES.map(file => readFileSync(join(ROOT, file), 'utf8'))
+const SOURCES = FILES.map(file => readFileSync(join(MOD, file), 'utf8'))
 // The mod's own code apart from the pure parts: the files above, register.tsx last, read as one
 // text with their import and export lines blanked, since those only name what lives where. A
 // line is blanked only when it is wholly one such declaration, so nothing else can hide on it.
@@ -875,7 +877,7 @@ test('the backdrop draws only one of the ideas, the one the thread\'s picks name
 const FOLD_ACT = /(?<![\w$])(['"]?)do\1\s*:\s*(['"`])(?:switch|palette|backdrop|labels|copies|colors|band-colors|hue|make-default|forget-default|open-button|extra)\2/g
 
 test('no run of the tour, the eye checks or the walkthrough presses in the look fold: a pick there is the person\'s alone, and pane.tsx writes the fold\'s 18 acts, its rows\' own', async () => {
-  const { STEPS, TOUR, eyeChecks, uiAct } = await import('../../hooks/scenarios.ts')
+  const { STEPS, TOUR, eyeChecks, uiAct } = await import('../../mod/hooks/scenarios.ts')
   const FOLD = ['switch', 'palette', 'backdrop', 'labels', 'copies', 'colors', 'band-colors', 'hue', 'make-default', 'forget-default', 'open-button', 'extra']
   const runs = [...TOUR, ...eyeChecks('desktop'), ...eyeChecks('terminal'), ...STEPS].flatMap(stop => stop.run ?? [])
   assert.ok(runs.length > 20)
@@ -1427,8 +1429,8 @@ test('the state keys are read off validate\'s two lines, whatever notes a build 
   assert.deepEqual(stateOf(''), { reads: [], writes: [] })
 })
 
-// The manifest by its path, as CI's validate stage names it: given the folder, validate reports on the marketplace file.
-const validated = spawnSync(CLAUDE, ['plugin', 'validate', join(ROOT, '.claude-plugin', 'plugin.json')], { encoding: 'utf8' })
+// The shipped manifest by its path, as CI's validate stage names it: given the folder, validate reports on the marketplace file.
+const validated = spawnSync(CLAUDE, ['plugin', 'validate', join(MOD, '.claude-plugin', 'plugin.json')], { encoding: 'utf8' })
 // Without a claude these tests skip, and the commit part's summary names each. The build part's validate
 // stage runs validate on every build, and fails without one.
 const skip = validated.error || validated.status === null ? `${CLAUDE} did not run` : false

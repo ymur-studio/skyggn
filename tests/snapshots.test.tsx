@@ -2,9 +2,9 @@
 // access, so a mismatch prints the drawing for scripts/update-snapshots.mjs to pick up.
 import { expect, test } from 'claude-code/testing'
 
-import { customLook } from '../hooks/palette'
-import { LOOK_FOLD, SCENARIOS, TASKS_DONE, TOUR } from '../hooks/scenarios'
-import type { Act, Surface } from '../hooks/scenarios'
+import { customLook } from '../mod/hooks/palette'
+import { LOOK_FOLD, SCENARIOS, TASKS_DONE, TOUR } from '../mod/hooks/scenarios'
+import type { Act, Surface } from '../mod/hooks/scenarios'
 import { TREES } from './snapshots/trees'
 import { bandOn, command, drive, engine, keyed, paneOn, stable, start } from './harness'
 import { type PaneLayers, paneLayers } from './picture-layers'

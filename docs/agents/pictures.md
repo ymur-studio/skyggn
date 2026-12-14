@@ -1,4 +1,4 @@
-The Svg pictures (the hologram, the band's picture, the rails), the colors, the backdrop's ideas and kit under `hooks/look/`, and the reference pictures: read before you change what Desktop draws or a color.
+The Svg pictures (the hologram, the band's picture, the rails), the colors, the backdrop's ideas and kit under `mod/hooks/look/`, and the reference pictures: read before you change what Desktop draws or a color.
 
 # The pictures
 
@@ -8,9 +8,9 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 - Desktop draws an Svg with `isInteractive` in a sandboxed frame with no script: CSS, `:hover`, SMIL and `<title>` work, presses do not. Without it Desktop draws an image: no hover, no tip. The editor draws every Svg as an image, and the phone in a web view (the engine's type `SvgProps`). A source may be 131,072 characters at most (`SVG_LIMIT` in test `hologram`).
 - A frame whose source changes blanks for an instant, and the blank is clear, so what lies under it shows; its motion starts over, and a tip or readout the pointer rests on drops. An image whose source changes swaps with no blank, in a pane and above the prompt.
 - A source that stays byte-equal keeps its motion running through every redraw and scroll, and a frame never drawn again keeps its tip. So each layer changes only with what it shows, and no picture holds a time that moves.
-- Each Svg has no key of its own and is the only child of a keyed Box. The drawn tree drops an Svg's key, so `scripts/specs/layers.spec.mjs` holds that no `<Svg` between the `// LAYERS-BEGIN` and `// LAYERS-END` markers of `hooks/pane.tsx` and `hooks/band.tsx` carries a key or a spread.
+- Each Svg has no key of its own and is the only child of a keyed Box. The drawn tree drops an Svg's key, so `scripts/specs/layers.spec.mjs` holds that no `<Svg` between the `// LAYERS-BEGIN` and `// LAYERS-END` markers of `mod/hooks/pane.tsx` and `mod/hooks/band.tsx` carries a key or a spread.
 - Two Svgs one under the other in the flow leave a gap. Lay one over another by a Box `position="absolute"`, `top={0}`, `left={0}`, `width="100%"` inside a `position="relative"` Box that holds the first in the flow.
-- In a pane an interactive Svg with no `height` is drawn at its markup's own size, however wide the pane. Give it `FILL_WIDTH` and a height worked out from `bodyColumns` (`hologramHeight` in `hooks/picture.tsx`), erring short: a frame taller than the drawing leaves empty bands above and below it, a shorter one only margins at the sides. Desktop draws the pane again whenever its width changes, with `bodyColumns` updated.
+- In a pane an interactive Svg with no `height` is drawn at its markup's own size, however wide the pane. Give it `FILL_WIDTH` and a height worked out from `bodyColumns` (`hologramHeight` in `mod/hooks/picture.tsx`), erring short: a frame taller than the drawing leaves empty bands above and below it, a shorter one only margins at the sides. Desktop draws the pane again whenever its width changes, with `bodyColumns` updated.
 - The band (`AbovePrompt`) draws its picture, a strip, as an image (no `isInteractive`) in the Box `skyggn-picture-box`, the rail under it (tests `band`, `picture`). The strip, like the hologram, gets `FILL_WIDTH` and a height from `bodyColumns` (`stripHeight`), or it sits in a fixed frame with blank above and below.
 - Nothing inside an Svg can be clicked, and a `Client` cannot hold an Svg on Desktop, nor take clicks laid over one: presses go on the rails under the pictures.
 - Box `hover` with a `scope` lights every element of the group in any site (pane and band) with no hook and no redraw. In a drawn tree `hover` sits beside the props, not inside them.
@@ -18,18 +18,18 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 
 ## Colors
 
-- Every color the pane and the band draw with is a role of a `Look`: a palette's (`lookOf`, from `PALETTES` in `hooks/look/kit.ts`, and `BESIDE` for the roles the kit has no name for), or grid with picked hues (`customLook`). These and `look` itself are in `hooks/palette.ts`.
+- Every color the pane and the band draw with is a role of a `Look`: a palette's (`lookOf`, from `PALETTES` in `mod/hooks/look/kit.ts`, and `BESIDE` for the roles the kit has no name for), or grid with picked hues (`customLook`). These and `look` itself are in `mod/hooks/palette.ts`.
 - Each picked role of `customLook` stands 6.5:1 or better on grid's ground (test `palette`).
 - `muted`, a `BESIDE` role written per palette as a literal, stands 5.5:1 or better on the hologram's lightest ground over the dark page (test `palette`).
 - The pane reads the module `look`; the band never does: `bandRow` and the idle row take `bandLook`. Both looks come from `drawnLook` (`pane.md`, "What wins").
-- Every helper both draw with takes a required `Look` (`hooks/picture.tsx`, `hooks/usage.ts`, `hooks/view.ts`), so a forgotten one fails the type-check, and test `fold` holds each surface to its own colors.
+- Every helper both draw with takes a required `Look` (`mod/hooks/picture.tsx`, `mod/hooks/usage.ts`, `mod/hooks/view.ts`), so a forgotten one fails the type-check, and test `fold` holds each surface to its own colors.
 - A hex literal in a drawing is a fault: test `palette` finds any color drawn that the palette does not hold, and test `fold` any the custom look does not.
 
 ## The hologram
 
 ### Its three layers
 
-- `hologramLayers` (`hooks/picture.tsx`) draws it as three Svgs of one size and viewBox, `{ floor, picture, hover }`. `joinLayers` makes them one Svg with every id once, and `hologram` is that joined form (test `layers`).
+- `hologramLayers` (`mod/hooks/picture.tsx`) draws it as three Svgs of one size and viewBox, `{ floor, picture, hover }`. `joinLayers` makes them one Svg with every id once, and `hologram` is that joined form (test `layers`).
 - On Desktop the pane draws them in the Box `holo-layers` (relative, width 100%): `holo-box-floor` in the flow, the floor as a frame; `holo-box-picture`, absolute at its top left, the picture as an image; `holo-box-hover`, the same, the hover layer as a frame (tests `pane`, `layers`).
 - On the phone and in the editor the pane draws the joined form, a frame, in `holo-box-joined`, with `motion` off (tests `pane`, `rows-picture`).
 - `tests/picture-layers.ts` (`paneLayers`) finds the layers by those Box keys, and `layered: true` fails a pane that draws one Svg (test `layers`).
@@ -51,7 +51,7 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
   - a tool call that neither brings a quiet agent back nor starts a background task, a tick, a second draw on the same inputs, a draw at another width and a scroll change none;
   - a spawn, an end, a failure, an agent going quiet or coming back, and a task's or a run's start or end change the picture and the hover layer;
   - the floor changes only as work starts or stops, with the look and with `motion`.
-- Over an hour of ticks the clock changes a layer only at the quiet moment (test `still`), and the band's strip with real agents, not the demo's, only then too (test `band`), since `clockSays` (`hooks/clock.ts`) holds no tip's time (test `refresh`).
+- Over an hour of ticks the clock changes a layer only at the quiet moment (test `still`), and the band's strip with real agents, not the demo's, only then too (test `band`), since `clockSays` (`mod/hooks/clock.ts`) holds no tip's time (test `refresh`).
 - While a tool call is open the three layers and the strip are those drawn before and after it (test `pane-layers`).
 - The path of Boxes from the pane's root to `holo-layers`, and from the band's to `skyggn-picture-box`, stays the same at every step, tick and draw (tests `pane-layers`, `band`).
 
@@ -68,7 +68,7 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 
 ### The legend
 
-- The legend's lines of the hologram (`hologramLegend`, `hooks/legend.ts`) tell the floor's motion only where the floor moves (Desktop, `floor motion` on), and the dashed lines only while the picture draws one, by what a pillar counts (test `rows-picture`).
+- The legend's lines of the hologram (`hologramLegend`, `mod/hooks/legend.ts`) tell the floor's motion only where the floor moves (Desktop, `floor motion` on), and the dashed lines only while the picture draws one, by what a pillar counts (test `rows-picture`).
 - Where the pane draws its line of bars, `LEGEND_TOP` stands beside the key (`leg-key`) in the wrapping Box `leg-bars` while the line ends with `max`, said by what the bars count (tests `pane`, `rows-picture`).
 
 ### Sizes
@@ -80,19 +80,19 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 
 ### Its files
 
-- `hooks/look/` holds the backdrop's four ideas and what they share. It is pure: no clock, no engine, nothing imported from outside it. The kit imports nothing, and `place.ts` and each idea only the kit (spec `look`).
-- `hooks/look/kit.ts`: the data a scene is handed (`resetsWord` among it), the knobs a person turns (`knobsOf`, `DETAILS`; the rest `FIXED_KNOBS`), the seven palettes in both modes, `both()` and the cases.
-- `hooks/look/place.ts`: the labels at the shared places (`foot`, `top`, `split`), with `PLACES`, and the extra labels there (`ROOM`; test `look-scenes`).
-- `hooks/look/index.ts`: the ideas in the order offered (`IDEAS`), the copies (`COPIES`, `AUTO_COPIES`), and the one drawing the mod hands the app (`drawIdea`), in the pair its picks name (`Picks.pair`).
+- `mod/hooks/look/` holds the backdrop's four ideas and what they share. It is pure: no clock, no engine, nothing imported from outside it. The kit imports nothing, and `place.ts` and each idea only the kit (spec `look`).
+- `mod/hooks/look/kit.ts`: the data a scene is handed (`resetsWord` among it), the knobs a person turns (`knobsOf`, `DETAILS`; the rest `FIXED_KNOBS`), the seven palettes in both modes, `both()` and the cases.
+- `mod/hooks/look/place.ts`: the labels at the shared places (`foot`, `top`, `split`), with `PLACES`, and the extra labels there (`ROOM`; test `look-scenes`).
+- `mod/hooks/look/index.ts`: the ideas in the order offered (`IDEAS`), the copies (`COPIES`, `AUTO_COPIES`), and the one drawing the mod hands the app (`drawIdea`), in the pair its picks name (`Picks.pair`).
   - The pair is `own`, `{ stronger: <palette> }` or `{ custom: [<context hue>, <week hue>] }`; a palette the kit lacks, or a hue not of the eight, draws the idea's own (test `look-kit`).
-- `hooks/look/hue.ts`: OKLCH read from and written to hex, the eight hues a person picks from (`HUES`), `hueAt` (a hue at a color's strength, what a dot shows), and the two pairs an idea is handed besides its own, `stronger` and `custom`.
-- The four ideas: `hooks/look/rivers.ts`, `hooks/look/aurora.ts`, `hooks/look/open.ts` (plumb) and `hooks/look/eitr.ts`.
+- `mod/hooks/look/hue.ts`: OKLCH read from and written to hex, the eight hues a person picks from (`HUES`), `hueAt` (a hue at a color's strength, what a dot shows), and the two pairs an idea is handed besides its own, `stronger` and `custom`.
+- The four ideas: `mod/hooks/look/rivers.ts`, `mod/hooks/look/aurora.ts`, `mod/hooks/look/open.ts` (plumb) and `mod/hooks/look/eitr.ts`.
 - The mod itself imports `PALETTES`, `heat`, `percentWord` and `windowName` from the kit.
 
 ### The extra labels
 
 - In its own picture an idea writes what its `meta.details` declares (test `look-scenes`).
-- `detailsAt` in `hooks/look/index.ts` gives what a place carries for an idea, and `detailsDrawn` what it then draws with what the session tells (`Told`) and the details ticked: each it carries that `whyNotDrawn` gives no reason.
+- `detailsAt` in `mod/hooks/look/index.ts` gives what a place carries for an idea, and `detailsDrawn` what it then draws with what the session tells (`Told`) and the details ticked: each it carries that `whyNotDrawn` gives no reason.
 - The reasons, in the order of `EXTRA_REASONS`: `quiet`, `five`, `buffer`, `parts`, `context`, `reset`, `beside`, `top`, `week`. The comment on `EXTRA_REASONS` says what each means, and `whyNotDrawn` gives the first that holds. The fold names each word not drawn by them (`pane.md`, "The extra labels row").
 
 ### Colors of an idea
@@ -100,15 +100,15 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 - Each idea draws from the pair it is handed: every color it draws moves with that pair, but black, white and the two grays of rivers' mask (`look-scenes`: the pair turned).
 - A color mixed from the pair with a literal of another hue moves too, so it passes that test, and only reading the code finds it.
 - A drawing in a palette holds no color of the idea's own `cool`, `warm` or `near`, and one in two picked hues none of its own `cool` or `warm`, at every figure, place and copies, with every extra label ticked too (`look-scenes`).
-- `pairFor` in `hooks/backdrop.tsx` maps the fold's colors to a pair, as its comment says (test `backdrop-set`).
-- Each idea's custom hues start at `OWN_HUES` in `hooks/look/index.ts`. A reading at its built-in whose hue the other keeps takes the other's built-in, so the two never share one (`inForce`; tests `palette`, `backdrop-set`).
-- `stronger` and `custom` in `hooks/look/hue.ts` say in their comments how each makes its pair, and the thresholds are named there. `stronger` reads of the own pair only the strength of its `cool` and `warm`, never their hue (`look-scenes` pins the pair for every idea, mode and palette).
+- `pairFor` in `mod/hooks/backdrop.tsx` maps the fold's colors to a pair, as its comment says (test `backdrop-set`).
+- Each idea's custom hues start at `OWN_HUES` in `mod/hooks/look/index.ts`. A reading at its built-in whose hue the other keeps takes the other's built-in, so the two never share one (`inForce`; tests `palette`, `backdrop-set`).
+- `stronger` and `custom` in `mod/hooks/look/hue.ts` say in their comments how each makes its pair, and the thresholds are named there. `stronger` reads of the own pair only the strength of its `cool` and `warm`, never their hue (`look-scenes` pins the pair for every idea, mode and palette).
 - Readability, held by `look-scenes`:
   - every color `stronger` changes reads on the palette's ground at least 0.85 of the idea's own on its own ground, or 4.5:1;
   - two picked hues read at least 0.8 of the idea's own, or 4.5:1;
   - every hue offered stands at least 30 degrees from each idea's `near` and `alarm`, by night and by day.
 - `stronger` keeps the idea's own strength where it is the stronger, so by day a week color may read at a lower contrast than the palette's own; only the floors above are held.
-- By day plumb draws a thread whose color lies far from the paper fainter (`litOf` in `hooks/look/open.ts`, whose comment says why; `look-scenes`, plumb by day).
+- By day plumb draws a thread whose color lies far from the paper fainter (`litOf` in `mod/hooks/look/open.ts`, whose comment says why; `look-scenes`, plumb by day).
 
 ### Motion and figures
 

@@ -6,7 +6,7 @@
 // too: its backdrop's rows are not compared where the engine has no theme, and forget default still stands for it.
 import { expect, test } from 'claude-code/testing'
 
-import { LOOK_FOLD } from '../hooks/scenarios'
+import { LOOK_FOLD } from '../mod/hooks/scenarios'
 import { askedIds, drive, engine, keyed, laid, paneOn, start, store } from './harness'
 
 const KEY = 'look-picks-1'

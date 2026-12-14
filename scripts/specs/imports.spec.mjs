@@ -11,11 +11,14 @@ import { fileURLToPath } from 'node:url'
 import { codeOf } from '../lib/code.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
+// The folder an install copies: its files are named by their path inside it, and a path out of it is no
+// file this reads, so a fault (an installed copy holds nothing beside mod/).
+const MOD = join(ROOT, 'mod')
 const SOURCE = /\.[cm]?[jt]sx?$/
 const ENTRY = 'hooks/register.tsx'
 // What a relative path may leave off: an ending, or a folder's index (a type file's too).
 const ENDS = ['', '.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.d.ts', '/index.ts', '/index.tsx', '/index.d.ts']
-const allIn = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
+const allIn = dir => readdirSync(join(MOD, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? allIn(`${dir}/${entry.name}`) : SOURCE.test(entry.name) ? [`${dir}/${entry.name}`] : [])).sort()
 
 // Every path a file names to load another, anywhere in its text and over any number of lines:
 // `from '…'` (an import, a type import, an export from), `import('…')`, a bare `import '…'` and
@@ -65,15 +68,15 @@ function graphOf(files) {
 // The files under hooks, and every file outside it that one of them names by a relative path (and
 // what that names, on and on), so that a cycle through a file outside hooks is seen too.
 function real() {
-  const files = Object.fromEntries(allIn('hooks').map(file => [file, readFileSync(join(ROOT, file), 'utf8')]))
+  const files = Object.fromEntries(allIn('hooks').map(file => [file, readFileSync(join(MOD, file), 'utf8')]))
   const todo = Object.keys(files)
   while (todo.length) {
     const file = todo.pop()
     for (const p of pathsOf(files[file]).named.filter(p => p.startsWith('.'))) {
       const base = normalize(join(dirname(file), p)).replace(/\.[cm]?js$/, '')
       if (base.startsWith('..')) continue
-      const hit = ENDS.map(end => base + end).find(f => Object.hasOwn(files, f) || (existsSync(join(ROOT, f)) && statSync(join(ROOT, f)).isFile()))
-      if (hit && !Object.hasOwn(files, hit)) { files[hit] = readFileSync(join(ROOT, hit), 'utf8'); todo.push(hit) }
+      const hit = ENDS.map(end => base + end).find(f => Object.hasOwn(files, f) || (existsSync(join(MOD, f)) && statSync(join(MOD, f)).isFile()))
+      if (hit && !Object.hasOwn(files, hit)) { files[hit] = readFileSync(join(MOD, hit), 'utf8'); todo.push(hit) }
     }
   }
   return files

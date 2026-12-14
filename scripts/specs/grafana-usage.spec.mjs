@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { boardOf } from '../lib/dashboard-files.mjs'
-import { IDENTITY_NAMES, PORTS } from '../lib/grafana.mjs'
+import { ALLOY_PORT, IDENTITY_NAMES, PORTS } from '../lib/grafana.mjs'
 import {
   KIND_LINES, LOW_SHARE, NOTE_TAG, USAGE_FILE, agentLines, askUrl, atTime, entriesOf, figureLines, gather, kindRows, localStamp, newestAgents, noteAnswer, noteBody, splitRows, usageArgs, usageDashboard, usageQueries, usageReport,
 } from '../lib/grafana-usage.mjs'
@@ -650,11 +650,22 @@ async function fakeStore(answer) {
 // (never 0, a person's own stack), else at one far from a person's stack.
 const GIVEN = /^[1-9]\d*$/.test(process.env.SKYGGN_GRAFANA_OFFSET ?? '') ? process.env.SKYGGN_GRAFANA_OFFSET : ''
 const offsetOf = () => GIVEN || String(30000 + Math.floor(Math.random() * 500) * 10)
+// A given port is the system's pick, so it can land where the offset puts another of the command's
+// ports, and the command then refuses the two: take an offset clear of every given port.
+function offsetClearOf(ports) {
+  const given = new Set(Object.values(ports).map(Number))
+  const clear = o => [...PORTS, ALLOY_PORT].every(p => ports[p.key] !== undefined || !given.has(p.base + Number(o)))
+  for (let i = 0; i < 50; i += 1) {
+    const o = i === 0 ? offsetOf() : String(30000 + Math.floor(Math.random() * 500) * 10)
+    if (clear(o)) return o
+  }
+  throw new Error('no offset clear of the given ports')
+}
 // `cli` another copy of the command, for a tree of the spec's own; `saved` the config file's text
 function run(args, ports, cli = CLI, saved = undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-usage-spec-'))
   if (saved !== undefined) writeFileSync(join(dir, 'grafana.json'), saved)
-  const env = callerEnv({ SKYGGN_GRAFANA_OFFSET: offsetOf(), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'), SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json') })
+  const env = callerEnv({ SKYGGN_GRAFANA_OFFSET: offsetClearOf(ports), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'), SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json') })
   for (const [k, v] of Object.entries(ports)) env[PORTS.find(p => p.key === k).env] = String(v)
   return new Promise(done => {
     const child = spawn(process.execPath, [cli, ...args], { env })

@@ -3,8 +3,8 @@
 // and honest about what wasn't checked.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { cells } from '../hooks/register'
-import { STEPS, TOUR, eyeChecks, readTree } from '../hooks/scenarios'
+import { cells } from '../mod/hooks/register'
+import { STEPS, TOUR, eyeChecks, readTree } from '../mod/hooks/scenarios'
 import { BODY, bandOn, command, engine, keyed, laid, paneOn, spawnReal, stable, start } from './harness'
 import type { World } from './harness'
 import { paneLayers } from './picture-layers'

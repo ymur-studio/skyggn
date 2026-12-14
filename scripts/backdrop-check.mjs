@@ -2,7 +2,7 @@
 // Proves the backdrop's put-back at a start on the real engine, with no model behind it. The engine has
 // no way to read the theme that stands, and in a terminal nothing draws one; but a clear says in its
 // reason whether one stood. So a second small mod, a fixture of this check alone
-// (scripts/fixtures/backdrop-probe: never loaded with the mod, outside hooks/, so the mod's call types and hooks never
+// (scripts/fixtures/backdrop-probe: never loaded with the mod, outside mod/, so the mod's call types and hooks never
 // count it), is loaded beside the mod from a throwaway copy, and `/backdrop-probe clear` asks.
 //
 // On a build with a theme (2.1.330 and later), each in a throwaway config with a local recorder as the

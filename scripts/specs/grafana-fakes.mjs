@@ -2,10 +2,10 @@
 // cliAsync), a stub docker that runs a made-up compose project (stubDocker), a start case around it
 // (startCase, alloyCase), the native stack with servers in its programs' place (servedStack), a stack
 // this command did not start (strangerStack), a zip writer, the settings layouts on and off keep, and
-// the small readers of /proc they use. Not a spec: CI runs scripts/specs/*.spec.mjs, and this file
+// the small readers of /proc they use, and what a stop must leave of the data (storeData, dataFiles). Not a spec: CI runs scripts/specs/*.spec.mjs, and this file
 // only serves them. Free ports, the stores' answers and the cache of fake programs are in fakes.mjs.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 
-import { ALLOY, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
+import { ALLOY, ALLOY_DATA, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
 import { CLI, callerEnv, fakeCache, freeOffset, keepAnswers, endAll as killAll } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -286,6 +286,23 @@ export async function startCase(mode) {
 }
 
 export const lines = text => text.trim().split('\n')
+
+// A file of made-up data in each store's folder and Alloy's, as a stack that ran keeps there.
+export function storeData(data) {
+  for (const d of ['prometheus', 'loki', 'tempo', 'grafana', ALLOY_DATA]) {
+    mkdirSync(join(data, d, 'kept'), { recursive: true })
+    writeFileSync(join(data, d, 'kept', 'made-up.db'), `${d}'s made-up data\n`)
+  }
+}
+// Each file under a data folder, but the pid files under run/ that a stop takes out, with its text: what a stop
+// must leave as it is ("stop; the data stays until you delete it").
+export function dataFiles(data) {
+  const walk = rel => readdirSync(join(data, rel), { withFileTypes: true }).flatMap(e => {
+    const path = rel ? `${rel}/${e.name}` : e.name
+    return e.isDirectory() ? (path === 'run' ? [] : walk(path)) : [[path, e.isFile() ? readFileSync(join(data, path), 'latin1') : '(not a file)']]
+  })
+  return Object.fromEntries(walk('').sort(([a], [b]) => a.localeCompare(b)))
+}
 
 // script(1), part of util-linux, runs the command on a pseudo-terminal and feeds it what it is given.
 // Found on this PATH: the command's own PATH holds only the stub docker.

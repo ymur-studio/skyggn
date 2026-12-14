@@ -10,14 +10,14 @@
 // thread holds none; make default and forget default set and clear nothing.
 import { expect, test } from 'claude-code/testing'
 
-import { cells, dataOfShown, shownTime } from '../hooks/register'
-import { resetsWord } from '../hooks/usage'
-import { drawIdea, ownDot } from '../hooks/look'
-import type { Pair } from '../hooks/look'
-import { HUE_NAMES } from '../hooks/look/hue'
-import type { Hue } from '../hooks/look/hue'
-import { LOOK_FOLD } from '../hooks/scenarios'
-import type { Act } from '../hooks/scenarios'
+import { cells, dataOfShown, shownTime } from '../mod/hooks/register'
+import { resetsWord } from '../mod/hooks/usage'
+import { drawIdea, ownDot } from '../mod/hooks/look'
+import type { Pair } from '../mod/hooks/look'
+import { HUE_NAMES } from '../mod/hooks/look/hue'
+import type { Hue } from '../mod/hooks/look/hue'
+import { LOOK_FOLD } from '../mod/hooks/scenarios'
+import type { Act } from '../mod/hooks/scenarios'
 import { askedIds, backdropProps, command, drive, engine, EXTRA_SAID, extrasNoteSays, keyed, laid, paneOn, QUIET_SAID, start, startQuiet, store, wrapped } from './harness'
 
 const KEY = 'look-picks-1'

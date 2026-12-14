@@ -1,6 +1,6 @@
 // A fixture of scripts/backdrop-check.mjs, loaded by that check alone beside the mod: it is a mod of its own,
-// so it lives under scripts/ and not under hooks/, and the mod's call types and hooks (tests/allowed-calls.txt,
-// tests/allowed-hooks.txt, which validate reads off the mod's own hooks/hooks.json) never count it. The check
+// so it lives under scripts/ and not under mod/, and the mod's call types and hooks (tests/allowed-calls.txt,
+// tests/allowed-hooks.txt, which validate reads off mod/hooks/hooks.json) never count it. The check
 // loads a copy of it from its throwaway folder, so the engine's types are never written into this tree.
 //
 // The engine has no way to read the theme that stands; a clear says in its reason whether one stood. So

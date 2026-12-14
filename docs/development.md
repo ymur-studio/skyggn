@@ -7,14 +7,14 @@ For someone changing skyggn: what to install, how to run the tests and the check
 The mod itself needs none of this: Claude Code loads its folder as it is. To run the checks:
 
 - Node 22.18 or later, then `npm install`.
-- `claude` on the PATH, and tmux and pgrep, for the checks that start Claude Code.
+- `claude` on the PATH, and tmux and pgrep, for the checks that start Claude Code, and git for the install check.
 - `systemd-run`, for the memory caps of `scripts/run-tests.sh` and `scripts/ci-builds.sh`.
 - The DejaVu fonts in `/usr/share/fonts/truetype/dejavu/`, for the images: on Ubuntu, `sudo apt install fonts-dejavu-core fonts-dejavu-mono`, leaving out the second where your release has no such package. Without them, as on macOS, the `hologram images` check shows as skipped.
 - The stack's programs, for the two stack checks: `node scripts/grafana.mjs up` fetches what is missing and starts your own stack (`down` stops it), and `up --alloy` adds Alloy, which then stays your collector until `up --plain`.
 - Go 1.26 or later, for the dashboards' code: from [go.dev/doc/install](https://go.dev/doc/install), or `brew install go` on macOS (Ubuntu's own `golang-go` can be older). Then run `go mod download` once from skyggn's folder: it fetches Grafana's Foundation SDK over the network.
 - CI's `go` stage fetches nothing: it checks the SDK against the committed `go.sum`. An older Go makes it skip, and `SKYGGN_WANT_GO=1` makes it fail instead; run by hand, an older Go may download Go 1.26 itself, over the network.
 
-Without Go, the mod and the stack run as they are: the JSON Grafana loads is in the repo ([Changing a dashboard](grafana.md#changing-a-dashboard)). The code's layout and the rules a change keeps are in `CLAUDE.md`.
+Without Go, the mod and the stack run as they are: the JSON Grafana loads is in the repo ([Changing a dashboard](grafana.md#changing-a-dashboard)). The mod is the `mod` folder, the one an install by name copies; the tests, the checks, the stack and the pages are outside it. The code's layout and the rules a change keeps are in `CLAUDE.md`.
 
 ## Testing
 
@@ -33,11 +33,13 @@ scripts/ci.sh
 - `.github/workflows/ci.yml` runs on GitHub's hosted Ubuntu runner: its `commit` job runs the commit part on each push, four spec files side by side, and its `build` job, started by hand (Run workflow, on the repository's Actions tab), installs each tested Claude Code build from npm and runs the build part on it in lanes. Each job calls `scripts/ci.sh` as a run on your machine does, and keeps `.ci` as an artifact for 14 days.
 - There the stack checks show as skipped, as the stack's programs are not in the runner's cache, and so do the spec tests that need `claude` or the engine's types.
 
-`hooks/scenarios.ts` holds the steps the mod and the tests share, each marked `none`, `human-eyes` or `real-agents`. How a run is put together is in [the agents' page on testing](agents/testing.md).
+`mod/hooks/scenarios.ts` holds the steps the mod and the tests share, each marked `none`, `human-eyes` or `real-agents`. How a run is put together is in [the agents' page on testing](agents/testing.md).
 
 ### What the checks touch
 
 Every check that starts `claude` puts a scripted fake model behind it, never a real one. The terminal check gives `claude` a throwaway config folder, a fake API key and a local recorder as the API address, so your login and trust list are not touched and no paid call can happen; it fails if the recorder sees a model request. Each build's tests run with a throwaway config folder too, so your own Claude Code config is neither read nor written.
+
+The install check installs a commit of the tree from a local repo into a throwaway config. It runs offline in a network namespace with loopback alone where one can be made. Where none can, as on GitHub's hosted runner, git is held to local paths, and Claude Code's own HTTPS downloads still go out.
 
 By default the Grafana check starts a stack of its own at offset 12000, and the Alloy check one at offset 13000. Without `SKYGGN_CI_LANES=1`, both take the offset your shell's `SKYGGN_GRAFANA_OFFSET` sets, where it sets one: never run them with it set to your own stack's. Neither downloads: without the stack's programs in the cache they show as skipped. The specs run under a guard that refuses the network.
 
@@ -46,10 +48,10 @@ By default the Grafana check starts a stack of its own at offset 12000, and the 
 | Check | What it checks |
 |---|---|
 | engine | The `claude` on the PATH, or the one `SKYGGN_CLAUDE` names, gives its version; later checks run on that build. |
-| validate | `claude plugin validate` passes on the manifest, and on the marketplace file with no warning. |
+| validate | `claude plugin validate` passes on both manifests, `mod/`'s and the root's, and on the marketplace file with no warning. |
 | outside access | The mod's call types are those of `tests/allowed-calls.txt`: a new one fails. |
 | inbound hooks | The events the mod listens to are those of `tests/allowed-hooks.txt`: a new one fails. |
-| validate warnings | Validate's warnings are those of `tests/known-warnings.txt` ([Validate's warnings](#validates-warnings)), and the mod provides only `hooks/register.tsx`. |
+| validate warnings | Validate's warnings are those of `tests/known-warnings.txt` ([Validate's warnings](#validates-warnings)), and the mod provides only `mod/hooks/register.tsx`. |
 | type-check | `tsc` passes on the types the terminal check laid in `.claude-plugin/types/`; skipped under `SKYGGN_SKIP_TERMINAL=1`. |
 | all tests | Every `none` step on each surface, and the unit tests; the theme's tests run on Claude Code 2.1.330 and later, and show as skipped on an older build. |
 | tests on a second engine | The same tests on the build `SKYGGN_ALT_CLAUDE` names, else the Desktop app's newest; skipped when there is none or it is the same version. |
@@ -59,6 +61,7 @@ By default the Grafana check starts a stack of its own at offset 12000, and the 
 | background tasks on the real engine | Two real background shells, one failing, and two monitors, each shown as it ended or as still running. |
 | workflows on the real engine | Nine sessions, as many at a time as the processors less one, at least one: real workflows whose agents are tried again (after a stall or a throttled reply), stopped from `/workflows` or the pane, failed, or two at once, each with its mark and button. |
 | backdrop on the real engine | On Claude Code 2.1.330 and later: the backdrop put back at a start, set again by a palette pick, absent with no option. Skipped on an older build. |
+| install by name on the real engine | A commit of the tree, installed by name from a local repo, offline in a network namespace where one can be made, else with git held to local paths while Claude Code's own downloads still go out: the copy is `mod/` file for file, no package manager is asked, and a session on it shows the tree's version at the pane's foot. |
 | grafana on the real engine | A stack of its own holds a session's records, with no prompt's words, no identity and no label naming the host, and every panel answers. |
 | grafana through alloy | Alloy in the collector's place forwards each list of groups; Alloy alone (`start --stores off`) sends with no store, the token in its file alone. |
 | go | The dashboards' Go: `go mod verify`, `gofmt`, `go vet` and `go test`, offline; `.ci/go.log` holds what each said. |
@@ -68,9 +71,8 @@ By default the Grafana check starts a stack of its own at offset 12000, and the 
 
 ### Validate's warnings
 
-CI runs `claude plugin validate .claude-plugin/plugin.json`, not `claude plugin validate --strict .claude-plugin/plugin.json`: four warnings stand by design, listed in `tests/known-warnings.txt`, and a new one fails.
+CI runs `claude plugin validate mod/.claude-plugin/plugin.json`, the manifest that ships, not `claude plugin validate --strict mod/.claude-plugin/plugin.json`: three kinds of warning stand by design, listed in `tests/known-warnings.txt`, and a new one fails. The root's manifest must pass validate too.
 
-- **The root `CLAUDE.md`** is the guide for a session that works on skyggn, not a plugin's context.
 - **The icon:** the manifest names none; `icon` is [a field for Anthropic's directory](https://code.claude.com/docs/en/plugins/manifest-reference#fields), which Claude Code does not read.
 - **A gating hook without `.catch`**, on `tool.call`, `prompt.submit`, `classic.Stop` and `agent.spawn`: [such a hook that throws or overruns is skipped and the call goes ahead](https://code.claude.com/docs/en/plugins/mods/events#handle-a-hook-that-fails). These four fail open on purpose, so a fault in skyggn lets the tool call, the prompt or the agent go ahead.
 - **Hosts not declared:** `network.hosts` allows or blocks no host, cannot name the host an option holds, and [needs a newer Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference#fields) than the oldest build skyggn runs on. The one host skyggn sends to is the one `otlpEndpoint` names.
@@ -106,7 +108,7 @@ After a change to a page, or to what one is made from, run `node scripts/doc-tab
 
 ## The look kit
 
-`hooks/look/` holds the backdrop's four ideas (`rivers`, `aurora`, `plumb`, `eitr`) and their kit, pure. `scripts/specs/look.spec.mjs` lints every drawing of each idea against what Claude Code refuses, and holds each under a size budget. By hand:
+`mod/hooks/look/` holds the backdrop's four ideas (`rivers`, `aurora`, `plumb`, `eitr`) and their kit, pure. `scripts/specs/look.spec.mjs` lints every drawing of each idea against what Claude Code refuses, and holds each under a size budget. By hand:
 
 ```bash
 node scripts/look.mjs

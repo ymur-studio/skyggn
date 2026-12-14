@@ -235,7 +235,7 @@ Each resource is rebuilt from its attributes alone, so a sender's entity refs (a
 - With `requests`, each request's time and duration go, so the gap between one request's end and the next one's start shows how long each tool call, its permission wait and an answer to a question took.
 - The session id, in `sessions`, is Claude Code's own id for the session.
 - A label (`label <name>`, sent as `service.instance.id`), or the sender's name and version (`service.name`, `service.version`), makes the records a person's on a remote that others share.
-- On the remote's copy, a running total's point below 1,048,576 is rounded to the nearest 2^-30, so it moves by 2^-31 at most, and points added in any order give one sum.
+- On the remote's copy, a running total's point below 1,048,576 is rounded to the nearest 2^-30, so it moves by 2^-31 at most, and points added in any order give one sum while it stays below 8,388,608.
 - The remote's copy says which groups it holds: skyggn sets `skyggn.share`, the groups in the contract's order joined by commas, on every resource it sends, and never in the local stores. The overview's **Groups sent** reads it.
 
 ## What each panel needs

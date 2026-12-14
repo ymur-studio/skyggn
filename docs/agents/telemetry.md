@@ -1,12 +1,12 @@
-What Claude Code exports and what skyggn sends of its own, with the privacy rules and the call site of each: read before you change `hooks/export.ts`, `hooks/records.ts`, a record, the session's point, or any call that reaches the network.
+What Claude Code exports and what skyggn sends of its own, with the privacy rules and the call site of each: read before you change `mod/hooks/export.ts`, `mod/hooks/records.ts`, a record, the session's point, or any call that reaches the network.
 
 # Telemetry
 
 ## Where things are
 
-- `hooks/export.ts`: skyggn's own records, pure: which subjects are due, each record's attributes, what waits while sending fails, the OTLP body (`bodyOf`), the session's point (`pointBody`, `metricsOf`), and what `/skyggn-grafana` says (`grafanaSays`).
-- `hooks/records.ts`: the outbox (`outboxTo`), the session's id (`askId`) and folder (`askRoot`), the sending the poller calls (`sendRecords`), the session's point (`sendPoints`), and the bounds on each ask and POST (`answerBy`, `ID_WAIT_MS`, `POST_WAIT_MS`).
-- `hooks/register.tsx`: where each of those calls stands, the `/skyggn-grafana` command among them.
+- `mod/hooks/export.ts`: skyggn's own records, pure: which subjects are due, each record's attributes, what waits while sending fails, the OTLP body (`bodyOf`), the session's point (`pointBody`, `metricsOf`), and what `/skyggn-grafana` says (`grafanaSays`).
+- `mod/hooks/records.ts`: the outbox (`outboxTo`), the session's id (`askId`) and folder (`askRoot`), the sending the poller calls (`sendRecords`), the session's point (`sendPoints`), and the bounds on each ask and POST (`answerBy`, `ID_WAIT_MS`, `POST_WAIT_MS`).
+- `mod/hooks/register.tsx`: where each of those calls stands, the `/skyggn-grafana` command among them.
 - `exportKeys` in `scripts/lib/grafana.mjs`: the env that turns Claude Code's export on, and skyggn's options, as the stack's command writes them.
 - `scripts/probes/wire-capture.mjs`, run by hand: every key a real `claude` sends, written to `<out>/keys.json`.
 - Tests: `export`; specs `access` (each call site) and `grafana-contract`.
@@ -21,13 +21,13 @@ What Claude Code exports and what skyggn sends of its own, with the privacy rule
 
 ## What never leaves
 
-- Never `task`, `said`, tool lines or command lines, whatever the options: the first privacy rule of `CLAUDE.md`. The head comment of `hooks/export.ts` says it at the source.
+- Never `task`, `said`, tool lines or command lines, whatever the options: the first privacy rule of `CLAUDE.md`. The head comment of `mod/hooks/export.ts` says it at the source.
 - An ended agent's report goes, as `found`, only when `otlpReports` is exactly `true` beside an `otlpEndpoint` that counts (`reportsOn`), and `sendRecords` reads the `reports` atom only then. A running agent's report goes nowhere.
 - A report's digest goes in `told`, so a report that lands after the end sends the record once more, and a reload sends it no more.
 - The engine checks an option's type against `userConfig` before the mod loads: `"otlpReports": "true"` or `1` makes the whole mod fail to load (`options do not fit plugin.json userConfig`). So `on --reports` writes the JSON `true`.
 - A workflow agent given no label is named by Claude Code with the start of its prompt, which `agent.spawn`'s `description` holds. The pane shows it; skyggn's records send such an agent's type instead (`agentName`), so no prompt goes out.
 - A task with no description goes by its kind (`taskRecord`).
-- `hooks/export.ts` makes no `$` call: every call is in `hooks/register.tsx` or a file beside it (its head comment says why).
+- `mod/hooks/export.ts` makes no `$` call: every call is in `mod/hooks/register.tsx` or a file beside it (its head comment says why).
 - Never sign in a made-up account where the network can leave the machine. The wire-capture probe signs a throwaway `claude` in with a made-up `oauthAccount` and `CLAUDE_CODE_OAUTH_TOKEN`, so it runs itself in a network namespace with loopback alone (`unshare -rn`, then `unshare -U` back to the same uid).
 
 ## Claude Code's export
@@ -42,9 +42,9 @@ What Claude Code exports and what skyggn sends of its own, with the privacy rule
 - `subagent_completed` is sent only for Agent-tool subagents that finish: never for workflow agents, failed or stopped ones. Its `total_tokens` is the last request's.
 - The Agent call's description (the card's label) and background tasks are exported nowhere: skyggn's own records carry them.
 - The joins: card id = `agent_id` = a subagent span's `gen_ai.conversation.id`; card `parentId` = `parent_agent_id`; run id = `workflow.run_id`; `$.session.id()` = `session.id`. The dashboards and the Grafana check rest on them (`stack.md`, "The Grafana check").
-- A subagent's spans hang under its Agent call's `claude_code.tool.execution`, and a workflow agent's under the Workflow call's: Claude Code makes no agent or workflow span.
+- On 2.1.330 a subagent's spans hang under its Agent call's `claude_code.tool.execution`, and a workflow agent's under the Workflow call's; Claude Code's monitoring page draws them under `claude_code.tool`, its parent. Claude Code makes no agent or workflow span.
 - `/exit`, TERM and HUP flush the export; KILL loses it.
-- The engine puts its identity keys on every metric point, event and span, never on the resource, scope, span event or link. Their names are in [Who you are stays out](../grafana.md#who-you-are-stays-out), and the door's rule in `collector.md`, "Identity at the door".
+- The engine puts its identity keys on every metric point, event and span; on 2.1.318 and 2.1.330, with a made-up sign-in, none is on the resource, scope, span event or link. A person's own key in `OTEL_RESOURCE_ATTRIBUTES` is on the resource, and the door cleans the resource too. Their names are in [Who you are stays out](../grafana.md#who-you-are-stays-out), and the door's rule in `collector.md`, "Identity at the door".
 - With an API key only `user.id` comes; the rest come from a signed-in account. `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false` takes the two account ids off all three signals, and nothing else.
 - Span status messages hold the API's error text whole, and `user_prompt` on interaction spans is the prompt, not identity.
 
@@ -69,11 +69,11 @@ What Claude Code exports and what skyggn sends of its own, with the privacy rule
 - `sendRecords` reads the real atoms alone, so nothing of a demo is ever sent.
 - `$.http.fetch` has no timeout option: the engine gives up after 30 s. Bodies over 4,194,304 characters are refused. In the kit, `on('http.fetch', …)` fakes it.
 - The fetch is never awaited, so the poller sweeps meanwhile. An unawaited fetch costs the hook that fired it nothing, and a reload or an exit drops its `.then` while the request has already gone, so a record can be sent twice.
-- skyggn's sending gives a POST up at 35 s on the module's clock (`POST_WAIT_MS` in `hooks/records.ts`), past the engine's own 30 s, so one that never settles counts as failed and frees the sending.
-- Every fetch in `hooks/` passes `redirect: 'manual'` (the access spec pins it; its init is written `as HttpInit`, since 2.1.318's types have no `redirect`): a build that honors it answers with the 3xx itself and follows none, and 2.1.318 follows the redirect all the same and answers with the other host's answer, whose keys are `status`, `ok`, `headers` and `text` alone, so nothing tells a redirect there.
+- skyggn's sending gives a POST up at 35 s on the module's clock (`POST_WAIT_MS` in `mod/hooks/records.ts`), past the engine's own 30 s, so one that never settles counts as failed and frees the sending.
+- Every fetch in `mod/hooks/` passes `redirect: 'manual'` (the access spec pins it; its init is written `as HttpInit`, since 2.1.318's types have no `redirect`): a build that honors it answers with the 3xx itself and follows none, and 2.1.318 follows the redirect all the same and answers with the other host's answer, whose keys are `status`, `ok`, `headers` and `text` alone, so nothing tells a redirect there.
 - A POST takes at most `BATCH` records, oldest first, one POST at a time. Only a 2xx marks them delivered, and `told` marks a subject by what was last delivered of it.
 - Test `export` holds a full POST (`BATCH` records) under a tenth of the engine's limit, and one of the largest ended agents under a quarter.
-- After a failed POST the next waits `RETRY_MS` in `hooks/export.ts`, doubling up to `RETRY_MAX_MS` (`backoff`).
+- After a failed POST the next waits `RETRY_MS` in `mod/hooks/export.ts`, doubling up to `RETRY_MAX_MS` (`backoff`).
 - A subject adds a record when its signature changes, or while at work when its figures moved and `PROGRESS_MS` has passed since its last record, sent or waiting, so a stack that is down does not add one per tick.
 - A field joins its record's `sig` when a change of it is a change of state, or `figs` when it is a figure: `isDue` compares those, a session's project and an agent's report alone, so a field in neither goes out only with another change. A widened `sig` differs from every one `told` holds, so each subject goes once more after the update.
 - While a send fails, what waits is a list in the order noticed, each record with its own time, held to 2,000 (`WAITING_KEPT`): past that the oldest goes and is counted (`trimmed`, whose comment says what a subject is then owed).
@@ -94,17 +94,17 @@ What Claude Code exports and what skyggn sends of its own, with the privacy rule
 
 ## Every ask of the id
 
-- The session's id is asked in one function, `askId($)` in `hooks/records.ts`. The access spec pins every call and where each stands.
+- The session's id is asked in one function, `askId($)` in `mod/hooks/records.ts`. The access spec pins every call and where each stands.
 - A `/clear` or a `/branch` moves the session's id and fires no `session.start` (`engine.md`, "A reset"), so the sending asks the id before each POST, and a new id sends its own session record.
 - The sending asks it before each POST of records, and at most once a minute for a point while the session is at work with nothing waiting. Each ask is given up at 3 s (`ID_WAIT_MS`, `answerBy`) and asked again at the next tick, or, for a point's, a minute on unless records come to wait sooner (`askedAt`).
 - `/skyggn-grafana` asks it only with an outbox and `grafanaUrl` set, given up at 3 s (`inTime`); where that gives no id, it takes the outbox's last id (`out.sessionId`).
 - With `otlpEndpoint` empty there is no outbox: nothing is sent, and neither of these asks the id.
-- The look fold's keeping (`hooks/picks.ts`) calls it at a start only when the store holds a list and the thread holds no press, at each press in the fold, when skyggn is turned off or on in the thread, and at each tick of the poller while the thread is off, to follow the id where a `/clear` moves it, or after a reset of the state, to load the thread's presses again (`keepAtMove`).
+- The look fold's keeping (`mod/hooks/picks.ts`) calls it at a start only when the store holds a list and the thread holds no press, at each press in the fold, when skyggn is turned off or on in the thread, and at each tick of the poller while the thread is off, to follow the id where a `/clear` moves it, or after a reset of the state, to load the thread's presses again (`keepAtMove`).
 - The keeping puts the id only into the store, a file on this machine.
 
 ## /skyggn-grafana
 
-- `/skyggn-grafana` reads the same `exported` atom as the foot, fetches nothing, and shows an address with everything from `//` to its last `@`, the name and password it may hold, as `***` (`shownAddress` in `hooks/export.ts`): an address that counts holds no `\` and no `@` after its first `/` past `//` (`addressOf`), so what follows that `@` is the host a URL parser reads.
+- `/skyggn-grafana` reads the same `exported` atom as the foot, fetches nothing, and shows an address with everything from `//` to its last `@`, the name and password it may hold, as `***` (`shownAddress` in `mod/hooks/export.ts`): an address that counts holds no `\` and no `@` after its first `/` past `//` (`addressOf`), so what follows that `@` is the host a URL parser reads.
 - `export.test.tsx` holds what the command says.
 
 ## Flips and redirects

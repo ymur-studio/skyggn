@@ -1,6 +1,6 @@
 {
   "name": "skyggn",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "A layered, holographic view of running agents and workflows: a glance above the prompt, detail on demand",
   "author": {
     "name": "ymur-dev",
@@ -8,7 +8,8 @@
   },
   "homepage": "https://github.com/ymur-studio/skyggn",
   "repository": "https://github.com/ymur-studio/skyggn",
-  "types": "./types/index.d.ts",
+  "types": "./mod/types/index.d.ts",
+  "hooks": "./mod/hooks/hooks.json",
   "license": "Apache-2.0",
   "keywords": [
     "mod",

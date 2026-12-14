@@ -2,10 +2,10 @@
 // it puts back and over what, and that a demo's and the real state's never cross.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { bandCells, cells, clearsInBand, lookOf, undoCount, undoOpen } from '../hooks/register'
-import type { Band } from '../hooks/register'
-import { demoCards, readTree, scenarioById } from '../hooks/scenarios'
-import type { Card, Run, Task, Undo, View } from '../types'
+import { bandCells, cells, clearsInBand, lookOf, undoCount, undoOpen } from '../mod/hooks/register'
+import type { Band } from '../mod/hooks/register'
+import { demoCards, readTree, scenarioById } from '../mod/hooks/scenarios'
+import type { Card, Run, Task, Undo, View } from '../mod/types'
 import { bandOn, keyed, laid, paneOn } from './harness'
 
 const SECOND = 1000

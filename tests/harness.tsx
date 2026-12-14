@@ -1,9 +1,9 @@
 // Shared by the step, demo, walkthrough and snapshot tests. Not a test file itself.
 import { mock } from 'claude-code/testing'
 
-import { cells } from '../hooks/register'
-import { readTree, uiAct } from '../hooks/scenarios'
-import type { Act, Reading, Surface } from '../hooks/scenarios'
+import { cells } from '../mod/hooks/register'
+import { readTree, uiAct } from '../mod/hooks/scenarios'
+import type { Act, Reading, Surface } from '../mod/hooks/scenarios'
 
 export const BODY = { isFocused: false, bodyColumns: 80, scroll: { offset: 0, bodyRows: 60 }, view: {} }
 
