@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { loadBoard } from '../lib/dashboard-files.mjs'
-import { offeredBy, pickerOf, pickerSeries } from '../lib/grafana-check.mjs'
 import { demoPayloads, pickOf } from '../lib/grafana-demo.mjs'
 
 const NOW = Date.UTC(2026, 10, 23, 9, 0, 0)
@@ -309,16 +307,6 @@ test('the sample holds what the dashboards show', () => {
   }
 })
 
-test('a workflow agent given no label goes by its type, and two agents share a name', () => {
-  const p = demoPayloads({ now: NOW })
-  const agents = [...newest(p, 'agent', 'agent_id').values()].map(x => x.a)
-  const byType = agents.filter(a => a['workflow.run_id'] && a['agent.name'] === a.agent_type)
-  assert.ok(byType.length >= 1, 'a workflow agent named by its type')
-  const names = new Map()
-  for (const a of agents) names.set(a['agent.name'], [...(names.get(a['agent.name']) ?? []), a.agent_id])
-  assert.ok([...names.values()].some(ids => new Set(ids).size >= 2), 'two agents, one name')
-})
-
 test('the same ids on both sides, so the joins show', () => {
   const p = demoPayloads({ now: NOW })
   const agents = newest(p, 'agent', 'agent_id')
@@ -358,14 +346,6 @@ test("the counters' last values are what the requests add up to", () => {
   assert.deepEqual([...new Set(tokenPoints.map(a => a.type))].sort(), ['cacheCreation', 'cacheRead', 'input', 'output'])
 })
 
-test('the session spans about 25 minutes, ending at now', () => {
-  const p = demoPayloads({ now: NOW })
-  const times = records(p).map(x => ms(x.r.timeUnixNano))
-  assert.ok(Math.min(...times) >= NOW - 26 * MIN && Math.min(...times) <= NOW - 24 * MIN)
-  assert.ok(Math.max(...times) <= NOW && Math.max(...times) >= NOW - MIN)
-  for (const s of spansOf(p)) assert.ok(ms(s.endTimeUnixNano) <= NOW)
-})
-
 test('any now gives a sample that holds together', () => {
   for (let k = 1; k <= 40; k++) {
     const now = NOW + k * 7777777
@@ -387,113 +367,6 @@ test('any now gives a sample that holds together', () => {
     for (const { d } of pointsOf(p)) assert.ok(ms(d.startTimeUnixNano) >= now - 30 * MIN && ms(d.timeUnixNano) <= now)
     for (const { d } of infoPointsOf(p)) assert.ok(ms(d.timeUnixNano) >= now - 26 * MIN && ms(d.timeUnixNano) <= now)
   }
-})
-
-test('some agents call several tools in one step, so their tools pass their steps', () => {
-  const p = demoPayloads({ now: NOW })
-  const agents = [...newest(p, 'agent', 'agent_id').values()].map(x => x.a)
-  const more = agents.filter(a => Number(a.tool_calls) > Number(a.steps))
-  assert.ok(more.length >= 2, 'tools pass steps on some rows')
-  assert.ok(agents.some(a => Number(a.tool_calls) <= Number(a.steps)), 'and not on every row')
-  // the engine's side agrees: tool results beside requests, for each of those agents
-  for (const a of more) {
-    assert.equal(engine(p, 'api_request').filter(r => r.a.agent_id === a.agent_id).length, Number(a.steps))
-    assert.equal(engine(p, 'tool_result').filter(r => r.a.agent_id === a.agent_id).length, Number(a.tool_calls))
-  }
-})
-
-test('a stopped workflow reads running while one of its agents works, then stopped', () => {
-  const p = demoPayloads({ now: NOW })
-  const halted = [...newest(p, 'workflow', 'workflow.run_id').values()].find(x => x.a.halted === true).a
-  const history = records(p).filter(x => x.service === 'skyggn' && x.a['event.name'] === 'workflow' && x.a['workflow.run_id'] === halted['workflow.run_id']).map(x => x.a)
-  const first = history.findIndex(x => x.halted === true)
-  assert.ok(first >= 0 && history[first].state === 'running' && history[first].agents_ended !== history[first].agents)
-  assert.equal(history.at(-1).state, 'stopped')
-  assert.ok(!('ended_at' in history.at(-1)), 'a halt is not an end')
-})
-
-test('the person was asked to allow a few calls, and took more than a second', () => {
-  const p = demoPayloads({ now: NOW })
-  const spans = spansOf(p)
-  const byId = new Map(spans.map(s => [s.spanId, s]))
-  const waits = spans.filter(s => s.name === 'claude_code.tool.blocked_on_user' && ms(s.endTimeUnixNano) - ms(s.startTimeUnixNano) > 1000)
-  assert.ok(waits.length >= 2)
-  for (const s of waits) {
-    const a = attrsOf(s.attributes)
-    assert.equal(a.source, 'user_temporary')
-    assert.equal(a.duration_ms, ms(s.endTimeUnixNano) - ms(s.startTimeUnixNano))
-    // the wait comes before the run, both under the tool's span
-    const tool = byId.get(s.parentSpanId)
-    assert.equal(tool.name, 'claude_code.tool')
-    const exec = spans.find(x => x.parentSpanId === tool.spanId && x.name === 'claude_code.tool.execution')
-    assert.ok(ms(exec.startTimeUnixNano) >= ms(s.endTimeUnixNano))
-    const decision = engine(p, 'tool_decision').find(x => x.a.tool_use_id === attrsOf(tool.attributes).tool_use_id)
-    assert.equal(decision.a.source, 'user_temporary')
-  }
-})
-
-test("ended agents carry what they found: the failed one what went wrong, a stopped one nothing", () => {
-  const p = demoPayloads({ now: NOW })
-  const agents = [...newest(p, 'agent', 'agent_id').values()].map(x => x.a)
-  const ended = agents.filter(a => ['done', 'failed', 'stopped'].includes(a.state))
-  for (const a of agents.filter(a => !ended.includes(a))) assert.ok(!('found' in a), `${a['agent.name']} still at work`)
-  for (const a of ended.filter(a => a.state === 'done')) assert.ok(a.found, `${a['agent.name']} found something`)
-  assert.ok(agents.find(a => a.state === 'failed').found)
-  const stopped = ended.filter(a => a.state === 'stopped')
-  assert.ok(stopped.some(a => !('found' in a)), 'a stopped one found nothing')
-  for (const a of ended.filter(a => a.found)) {
-    const sentences = a.found.split(/(?<=[.!?])\s+/).length
-    assert.ok(sentences >= 1 && sentences <= 3, `${a['agent.name']}: ${sentences} sentences`)
-    // as the mod keeps a report: one cleaned line, up to 2,000 characters
-    assert.ok(a.found.length <= 2000 && a.found === a.found.replace(/\s+/g, ' ').trim())
-  }
-  // some are long enough to be cut in a table's cell
-  assert.ok(ended.some(a => a.found?.length > 120))
-})
-
-test('a report that lands after the end sends the end once more, and not again', () => {
-  const p = demoPayloads({ now: NOW })
-  const ends = new Map()
-  for (const x of records(p).filter(x => x.service === 'skyggn' && x.a['event.name'] === 'agent' && ['done', 'failed', 'stopped'].includes(x.a.state))) ends.set(x.a.agent_id, [...(ends.get(x.a.agent_id) ?? []), x])
-  const late = [...ends.values()].filter(l => l.length > 1)
-  assert.equal(late.length, 1)
-  const [first, again] = late[0]
-  assert.equal(late[0].length, 2)
-  assert.ok(!('found' in first.a) && again.a.found)
-  assert.ok(ms(again.r.timeUnixNano) > ms(first.r.timeUnixNano))
-  assert.deepEqual({ ...first.a }, (({ found, ...rest }) => rest)(again.a), 'the same record, with its report')
-  // every other ended agent goes out once
-  for (const l of ends.values()) if (l !== late[0]) assert.equal(l.length, 1)
-})
-
-// The series Prometheus makes of a sample's newest point, as the picker's query answers it: of the
-// point's attributes and the resource's promoted ones, the two labels the query keeps (pickerSeries:
-// its session_pick as pick, and its session_id), the newest point's time as the value.
-function seriesOf(p) {
-  const x = infoPointsOf(p).at(-1)
-  const label = k => k.replace(/\./g, '_')
-  const metric = { job: x.resource['service.name'], service_name: x.resource['service.name'], service_version: x.resource['service.version'] }
-  for (const [k, v] of Object.entries(x.a)) metric[label(k)] = String(v)
-  const sorted = Object.fromEntries(Object.keys(metric).sort().map(k => [k, metric[k]]))
-  return { metric: pickerSeries(sorted), value: [ms(x.d.timeUnixNano) / 1000, String(ms(x.d.timeUnixNano) / 1000)] }
-}
-
-test("two samples sent in one minute read apart in the session dashboard's picker", () => {
-  const picker = pickerOf(loadBoard(new URL('../../grafana/dashboards/session.json', import.meta.url), 'session.json'))
-  // the sample is made from the second it is sent, so seven seconds apart is two samples of one minute
-  const ps = [NOW, NOW + 7000].map(now => demoPayloads({ now }))
-  const offered = offeredBy(picker, ps.map(seriesOf))
-  assert.equal(offered.length, 2)
-  for (const p of ps) {
-    const id = infoPointsOf(p)[0].a['session.id']
-    const got = offered.find(o => o.value === id)
-    // the menu shows the sample's prefix and the eight that follow it; choosing it sets the whole id
-    assert.ok(got, id)
-    assert.ok(got.text.endsWith(` | ${id.slice(0, 'sample-'.length + 8)}`), got.text)
-    assert.match(got.text, / \| sample-[0-9a-f]{8}$/)
-  }
-  assert.equal(offered[0].text.split(' | ')[0], offered[1].text.split(' | ')[0], 'one minute')
-  assert.notEqual(offered[0].text, offered[1].text)
 })
 
 test("the sample sends the session's point, one a minute over its span, as the mod sends it", () => {

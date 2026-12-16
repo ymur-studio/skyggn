@@ -161,6 +161,38 @@ held() {
   return "$rc"
 }
 
+# spec_run <stage> <glob> <log> [<files>]: every spec file the glob names, in one run of node --test, each
+# file in a process of its own: one stage, one log, failed when node fails. The shell expands the glob:
+# node handed it quoted would read it as its own pattern. The run loads scripts/specs/no-network.mjs first,
+# through NODE_OPTIONS, which every node child inherits: a connection off this computer is refused. A heavy
+# step. The specs' own stacks keep off the ports of the offsets SKYGGN_SPEC_HELD_OFFSETS lists, the stack
+# checks' offsets of a run in lanes beside them: SKYGGN_CI_HELD_OFFSETS, else SKYGGN_CI_GRAFANA_OFFSET and
+# SKYGGN_CI_ALLOY_OFFSET (12000 and 13000 by default). <files>, a whole number of 1 or more, is how many
+# spec files run side by side (node's --test-concurrency); with none given it is SKYGGN_CI_SPEC_FILES, and
+# unset or empty, node's own default. Any other value fails the stage, and no spec runs.
+spec_run() {
+  local name="$1" glob="$2" log="$3" files ran=0 guard offsets
+  if [ "$#" -ge 4 ]; then files="$4"; else files="${SKYGGN_CI_SPEC_FILES:-}"; fi
+  guard="--import=\"$PWD/scripts/specs/no-network.mjs\" ${NODE_OPTIONS:-}"
+  offsets="${SKYGGN_CI_HELD_OFFSETS:-${SKYGGN_CI_GRAFANA_OFFSET:-12000},${SKYGGN_CI_ALLOY_OFFSET:-13000}}"
+  case "$files" in
+    '') set -- ;;
+    *[!0-9]*) ran=wrong ;;
+    # digits, one of them not 0: node is handed the number without its leading zeros
+    *[1-9]*) set -- --test-concurrency="${files#"${files%%[1-9]*}"}" ;;
+    *) ran=wrong ;;
+  esac
+  if [ "$ran" = 0 ]; then
+    # shellcheck disable=SC2086 # the glob, expanded here
+    SKYGGN_SPEC_HELD_OFFSETS="$offsets" NODE_OPTIONS="$guard" held heavy node "$@" --test $glob > "$log" 2>&1 || ran=1
+  fi
+  case "$ran" in
+    0) stage "$name" passed ;;
+    1) stage "$name" failed "see $log" ;;
+    *) stage "$name" failed 'SKYGGN_CI_SPEC_FILES takes a whole number, 1 or more' ;;
+  esac
+}
+
 # ci_under <pid…>: the pids given and every process under them, their children's children too.
 ci_under() {
   local all=" $* " table p pp more=1

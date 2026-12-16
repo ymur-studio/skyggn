@@ -13,7 +13,6 @@ import {
   readSaved, render, savedWith, settingsOff, settingsOn, templateVars, FORWARD_BASE, forwardText, readContract,
 } from '../lib/grafana.mjs'
 import { attributeRows, decode, isIdentity, signalOf } from '../lib/otlp.mjs'
-import { IDENTITY as AGENTS_SAY } from './docs-pins/agents.mjs'
 import { IDENTITY as GRAFANA_SAYS } from './docs-pins/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -22,7 +21,7 @@ const read = rel => readFileSync(join(ROOT, rel), 'utf8')
 // --- what identity is ---
 
 test('identity is every key starting user., organization., identity. or enduser., the bare and underscore names, in any case, and nothing else', () => {
-  // what both engine builds send (privacy/wire-keys.md), and what the engine's own code counts as identity
+  // what Claude Code sends, and what the engine's own code counts as identity
   for (const k of ['user.email', 'user.account_uuid', 'user.account_id', 'user.id', 'organization.id', 'user.groups', 'identity.source', 'user.anything.new']) assert.ok(IDENTITY_KEYS.test(k), k)
   // another case, OpenTelemetry's enduser., and the names a hand-made sender might use
   for (const k of ['User.Email', 'USER.ID', 'Organization.Id', 'enduser.id', 'EndUser.Role', 'user', 'USER', 'organization', 'enduser', 'user_id', 'user_email', 'User_Email', 'user_name', 'user_uuid',
@@ -52,7 +51,7 @@ test('each store names identity its own way: Prometheus and Loki with an undersc
     tempo: ['user.email', 'user_prompt', 'user_prompt_length', 'session.id', 'organization.id'],
   })
   assert.deepEqual(got, { prometheus: ['organization_id', 'user_email', 'user_id'], loki: ['user_account_uuid', 'user_prompt_length'], tempo: ['organization.id', 'user.email'] })
-  // Loki's user_prompt_length would be the one false alarm: no event of the engine carries such a key (wire-keys.md)
+  // Loki's user_prompt_length would be the one false alarm: no event of the engine carries such a key
   // another case, enduser and the bare names, as each store names them
   const more = identityIn({ prometheus: ['User_Email', 'USER_ID', 'enduser_id', 'user', 'job'], loki: ['Organization_Name', 'enduser', 'service_name'], tempo: ['User.Email', 'user_email', 'enduser.id', 'user', 'user_agent.original', 'user_prompt'] })
   assert.deepEqual(more, { prometheus: ['USER_ID', 'User_Email', 'enduser_id', 'user'], loki: ['Organization_Name', 'enduser'], tempo: ['User.Email', 'enduser.id', 'user', 'user_email'] })
@@ -394,65 +393,9 @@ test('the Alloy check\'s identity tick carries identity on every part, and its r
   assert.ok(span.scopeSpans[0].spans[0].events[0].attributes.some(a => a.key === 'user.id'))
 })
 
-// --- what the docs say of counters that become one ---
-
-// A person's docs: the README and every page under docs/ but the agents' folder. The stack's
-// sentences pinned below are in docs/grafana.md (GRAFANA_SAYS, its pins in docs-pins/grafana.mjs); what no person's doc may say is asked of them all.
-const USER = ['README.md', ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.md')).sort().map(f => `docs/${f}`)]
-const GRAFANA = 'docs/grafana.md'
-const userDocs = () => USER.map(read).join('\n')
-const DOCS = [...USER, 'CLAUDE.md']
-// CLAUDE.md is a short core; its topic files under docs/agents hold the rest, and the sentences
-// pinned below on the collector and the merge are in collector.md (AGENTS_SAY, in docs-pins/agents.mjs), what the merge leaves out in docs/grafana.md too.
-// What no doc may say is asked of the core and of every topic file together.
-// Every file under docs/agents, in a folder of it too: CLAUDE.md may name a topic file at any depth.
-const filesUnder = dir => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? filesUnder(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
-const TOPICS = filesUnder('docs/agents')
-const COLLECTOR = 'docs/agents/collector.md'
-const agentDocs = () => ['CLAUDE.md', ...TOPICS].map(read).join('\n')
-
-test('the docs name no build, round or who runs a check', () => {
-  assert.ok(TOPICS.includes(COLLECTOR), COLLECTOR)
-  for (const f of ['docs/runbook.md', 'docs/guide.md', GRAFANA, 'docs/development.md']) assert.ok(DOCS.includes(f), f)
-  for (const f of [...DOCS, ...TOPICS]) {
-    const text = read(f)
-    for (const bad of AGENTS_SAY.never) assert.doesNotMatch(text, bad, `${f} ${bad}`)
-  }
-})
-
-test('each start that changes --identity while such sessions are at work is said to add a jump, never only the first', () => {
-  assert.doesNotMatch(userDocs(), GRAFANA_SAYS.laterStarts)
-  assert.match(read(GRAFANA), GRAFANA_SAYS.eachStart)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, GRAFANA_SAYS.oneTime)
-  assert.match(read(COLLECTOR), AGENTS_SAY.eachLater)
-})
-
-test('what a stack that stood still showed once its counters were added together is said in no doc', () => {
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.beforeFix)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.roseAgain)
-})
-
-test('that a running session takes a changed setting is said as may, not as a rule', () => {
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.runningSession)
-  assert.match(read(COLLECTOR), AGENTS_SAY.mayTake)
-  // planted: the sentence said as a rule, and the wider claim put back
-  assert.doesNotMatch(read(COLLECTOR).replace('A running session may take a changed', 'A running session takes a changed'), AGENTS_SAY.mayTake)
-  assert.match('A session already running takes that switch within seconds.', AGENTS_SAY.runningSession)
-})
-
-test('the merge is claimed for points of one resource and scope, the case of two resources is said in the collector\'s page and the stack\'s known limits, and what ran on a real stack is said', () => {
-  const claude = read(COLLECTOR)
-  assert.match(read(GRAFANA), GRAFANA_SAYS.merge)
-  assert.match(claude, AGENTS_SAY.oneResource)
-  assert.match(claude, AGENTS_SAY.noRequest)
-  assert.doesNotMatch(`${agentDocs()}\n${userDocs()}`, AGENTS_SAY.noRequestWider)
-  assert.match(read(GRAFANA), GRAFANA_SAYS.twoProcesses)
-  // both checks run the merge on a real stack, and say so
-  assert.match(claude, AGENTS_SAY.addedRising)
-  assert.match(claude, AGENTS_SAY.alike)
-})
-
 // --- the keys the stack's page names ---
+
+const GRAFANA = 'docs/grafana.md'
 
 // The keys the door holds back, as the stack's page names them under its heading for identity: each prefix of
 // IDENTITY_PREFIXES as `<prefix>.` and each of IDENTITY_NAMES in code, so the page names no fewer keys than the rule

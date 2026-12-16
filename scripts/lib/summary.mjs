@@ -75,10 +75,13 @@ export function summarize({ steps, stages, images }) {
 // The commit part's own stages: go and the script specs (SKYGGN_CI_PART=commit). The part starts no
 // Claude Code session; one spec runs `claude plugin validate` when a claude is on the PATH.
 export const COMMIT_STAGES = ['go', 'script specs']
+// The slow part's own stage: the specs under scripts/specs/slow/ (SKYGGN_CI_PART=slow). The build and
+// commit parts write it as skipped.
+export const SLOW_STAGES = ['slow specs']
 // The stage lines every run of the build part or of the whole writes in .ci/stages.tsv, besides the
-// checks the summary reads from files of their own. The build part writes go and the script specs as
-// skipped.
-export const RUN_STAGES = ['engine', 'validate', 'outside access', 'inbound hooks', 'validate warnings', 'type-check', 'tests on a second engine', ...COMMIT_STAGES]
+// checks the summary reads from files of their own. The build part writes go, the script specs and the
+// slow specs as skipped.
+export const RUN_STAGES = ['engine', 'validate', 'outside access', 'inbound hooks', 'validate warnings', 'type-check', 'tests on a second engine', ...COMMIT_STAGES, ...SLOW_STAGES]
 
 // The stages with a line for each name in `required` that has none: failed, as it did not run. A run
 // whose lane or step ended before it wrote its line fails, in every part.
@@ -86,16 +89,28 @@ export function withRequired(stages, required) {
   return [...stages, ...required.filter(name => !stages.some(s => s.name === name)).map(name => ({ name, status: 'failed', why: 'did not run' }))]
 }
 
-// The commit part's summary: the stages it wrote and nothing of the build part, which did not run here, so
-// none of the build part's checks reads as failed or passed. A commit stage with no line did not run: failed.
-export function commitSummary(stages) {
-  const all = withRequired(stages, COMMIT_STAGES)
+// A part's summary: the stages it wrote, each of `required` with no line failed as it did not run, and
+// nothing of the parts that did not run here, so none of their checks reads as failed or passed.
+function partSummary(stages, { part, required, elsewhere }) {
+  const all = withRequired(stages, required)
   const ok = !all.some(s => s.status === 'failed')
-  const lines = ['', '=== skyggn CI summary: the commit part ===', '', 'Checks:']
+  const lines = ['', `=== skyggn CI summary: the ${part} part ===`, '', 'Checks:']
   for (const s of all) lines.push(`  ${s.status.toUpperCase().padEnd(8)} ${s.name}${s.why ? `: ${s.why}` : ''}`)
-  lines.push('', 'The build part did not run here: the engine, validate, the tests, the type-check, the images and the real-engine checks are in SKYGGN_CI_PART=build or all.')
+  lines.push('', elsewhere)
   lines.push('', ok ? 'RESULT: PASS for what ran. Everything listed as skipped is still unproven.' : 'RESULT: FAIL')
   return { ok, text: lines.join('\n') }
+}
+const BUILD_ELSEWHERE = 'the engine, validate, the tests, the type-check, the images and the real-engine checks are in SKYGGN_CI_PART=build or all.'
+
+// The commit part's summary: its own stages and the slow specs, which it writes as skipped. A commit
+// stage with no line did not run: failed.
+export function commitSummary(stages) {
+  return partSummary(stages, { part: 'commit', required: [...COMMIT_STAGES, ...SLOW_STAGES], elsewhere: `The build part did not run here: ${BUILD_ELSEWHERE}` })
+}
+
+// The slow part's summary: the slow specs alone. With no line for them they did not run: failed.
+export function slowSummary(stages) {
+  return partSummary(stages, { part: 'slow', required: SLOW_STAGES, elsewhere: `The build and commit parts did not run here: ${BUILD_ELSEWHERE} Go and the script specs are in SKYGGN_CI_PART=commit or all.` })
 }
 
 // The spec tests node skipped, read from the TAP a run of `node --test` writes (.ci/specs.log): each by
@@ -113,12 +128,16 @@ export function specSkips(log) {
   return { passed, tests }
 }
 
-// The stages with every spec test the script specs skipped named after that stage, one `spec test` line
-// each, skipped, with its title and reason, and the stage's own line counting them. A spec test that
-// skipped is no pass: the summary, and the driver's line for the run, say so. Stages with no script specs
-// run, or a run with no skip, stay as they are.
-export function withSpecSkips(stages, log) {
-  const at = stages.findIndex(s => s.name === 'script specs' && s.status !== 'skipped')
+// The stages with every spec test a spec stage skipped named after that stage, one `spec test` line each,
+// skipped, with its title and reason, and the stage's own line counting them. `logs` holds each spec
+// stage's log by the stage's name: the script specs' .ci/specs.log, the slow specs' .ci/slow-specs.log. A
+// spec test that skipped is no pass: the summary, and the driver's line for the run, say so. A stage that
+// did not run, or a run with no skip, stays as it is.
+export function withSpecSkips(stages, logs) {
+  return Object.entries(logs).reduce((all, [name, log]) => skipsAfter(all, name, log), stages)
+}
+function skipsAfter(stages, name, log) {
+  const at = stages.findIndex(s => s.name === name && s.status !== 'skipped')
   if (at < 0 || log === undefined) return stages
   const { passed, tests } = specSkips(log)
   if (!tests.length) return stages

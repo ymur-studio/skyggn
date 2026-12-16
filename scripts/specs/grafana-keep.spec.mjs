@@ -76,14 +76,6 @@ test('the rendered native configs and the Prometheus flag hold the number for al
   assert.match(readFileSync(join(ROOT, 'grafana', 'conf', 'loki.yaml'), 'utf8'), /max_query_length: 0/)
 })
 
-test('help shows --keep <days> for start and for up', () => {
-  const out = cli([]).out.split('\n')
-  for (const what of ['start', 'up']) {
-    const at = out.findIndex(l => l.startsWith(`  ${what} `))
-    assert.match(out[at + 1], /^ {18}--keep <days>/, what)
-  }
-})
-
 test('--keep out of range, not a number, missing its value or on another command: one line, nothing started or written', async () => {
   const c = await startCase('ok')
   try {

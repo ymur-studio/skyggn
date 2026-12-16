@@ -119,11 +119,11 @@ The Svg pictures (the hologram, the band's picture, the rails), the colors, the 
 
 - `scripts/specs/look.spec.mjs` holds:
   - every drawing (each idea, case, place, copies value and mode) clean by the lint of `scripts/lib/look.mjs`: each thing the 2.1.330 engine refuses, in its own words, and stricter rules of its own, no `overflow` among them;
-  - every drawing under `SCENE_BUDGET`, also with every extra label ticked and its figures at their longest: room over the largest drawing, and well under Claude Code's limit (`SOURCE_LIMIT`);
+  - every drawing under `SCENE_BUDGET`: room over the largest drawing, and well under Claude Code's limit (`SOURCE_LIMIT`);
   - the reader of the ideas' own size rules (`hiddenIn`);
   - a picture of a whole window (`renderWindow`) for each idea in each mode;
-  - that each backdrop picture the tests print names a window of `WINDOWS` in `scripts/lib/look.mjs`, the one it is rendered in;
   - the look pure, its files in order.
+- `scripts/specs/slow/look-extras.spec.mjs` holds every drawing with every extra label ticked and its figures at their longest under the same budget, before a release.
 - `look-scenes` checks each palette and picked hues at every figure, place and copies under the same budget.
 - `node scripts/look.mjs` lints and sizes every idea in every case, and writes pictures of each over a sketch of the app, dark and light, to `.ci/look/` (its head comment lists its flags).
 

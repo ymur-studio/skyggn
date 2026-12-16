@@ -1,17 +1,17 @@
-// start and stop: the first run in one command (Docker or the native stack, the question it asks,
-// what it writes) and what stop undoes, against a stub docker and a cache of fake programs
-// (grafana-fakes.mjs). Nothing here reaches the network.
+// start and stop: the first run in one command (the question it asks, what it writes) and what stop
+// undoes, against a stub docker and a cache of fake programs (grafana-fakes.mjs). The way start takes
+// is in start-way.spec.mjs, and stop beside a stack it cannot stop in slow/grafana-waits.spec.mjs.
+// Nothing here reaches the network.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { INSIDE_INSTALLED, INSTALLED_ALONE, NOTHING_TO_SEND, NO_REMOTE_ALONE, SERVICES, agreed, exportKeys, settingsOn, dockerVerdict, managedLine, managedOffLine, managedTelemetryOff } from '../lib/grafana.mjs'
+import { INSIDE_INSTALLED, INSTALLED_ALONE, NOTHING_TO_SEND, NO_REMOTE_ALONE, SERVICES, agreed, exportKeys, settingsOn, managedLine, managedOffLine, managedTelemetryOff } from '../lib/grafana.mjs'
 import { CLI, callerEnv, freeOffset, endAll as killAll, pause } from './fakes.mjs'
-import { scratch, NO_CONFIG, cli, startAs, binOf, running, cliAsync, strangerStack, COMPOSE, startCase, lines, SCRIPT, alloyCase, servedStack, stubDocker, storeData, dataFiles } from './grafana-fakes.mjs'
+import { scratch, NO_CONFIG, cli, startAs, binOf, running, cliAsync, strangerStack, COMPOSE, startCase, lines, SCRIPT, alloyCase, servedStack, stubDocker, storeData, dataFiles, taken, SESSIONS, BEFORE } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(CLI), '..')
 
@@ -23,8 +23,6 @@ after(() => rmSync(NO_CONFIG, { force: true }))
 process.env.SKYGGN_GRAFANA_MANAGED_SETTINGS = join(CLI, 'managed-settings.json')
 
 // --- start: the first run in one command ---
-
-const nativeFailed = /did not become ready; stopped the stack/
 
 test('start uses a stack that already answers as it is, whoever started it, and says how to undo it', async () => {
   for (const [ps, first] of [
@@ -46,155 +44,6 @@ test('start uses a stack that already answers as it is, whoever started it, and 
       close()
       c.done()
     }
-  }
-})
-
-test('start runs the stack with Docker when Docker can be used here, on the ports the command looks for', async () => {
-  const c = await startCase('ok')
-  try {
-    const r = await cliAsync(['start', '--yes', '--settings', c.file], { ...c.env, COMPOSE_PROJECT_NAME: 'mine' })
-    assert.equal(r.code, 0, r.err + r.out)
-    const out = lines(r.out)
-    assert.equal(out[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
-    assert.match(out[1], /^stack ready in \d+ s$/)
-    // compose cannot add an offset: each port goes as its own variable
-    assert.match(c.docker.log(), new RegExp(`^compose -p mine -f ${COMPOSE} up -d grafana=${c.ports.grafana} days=7 hours=168 role=Editor$`, 'm'))
-    assert.equal(out.at(-1), `undo: node scripts/grafana.mjs stop --settings ${c.file}`)
-    assert.ok(out.includes(`Grafana: http://127.0.0.1:${c.ports.grafana}`))
-    assert.ok(out.includes('new Claude Code sessions send to it; a running one starts its export only when started again, but may take other changed settings at once'))
-    assert.ok(out.includes('a sample session: node scripts/grafana.mjs sample'))
-    const options = JSON.parse(readFileSync(c.file, 'utf8')).pluginConfigs.skyggn.options
-    assert.equal(options.otlpEndpoint, `http://127.0.0.1:${c.ports.otlpHttp}`)
-    assert.equal(options.grafanaUrl, `http://127.0.0.1:${c.ports.grafana}`)
-    assert.ok(out.includes(`  + pluginConfigs.skyggn.options.grafanaUrl = "http://127.0.0.1:${c.ports.grafana}"`))
-    // the native stack's folder is never made
-    assert.ok(!existsSync(join(c.dir, 'data')))
-  } finally {
-    c.done()
-  }
-})
-
-test('Docker is judged by dockerVerdict alone: each answer gives its line, and --docker stops with that line', async () => {
-  const no = { error: Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }), status: null, stdout: '', stderr: '' }
-  const ok = { status: 0, stdout: 'Docker Compose version v5.7.0\n', stderr: '' }
-  const failed = { status: 1, stdout: '', stderr: "docker: 'compose' is not a docker command." }
-  const denied = { status: 1, stdout: '', stderr: 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' }
-  const Denied = { ...denied, stderr: 'Permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' }
-  const down = { status: 1, stdout: '', stderr: 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running' }
-  const late = { status: null, error: Object.assign(new Error('spawnSync docker ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' }
-  const lines = {
-    absent: 'no Docker here (no docker command): install Docker, or leave out --docker',
-    nocompose: 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker',
-    refused: 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again',
-    nodaemon: 'Docker\'s daemon does not answer: start Docker, then run this again',
-  }
-  const said = (compose, info) => { const v = dockerVerdict(compose, info); return v.ok ? ['ok', v.compose] : [v.kind, v.line] }
-  assert.deepEqual(said(no), ['absent', lines.absent])
-  assert.deepEqual(said(failed), ['nocompose', lines.nocompose])
-  assert.deepEqual(said(late), ['nocompose', lines.nocompose])
-  assert.deepEqual(said(ok, denied), ['refused', lines.refused])
-  assert.deepEqual(said(ok, Denied), ['refused', lines.refused])
-  assert.deepEqual(said(ok, { ...denied, stderr: '', stdout: denied.stderr }), ['refused', lines.refused])
-  assert.deepEqual(said(ok, down), ['nodaemon', lines.nodaemon])
-  assert.deepEqual(said(ok, late), ['nodaemon', lines.nodaemon])
-  assert.deepEqual(said(ok, { status: 0, stdout: '29.9.3\n', stderr: '' }), ['ok', 'Docker Compose version v5.7.0'])
-  // the answers as child.mjs's run gives them, with `code` for `status`
-  assert.deepEqual(said({ code: 0, stdout: 'Docker Compose version v5.7.0\n' }, { code: 0, stdout: '29.9.3' }), ['ok', 'Docker Compose version v5.7.0'])
-  assert.deepEqual(said({ code: 0, stdout: 'x' }, { code: null, timedOut: true, stdout: '' }), ['nodaemon', lines.nodaemon])
-  // and the command's own lines are dockerVerdict's: --docker stops with each
-  for (const [mode, kind] of [['absent', 'absent'], ['nocompose', 'nocompose'], ['refuse', 'refused'], ['nodaemon', 'nodaemon']]) {
-    const c = await startCase(mode)
-    try {
-      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
-      assert.deepEqual([r.code, r.err.trim()], [1, lines[kind]], mode)
-    } finally {
-      c.done()
-    }
-  }
-})
-
-test('with no docker command, start falls to the native stack and says why; with one that does not answer and no way remembered, it stops, naming --native, and writes nothing', async () => {
-  for (const [mode, why] of [
-    ['absent', 'no Docker here'],
-    ['nocompose', 'no docker compose here'],
-    ['refuse', 'Docker refuses this shell'],
-    ['nodaemon', 'Docker\'s daemon does not answer'],
-  ]) {
-    const c = await startCase(mode)
-    try {
-      const r = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
-      assert.equal(r.code, 1, mode)
-      if (mode === 'absent') {
-        assert.equal(lines(r.out)[0], `starting the stack natively (${why})`, mode)
-        // the fake programs exit at once: the native start was tried, and nothing was written
-        assert.match(r.err, nativeFailed, mode)
-      } else {
-        assert.equal(r.out, '', mode)
-        assert.match(r.err.trim(), new RegExp(`^${why}: .+ and run this again, or start --native to run the stack natively \\(which is then remembered\\)$`), mode)
-      }
-      assert.doesNotMatch(c.docker.log(), /\bup -d\b/, mode)
-      assert.ok(!existsSync(c.file), mode)
-    } finally {
-      c.done()
-    }
-  }
-})
-
-test('--docker stops in one line when Docker cannot work here; --native starts natively beside a usable Docker', async () => {
-  for (const [mode, line] of [
-    ['absent', 'no Docker here (no docker command): install Docker, or leave out --docker'],
-    ['nocompose', 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker'],
-    ['refuse', 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again'],
-    ['nodaemon', 'Docker\'s daemon does not answer: start Docker, then run this again'],
-  ]) {
-    const c = await startCase(mode)
-    try {
-      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
-      assert.equal(r.code, 1, mode)
-      assert.equal(r.err.trim(), line)
-      assert.equal(r.out, '', mode)
-      assert.ok(!existsSync(c.file) && !existsSync(join(c.dir, 'data')), mode)
-    } finally {
-      c.done()
-    }
-  }
-  const c = await startCase('ok')
-  try {
-    const n = await cliAsync(['start', '--native', '--yes', '--settings', c.file], c.env)
-    assert.equal(lines(n.out)[0], 'starting the stack natively')
-    assert.match(n.err, nativeFailed)
-    assert.doesNotMatch(c.docker.log(), /\bup -d\b/)
-    const d = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
-    assert.equal(d.code, 0, d.err)
-    assert.equal(lines(d.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
-    const both = await cliAsync(['start', '--docker', '--native'], c.env)
-    assert.equal(both.code, 1)
-    assert.equal(both.err.trim(), '--docker and --native: choose one')
-    const elsewhere = await cliAsync(['up', '--docker'], c.env)
-    assert.equal(elsewhere.err.trim(), '--docker and --native are for start')
-  } finally {
-    c.done()
-  }
-})
-
-test('off linux x86_64, --native says the native stack cannot run, and with no Docker so does start', async () => {
-  const c = await startCase('absent')
-  try {
-    const arm = join(c.dir, 'arm.mjs')
-    // Linux arm64, outside WSL
-    writeFileSync(arm, "import os from 'node:os'\nimport { syncBuiltinESMExports } from 'node:module'\nObject.defineProperty(process, 'arch', { value: 'arm64' })\nos.release = () => '6.8.0-made-up-generic'\nsyncBuiltinESMExports()\n")
-    const env = callerEnv({ ...c.env })
-    delete env.WSL_DISTRO_NAME
-    const run = args => spawnSync(process.execPath, ['--import', pathToFileURL(arm).href, CLI, ...args], { encoding: 'utf8', env })
-    const n = run(['start', '--native', '--settings', c.file])
-    assert.equal(n.status, 1)
-    assert.equal(n.stderr.trim(), 'the native stack runs on linux x86_64 only: leave out --native to use Docker')
-    const a = run(['start', '--settings', c.file])
-    assert.equal(a.status, 1)
-    assert.equal(a.stderr.trim(), 'no Docker here, and the native stack runs on linux x86_64 only: install Docker, then run this again')
-    assert.ok(!existsSync(join(c.dir, 'data')) && !existsSync(c.file))
-  } finally {
-    c.done()
   }
 })
 
@@ -582,14 +431,6 @@ function undoArgs(out) {
   return words.slice(2)
 }
 
-// Whether something still listens on the port: a port that cannot be bound is taken.
-const taken = port => new Promise(done => {
-  const s = createServer().once('error', () => done(true)).listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => done(false)))
-})
-
-const SESSIONS = 'sessions already running keep their export until they end, and skyggn\'s sending until /reload-plugins'
-const BEFORE = '{\n    "model": "opus",\n    "env": {\n        "FOO": "1"\n    }\n}\n'
-
 for (const named of [true, false]) {
   test(`start, then the undo line it prints (${named ? 'with --settings' : 'the file from the environment'}), takes the export out and stops the native stack, the collector first, and every file of the data stays`, async () => {
     const c = await startCase('absent')
@@ -676,39 +517,6 @@ test('stop takes down a stack Docker runs for this compose project, the volumes 
     assert.equal(readFileSync(c.file, 'utf8'), BEFORE)
   } finally {
     c.done()
-  }
-})
-
-test('beside a stack it cannot stop from here, stop takes the export out, leaves the stack, says what stops it and exits 1', async () => {
-  const cases = [
-    // once Docker lets the shell in, stop finds the project itself: no project is guessed here
-    ['refuse', {}, (g, f) => `still running: the stack at http://127.0.0.1:${g}, not started by this command, and Docker refuses this shell. If Docker runs it: log in again (or run newgrp docker), then node scripts/grafana.mjs stop --settings ${f} again`],
-    ['absent', {}, g => `still running: the stack at http://127.0.0.1:${g}, not started by this command: stop it where it was started`],
-    ['ok', {}, g => `still running: the stack at http://127.0.0.1:${g}, started neither by this command nor by Docker here: stop it where it was started`],
-    ['ok', { other: 'other' }, g => `still running: the stack at http://127.0.0.1:${g}, Docker compose project other, not skyggn-grafana: docker compose -p other -f ${COMPOSE} down stops it`],
-    // its own project, answering, with no container `compose ps` lists: named all the same, never called someone else's
-    ['ok', { other: 'skyggn-grafana' }, g => `still running: the stack at http://127.0.0.1:${g}, Docker compose project skyggn-grafana: docker compose -p skyggn-grafana -f ${COMPOSE} down stops it`],
-  ]
-  for (const [mode, { other }, line] of cases) {
-    const c = await startCase(mode)
-    const close = await strangerStack(c.offset)
-    try {
-      writeFileSync(c.file, BEFORE)
-      assert.equal(cli(['on', '--settings', c.file], c.env).code, 0)
-      const env = other ? { ...c.env, STUB_OTHER: `${other}:${c.ports.grafana}` } : c.env
-      const s = await cliAsync(['stop', '--settings', c.file], env)
-      assert.equal(s.code, 1, mode)
-      const out = lines(s.out)
-      assert.equal(out[0], `off: ${c.file}`, mode)
-      assert.deepEqual(out.slice(-2), [line(c.ports.grafana, c.file), SESSIONS], mode)
-      assert.ok(!out.includes('nothing was running'), mode)
-      assert.equal(readFileSync(c.file, 'utf8'), BEFORE, mode)
-      assert.doesNotMatch(c.docker.log(), / down$/m, mode)
-      assert.ok(await taken(c.ports.grafana), `${mode}: the stack still runs`)
-    } finally {
-      close()
-      c.done()
-    }
   }
 })
 
@@ -935,13 +743,6 @@ test('a reader that leaves early (| head) ends the command quietly', async () =>
   }
 })
 
-test('help lines its commands up', () => {
-  const rows = cli([]).out.split('\n').filter(l => /^ {2}\S/.test(l))
-  assert.ok(rows.length >= 8, rows.join('\n'))
-  // each command, then its words from the same column
-  assert.deepEqual([...new Set(rows.map(l => l.match(/^ {2}\S+(?: \S+)*? {2,}/)?.[0].length))], [16], rows.join('\n'))
-})
-
 // --- the stores off: what start and up refuse ---
 
 test('--stores is for start and up and takes on or off; what cannot go with the stores off is refused in one line before anything is read from Docker, written, saved or started', { timeout: 120_000 }, async () => {
@@ -1055,16 +856,6 @@ test('--stores is for start and up and takes on or off; what cannot go with the 
   } finally {
     c.done()
   }
-})
-
-test('the help names --stores on|off under start, and under up beside the switches it remembers', () => {
-  const help = cli([]).out
-  assert.ok(help.includes('\n                  --stores on|off  off runs alloy alone on Linux x86_64, sending to the remote: no Prometheus, Loki, Tempo or Grafana here (on unless set, then remembered)\n'), help)
-  assert.ok(help.includes('\n                  --identity keep|drop  --machine on|off  --gpu on|off  --stores on|off  as for start, remembered\n'), help)
-  // under start, after the switches it follows; under up, before down
-  const at = l => help.indexOf(l)
-  assert.ok(at('  start ') < at('--stores on|off  off runs') && at('--stores on|off  off runs') < at('\n  stop '))
-  assert.ok(at('\n  up ') < at('--stores on|off  as for start') && at('--stores on|off  as for start') < at('\n  down '))
 })
 
 // --- a compose project another folder's stack runs under ---

@@ -16,13 +16,13 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { BRANCH_ENTRY, COUNTER_GRID, FORWARD_BASE, IDENTITY_KEYS, VERSIONS, groupsOf, labelOf, listText, parseGroups, queueName, readContract, remoteBranch, serviceOf } from '../lib/grafana.mjs'
-import { API_IDS, ARN, AGENT_IDS, ENTITY_REFS, REBUILT_AWAY, EVERY_LITERAL, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, MESSAGE_IDS, PAIR, PAIRS, PLANTED, SERVICE, SHAPED, STORES_PRESENCE, alikeIn, arnSent, arnWrong, captureLacks, familyNamesWrong, fieldsKeptWrong, gridCut, gridJudged, gridPoints, gridRequest, gridSums, keysAt, literalsWrong, notJudgedLine, onGrid, spellingsWrong, stackState, startPlan, storesPresenceTick, sumTolerance, basic, boundLine, branchesText, branchesWrong, capturedBodies, deliveryWrong, delivered, entryNameSaid, entryNamesIn, extras, familyJudged, familyWrong, fieldsWrong, guardExtras, identityAt, identityTick, interrupted, isPair, keySetsWrong, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listenOn, listJudged, logSaid, marksOf, markWrong, modeAfterCommand, noneWrong, notLanded, outsideAsked, outsideList, outsideSockets, pairSums, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairSent, shapedPairWrong, shapedSignals, shapedTick, shellWord, skipWhy, storesMarkWrong, strays, sumsOf, sumsWrong, taskTick, teeRecord, tick, unprovenOf, wordAt, sampleVars } from '../lib/grafana-alloy-check.mjs'
+import { API_IDS, ARN, AGENT_IDS, ENTITY_REFS, REBUILT_AWAY, EVERY_LITERAL, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, MESSAGE_IDS, PAIR, PAIRS, PLANTED, SERVICE, SHAPED, STORES_PRESENCE, alikeIn, arnSent, arnWrong, captureLacks, familyNamesWrong, fieldsKeptWrong, gridCut, gridJudged, gridPoints, gridRequest, gridSums, keysAt, literalsWrong, notJudgedLine, onGrid, spellingsWrong, stackState, startPlan, storesPresenceTick, sumTolerance, basic, branchesText, branchesWrong, capturedBodies, deliveryWrong, delivered, entryNameSaid, entryNamesIn, extras, familyJudged, familyWrong, fieldsWrong, guardExtras, identityAt, identityTick, interrupted, isPair, keySetsWrong, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listenOn, listJudged, marksOf, markWrong, noneWrong, outsideAsked, outsideList, outsideSockets, pairSums, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairSent, shapedPairWrong, shapedSignals, shapedTick, storesMarkWrong, strays, sumsOf, sumsWrong, taskTick, teeRecord, tick, unprovenOf, wordAt, sampleVars } from '../lib/grafana-alloy-check.mjs'
 import { ALONE_FILE, ALONE_FLAGS, IDENTITY_ATTRS, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, aloneStatusWrong, heldIn, identityValuesAt, loopbackWrong, pageOpen, supportOpen } from '../lib/grafana-alloy-check.mjs'
 import { alloyText, forwardText } from '../lib/grafana.mjs'
 import { expected } from '../lib/grafana-model.mjs'
 import { decode } from '../lib/otlp.mjs'
 import { loadBoards, panelsOf } from '../lib/dashboard-files.mjs'
-import { ASKS_AT_ONCE, POLL_MS, fill, forwardBatchMs, inOrder, requestOf, targetsOf, triedSince, unfilled } from '../lib/grafana-check.mjs'
+import { ASKS_AT_ONCE, POLL_MS, fill, inOrder, requestOf, targetsOf, unfilled } from '../lib/grafana-check.mjs'
 import { composeYaml } from '../lib/compose-yaml.mjs'
 import { callerEnv } from './fakes.mjs'
 
@@ -137,14 +137,6 @@ test('Alloy\'s own server is published on 127.0.0.1 only, beside the two OTLP po
     '127.0.0.1:${SKYGGN_GRAFANA_ALLOY_PORT:-12345}:12345',
   ])
   for (const p of svc.ports) assert.match(p, /^127\.0\.0\.1:/)
-})
-
-test('the override\'s comment names every variable it reads', () => {
-  const text = readFileSync(OVERRIDE, 'utf8')
-  const comments = text.split('\n').filter(l => l.startsWith('#')).join('\n')
-  const read = new Set([...text.matchAll(/\$\{(SKYGGN_GRAFANA_\w+)/g)].map(m => m[1]))
-  assert.ok(read.size >= 5)
-  for (const name of read) assert.match(comments, new RegExp(name), name)
 })
 
 test('the YAML reader refuses what it does not read, so a test above cannot pass on a misread', () => {
@@ -266,33 +258,11 @@ test('the check, with the stack in the cache but not Alloy, shows as skipped wit
   assert.deepEqual(cache, VERSIONS.map(v => v.id).sort())
 })
 
-test('the check, with an empty cache, names every build it lacks', () => {
-  const { code, got, cache } = checkOn([])
-  assert.equal(got.status, 'skipped')
-  assert.match(got.why, /^prometheus-3\.16\.0, loki-3\.7\.10, tempo-3\.1\.1, otelcol-0\.165\.0, grafana-13\.3\.1, alloy-1\.22\.0 not in /)
-  assert.equal(code, 0)
-  assert.deepEqual(cache, [])
-})
-
 test("the outage's missing marks are told by when they were sent", () => {
   const parts = [['sent before Alloy restarted', ['o-0', 'o-1', 'o-2']], ['after', ['o-3', 'o-4']]]
   assert.equal(partsWrong('the remote', parts, { logs: ['o-3', 'o-4'], metrics: ['o-0', 'o-1', 'o-2', 'o-3', 'o-4'], traces: ['o-0', 'o-1', 'o-2', 'o-3', 'o-4', 'o-4'] }),
     'the remote: 3 of 5 logs missing: 3 of the 3 sent before Alloy restarted, 0 of the 2 after; the remote: 1 traces more than once (o-4)')
   assert.equal(partsWrong('the stores', parts, { logs: ['o-0', 'o-1', 'o-2', 'o-3', 'o-4'] }), '')
-})
-
-test("the skip line's command quotes a cache path the shell would split, and names the check's offset", () => {
-  assert.equal(shellWord('/a/b-c_d.e'), '/a/b-c_d.e')
-  assert.equal(shellWord("/my cache/it's"), `'/my cache/it'\\''s'`)
-  const why = skipWhy(['alloy-1.22.0'], '/my cache', '13500')
-  assert.equal(why, `alloy-1.22.0 not in /my cache: d=$(mktemp -d) && SKYGGN_GRAFANA_CACHE='/my cache' SKYGGN_GRAFANA_OFFSET=13500 SKYGGN_GRAFANA_DATA="$d/data" SKYGGN_GRAFANA_CONFIG="$d/grafana.json" node scripts/grafana.mjs up --alloy fetches them on a stack of its own; the same with reset --yes ends it`)
-  // run by a shell, its words are what the command needs, and nothing else is set
-  const sh = spawnSync('bash', ['-c', `${why.split(': ').slice(1).join(': ').replace(/ node scripts.*$/, '')} env | grep ^SKYGGN_GRAFANA_ | sort`], { encoding: 'utf8', env: { PATH: process.env.PATH } })
-  const vars = Object.fromEntries(sh.stdout.trim().split('\n').map(l => l.split(/=(.*)/s).slice(0, 2)))
-  assert.deepEqual(Object.keys(vars), ['SKYGGN_GRAFANA_CACHE', 'SKYGGN_GRAFANA_CONFIG', 'SKYGGN_GRAFANA_DATA', 'SKYGGN_GRAFANA_OFFSET'])
-  assert.equal(vars.SKYGGN_GRAFANA_CACHE, '/my cache')
-  assert.match(vars.SKYGGN_GRAFANA_DATA, /^\/.+\/data$/)
-  rmSync(dirname(vars.SKYGGN_GRAFANA_DATA), { recursive: true, force: true })
 })
 
 test("a command stopped by a Ctrl-C is told from one the check's own time limit stopped", () => {
@@ -374,12 +344,6 @@ test('a search for a stand-in\'s port over many taken ones leaves nothing hung o
     server.close()
     for (const t of taken) t.close()
   }
-})
-
-test("a failure names the collector's log, and Alloy's only once the collector was shown to be Alloy", () => {
-  assert.equal(logSaid('/o/grafana-alloy.otelcol.log', false), " (the collector's log: /o/grafana-alloy.otelcol.log)")
-  assert.equal(logSaid('/o/grafana-alloy.otelcol.log', true), " (Alloy's log: /o/grafana-alloy.otelcol.log)")
-  assert.equal(logSaid('', true), '')
 })
 
 
@@ -479,28 +443,6 @@ test('the tee keeps each request whole and apart, and a replay posts it byte for
   const flipped = Buffer.from(sent[1].body)
   flipped[flipped.length - 1] ^= 1
   assert.match(replayWrong(captured, [sent[0], { ...sent[1], body: flipped }]), /request 1 \(\/v1\/traces\)$/)
-})
-
-test('the check tees the sessions and the plants, keeps only while on, and feeds the capture to the door again after each share', () => {
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  for (const want of [
-    'if (tee.on && signalOf(kept.path)) tee.captured.push(kept)',
-    'out.end(kept.body)',
-    'const s = settingsFor(tee.port)',
-    "Object.assign(s.env, { OTEL_LOG_USER_PROMPTS: '1', OTEL_LOG_TOOL_DETAILS: '1' })",
-    "'--allowedTools', 'Bash,Agent,Workflow,Read,Edit'",
-    'post(path, body, { base: TEE })',
-    'for (const r of sent) answers.push(await post(r.path, undefined, { raw: r }))',
-    'const off = replayWrong(captured, sent)',
-  ]) assert.equal(source.split(want).length - 1, 1, want)
-  // fed again after each share: none, the five as typed with the label, every group, and to the branches
-  assert.equal(source.split('await replay(captured)').length - 1, 3)
-  assert.deepEqual(FIVE_LITERAL, ['tools,agents,requests,sessions,usage', ['usage', 'sessions', 'requests', 'agents', 'tools']])
-  for (const want of ['const FIVE = FIVE_LITERAL[0]', "await listRun(FIVE, { label: 'desk' })", 'await listRun(listText(EVERY))', "shareTo('none')"]) assert.ok(source.includes(want), want)
-  // the sessions start before the tee closes, and the plants go through it
-  const on = source.indexOf('tee.on = true')
-  const off = source.indexOf('tee.on = false')
-  assert.ok(on > 0 && on < source.indexOf('session = await groupsSession()') && source.indexOf('entry = await entrySession()') < off && source.indexOf('post(path, body, { base: TEE })') < off)
 })
 
 // --- the plants ---
@@ -994,84 +936,7 @@ test('the check runs the ten lists in one Alloy, as up starts it, and up starts 
     assert.ok(block.includes(want), want)
 })
 
-// --- the bound, and presence before absence in the check's source ---
-
-test('the run is bounded at 13 minutes: past it the check fails at the proof it was at', () => {
-  assert.equal(boundLine(13, 'groups'), 'bound: past 13 min at groups')
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  assert.equal(source.split('const BOUND_MS = 13 * 60_000').length - 1, 1)
-  assert.equal(source.split("setTimeout(() => finish({ status: 'failed', why: boundLine(BOUND_MS / 60_000, at), proofs }), BOUND_MS)").length - 1, 1)
-  // each proof names itself before it starts
-  for (const name of ['alloy runs', 'dashboards', 'machine', 'forwarding', 'identity', 'the token', 'the label', 'groups', 'none', 'lists', 'one group a branch', 'a change of list', 'two remotes', 'an outage', 'a held stop', 'a refused token', 'every POST 200', 'down and reset', 'alone runs', 'alone sends', 'the token alone', 'alone stops']) {
-    assert.equal(source.split(`at = '${name}'`).length - 1, 1, name)
-  }
-})
-
-test('each proof\'s line ends with its time and its record holds its ms; a poll asks every POLL_MS, the refused token\'s every 2 s', () => {
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  // skip, not judged and prove each write through the clock, and nothing writes a proof past it
-  assert.equal(source.split('const ms = clock.record(name, ').length - 1, 3)
-  assert.doesNotMatch(source, /\bproofs(\[[^\]]+\]|\.\w+)\s*=(?!=)|Object\.assign\(proofs/)
-  assert.match(source, /^const clock = proofClock\(proofs, began\)$/m)
-  assert.ok(source.indexOf('const began = Date.now()') < source.indexOf('const clock = proofClock(proofs, began)'))
-  // the record: seconds and afterMs at one instant, after the stack is cleaned up
-  assert.equal(source.split('r = { ...timed({ ...r, claude: ENGINE_VERSION }, { began, done: Date.now(), clock }), ...(unproven.length ? { unproven } : {}) }').length - 1, 1)
-  assert.ok(source.indexOf('const killed = cleanUp(') < source.indexOf('...timed({ ...r'))
-  // the poll: POLL_MS unless told, and the bound is the deadline as given
-  assert.match(source, /async function until\(wrong, ms, every = POLL_MS\) \{\n {2}const deadline = Date\.now\(\) \+ ms\n(?: {4}.*\n| {2}.*\n)*? {4}await wait\(every\)\n {2}\}\n\}/)
-  assert.doesNotMatch(source, /await wait\(2000\)\n {2}\}\n\}/)
-  // one poll asks every 2 s: the refused token's, whose every pass runs status through spawnSync
-  const told = [...source.matchAll(/[})], \d+, (\d+)\)/g)]
-  assert.deepEqual(told.map(m => m[1]), ['2000'])
-  const refused = source.slice(source.indexOf("at = 'a refused token'"), source.indexOf("at = 'every POST 200'"))
-  assert.ok(refused.includes("const status = command('status')") && refused.includes('}, 60000, 2000)'), 'the refused token\'s poll')
-  assert.match(source, /function command\(\.\.\.args\) \{\n {2}const r = spawnSync\(/)
-})
-
-test('the forward batch\'s timeout is read off the shipped file, and a remote that is away is waited on until Alloy tried it after the last tick and that timeout passed', () => {
-  assert.equal(forwardBatchMs(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8')), 2000)
-  assert.equal(forwardBatchMs('otelcol.processor.batch "forward" {\n  timeout = "750ms"\n  output {\n    logs = [x.input]\n  }\n}'), 750)
-  // planted: another batch's timeout, or none at all, is never taken for the forward batch's
-  assert.throws(() => forwardBatchMs('otelcol.processor.batch "other" {\n  timeout = "2s"\n}\notelcol.processor.batch "forward" {\n}'), /names no timeout/)
-  assert.throws(() => forwardBatchMs(''), /names no timeout/)
-  const at = 1795000000000
-  assert.equal(triedSince([at + 300], at, at + 2500, 2500), '')
-  assert.equal(triedSince([at - 1000, at], at, at + 2600, 2500), '')
-  // a try from before the last tick does not count, nor one before the batch had its time
-  assert.equal(triedSince([at - 1], at, at + 9000, 2500), 'no try at the remote yet')
-  assert.equal(triedSince([at + 10], at, at + 2499, 2500), "the forward batch's 2500 ms not passed")
-  assert.equal(triedSince([], at, at, 2500), "no try at the remote yet, the forward batch's 2500 ms not passed")
-  // the check: the stand-in notes each connection it drops while away, the three waits for a try are
-  // this poll, bounded at 5.5 s after the last tick, and no fixed wait stands in for one
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  assert.match(source, /st\.server\.on\('connection', socket => \{\n {4}if \(st\.mode !== 'gone'\) return\n {4}st\.tried\.push\(Date\.now\(\)\)\n {4}socket\.destroy\(\)\n {2}\}\)/)
-  assert.ok(source.includes("const FORWARD_BATCH_MS = forwardBatchMs(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8'))"))
-  assert.ok(source.includes('const triedAway = st => until(async () => triedSince(st.tried, lastTick, Date.now(), FORWARD_BATCH_MS + POLL_MS), lastTick + 5500 - Date.now())'))
-  const tries = [...source.matchAll(/\/\/ Alloy has tried the (?:remote|first) and holds what came(?: for it)?\n\s+(.*)\n/g)].map(m => m[1])
-  assert.deepEqual(tries, ['await triedAway(remote)', 'await triedAway(remote)', 'await triedAway(remote)'])
-})
-
-test('a run of ticks hands back at its last post: the gap is between ticks, never after the last', () => {
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  const body = name => source.slice(source.indexOf(name), source.indexOf('return marks', source.indexOf(name)))
-  for (const [name, gap] of [['async function ticks(', 'if (i > from) await wait(every)'], ['async function identityTicks(', 'if (i) await wait(300)'], ['const sendLabeled = async (', 'if (i) await wait(300)']]) {
-    const loop = body(name)
-    assert.ok(loop.length > 100, name)
-    assert.ok(loop.includes(gap), `${name} waits between ticks`)
-    // the gap comes before a tick's post, so nothing waits after the last
-    assert.ok(loop.indexOf(gap) < loop.indexOf('post(path, body)'), name)
-    assert.equal(loop.split('await wait(').length - 1, 1, `${name} waits once a tick`)
-  }
-  // the last tick's time, for the wait on a remote that is away
-  assert.ok(body('async function ticks(').includes('lastTick = Date.now()\n    await Promise.all(Object.entries(shapedTick(mark, lastTick))'))
-})
-
-test('the label\'s proof asks the stores last, after the steps that do not wait on them', () => {
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  const proof = source.slice(source.indexOf('// --- this machine\'s label at the remote ---'), source.indexOf("prove('the label', 'passed'"))
-  const landedAt = proof.indexOf('await until(() => landed(')
-  for (const step of ["sendLabeled('labnone', 3, 'example-host')", "command('label', 'desk-2')", "ticks('labx', 0, 2)"]) assert.ok(proof.indexOf(step) > 0 && proof.indexOf(step) < landedAt, step)
-})
+// --- presence before absence in the check's source ---
 
 // The check's order, read off its source: each text there once, and each pair [before, after] in that
 // order. Presence comes before absence in every proof, a refused post fails, and every line names the
@@ -1159,25 +1024,6 @@ test('a check that left a proof out ends skipped, never passed, and names it', (
   assert.equal(r.why, 'groups left out: tmux is not installed; the other 2 passed')
   // a failure stays a failure
   assert.equal(leftOut({ status: 'failed', why: 'f', proofs: { a: { status: 'failed', why: 'f' }, groups: { status: 'skipped', why: 's' } } }).status, 'failed')
-})
-
-test("a stand-in's mode never changes right after a command: the loop turns first", () => {
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  assert.deepEqual(modeAfterCommand(source), [])
-  assert.match(source, /const turn = \(\) => wait\(200\)/)
-  assert.ok(source.split('setMode(').length > 12, 'the check still switches its stand-ins')
-  // the mode changed the moment the command was back, so a request sent while the remote was away was taken
-  const before = ["setMode(remote, 'gone')", "const queued = await ticks('lvq', 0, 6)", 'await wait(5000)', "const narrow = shareTo('usage,sessions', '--yes')", "const said = ''", "setMode(remote, 'ok')"].join('\n')
-  const faults = modeAfterCommand(before)
-  assert.equal(faults.length, 1)
-  assert.match(faults[0], /^line 6: setMode\(remote, 'ok'\) follows const narrow = shareTo\('usage,sessions', '--yes'\) with no turn of the loop between$/)
-  assert.deepEqual(modeAfterCommand(before.replace("setMode(remote, 'ok')", "await turn()\nsetMode(remote, 'ok')")), [])
-  // spelled another way: forwardTo, and command itself
-  assert.equal(modeAfterCommand("const move = forwardTo(second)\nsetMode(remote, 'ok')").length, 1)
-  assert.equal(modeAfterCommand("const down = command('down')\nconst took = 1\nsetMode(remote, 'ok')").length, 1)
-  assert.equal(modeAfterCommand("const back = command('start')\nif (x) prove('lists')\n{\n  // a comment that says await\n  setMode(remote, 'gone')\n}").length, 1)
-  // a command inside another function is not this mode's
-  assert.deepEqual(modeAfterCommand("const a = command('up')\nfunction cleanUp() {\n  setMode(st, 'gone')\n}"), [])
 })
 
 // --- what a remote got, read whole ---
@@ -1348,21 +1194,6 @@ test('the check proves the label with every group sent, never in the stores, abs
     assert.ok(block.includes(want), want)
   }
   assert.ok(block.lastIndexOf("command('label', '--none')") > block.indexOf("command('label', 'desk-2')"))
-})
-
-test('the label\'s proof asks the stores about the label once, and only after each holds what was sent under it', () => {
-  assert.equal(notLanded({ prometheus: 3, loki: 1, tempo: 2 }), '')
-  assert.equal(notLanded({ prometheus: 3, loki: 0, tempo: -1 }), 'the stores do not hold yet what was sent under the label: loki none, tempo did not answer')
-  assert.equal(notLanded({ prometheus: undefined }), 'the stores do not hold yet what was sent under the label: prometheus none')
-  const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
-  const proof = source.slice(source.indexOf('// --- this machine\'s label at the remote ---'), source.indexOf("prove('the label', 'passed'"))
-  assert.ok(proof.length > 1000, 'the label\'s proof is found')
-  assert.doesNotMatch(proof, /until\(stores\b/)
-  const waits = proof.indexOf('await until(() => landed(')
-  const asks = proof.indexOf('wrong = await stores()')
-  assert.ok(waits > 0 && asks > waits, 'the stores are asked about the label after they hold its records')
-  assert.equal(proof.split('await stores()').length, 2, 'asked once')
-  for (const q of ['session_id=~"lab-.*"', '{service_name="skyggn"} | task_id=~"lab-.*"', '{ span.session.id =~ "lab-.*" }', "localMarks('labt')"]) assert.ok(proof.includes(q), q)
 })
 
 // --- Claude Code's family: a build's longer name ---

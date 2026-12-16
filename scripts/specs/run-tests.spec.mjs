@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -34,6 +34,13 @@ done
 exec "$@"
 `
 const TOOLS = ['bash', 'sh', 'dirname', 'basename', 'mkdir', 'mktemp', 'ls', 'cp', 'rm', 'sed', 'tail', 'cat', 'grep', 'tr', 'pwd', 'true']
+// Each tool is taken from /usr/bin or /bin, the first that is an executable file, its link resolved; never from the
+// PATH, where a wrapper (one that runs rm again by name, or needs a folder of its own) breaks the made-up PATH. A
+// tool in neither skips each test that needs the made-up PATH, naming the tool.
+const toolAt = t => ['/usr/bin', '/bin'].map(d => join(d, t)).find(f => { try { accessSync(f, constants.X_OK); return statSync(f).isFile() } catch { return false } })
+const TOOL_AT = Object.fromEntries(TOOLS.map(t => [t, toolAt(t)]))
+const NOT_FOUND = TOOLS.filter(t => !TOOL_AT[t])
+const sandbox = { skip: NOT_FOUND.length > 0 && `${NOT_FOUND.join(', ')} not in /usr/bin or /bin (each tool of the made-up PATH is taken from there)` }
 
 function setUp({ systemdRun = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-run-tests-spec-'))
@@ -50,10 +57,7 @@ function setUp({ systemdRun = true } = {}) {
   // a PATH of the tools the runner and the stand-ins use, with or without systemd-run
   const bin = join(dir, 'bin')
   mkdirSync(bin)
-  for (const t of TOOLS) {
-    const at = spawnSync('bash', ['-c', `type -P ${t}`], { encoding: 'utf8' }).stdout.trim()
-    if (at) symlinkSync(at, join(bin, t))
-  }
+  for (const t of TOOLS) symlinkSync(realpathSync(TOOL_AT[t]), join(bin, t))
   writeFileSync(join(bin, 'claude'), CLAUDE)
   chmodSync(join(bin, 'claude'), 0o755)
   if (systemdRun) {
@@ -72,7 +76,7 @@ function setUp({ systemdRun = true } = {}) {
   return { dir, mod, run, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
-test('a test file that is not there is refused before anything runs', () => {
+test('a test file that is not there is refused before anything runs', sandbox, () => {
   const s = setUp()
   try {
     const r = s.run(['alpha.test.tsx', 'gone.test.tsx'])
@@ -109,7 +113,7 @@ test('a test file that is not there is refused before anything runs', () => {
   }
 })
 
-test('a folder with no test file is refused, not run as nothing that passed', () => {
+test('a folder with no test file is refused, not run as nothing that passed', sandbox, () => {
   const s = setUp()
   try {
     mkdirSync(join(s.dir, 'empty'))
@@ -127,7 +131,7 @@ test('a folder with no test file is refused, not run as nothing that passed', ()
   }
 })
 
-test('a test file whose name starts with a dot is refused: its scratch copy would have no name of its own', () => {
+test('a test file whose name starts with a dot is refused: its scratch copy would have no name of its own', sandbox, () => {
   const s = setUp()
   try {
     for (const name of ['..test.tsx', '.test.tsx', '.hidden.test.tsx']) {
@@ -142,7 +146,7 @@ test('a test file whose name starts with a dot is refused: its scratch copy woul
   }
 })
 
-test('each file runs alone in a copy of the mod with a throwaway config, and the copy goes after', () => {
+test('each file runs alone in a copy of the mod with a throwaway config, and the copy goes after', sandbox, () => {
   const s = setUp()
   try {
     const work = join(s.dir, 'work')
@@ -169,7 +173,7 @@ test('each file runs alone in a copy of the mod with a throwaway config, and the
   }
 })
 
-test('a copy it cannot remove stops the run at once with 2, naming the folder, whether rm fails or is not there', () => {
+test('a copy it cannot remove stops the run at once with 2, naming the folder, whether rm fails or is not there', sandbox, () => {
   for (const how of ['fails', 'gone']) {
     const s = setUp()
     try {
@@ -193,7 +197,7 @@ test('a copy it cannot remove stops the run at once with 2, naming the folder, w
   }
 })
 
-test('every file under tests/ runs when none is named, the counts are added, and a failure exits 1', () => {
+test('every file under tests/ runs when none is named, the counts are added, and a failure exits 1', sandbox, () => {
   const s = setUp()
   try {
     const out = join(s.dir, 'out')
@@ -208,7 +212,7 @@ test('every file under tests/ runs when none is named, the counts are added, and
   }
 })
 
-test('a run that ends with no fail count, as one killed over the cap, counts as a failure, and so does one that printed no counts', () => {
+test('a run that ends with no fail count, as one killed over the cap, counts as a failure, and so does one that printed no counts', sandbox, () => {
   const s = setUp()
   try {
     writeFileSync(join(s.mod, 'tests', 'alpha.test.tsx'), '// counts\n')
@@ -225,7 +229,7 @@ test('a run that ends with no fail count, as one killed over the cap, counts as 
   }
 })
 
-test('each file runs under the cap it is given: 1400M unless SKYGGN_TEST_MEMORY says otherwise, with no swap', () => {
+test('each file runs under the cap it is given: 1400M unless SKYGGN_TEST_MEMORY says otherwise, with no swap', sandbox, () => {
   const s = setUp()
   try {
     const r = s.run(['alpha.test.tsx'])
@@ -242,7 +246,7 @@ test('each file runs under the cap it is given: 1400M unless SKYGGN_TEST_MEMORY 
   }
 })
 
-test('the claude it runs is SKYGGN_CLAUDE when set, and one that is not there is refused', () => {
+test('the claude it runs is SKYGGN_CLAUDE when set, and one that is not there is refused', sandbox, () => {
   const s = setUp()
   try {
     const r = s.run(['alpha.test.tsx'], { SKYGGN_CLAUDE: join(s.dir, 'bin', 'claude') })
@@ -256,7 +260,7 @@ test('the claude it runs is SKYGGN_CLAUDE when set, and one that is not there is
   }
 })
 
-test('with no systemd-run it says so and runs nothing, unless asked to run with no cap', () => {
+test('with no systemd-run it says so and runs nothing, unless asked to run with no cap', sandbox, () => {
   const s = setUp({ systemdRun: false })
   try {
     const r = s.run(['alpha.test.tsx'])
@@ -272,7 +276,7 @@ test('with no systemd-run it says so and runs nothing, unless asked to run with 
   }
 })
 
-test('a systemd-run that cannot make a scope is said plainly too', () => {
+test('a systemd-run that cannot make a scope is said plainly too', sandbox, () => {
   const s = setUp()
   try {
     writeFileSync(join(s.dir, 'bin', 'systemd-run'), '#!/bin/sh\necho "Failed to connect to bus" >&2\nexit 1\n')
@@ -318,7 +322,7 @@ test('each file the gate names is in tests/', () => {
   assert.deepEqual(missing, [], `not in tests/: ${missing.join(', ')}`)
 })
 
-test('an older build runs the rest and leaves the theme tests out, saying so; TOTAL adds only what ran', () => {
+test('an older build runs the rest and leaves the theme tests out, saying so; TOTAL adds only what ran', sandbox, () => {
   const s = gated()
   try {
     for (const v of ['2.1.318 (Claude Code)', '2.1.329 (Claude Code)', '2.0.999 (Claude Code)']) {
@@ -335,7 +339,7 @@ test('an older build runs the rest and leaves the theme tests out, saying so; TO
   }
 })
 
-test('2.1.330 and every later build, by its third, second or first number, runs the theme tests and leaves the older ones out', () => {
+test('2.1.330 and every later build, by its third, second or first number, runs the theme tests and leaves the older ones out', sandbox, () => {
   const s = gated()
   try {
     for (const [v, said] of [['2.1.330 (Claude Code)', '2.1.330'], ['2.1.1000 (Claude Code)', '2.1.1000'], ['2.2.0 (Claude Code)', '2.2.0'], ['3.0.0 (Claude Code)', '3.0.0'], ['2.1.331-dev.2 (Claude Code)', '2.1.331'], ['2.1.330.4 (Claude Code)', '2.1.330']]) {
@@ -350,7 +354,7 @@ test('2.1.330 and every later build, by its third, second or first number, runs 
   }
 })
 
-test('a claude that prints no version is read as older, and the line says so', () => {
+test('a claude that prints no version is read as older, and the line says so', sandbox, () => {
   const s = gated()
   try {
     for (const [v, err] of [['', ''], ['Claude Code 2.1.330', ''], ['dev', ''], ['v2.1.330 (Claude Code)', ''], ['', '2.1.330 (Claude Code)']]) {
@@ -376,7 +380,7 @@ test('a claude that prints no version is read as older, and the line says so', (
   }
 })
 
-test('a file named that this build cannot run is refused before anything runs; one it can run is run', () => {
+test('a file named that this build cannot run is refused before anything runs; one it can run is run', sandbox, () => {
   const s = gated()
   try {
     for (const [v, args, line] of [
@@ -406,7 +410,7 @@ test('a file named that this build cannot run is refused before anything runs; o
   }
 })
 
-test('a folder whose every file this build leaves out is refused, not run as nothing that passed', () => {
+test('a folder whose every file this build leaves out is refused, not run as nothing that passed', sandbox, () => {
   const s = setUp()
   try {
     const only = join(s.dir, 'only')
@@ -427,7 +431,7 @@ test('a folder whose every file this build leaves out is refused, not run as not
   }
 })
 
-test('the gate reads the version of the claude it runs, SKYGGN_CLAUDE when set, not the one on the PATH', () => {
+test('the gate reads the version of the claude it runs, SKYGGN_CLAUDE when set, not the one on the PATH', sandbox, () => {
   const s = gated()
   try {
     // A second stand-in of its own version, beside the PATH's.
@@ -448,7 +452,7 @@ test('the gate reads the version of the claude it runs, SKYGGN_CLAUDE when set, 
   }
 })
 
-test('all.log holds the logs of the files this run ran, and no older log of a file it left out', () => {
+test('all.log holds the logs of the files this run ran, and no older log of a file it left out', sandbox, () => {
   const s = gated()
   try {
     const out = join(s.dir, 'logs')

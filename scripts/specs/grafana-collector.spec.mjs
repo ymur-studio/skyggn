@@ -1,8 +1,8 @@
-// Alloy as the collector: --alloy and --plain, Alloy's download, the order the collector starts
-// in, every refusal of --to, an unattended start, the token kept to its file, what status says of the
-// forwarding, and --plain from forwarding. Forwarding under Docker, the lists of groups, their queues
-// and share are in grafana.spec.mjs. The fakes are in grafana-fakes.mjs; nothing here reaches the
-// network.
+// Alloy as the collector: --alloy and --plain, Alloy's download, every refusal of --to, an unattended
+// start, the token kept to its file, what status says of the forwarding, and --plain from forwarding.
+// Forwarding under Docker, the lists of groups, their queues and share are in grafana.spec.mjs. The
+// order the collector stops in with Alloy is in slow/grafana-waits.spec.mjs. The fakes are in
+// grafana-fakes.mjs; nothing here reaches the network.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -13,16 +13,14 @@ import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { ALLOY, SERVICES, queueName } from '../lib/grafana.mjs'
-import { CLI, callerEnv, fakeCache, endAll as killAll, pause, quietOffset } from './fakes.mjs'
+import { CLI, callerEnv, fakeCache, endAll as killAll, pause } from './fakes.mjs'
 import {
-  scratch, NO_CONFIG, zipOf, startAs, binOf, cliAsync, COMPOSE, lines, servedStack, COMPOSE_ALLOY, alloyCase, procText, pidOf, exeOf, stopServed,
+  NO_CONFIG, zipOf, cliAsync, COMPOSE, lines, servedStack, COMPOSE_ALLOY, alloyCase, procText, pidOf, exeOf, stopServed,
   REFUSED_METRICS, envOf, fileOfAnother, NO_FILE_OF_ANOTHER,
 } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-// The command in these specs never runs on the default ports, which are a person's own stack's.
-const QUIET = quietOffset()
-// Nor does it read a person's config file: cli and cliAsync hand it NO_CONFIG,
+// The command in these specs never reads a person's config file: cli and cliAsync hand it NO_CONFIG,
 // which a start that saves its way writes. The file goes when the spec ends.
 after(() => rmSync(NO_CONFIG, { force: true }))
 // Nor this machine's Claude Code managed settings: a path no file can be at (under a file), which
@@ -240,31 +238,6 @@ globalThis.fetch = async (url, opts) => {
     assert.ok(s)
   } finally {
     await stopServed({ ...c, env })
-  }
-})
-
-test('the collector goes first with Alloy too, and a kill after 15 s is said', { timeout: 60_000 }, async () => {
-  const dir = scratch()
-  const pids = []
-  try {
-    const cache = fakeCache(dir)
-    const data = join(dir, 'data')
-    const log = join(dir, 'order.log')
-    // this Alloy ignores TERM: the command kills it after 15 s, and says so
-    pids.push(startAs(data, 'otelcol', binOf(cache, 'otelcol', 'alloy'), `trap 'echo alloy >> ${log}' TERM; while :; do sleep 0.1; done`))
-    for (const s of ['prometheus', 'loki', 'tempo', 'grafana']) {
-      pids.push(startAs(data, s, binOf(cache, s), `trap 'echo ${s} >> ${log}; exit 0' TERM; while :; do sleep 0.1; done`))
-    }
-    await pause(300)
-    const r = await cliAsync(['down'], { SKYGGN_GRAFANA_DATA: data, SKYGGN_GRAFANA_CACHE: cache, SKYGGN_GRAFANA_OFFSET: QUIET })
-    assert.equal(r.code, 0, r.err)
-    assert.deepEqual(lines(r.out), ['alloy did not stop within 15 s: killed it', `stopped prometheus, loki, tempo, alloy, grafana; data kept in ${data}`])
-    const order = readFileSync(log, 'utf8').trim().split('\n')
-    assert.equal(order[0], 'alloy', order.join(' '))
-    assert.deepEqual(order.slice(1).sort(), ['grafana', 'loki', 'prometheus', 'tempo'])
-  } finally {
-    killAll(pids)
-    rmSync(dir, { recursive: true, force: true })
   }
 })
 

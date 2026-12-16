@@ -2,17 +2,7 @@
 // other page's in the order written here.
 
 // What this page opts into, each off until set here: FLAGS in scripts/specs/docs.spec.mjs says what each does.
-export const flags = { oneList: true, quoted: true, blockCap: true, blocks: [] }
-
-// The sentences said in their bounded words, each in its file (lines joined, so a wrap does not matter), with why:
-// the bound a claim keeps, and what Claude Code's own pages give. Its argument holds the values built from the code.
-export const says = () => [
-  { file: 'docs/development.md', says: 'no other license named but where its allow list says why', why: "the license spec's allow list" },
-  { file: "docs/development.md", says: "CI runs `claude plugin validate mod/.claude-plugin/plugin.json`, the manifest that ships, not `claude plugin validate --strict mod/.claude-plugin/plugin.json`", why: "validate without its strict form, on mod/'s manifest (scripts/ci/head.sh, validate.spec.mjs)" },
-  { file: "docs/development.md", says: "These four fail open on purpose", why: "the gating hooks that fail open" },
-  { file: 'docs/development.md', says: '| workflows on the real engine | Nine sessions, as many at a time as the processors less one, at least one:', why: 'the workflow check: atOnce in scripts/lib/workflows.mjs (workflows.spec.mjs)' },
-  { file: 'docs/development.md', says: 'three kinds of warning stand by design, listed in `tests/known-warnings.txt`', why: "validate's warnings: three kinds, each a bullet below; the lines of tests/known-warnings.txt differ by build" },
-]
+export const flags = { oneList: true, quoted: true, blocks: [] }
 
 // The wider claims, refused in every Markdown file that ships, each named by what it would claim; and the lines that
 // plant each back, in the file it was in.
@@ -27,12 +17,6 @@ export const notSaidBack = [
   ['docs/grafana.md', 'That check is proven on Ubuntu and in the Linux side on Windows.'],
 ]
 
-// The pointers in words to this page: the file a pointer is in, words of its line, the file it points at and words that
-// file must hold (a heading where it names one).
-export const pointers = [
-  { file: 'CLAUDE.md', near: '`docs/development.md` covers the tests', to: 'docs/development.md', holds: '## Testing' },
-]
-
 // The quotes of the cloud texts that are no line of the code, each with what it is.
 export const notPrinted = {}
 
@@ -41,8 +25,6 @@ export const notIts = {
   'no-pictures': 'scripts/look.mjs, in docs/development.md',
 }
 
-// Testing names these specs; the spec that holds the license.
-export const TESTING = { heading: /^## Testing$/, specs: ['scripts/specs/license.spec.mjs'] }
 // With Node alone: the specs that draw with the DejaVu fonts, and where the fonts are said.
 export const FONTS = { heading: /^## With Node alone$/, says: /`scripts\/specs\/visual\.spec\.mjs` needs the DejaVu fonts too, at their path in \[What it needs\]\(#what-it-needs\)/ }
 

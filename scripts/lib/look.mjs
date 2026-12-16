@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url'
 import { Resvg } from '@resvg/resvg-js'
 
 export const FONT_DIR = '/usr/share/fonts/truetype/dejavu/'
-const FONT_FILES = ['DejaVuSansMono.ttf', 'DejaVuSansMono-Bold.ttf', 'DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(name => FONT_DIR + name)
+export const FONT_FILES = ['DejaVuSansMono.ttf', 'DejaVuSansMono-Bold.ttf', 'DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(name => FONT_DIR + name)
 const FONTS = { loadSystemFonts: false, fontFiles: FONT_FILES, defaultFontFamily: 'DejaVu Sans', sansSerifFamily: 'DejaVu Sans', monospaceFamily: 'DejaVu Sans Mono' }
 
 /** The engine's limit on an Svg's source. */

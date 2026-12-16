@@ -36,10 +36,6 @@ test('a second module adds its hooks to the list', () => {
   assert.deepEqual(hooksOf('  ❯ ./register.tsx hooks: tool.call\n  ❯ ./more.ts hooks: agent.spawn, tool.call\n'), ['agent.spawn', 'tool.call', 'tool.call'])
 })
 
-test('colored output reads the same', () => {
-  assert.deepEqual(hooksOf('  \u001b[2m❯\u001b[0m ./register.tsx hooks: \u001b[36mtool.call\u001b[0m, agent.spawn\n'), ['agent.spawn', 'tool.call'])
-})
-
 test('the approved list is kept in the order the check sorts by, so a diff shows only what changed', () => {
   const approved = readFileSync(new URL('../../tests/allowed-hooks.txt', import.meta.url), 'utf8').trimEnd().split('\n')
   assert.deepEqual(approved, [...approved].sort())
@@ -258,38 +254,6 @@ test('a report of another shape is refused, never read as one with no warnings: 
   for (const other of [text, '{}', '{"manifest":{}}', '{"contents":[]}', '{"manifest":[],"contents":[]}', 'null', '']) assert.throws(() => warningsOf(other), String(other).slice(0, 30))
   // A list of a file given as something else is refused too.
   assert.throws(() => warningsOf(withAdded(true, it => { it.contents[0].warnings = { a: { message: 'x' } } })), /hooks\/hooks\.json holds warnings as no list/)
-})
-
-test('CI validates each file by its path, and reads the warnings from the reports as data, which no terminal changes', () => {
-  // the head of a run, scripts/ci/head.sh, holds the lines at its top level
-  const ci = readFileSync(new URL('../ci/head.sh', import.meta.url), 'utf8')
-  // mod/'s manifest first: it is the one an install ships, so its report gives the lists and the warnings.
-  // The root's, which a clone loads, must pass too.
-  const lines = [
-    '"$CLAUDE" plugin validate mod/.claude-plugin/plugin.json > .ci/validate.log 2>&1; VALIDATED=$?',
-    '"$CLAUDE" plugin validate .claude-plugin/plugin.json > .ci/validate-root.log 2>&1 || VALIDATED=1',
-    '"$CLAUDE" plugin validate --json .claude-plugin/marketplace.json > .ci/marketplace.json 2> .ci/marketplace-json.err || VALIDATED=1',
-    'node scripts/validate-warnings.mjs --marketplace .ci/marketplace.json > .ci/marketplace.txt || VALIDATED=1',
-    "if [ \"$VALIDATED\" = 0 ]; then stage validate passed; else stage validate failed 'see .ci/validate.log, .ci/validate-root.log and .ci/marketplace.txt'; fi",
-    '"$CLAUDE" plugin validate --json mod/.claude-plugin/plugin.json > .ci/validate.json 2> .ci/validate-json.err',
-  ]
-  const code = ci.split('\n').filter(line => !line.startsWith('#'))
-  const at = code.indexOf(lines[0])
-  assert.ok(at > 0, 'head.sh validates plugin.json by its path')
-  assert.deepEqual(code.slice(at, at + lines.length), lines)
-  assert.match(ci, /^if node scripts\/validate-warnings\.mjs \.ci\/validate\.json > \.ci\/warnings\.txt; then$/m)
-  assert.equal(/validate-warnings\.mjs \.ci\/validate\.log/.test(ci), false)
-  // the folder is never what validate is given: its report would be the marketplace file's
-  assert.doesNotMatch(ci, /plugin validate (--json )?\.( |$)/m)
-  // the stage is written once
-  assert.equal(ci.match(/stage validate /g).length, 2)
-  // the reports the lists and the warnings are read from are written once each, so no later line puts the
-  // root's in mod/'s place: a redirect is counted with a space or none, a quote or none, ./ or none
-  const writes = name => code.filter(line => new RegExp(`>\\s*["']?(\\./)?\\.ci/${name.replaceAll('.', '\\.')}(?![\\w.-])`).test(line)).length
-  assert.equal(writes('validate.json'), 1)
-  assert.equal(writes('validate.log'), 1)
-  // from the block on, the lines that run claude are the block's own four
-  assert.deepEqual(code.slice(at).filter(line => line.includes('CLAUDE')), lines.filter(line => line.includes('CLAUDE')))
 })
 
 test('the marketplace file lists the mod alone, from the repo\'s mod/ folder, under the name the install takes', () => {

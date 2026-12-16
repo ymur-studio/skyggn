@@ -55,7 +55,7 @@ In Claude Code, type:
 Claude Code may ask to add the marketplace and where to install it: Enter takes `Install for you (user scope)`, and Escape skips an options screen if one follows. From a shell, `claude plugin install skyggn --marketplace ymur-studio/skyggn` installs without asking, and a session already open loads it at `/reload-plugins`. The band shows in a terminal at once, and in the Desktop app from your next message.
 
 - **The Desktop app** [reads the settings a terminal on the same machine writes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope), so install from that terminal. On Windows the app reads the Windows side's settings, not the Linux side's ([the runbook, section 1](docs/runbook.md#1-before-you-start)).
-- **Update:** `claude plugin update skyggn@skyggn`; the new version loads in the next session, or at `/reload-plugins`.
+- **Update:** `claude plugin marketplace update skyggn`, then `claude plugin update skyggn@skyggn`; the new version loads in the next session, or at `/reload-plugins`.
 - **Remove:** `claude plugin uninstall skyggn@skyggn` deletes its options and keeps the saved picks file and the marketplace entry. Then `claude plugin marketplace remove skyggn` takes out the marketplace and its cache. The rest is in [the runbook, section 9](docs/runbook.md#9-taking-it-down).
 - **What it copies:** this repository's `mod` folder alone, under 1 MB, [into Claude Code's plugin cache](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins). Claude Code also keeps [a clone of this whole repository](https://code.claude.com/docs/en/plugins/loading#find-plugins-on-disk) as the marketplace.
 - **Options:** every one has a default, so the mod runs with none set. They are under `pluginConfigs."skyggn@skyggn".options` in `~/.claude/settings.json`, and [the guide's Settings](docs/guide.md#settings) has each.
@@ -120,7 +120,7 @@ Each level above the mod is a choice of its own, made with a command in a clone.
 
 <!-- /doc-tables:reach-levels -->
 
-The picture and the table are written by `node scripts/doc-tables.mjs` from `scripts/lib/doc-tables/reach-levels.mjs`, which reads the stack's address and how many groups and dashboards there are from the files that hold them. A spec fails when either differs from what it writes, and holds each cell to the code it rests on or, where no code here can, to a page. Run it in a clone; `git diff` then shows no change.
+The picture and the table are written by `node scripts/doc-tables.mjs` from `scripts/lib/doc-tables/reach-levels.mjs`, which reads the stack's address and how many groups and dashboards there are from the files that hold them. A spec fails when either differs from what it writes. Run it in a clone; `git diff` then shows no change.
 
 A mod runs with your permissions ([what a mod can reach](https://code.claude.com/docs/en/plugins/mods/overview#what-a-mod-can-reach)). What the mod alone does with them:
 
@@ -142,7 +142,7 @@ The groups come from one file, `grafana/contract/records.v1.json`, and [docs/wha
 
 Three checks, for a reader who trusts nothing:
 
-- In a clone, `claude plugin validate .` lists the events it listens to and the calls it makes, which should be the 16 events of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 21 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`.
+- In a clone, `claude plugin validate .` lists the events it listens to and the calls it makes, which should be the 16 events of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 21 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read).
 - `find mod -type f | wc -l` counts what an install by name loads: 39 files, all of them text. `grep -rnF '$.http.fetch' mod` then shows the only two places the mod reaches the network, both in `mod/hooks/records.ts`.
 - `node scripts/what-leaves.mjs` writes [docs/what-leaves.md](docs/what-leaves.md) again from the contract and the dashboards' needs; `git diff` then shows no change. The groups a remote gets are rendered at each start from the same contract.
 
@@ -164,7 +164,7 @@ It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetr
 
 ## Tested builds
 
-0.19.0 is tested with Claude Code 2.1.318, 2.1.335, 2.1.337 and 2.1.341. The backdrop draws on 2.1.330 and later. A newer build may behave differently. skyggn and its stack run on Linux x86_64, and on Windows in its Linux side; macOS, ARM machines and Windows outside its Linux side are in [Still to do](docs/still-to-do.md).
+0.20.0 is tested with Claude Code 2.1.318, 2.1.337, 2.1.341 and 2.1.346. The backdrop draws on 2.1.330 and later. A newer build may behave differently. skyggn and its stack run on Linux x86_64, and on Windows in its Linux side; macOS, ARM machines and Windows outside its Linux side are in [Still to do](docs/still-to-do.md).
 
 ## Sending a change
 

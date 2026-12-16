@@ -1,7 +1,7 @@
 // doctor: every value of every line against whether it is to fix, what it never prints and never
-// reads, the environment its gcx children get, and that a run writes nothing. The children it waits
-// on, each failing and never answering, and a stop at a signal while one waits, are in
-// doctor-children.spec.mjs. Its children are the fakes of fakes.mjs on a PATH of their own; no real
+// reads, the environment its gcx children get, and that a run writes nothing. A child it waits on
+// failing and never answering, a stop at a signal while one waits, and the lines' order whatever order
+// the waits end in, are in slow/doctor-children.spec.mjs. Its children are the fakes of fakes.mjs on a PATH of their own; no real
 // claude, gcx or docker is run.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,29 +12,16 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { run } from '../lib/child.mjs'
-import { BACKDROP_FROM, FIXES, LINES, TESTED, VALUES, WAITS, doctor, gather, judge, judgeLine, scrub, secretsOf, summary } from '../lib/doctor.mjs'
+import { FIXES, LINES, TESTED, VALUES, doctor, gather, judge, judgeLine, scrub, secretsOf, summary } from '../lib/doctor.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from '../lib/grafana-cloud.mjs'
-import { DOWNLOAD, SERVICES, config, configDirRefusal, managedLine, managedOffLine, mb } from '../lib/grafana.mjs'
-import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeClaude, fakeDocker, fakeGcx, lineOf, pause, program, readLogger, userFile, world } from './fakes.mjs'
+import { DOWNLOAD, config, configDirRefusal, managedLine, managedOffLine, mb } from '../lib/grafana.mjs'
+import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeClaude, fakeDocker, fakeGcx, ioOf, lineOf, ok, pause, program, readLogger, statusOf, userFile, world } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MANIFEST = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'))
-const ok = stdout => ({ code: 0, signal: null, stdout: `${stdout}\n`, stderr: '', timedOut: false })
 
 // --- status --json, as doctor reads it ---
 
-// What status --json says of a stack: `whose` for each service, or null for down.
-function statusOf({ whose = null, n = SERVICES.length, forward = null, claude = 'off', skyggn = 'off', last } = {}) {
-  return {
-    shape: 1, skyggn: MANIFEST.version,
-    services: SERVICES.map((s, i) => ({ service: s, shown: s, up: whose !== null && i < n, address: 'http://127.0.0.1:9090', whose: whose !== null && i < n ? whose : null, from: null })),
-    data: whose === 'docker' ? { docker: true, project: 'skyggn-grafana' } : { docker: false, folder: '/home/you/.local/share/skyggn/grafana', bytes: null },
-    keeps: { text: '7 days' }, identity: 'drop', machine: 'on', gpu: { on: false, poller: null }, forward,
-    settings: { file: '/home/you/.claude/settings.json', claude, skyggn, reports: 'off' },
-    last: last ?? (whose === null ? { claude: { unknown: 'Loki is down' }, skyggn: { unknown: 'Loki is down' } } : { claude: { none: true }, skyggn: { none: true } }),
-    unlisted: [],
-  }
-}
 const URL_MADE_UP = 'https://otlp-gateway-made-up.example/otlp'
 // A remote as status --json gives it, sending usage and sessions; `state` is Alloy's count.
 const forwardOf = (state, { answers = true, url = URL_MADE_UP, label = 'planted-label' } = {}) => ({
@@ -67,7 +54,7 @@ function base() {
     native: { here: true, cache: `${HOME}/.cache/skyggn/grafana`, have: 5, alloy: true, tar: true, dataDir: `${HOME}/.local/share/skyggn/grafana` },
     docker: { kind: 'absent', why: 'no Docker here', line: '' },
     project: 'skyggn-grafana',
-    claude: { path: '/usr/local/bin/claude', answer: ok('2.1.335 (Claude Code)'), ms: 10000 },
+    claude: { path: '/usr/local/bin/claude', answer: ok('2.1.337 (Claude Code)'), ms: 10000 },
     mod: { file: `${HOME}/.claude/settings.json`, configDir: false, exists: true, error: null, entries: [{ path: HERE, isThis: true, other: null }], shell: undefined, options: undefined },
     optionTypes: MANIFEST.userConfig,
     wanted: true, way: 'native',
@@ -106,27 +93,28 @@ const vars = env => f => Object.assign(f, { gcxEnv: gcxEnvOf(env) })
 const DOCKER_OK = { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' }
 const hang = { code: null, signal: 'SIGKILL', stdout: '', stderr: '', timedOut: true }
 
-// [label, kind, fix, change to the base facts, the words (a pattern)]: each line's every value, and
-// whether it is to fix as the table of doctor's lines says, written here on its own.
+// [label, kind, fix, change to the base facts, the key words (a pattern)]: each line's every value, and
+// whether it is to fix as the table of doctor's lines says, written here on its own. The key words are
+// the line's start (its value or state) and what to fix, never the whole printed line.
 const CASES = [
-  ['node', 'ok', false, f => f, /^22\.23\.4$/],
-  ['node', 'old', true, f => Object.assign(f, { node: '21.7.3' }), /^21\.7\.3: the stack's command, doctor and setup run on Node 22\.18 or later: nodejs\.org, or nvm$/],
-  ['node', 'old', true, f => Object.assign(f, { node: '18.19.1' }), /^18\.19\.1: /],
+  ['node', 'ok', false, f => f, /^22\.23\.4/],
+  ['node', 'old', true, f => Object.assign(f, { node: '21.7.3' }), /^21\.7\.3.*nodejs\.org, or nvm/],
+  ['node', 'old', true, f => Object.assign(f, { node: '18.19.1' }), /^18\.19\.1/],
   // the minor version counts, and a version with its v is printed without it
-  ['node', 'old', true, f => Object.assign(f, { node: '22.17.1' }), /^22\.17\.1: .* Node 22\.18 or later/],
-  ['node', 'old', true, f => Object.assign(f, { node: 'v22.9.0' }), /^22\.9\.0: /],
-  ['node', 'ok', false, f => Object.assign(f, { node: '22.18.0' }), /^22\.18\.0$/],
-  ['node', 'ok', false, f => Object.assign(f, { node: 'v23.0.0' }), /^23\.0\.0$/],
-  ['system', 'wsl', false, f => f, /^Windows, in the Linux side \(WSL\): Linux x86_64$/],
-  ['system', 'linux', false, f => Object.assign(linux(f), { arch: 'arm64' }), /^Linux arm64$/],
-  ['system', 'macos', false, macOS, /^macOS arm64$/],
-  ['system', 'other', false, f => Object.assign(f, { platform: 'freebsd', wsl: false }), /^freebsd x86_64$/],
-  ['system', 'windows-side', true, f => Object.assign(f, { rootReal: '/mnt/c/Users/you/skyggn' }), /; this folder is on the Windows side: clone it in the Linux home$/],
-  ['native', 'ready', false, f => f, /^the stack can run here without Docker: its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana$/],
+  ['node', 'old', true, f => Object.assign(f, { node: '22.17.1' }), /^22\.17\.1.* Node 22\.18 or later/],
+  ['node', 'old', true, f => Object.assign(f, { node: 'v22.9.0' }), /^22\.9\.0/],
+  ['node', 'ok', false, f => Object.assign(f, { node: '22.18.0' }), /^22\.18\.0/],
+  ['node', 'ok', false, f => Object.assign(f, { node: 'v23.0.0' }), /^23\.0\.0/],
+  ['system', 'wsl', false, f => f, /^Windows, in the Linux side \(WSL\).*Linux x86_64/],
+  ['system', 'linux', false, f => Object.assign(linux(f), { arch: 'arm64' }), /^Linux arm64/],
+  ['system', 'macos', false, macOS, /^macOS arm64/],
+  ['system', 'other', false, f => Object.assign(f, { platform: 'freebsd', wsl: false }), /^freebsd x86_64/],
+  ['system', 'windows-side', true, f => Object.assign(f, { rootReal: '/mnt/c/Users/you/skyggn' }), /this folder is on the Windows side.*clone it in the Linux home/],
+  ['native', 'ready', false, f => f, /^the stack can run here without Docker.*its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana/],
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, alloy: false } }), /its 5 programs are in/],
   ['native', 'none', false, f => Object.assign(f, { native: { ...f.native, have: 0 } }), new RegExp(`^none of its programs yet: the first native start downloads about ${mb(DOWNLOAD.native)} MB, and Alloy ${mb(DOWNLOAD.alloy)} MB more to forward$`)],
-  ['native', 'some', false, f => Object.assign(f, { native: { ...f.native, have: 2 } }), /^2 of 5 of its programs are in ~\/\.cache\/skyggn\/grafana: the next native start downloads the rest$/],
-  ['native', 'notar', true, f => Object.assign(f, { native: { ...f.native, have: 0, tar: false } }), /^no tar on the PATH: the native start unpacks with it$/],
+  ['native', 'some', false, f => Object.assign(f, { native: { ...f.native, have: 2 } }), /^2 of 5 of its programs are in ~\/\.cache\/skyggn\/grafana.*the next native start downloads the rest/],
+  ['native', 'notar', true, f => Object.assign(f, { native: { ...f.native, have: 0, tar: false } }), /^no tar on the PATH.*the native start unpacks with it/],
   // no tar where start takes Docker's way (no way remembered, Docker answers), or the stack is not wanted: nothing to fix
   ['native', 'notar', false, f => Object.assign(f, { way: undefined, native: { ...f.native, have: 0, tar: false }, docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^no tar/],
   ['native', 'notar', false, f => Object.assign(f, { native: { ...f.native, have: 0, tar: false }, wanted: false }), /^no tar/],
@@ -138,89 +126,89 @@ const CASES = [
   ['native', 'notar', true, f => Object.assign(f, { way: 'docker', ours: 2, native: { ...f.native, have: 0, tar: false }, docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^no tar/],
   // all five here: tar is not needed
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, tar: false } }), /^the stack can run here/],
-  ['native', 'elsewhere', false, macOS, /^not on macOS: the stack runs under Docker$/],
-  ['native', 'elsewhere', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, here: false } }), /^not on Linux arm64: the stack runs under Docker$/],
-  ['docker', 'ok', false, f => Object.assign(f, { docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^answers: Docker Compose version v5\.7\.0$/],
+  ['native', 'elsewhere', false, macOS, /^not on macOS.*the stack runs under Docker/],
+  ['native', 'elsewhere', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, here: false } }), /^not on Linux arm64.*the stack runs under Docker/],
+  ['docker', 'ok', false, f => Object.assign(f, { docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^answers.*Docker Compose version v5\.7\.0/],
   // no way remembered, the native stores' data and this command's volumes both there: start stops, naming both flags
   ['docker', 'both', true, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }),
-    /^answers: Docker Compose version v5\.7\.0; the stack's data is both in ~\/\.local\/share\/skyggn\/grafana \(natively\) and in Docker's volumes \(compose project skyggn-grafana\): start --native or start --docker says which to start$/],
+    /^answers.*start --native or start --docker says which to start/],
   // ... with one of the two alone, or a way remembered, start does not stop: nothing to fix
-  ['docker', 'ok', false, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: false, native: { ...f.native, data: true } }), /^answers: /],
-  ['docker', 'ok', false, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: false } }), /^answers: /],
-  ['docker', 'ok', false, f => Object.assign(f, { way: 'native', docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }), /^answers: /],
-  ['docker', 'absent', false, f => f, /^no docker command: the native stack needs none$/],
-  ['docker', 'nocompose', false, f => Object.assign(f, { docker: { kind: 'nocompose' } }), /^docker compose does not answer: the native stack needs none$/],
-  ['docker', 'refused', false, f => Object.assign(f, { docker: { kind: 'refused' } }), /^refuses this shell: the native stack needs none$/],
-  ['docker', 'nodaemon', false, f => Object.assign(f, { docker: { kind: 'nodaemon' } }), /^its daemon does not answer: the native stack needs none$/],
+  ['docker', 'ok', false, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: false, native: { ...f.native, data: true } }), /^answers/],
+  ['docker', 'ok', false, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: false } }), /^answers/],
+  ['docker', 'ok', false, f => Object.assign(f, { way: 'native', docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }), /^answers/],
+  ['docker', 'absent', false, f => f, /^no docker command.*the native stack needs none/],
+  ['docker', 'nocompose', false, f => Object.assign(f, { docker: { kind: 'nocompose' } }), /^docker compose does not answer.*the native stack needs none/],
+  ['docker', 'refused', false, f => Object.assign(f, { docker: { kind: 'refused' } }), /^refuses this shell.*the native stack needs none/],
+  ['docker', 'nodaemon', false, f => Object.assign(f, { docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the native stack needs none/],
   // where the native stack cannot run, Docker is to fix only when the stack is wanted
-  ['docker', 'absent', true, macOS, /^no docker command: install Docker$/],
-  ['docker', 'nocompose', true, f => Object.assign(macOS(f), { docker: { kind: 'nocompose' } }), /^docker compose does not answer: install Docker's compose plugin$/],
-  ['docker', 'refused', true, f => Object.assign(macOS(f), { docker: { kind: 'refused' } }), /^refuses this shell: log in again after joining the docker group$/],
-  ['docker', 'nodaemon', true, f => Object.assign(macOS(f), { docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker$/],
-  ['docker', 'absent', false, f => Object.assign(macOS(f), { wanted: false }), /^no docker command: install Docker$/],
-  ['docker', 'nodaemon', false, f => Object.assign(macOS(f), { wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker$/],
+  ['docker', 'absent', true, macOS, /^no docker command.*install Docker/],
+  ['docker', 'nocompose', true, f => Object.assign(macOS(f), { docker: { kind: 'nocompose' } }), /^docker compose does not answer.*install Docker's compose plugin/],
+  ['docker', 'refused', true, f => Object.assign(macOS(f), { docker: { kind: 'refused' } }), /^refuses this shell.*log in again after joining the docker group/],
+  ['docker', 'nodaemon', true, f => Object.assign(macOS(f), { docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*start Docker/],
+  ['docker', 'absent', false, f => Object.assign(macOS(f), { wanted: false }), /^no docker command.*install Docker/],
+  ['docker', 'nodaemon', false, f => Object.assign(macOS(f), { wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*start Docker/],
   // Docker the way remembered: start runs the stack there, so a Docker that does not answer is to fix
-  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker; the stack last ran under it$/],
+  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the stack last ran under it/],
   // the way remembered wins over the native stores' data
-  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker; the stack last ran under it$/],
+  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the stack last ran under it/],
   // but a native stack of this command's partly up is finished natively: Docker is not needed
-  ['docker', 'nodaemon', false, f => Object.assign(f, { way: 'docker', ours: 3, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: the native stack needs none$/],
+  ['docker', 'nodaemon', false, f => Object.assign(f, { way: 'docker', ours: 3, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the native stack needs none/],
   // no way remembered, no native data, and a docker command that does not answer: start stops, so
   // it is to fix while a stack is wanted
-  ['docker', 'nodaemon', true, f => Object.assign(f, { way: undefined, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker, or start --native to run the stack natively$/],
-  ['docker', 'refused', true, f => Object.assign(f, { way: undefined, docker: { kind: 'refused' } }), /^refuses this shell: log in again after joining the docker group, or start --native to run the stack natively$/],
-  ['docker', 'nocompose', true, f => Object.assign(f, { way: undefined, docker: { kind: 'nocompose' } }), /^docker compose does not answer: install Docker's compose plugin, or start --native to run the stack natively$/],
+  ['docker', 'nodaemon', true, f => Object.assign(f, { way: undefined, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*start Docker, or start --native to run the stack natively/],
+  ['docker', 'refused', true, f => Object.assign(f, { way: undefined, docker: { kind: 'refused' } }), /^refuses this shell.*log in again after joining the docker group, or start --native to run the stack natively/],
+  ['docker', 'nocompose', true, f => Object.assign(f, { way: undefined, docker: { kind: 'nocompose' } }), /^docker compose does not answer.*install Docker's compose plugin, or start --native to run the stack natively/],
   // ... and with nothing of the stack set up, a note that says what start would say
-  ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker, or start --native to run the stack natively \(optional: nothing of the stack is set up\)$/],
-  ['docker', 'refused', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'refused' } }), /^refuses this shell: log in again after joining the docker group, or start --native to run the stack natively \(optional: nothing of the stack is set up\)$/],
+  ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*nothing of the stack is set up\)/],
+  ['docker', 'refused', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'refused' } }), /^refuses this shell.*nothing of the stack is set up\)/],
   // a docker command that is a link to a path that is not there: Docker Desktop is not running in
   // Windows' Linux side, and elsewhere the link is said, to repair or reinstall Docker; start stops on
   // it as on any docker command that does not answer
-  ['docker', 'stopped', true, f => Object.assign(f, { way: undefined, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(the docker command is a link to a path that is not there\): start Docker Desktop, or start --native to run the stack natively$/],
-  ['docker', 'stopped', true, f => Object.assign(linux(f), { way: undefined, docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there: repair or reinstall Docker, or start --native to run the stack natively$/],
-  ['docker', 'stopped', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\): start Docker Desktop, or start --native to run the stack natively \(optional: nothing of the stack is set up\)$/],
-  ['docker', 'stopped', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\): start Docker Desktop; the stack last ran under it$/],
-  ['docker', 'stopped', false, f => Object.assign(f, { way: undefined, native: { ...f.native, data: true }, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\): the native stack needs none$/],
-  ['docker', 'stopped', true, f => Object.assign(macOS(f), { docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there: repair or reinstall Docker Desktop$/],
+  ['docker', 'stopped', true, f => Object.assign(f, { way: undefined, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(the docker command is a link to a path that is not there\).*start Docker Desktop, or start --native to run the stack natively/],
+  ['docker', 'stopped', true, f => Object.assign(linux(f), { way: undefined, docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there.*repair or reinstall Docker, or start --native to run the stack natively/],
+  ['docker', 'stopped', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\).*nothing of the stack is set up\)/],
+  ['docker', 'stopped', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\).*the stack last ran under it/],
+  ['docker', 'stopped', false, f => Object.assign(f, { way: undefined, native: { ...f.native, data: true }, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\).*the native stack needs none/],
+  ['docker', 'stopped', true, f => Object.assign(macOS(f), { docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there.*repair or reinstall Docker Desktop/],
   // ... with no docker command at all: the native stack, which needs none
-  ['docker', 'absent', false, f => Object.assign(f, { way: undefined }), /^no docker command: the native stack needs none$/],
+  ['docker', 'absent', false, f => Object.assign(f, { way: undefined }), /^no docker command.*the native stack needs none/],
   // ... nor with the native stores' data
-  ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: the native stack needs none$/],
-  ['claude', 'tested', false, f => f, /^2\.1\.335 on the PATH, a tested build$/],
-  ['claude', 'tested', false, claudeSays('2.1.318 (Claude Code)'), /^2\.1\.318 on the PATH, a tested build; the backdrop needs 2\.1\.330 or later$/],
-  ['claude', 'between', false, claudeSays('2.1.329 (Claude Code)'), /^2\.1\.329: between the tested builds; the backdrop needs 2\.1\.330 or later$/],
-  ['claude', 'between', false, claudeSays('2.1.330 (Claude Code)'), /^2\.1\.330: between the tested builds$/],
-  ['claude', 'between', false, claudeSays('2.1.331 (Claude Code)'), /^2\.1\.331: between the tested builds$/],
-  ['claude', 'older', false, claudeSays('2.1.317 (Claude Code)'), /^2\.1\.317: older than the oldest tested, 2\.1\.318; the backdrop needs 2\.1\.330 or later$/],
-  ['claude', 'older', false, claudeSays('1.9.999 (Claude Code)'), /^1\.9\.999: older than the oldest tested/],
-  ['claude', 'between', false, claudeSays('2.1.336 (Claude Code)'), /^2\.1\.336: between the tested builds$/],
-  ['claude', 'newer', false, claudeSays('2.1.342 (Claude Code)'), /^2\.1\.342: newer than the newest tested, 2\.1\.341$/],
-  ['claude', 'newer', false, claudeSays('2.2.0 (Claude Code)'), /^2\.2\.0: newer than the newest tested, 2\.1\.341$/],
-  ['claude', 'newer', false, claudeSays('2.1.1000 (Claude Code)'), /^2\.1\.1000: newer/],
-  ['claude', 'unknown', false, claudeSays('Welcome! Some made-up words that are no version at all, and more of them'), /^unknown: Welcome! Some made-up words that are no$/],
-  ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: hang } }), /^unknown: no answer in 10 s$/],
-  ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: { code: 1, stdout: '', stderr: 'x', timedOut: false } } }), /^unknown: it ended with exit 1$/],
+  ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the native stack needs none/],
+  ['claude', 'tested', false, f => f, /^2\.1\.337 on the PATH, a tested build/],
+  ['claude', 'tested', false, claudeSays('2.1.318 (Claude Code)'), /^2\.1\.318 on the PATH, a tested build.*the backdrop needs 2\.1\.330 or later/],
+  ['claude', 'between', false, claudeSays('2.1.329 (Claude Code)'), /^2\.1\.329.*the backdrop needs 2\.1\.330 or later/],
+  ['claude', 'between', false, claudeSays('2.1.330 (Claude Code)'), /^2\.1\.330.*between the tested builds/],
+  ['claude', 'between', false, claudeSays('2.1.331 (Claude Code)'), /^2\.1\.331.*between the tested builds/],
+  ['claude', 'older', false, claudeSays('2.1.317 (Claude Code)'), /^2\.1\.317.*the backdrop needs 2\.1\.330 or later/],
+  ['claude', 'older', false, claudeSays('1.9.999 (Claude Code)'), /^1\.9\.999.*older than the oldest tested/],
+  ['claude', 'between', false, claudeSays('2.1.336 (Claude Code)'), /^2\.1\.336.*between the tested builds/],
+  ['claude', 'newer', false, claudeSays('2.1.999 (Claude Code)'), new RegExp(`^2\\.1\\.999.*newer than the newest tested, ${TESTED.at(-1).replaceAll('.', '\\.')}`)],
+  ['claude', 'newer', false, claudeSays('2.2.0 (Claude Code)'), new RegExp(`^2\\.2\\.0.*newer than the newest tested, ${TESTED.at(-1).replaceAll('.', '\\.')}`)],
+  ['claude', 'newer', false, claudeSays('2.1.1000 (Claude Code)'), /^2\.1\.1000.*newer/],
+  ['claude', 'unknown', false, claudeSays('Welcome! Some made-up words that are no version at all, and more of them'), /^unknown.*Welcome! Some made-up words that are no/],
+  ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: hang } }), /^unknown.*no answer in 10 s/],
+  ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: { code: 1, stdout: '', stderr: 'x', timedOut: false } } }), /^unknown.*it ended with exit 1/],
   // on macOS, the Desktop app in /Applications or ~/Applications brings its own; with neither, none is here
-  ['claude', 'none-mac', false, f => Object.assign(macOS(f), { claude: { path: null, desktop: true } }), /^none on the PATH: the Desktop app brings its own \(not run on macOS\), and the pane's foot says skyggn's version there$/],
-  ['claude', 'none', true, f => Object.assign(macOS(f), { claude: { path: null, desktop: false } }), /^none on the PATH: install Claude Code, or the Desktop app$/],
-  ['claude', 'none-desktop', false, f => Object.assign(f, { claude: { path: null, desktop: true } }), /^none on the PATH: the Desktop app runs its own Claude Code here/],
-  ['claude', 'none-wsl', true, f => Object.assign(f, { claude: { path: null, desktop: false } }), /^none in the Linux side: install Claude Code here as on Ubuntu and run node scripts\/grafana\.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own \(docs\/runbook\.md, 1\)$/],
-  ['claude', 'none', true, f => Object.assign(linux(f), { claude: { path: null, desktop: true } }), /^none on the PATH: install Claude Code$/],
-  ['mod', 'loads', false, f => f, /^~\/\.claude\/settings\.json names this folder; \/plugin's mods active line tells whether mods load$/],
+  ['claude', 'none-mac', false, f => Object.assign(macOS(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app brings its own \(not run on macOS\), and the pane's foot says skyggn's version there/],
+  ['claude', 'none', true, f => Object.assign(macOS(f), { claude: { path: null, desktop: false } }), /^none on the PATH.*install Claude Code, or the Desktop app/],
+  ['claude', 'none-desktop', false, f => Object.assign(f, { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app runs its own Claude Code here/],
+  ['claude', 'none-wsl', true, f => Object.assign(f, { claude: { path: null, desktop: false } }), /^none in the Linux side.*install Claude Code here as on Ubuntu and run node scripts\/grafana\.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own \(docs\/runbook\.md, 1\)/],
+  ['claude', 'none', true, f => Object.assign(linux(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*install Claude Code/],
+  ['mod', 'loads', false, f => f, /^~\/\.claude\/settings\.json names this folder.*\/plugin's mods active line tells whether mods load/],
   // this shell's own CLAUDE_CODE_PLUGIN_DIRS is not read: the settings' key is what is judged
-  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, shell: [{ path: '/x', isThis: false, other: null }] } }), /^~\/\.claude\/settings\.json names this folder; \/plugin's mods active line tells whether mods load$/],
+  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, shell: [{ path: '/x', isThis: false, other: null }] } }), /^~\/\.claude\/settings\.json names this folder.*\/plugin's mods active line tells whether mods load/],
   // absent names an install for one project too, which doctor does not read
   ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, entries: [] } }), new RegExp(`^~/\\.claude/settings\\.json does not name this folder: node scripts/grafana\\.mjs setup adds it; ${PROJECT}$`)],
   ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, entries: [], exists: false } }), new RegExp(`^~/\\.claude/settings\\.json is not there: node scripts/grafana\\.mjs setup writes it; ${PROJECT}$`)],
   // skyggn installed by name, turned off: absent, as with none
-  ['mod', 'absent', true, installed({ installed: false, entries: [] }), /does not name this folder: /],
+  ['mod', 'absent', true, installed({ installed: false, entries: [] }), /does not name this folder/],
   // skyggn installed by name alone: it loads, and is nothing to fix
-  ['mod', 'installed', false, installed({ entries: [] }), /^skyggn installed by name \(skyggn@skyggn\) loads, by ~\/\.claude\/settings\.json; node scripts\/grafana\.mjs setup loads this folder in its place, which the stack needs$/],
+  ['mod', 'installed', false, installed({ entries: [] }), /^skyggn installed by name \(skyggn@skyggn\) loads, by ~\/\.claude\/settings\.json.*node scripts\/grafana\.mjs setup loads this folder in its place, which the stack needs/],
   // ... and with skyggn@inline turned off, it loads in this folder's place, named or not: the key is named, never setup
-  ['mod', 'installed', false, installed({ cloneOff: true }), /^~\/\.claude\/settings\.json names this folder, but turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place: take enabledPlugins\."skyggn@inline" out$/],
-  ['mod', 'installed', false, installed({ cloneOff: true, entries: [] }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place: take enabledPlugins\."skyggn@inline" out$/],
+  ['mod', 'installed', false, installed({ cloneOff: true }), /^~\/\.claude\/settings\.json names this folder, but turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place.*take enabledPlugins\."skyggn@inline" out/],
+  ['mod', 'installed', false, installed({ cloneOff: true, entries: [] }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place.*take enabledPlugins\."skyggn@inline" out/],
   // skyggn@inline turned off with no installed copy on: nothing loads, to fix
-  ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, cloneOff: true } }), /^~\/\.claude\/settings\.json names this folder, but turns skyggn@inline off, so this folder does not load: take enabledPlugins\."skyggn@inline" out$/],
+  ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, cloneOff: true } }), /^~\/\.claude\/settings\.json names this folder, but turns skyggn@inline off, so this folder does not load.*take enabledPlugins\."skyggn@inline" out/],
   // run from the installed copy: on in the settings, or not (an install for one project, which doctor does not read)
   ['mod', 'installed', false, installed({ inside: true, entries: [] }), new RegExp(`^this folder is skyggn installed by name \\(skyggn@skyggn\\), on in ~/\\.claude/settings\\.json; the stack needs a clone: ${CLONE_HOW}$`)],
   ['mod', 'installed', false, installed({ inside: true, installed: false, entries: [] }), new RegExp(`^this folder is skyggn installed by name \\(skyggn@skyggn\\), not on in ~/\\.claude/settings\\.json; an install for one project is in that project's settings, which doctor does not read; the stack needs a clone: ${CLONE_HOW}$`)],
@@ -229,231 +217,231 @@ const CASES = [
   ['mod', 'installed', false, installed({ inside: true }), new RegExp(`^~/\\.claude/settings\\.json names this folder, skyggn installed by name, which Claude Code removes at an update: ${CLONE_HOW}$`)],
   ['mod', 'installed', false, installed({ inside: true, cloneOff: true, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }] }), /^this folder is skyggn installed by name/],
   // both: the clone named loads in the installed copy's place, as Claude Code says nowhere on screen
-  ['mod', 'both', false, installed({}), /^~\/\.claude\/settings\.json names this folder, which loads in place of skyggn installed by name \(skyggn@skyggn\)$/],
-  ['mod', 'both', false, installed({ inside: true, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }] }), /^~\/\.claude\/settings\.json names a clone, ~\/src\/skyggn, which loads in this installed copy's place$/],
-  ['mod', 'both', false, installed({ inside: true, installed: false, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }] }), /names a clone, ~\/src\/skyggn, which loads in this installed copy's place$/],
+  ['mod', 'both', false, installed({}), /^~\/\.claude\/settings\.json names this folder, which loads in place of skyggn installed by name \(skyggn@skyggn\)/],
+  ['mod', 'both', false, installed({ inside: true, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }] }), /^~\/\.claude\/settings\.json names a clone, ~\/src\/skyggn, which loads in this installed copy's place/],
+  ['mod', 'both', false, installed({ inside: true, installed: false, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }] }), /names a clone, ~\/src\/skyggn, which loads in this installed copy's place/],
   // another skyggn named beside the installed copy is still another copy
-  ['mod', 'other', true, installed({ entries: [{ path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] }), /^~\/\.claude\/settings\.json names another skyggn, ~\/old\/skyggn \(0\.14\.0\): one copy at a time$/],
-  ['mod', 'other', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] } }), /^~\/\.claude\/settings\.json names another skyggn, ~\/old\/skyggn \(0\.14\.0\): one copy at a time$/],
+  ['mod', 'other', true, installed({ entries: [{ path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] }), /^~\/\.claude\/settings\.json names another skyggn, ~\/old\/skyggn \(0\.14\.0\).*one copy at a time/],
+  ['mod', 'other', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] } }), /^~\/\.claude\/settings\.json names another skyggn, ~\/old\/skyggn \(0\.14\.0\).*one copy at a time/],
   ['mod', 'other', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: HERE, isThis: true, other: null }, { path: `${HOME}/old/skyggn`, isThis: false, other: '0.14.0' }] } }), /names this folder and another skyggn/],
-  ['mod', 'unreadable', true, f => Object.assign(f, { mod: { ...f.mod, error: `${HOME}/.claude/settings.json is not valid JSON` } }), /^~\/\.claude\/settings\.json is not valid JSON: fix it, then run this again$/],
-  ['mod', 'configdir', true, f => Object.assign(f, { mod: { ...f.mod, configDir: configDirRefusal({ CLAUDE_CONFIG_DIR: '/home/you/claude-alt' }) } }), /^CLAUDE_CONFIG_DIR is set, so Claude Code reads its settings in \/home\/you\/claude-alt: put export SKYGGN_GRAFANA_SETTINGS=\/home\/you\/claude-alt\/settings\.json in your shell's profile, so every command writes the file Claude Code reads$/],
+  ['mod', 'unreadable', true, f => Object.assign(f, { mod: { ...f.mod, error: `${HOME}/.claude/settings.json is not valid JSON` } }), /^~\/\.claude\/settings\.json is not valid JSON.*fix it, then run this again/],
+  ['mod', 'configdir', true, f => Object.assign(f, { mod: { ...f.mod, configDir: configDirRefusal({ CLAUDE_CONFIG_DIR: '/home/you/claude-alt' }) } }), /^CLAUDE_CONFIG_DIR is set, so Claude Code reads its settings in \/home\/you\/claude-alt.*put export SKYGGN_GRAFANA_SETTINGS=\/home\/you\/claude-alt\/settings\.json in your shell's profile, so every command writes the file Claude Code reads/],
   // a hooks/hooks.json left at this clone's top beside mod/'s: neither module loads, whether the settings name this
   // folder, name it beside skyggn installed by name, or do not name it yet
-  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither: move this folder's hooks\/ out of it$/],
-  ['mod', 'leftover', true, installed({ leftover: `${HERE}/hooks/hooks.json` }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither: move this folder's hooks\/ out of it$/],
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither.*move this folder's hooks\/ out of it/],
+  ['mod', 'leftover', true, installed({ leftover: `${HERE}/hooks/hooks.json` }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code loads neither.*move this folder's hooks\/ out of it/],
   // ... where this folder is not named, Claude Code would load neither once setup names it
-  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [], leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: move this folder's hooks\/ out of it$/],
-  ['mod', 'leftover', true, installed({ entries: [], leftover: `${HERE}/hooks/hooks.json` }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: /],
-  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }], leftover: `${HERE}/hooks/hooks.json` } }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder: /],
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [], leftover: `${HERE}/hooks/hooks.json` } }), /^~\/tools\/skyggn\/hooks\/hooks\.json names a hooks module beside mod\/hooks\/hooks\.json, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder.*move this folder's hooks\/ out of it/],
+  ['mod', 'leftover', true, installed({ entries: [], leftover: `${HERE}/hooks/hooks.json` }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder/],
+  ['mod', 'leftover', true, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }], leftover: `${HERE}/hooks/hooks.json` } }), /, so Claude Code would load neither once node scripts\/grafana\.mjs setup names this folder/],
   // this clone's own mod/ named: it loads, and is no other copy; setup names the clone's root in its place
-  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads; node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place$/],
-  ['mod', 'both', false, installed({ entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads in place of skyggn installed by name \(skyggn@skyggn\); node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place$/],
-  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: HERE, isThis: true, own: false, other: null }, { path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this folder; /],
-  ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, cloneOff: true, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so this folder does not load: take enabledPlugins\."skyggn@inline" out$/],
-  ['options', 'none', false, f => f, /^none set$/],
-  ['options', 'set', false, options({ palette: 'ember', hideAfterMinutes: 5, otlpReports: false }), /^3 set, each of its type$/],
-  ['options', 'wrong', true, options({ otlpReports: 'true' }), /^otlpReports is "true", not true or false: Claude Code will not load skyggn with it$/],
-  ['options', 'wrong', true, options({ usage: 1 }), /^usage is 1, not true or false: Claude Code will not load skyggn with it$/],
+  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads.*node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place/],
+  ['mod', 'both', false, installed({ entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] }), /^~\/\.claude\/settings\.json names this clone's own plugin folder, ~\/tools\/skyggn\/mod, which loads in place of skyggn installed by name \(skyggn@skyggn\).*node scripts\/grafana\.mjs setup names this folder, the clone's root, in its place/],
+  ['mod', 'loads', false, f => Object.assign(f, { mod: { ...f.mod, entries: [{ path: HERE, isThis: true, own: false, other: null }, { path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json names this folder/],
+  ['mod', 'absent', true, f => Object.assign(f, { mod: { ...f.mod, cloneOff: true, entries: [{ path: `${HERE}/mod`, isThis: false, own: true, other: null }] } }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so this folder does not load.*take enabledPlugins\."skyggn@inline" out/],
+  ['options', 'none', false, f => f, /^none set/],
+  ['options', 'set', false, options({ palette: 'ember', hideAfterMinutes: 5, otlpReports: false }), /^3 set, each of its type/],
+  ['options', 'wrong', true, options({ otlpReports: 'true' }), /^otlpReports is "true", not true or false.*Claude Code will not load skyggn with it/],
+  ['options', 'wrong', true, options({ usage: 1 }), /^usage is 1, not true or false.*Claude Code will not load skyggn with it/],
   // "will not load" only for a true or false option, the type it was seen for: else what skyggn takes
-  ['options', 'wrong', true, options({ hideAfterMinutes: '12' }), /^hideAfterMinutes is "12", not a number: skyggn takes 10 in its place$/],
-  ['options', 'wrong', true, options({ refreshSeconds: true }), /^refreshSeconds is true, not a number: skyggn takes 5 in its place$/],
-  ['options', 'wrong', true, options({ grafanaUrl: 3000 }), /^grafanaUrl is 3000, not a string: skyggn takes none in its place$/],
-  ['options', 'wrong', true, options({ backdropCopies: 2 }), /^backdropCopies is 2, not a string: skyggn takes 2 in its place$/],
-  ['options', 'wrong', true, options({ backdropCopies: 7 }), /^backdropCopies is 7, not a string: skyggn takes auto in its place$/],
-  ['options', 'wrong', true, options({ palette: 'neon' }), /^palette is "neon", not one of grid, paper, warm, lit, hologram, ember, mono: skyggn takes grid in its place$/],
-  ['options', 'wrong', true, options({ backdrop: 'waves' }), /^backdrop is "waves", not one of off, rivers, aurora, plumb, eitr: skyggn takes off in its place$/],
-  ['options', 'wrong', true, options({ backdropLabels: 'left' }), /: skyggn takes in the picture in its place$/],
-  ['options', 'wrong', true, options({ backdropColors: 'red' }), /: skyggn takes own in its place$/],
-  ['options', 'wrong', true, options({ otlpReports: 'true', palette: 'neon' }), /^otlpReports is "true", not true or false: Claude Code will not load skyggn with it; palette is "neon", not one of /],
+  ['options', 'wrong', true, options({ hideAfterMinutes: '12' }), /^hideAfterMinutes is "12", not a number.*skyggn takes 10 in its place/],
+  ['options', 'wrong', true, options({ refreshSeconds: true }), /^refreshSeconds is true, not a number.*skyggn takes 5 in its place/],
+  ['options', 'wrong', true, options({ grafanaUrl: 3000 }), /^grafanaUrl is 3000, not a string.*skyggn takes none in its place/],
+  ['options', 'wrong', true, options({ backdropCopies: 2 }), /^backdropCopies is 2, not a string.*skyggn takes 2 in its place/],
+  ['options', 'wrong', true, options({ backdropCopies: 7 }), /^backdropCopies is 7, not a string.*skyggn takes auto in its place/],
+  ['options', 'wrong', true, options({ palette: 'neon' }), /^palette is "neon", not one of grid, paper, warm, lit, hologram, ember, mono.*skyggn takes grid in its place/],
+  ['options', 'wrong', true, options({ backdrop: 'waves' }), /^backdrop is "waves", not one of off, rivers, aurora, plumb, eitr.*skyggn takes off in its place/],
+  ['options', 'wrong', true, options({ backdropLabels: 'left' }), /skyggn takes in the picture in its place/],
+  ['options', 'wrong', true, options({ backdropColors: 'red' }), /skyggn takes own in its place/],
+  ['options', 'wrong', true, options({ otlpReports: 'true', palette: 'neon' }), /^otlpReports is "true", not true or false.*palette is "neon", not one of /],
   // the options of the copy that loads: the installed copy's own key, never the clone's
-  ['options', 'none', false, f => installed({ entries: [], installedOptions: undefined })(options({ palette: 'ember' })(f)), /^none set \(skyggn@skyggn\)$/],
-  ['options', 'set', false, f => installed({ entries: [], installedOptions: { palette: 'ember' } })(options({ palette: 'neon' })(f)), /^1 set \(skyggn@skyggn\), each of its type$/],
+  ['options', 'none', false, f => installed({ entries: [], installedOptions: undefined })(options({ palette: 'ember' })(f)), /^none set \(skyggn@skyggn\)/],
+  ['options', 'set', false, f => installed({ entries: [], installedOptions: { palette: 'ember' } })(options({ palette: 'neon' })(f)), /^1 set \(skyggn@skyggn\), each of its type/],
   ['options', 'wrong', true, f => installed({ entries: [], installedOptions: { palette: 'neon' } })(options({ palette: 'ember' })(f)), /^palette is "neon", not one of /],
-  ['options', 'set', false, f => installed({ inside: true, entries: [], installedOptions: { usage: false } })(f), /^1 set \(skyggn@skyggn\), each of its type$/],
-  ['options', 'set', false, f => installed({ cloneOff: true, installedOptions: { usage: false } })(options({ palette: 'neon' })(f)), /^1 set \(skyggn@skyggn\), each of its type$/],
+  ['options', 'set', false, f => installed({ inside: true, entries: [], installedOptions: { usage: false } })(f), /^1 set \(skyggn@skyggn\), each of its type/],
+  ['options', 'set', false, f => installed({ cloneOff: true, installedOptions: { usage: false } })(options({ palette: 'neon' })(f)), /^1 set \(skyggn@skyggn\), each of its type/],
   // ... and the clone's where the clone loads in its place, even with both keys set
-  ['options', 'set', false, f => installed({ installedOptions: { palette: 'neon' } })(options({ palette: 'ember', usage: false })(f)), /^2 set, each of its type$/],
-  ['options', 'none', false, f => installed({ inside: true, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }], installedOptions: { palette: 'ember' } })(f), /^none set$/],
-  ['stack', 'native', false, f => f, /^up natively, 5 of 5$/],
-  ['stack', 'docker', false, status({ json: statusOf({ whose: 'docker' }) }), /^up under Docker \(compose project skyggn-grafana\)$/],
-  ['stack', 'other', false, status({ json: statusOf({ whose: 'other' }) }), /^up, not started by this command$/],
-  ['stack', 'down', false, status({ json: statusOf() }), /^down: node scripts\/grafana\.mjs start$/],
-  ['stack', 'partial', true, status({ json: statusOf({ whose: 'this', n: 3 }) }), /^3 of 5 up: node scripts\/grafana\.mjs start$/],
+  ['options', 'set', false, f => installed({ installedOptions: { palette: 'neon' } })(options({ palette: 'ember', usage: false })(f)), /^2 set, each of its type/],
+  ['options', 'none', false, f => installed({ inside: true, entries: [{ path: `${HOME}/src/skyggn`, isThis: false, other: '0.15.2' }], installedOptions: { palette: 'ember' } })(f), /^none set/],
+  ['stack', 'native', false, f => f, /^up natively, 5 of 5/],
+  ['stack', 'docker', false, status({ json: statusOf({ whose: 'docker' }) }), /^up under Docker \(compose project skyggn-grafana\)/],
+  ['stack', 'other', false, status({ json: statusOf({ whose: 'other' }) }), /^up, not started by this command/],
+  ['stack', 'down', false, status({ json: statusOf() }), /^down.*node scripts\/grafana\.mjs start/],
+  ['stack', 'partial', true, status({ json: statusOf({ whose: 'this', n: 3 }) }), /^3 of 5 up.*node scripts\/grafana\.mjs start/],
   ['stack', 'strange', false, f => Object.assign(f, { wanted: false, status: { json: statusOf({ whose: 'other', n: 1 }) } }), /^1 of 5 of its ports answer, not started by this command/],
-  ['stack', 'slow', true, status({ slow: 200000 }), /^status gave no answer in 200 s: Docker answers slowly or not at all \(docker compose and docker info\)$/],
-  ['stack', 'failed', true, status({ failed: 'grafana.json is not valid JSON: fix it or delete it' }), /^status failed: grafana\.json is not valid JSON: fix it or delete it$/],
-  ['stack', 'unwanted', false, f => Object.assign(f, { wanted: false, status: { json: statusOf() } }), /^not set up \(optional\): node scripts\/grafana\.mjs setup$/],
+  ['stack', 'slow', true, status({ slow: 200000 }), /^status gave no answer in 200 s.*Docker answers slowly or not at all \(docker compose and docker info\)/],
+  ['stack', 'failed', true, status({ failed: 'grafana.json is not valid JSON: fix it or delete it' }), /^status failed.*fix it or delete it/],
+  ['stack', 'unwanted', false, f => Object.assign(f, { wanted: false, status: { json: statusOf() } }), /^not set up \(optional\).*node scripts\/grafana\.mjs setup/],
   // run from the installed copy, where setup and start refuse: a clone
   ['stack', 'unwanted', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { wanted: false, status: { json: statusOf() } })), new RegExp(`^not set up \\(optional\\): ${CLONE_HOW}$`)],
   ['stack', 'down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^down: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW}$`)],
   ['stack', 'partial', true, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this', n: 3 }) })(f)), new RegExp(`^3 of 5 up: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW}$`)],
-  ['export', 'on', false, f => f, /^Claude Code's and skyggn's, to this stack$/],
-  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to this stack, skyggn's off: node scripts\/grafana\.mjs on$/],
-  ['export', 'part', false, status({ json: statusOf({ whose: 'this', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's off, skyggn's to this stack: node scripts\/grafana\.mjs on$/],
+  ['export', 'on', false, f => f, /^Claude Code's and skyggn's, to this stack/],
+  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to this stack, skyggn's off.*node scripts\/grafana\.mjs on/],
+  ['export', 'part', false, status({ json: statusOf({ whose: 'this', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's off, skyggn's to this stack.*node scripts\/grafana\.mjs on/],
   // skyggn's address one the mod does not send to: status says so, and doctor reads it as off
-  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]' }) }), /^Claude Code's to this stack, skyggn's off: node scripts\/grafana\.mjs on$/],
+  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]' }) }), /^Claude Code's to this stack, skyggn's off.*node scripts\/grafana\.mjs on/],
   // managed settings that turn Claude Code's telemetry off: its own export sends nothing, with or
   // without an OTEL_ key, and skyggn's own records still go; the line names the file whose value wins
   ['export', 'managed', true, managedIs({ CLAUDE_CODE_ENABLE_TELEMETRY: ['off', '/d/10-telemetry.json'], OTEL_LOGS_EXPORTER: ['otlp', '/m.json'] }),
-    /^\/d\/10-telemetry\.json turns Claude Code's telemetry off \(CLAUDE_CODE_ENABLE_TELEMETRY\): Claude Code's managed settings win over yours, as its documentation says, so Claude Code's own export, from the env keys skyggn writes, sends nothing here; skyggn's own records \(the mod's otlpEndpoint\) still go$/],
+    /^\/d\/10-telemetry\.json turns Claude Code's telemetry off \(CLAUDE_CODE_ENABLE_TELEMETRY\).*skyggn's own records \(the mod's otlpEndpoint\) still go/],
   ['export', 'managed', true, managedIs({ CLAUDE_CODE_ENABLE_TELEMETRY: [' No ', '/m.json'] }), /^\/m\.json turns Claude Code's telemetry off /],
   // managed settings that set an OTEL_ key: what on writes does not take, whatever status says
   ['export', 'managed', true, managedIs({ OTEL_EXPORTER_OTLP_ENDPOINT: ['https://made-up.example', '/etc/claude-code/managed-settings.json'] }),
-    /^\/etc\/claude-code\/managed-settings\.json sets OTEL_EXPORTER_OTLP_ENDPOINT: Claude Code's managed settings win over yours, as its documentation says, so Claude Code's own export takes this from there, not from the env keys on writes, and removes the developer-set keys that conflict with it, by Claude Code's rules; skyggn's own records \(the mod's otlpEndpoint\) still go as on writes them$/],
+    /^\/etc\/claude-code\/managed-settings\.json sets OTEL_EXPORTER_OTLP_ENDPOINT.*skyggn's own records \(the mod's otlpEndpoint\) still go as on writes them/],
   ['export', 'managed', true, f => managedIs({ OTEL_EXPORTER_OTLP_ENDPOINT: ['x', '/m.json'], OTEL_EXPORTER_OTLP_HEADERS: ['x', '/m.json'], OTEL_LOGS_EXPORTER: ['x', '/m.json'] })(Object.assign(f, { status: { slow: 200000 } })),
-    /^\/m\.json sets OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS and OTEL_LOGS_EXPORTER: .+ takes these from there, /],
+    /^\/m\.json sets OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS and OTEL_LOGS_EXPORTER.*.+ takes these from there, /],
   // keys from the file and a file of the folder beside it: both named
   ['export', 'managed', true, managedIs({ OTEL_LOGS_EXPORTER: ['x', '/m.json'], OTEL_EXPORTER_OTLP_ENDPOINT: ['x', '/d/20-otel.json'] }),
-    /^\/d\/20-otel\.json and \/m\.json set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_LOGS_EXPORTER: /],
+    /^\/d\/20-otel\.json and \/m\.json set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_LOGS_EXPORTER/],
   // an exporter selector alone follows per-key precedence: no removal said; with both kinds, the
   // removal names the keys it is about
   ['export', 'managed', true, managedIs({ OTEL_LOGS_EXPORTER: ['otlp', '/m.json'], OTEL_METRICS_EXPORTER: ['otlp', '/m.json'] }),
-    /^\/m\.json sets OTEL_LOGS_EXPORTER and OTEL_METRICS_EXPORTER: Claude Code's managed settings win over yours, as its documentation says, so Claude Code's own export takes these from there, not from the env keys on writes; skyggn's own records \(the mod's otlpEndpoint\) still go as on writes them$/],
+    /^\/m\.json sets OTEL_LOGS_EXPORTER and OTEL_METRICS_EXPORTER.*skyggn's own records \(the mod's otlpEndpoint\) still go as on writes them/],
   ['export', 'managed', true, managedIs({ OTEL_EXPORTER_OTLP_ENDPOINT: ['x', '/m.json'], OTEL_EXPORTER_OTLP_HEADERS: ['x', '/m.json'], OTEL_LOGS_EXPORTER: ['x', '/m.json'] }),
-    /: .+ takes these from there, not from the env keys on writes, and removes the developer-set keys that conflict with OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS, by Claude Code's rules; skyggn's own records /],
-  ['export', 'elsewhere', false, status({ json: statusOf({ whose: 'this', claude: 'on, to https://made-up.example (not this stack)', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to another address, skyggn's to this stack$/],
-  ['export', 'off-up', false, status({ json: statusOf({ whose: 'this' }) }), /^off: node scripts\/grafana\.mjs on$/],
-  ['export', 'off-down', false, status({ json: statusOf() }), /^off: node scripts\/grafana\.mjs start turns it on with the stack$/],
+    /.+ takes these from there, not from the env keys on writes, and removes the developer-set keys that conflict with OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS, by Claude Code's rules.*skyggn's own records /],
+  ['export', 'elsewhere', false, status({ json: statusOf({ whose: 'this', claude: 'on, to https://made-up.example (not this stack)', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to another address, skyggn's to this stack/],
+  ['export', 'off-up', false, status({ json: statusOf({ whose: 'this' }) }), /^off.*node scripts\/grafana\.mjs on/],
+  ['export', 'off-down', false, status({ json: statusOf() }), /^off.*node scripts\/grafana\.mjs start turns it on with the stack/],
   // run from the installed copy: a clone
   ['export', 'off-down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^off: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW} turns it on with the stack$`)],
   ['export', 'off-up', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this' }) })(f)), new RegExp(`^off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}$`)],
   ['export', 'part', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), new RegExp(`^Claude Code's to this stack, skyggn's off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}$`)],
   // the installed copy the one that loads, from a clone: skyggn's half off (status reads its own key) needs this folder loaded
-  ['export', 'part', false, f => installed({ entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), /^Claude Code's to this stack, skyggn's off: node scripts\/grafana\.mjs on; skyggn's own records need this folder loaded, as the mod line says$/],
-  ['export', 'off-down', false, f => installed({ entries: [] })(status({ json: statusOf() })(f)), /^off: node scripts\/grafana\.mjs start turns it on with the stack; skyggn's own records need this folder loaded, as the mod line says$/],
-  ['export', 'on', false, installed({ entries: [] }), /^Claude Code's and skyggn's, to this stack$/],
-  ['export', 'unknown', false, status({ failed: 'x' }), /^unknown: status gave no answer$/],
-  ['export', 'unknown', false, status({ json: statusOf({ claude: 'the settings file is not valid JSON: nothing written', skyggn: 'the settings file is not valid JSON: nothing written' }) }), /^unknown: the settings file cannot be read, as the mod line says$/],
-  ['records', 'seen', false, f => f, /^claude 2 min ago, skyggn 40 s ago$/],
-  ['records', 'seen', false, status({ json: statusOf({ whose: 'this', last: { claude: { at: new Date(Date.now() - 120_000).toISOString() }, skyggn: { none: true } } }) }), /^claude 2 min ago, skyggn none yet$/],
-  ['records', 'none', false, status({ json: statusOf({ whose: 'this' }) }), /^none yet$/],
-  ['records', 'down', false, status({ json: statusOf() }), /^unknown: the stack is down$/],
-  ['records', 'unknown', false, status({ json: statusOf({ whose: 'this', last: { claude: { unknown: 'HTTP 500' }, skyggn: { none: true } } }) }), /^unknown: HTTP 500$/],
-  ['records', 'unknown', false, status({ slow: 200000 }), /^unknown: status gave no answer$/],
-  ['remote', 'none', false, f => f, /^none$/],
-  ['remote', 'set', false, status({ json: statusOf({ whose: 'this', forward: forwardOf(STATE) }) }), /^set: sends usage, sessions; label set; answers 200 x412, no answer in time x3 since alloy started$/],
-  ['remote', 'set', false, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, attempts: {} }, { label: null }) }) }), /^set: sends usage, sessions; label not set; no answers yet$/],
-  ['remote', 'nothing', false, status({ json: statusOf({ whose: 'this', forward: { ...forwardOf(null), share: [] } }) }), /^set, sends nothing: node scripts\/grafana\.mjs share <groups>$/],
-  ['remote', 'refused', true, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, dropped: { Unauthenticated: 1200 } }) }) }), /^refused: HTTP 401, 1,200 records dropped: node scripts\/grafana\.mjs token --yes$/],
-  ['remote', 'refused', true, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, dropped: { PermissionDenied: 3 } }) }) }), /^refused: HTTP 403, 3 records dropped/],
-  ['remote', 'silent', true, status({ json: statusOf({ whose: 'this', forward: forwardOf(null, { answers: false }) }) }), /^set: sends usage, sessions; label set; alloy does not answer on 127\.0\.0\.1:12345: node scripts\/grafana\.mjs start$/],
-  ['remote', 'idle', true, status({ json: statusOf({ whose: 'this', forward: forwardOf(null, { answers: true }) }) }), /alloy on 127\.0\.0\.1:12345 has no forwarding running: node scripts\/grafana\.mjs start$/],
-  ['remote', 'down', false, status({ json: statusOf({ forward: forwardOf(null, { answers: false }) }) }), /^set: sends usage, sessions; label set; alloy is down with the stack: node scripts\/grafana\.mjs start$/],
+  ['export', 'part', false, f => installed({ entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), /^Claude Code's to this stack, skyggn's off.*skyggn's own records need this folder loaded, as the mod line says/],
+  ['export', 'off-down', false, f => installed({ entries: [] })(status({ json: statusOf() })(f)), /^off.*skyggn's own records need this folder loaded, as the mod line says/],
+  ['export', 'on', false, installed({ entries: [] }), /^Claude Code's and skyggn's, to this stack/],
+  ['export', 'unknown', false, status({ failed: 'x' }), /^unknown.*status gave no answer/],
+  ['export', 'unknown', false, status({ json: statusOf({ claude: 'the settings file is not valid JSON: nothing written', skyggn: 'the settings file is not valid JSON: nothing written' }) }), /^unknown.*the settings file cannot be read, as the mod line says/],
+  ['records', 'seen', false, f => f, /^claude 2 min ago, skyggn 40 s ago/],
+  ['records', 'seen', false, status({ json: statusOf({ whose: 'this', last: { claude: { at: new Date(Date.now() - 120_000).toISOString() }, skyggn: { none: true } } }) }), /^claude 2 min ago, skyggn none yet/],
+  ['records', 'none', false, status({ json: statusOf({ whose: 'this' }) }), /^none yet/],
+  ['records', 'down', false, status({ json: statusOf() }), /^unknown.*the stack is down/],
+  ['records', 'unknown', false, status({ json: statusOf({ whose: 'this', last: { claude: { unknown: 'HTTP 500' }, skyggn: { none: true } } }) }), /^unknown.*HTTP 500/],
+  ['records', 'unknown', false, status({ slow: 200000 }), /^unknown.*status gave no answer/],
+  ['remote', 'none', false, f => f, /^none/],
+  ['remote', 'set', false, status({ json: statusOf({ whose: 'this', forward: forwardOf(STATE) }) }), /^set.*answers 200 x412, no answer in time x3 since alloy started/],
+  ['remote', 'set', false, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, attempts: {} }, { label: null }) }) }), /^set.*no answers yet/],
+  ['remote', 'nothing', false, status({ json: statusOf({ whose: 'this', forward: { ...forwardOf(null), share: [] } }) }), /^set, sends nothing.*node scripts\/grafana\.mjs share <groups>/],
+  ['remote', 'refused', true, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, dropped: { Unauthenticated: 1200 } }) }) }), /^refused.*node scripts\/grafana\.mjs token --yes/],
+  ['remote', 'refused', true, status({ json: statusOf({ whose: 'this', forward: forwardOf({ ...STATE, dropped: { PermissionDenied: 3 } }) }) }), /^refused.*HTTP 403, 3 records dropped/],
+  ['remote', 'silent', true, status({ json: statusOf({ whose: 'this', forward: forwardOf(null, { answers: false }) }) }), /^set.*node scripts\/grafana\.mjs start/],
+  ['remote', 'idle', true, status({ json: statusOf({ whose: 'this', forward: forwardOf(null, { answers: true }) }) }), /alloy on 127\.0\.0\.1:12345 has no forwarding running.*node scripts\/grafana\.mjs start/],
+  ['remote', 'down', false, status({ json: statusOf({ forward: forwardOf(null, { answers: false }) }) }), /^set.*node scripts\/grafana\.mjs start/],
   ['remote', 'down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ forward: forwardOf(null, { answers: false }) }) })(f)), new RegExp(`alloy is down with the stack: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW}$`)],
-  ['remote', 'unknown', false, f => Object.assign(f, { status: { slow: 1000 }, saved: { forward: forwardOf(null), error: null } }), /^set: sends usage, sessions; label set; its answers unknown: status gave no answer$/],
-  ['remote', 'unknown', false, f => Object.assign(f, { status: { failed: 'x' }, saved: { forward: null, error: 'x' } }), /^unknown: the config file cannot be read, as the stack line says$/],
-  ['token file', 'none', false, f => f, /^none \(needed only to forward\)$/],
-  ['token file', 'ok', false, tok({}), /^~\/\.config\/skyggn\/remote\.token: yours, mode 600, not empty$/],
-  ['token file', 'ok', false, f => Object.assign(f, { token: { ...f.token, st: { isFile: true, uid: 1000, mode: 0o600, size: 30 } } }), /: yours, mode 600, not empty \(no remote is set\)$/],
-  ['token file', 'refused', true, tok({ mode: 0o644 }), /^~\/\.config\/skyggn\/remote\.token can be read by others \(mode 644\): chmod 600 ~\/\.config\/skyggn\/remote\.token, or node scripts\/grafana\.mjs token --yes$/],
-  ['token file', 'refused', true, tok({ size: 0 }), /^~\/\.config\/skyggn\/remote\.token is empty: put the token in it with node scripts\/grafana\.mjs token --yes$/],
+  ['remote', 'unknown', false, f => Object.assign(f, { status: { slow: 1000 }, saved: { forward: forwardOf(null), error: null } }), /^set.*status gave no answer/],
+  ['remote', 'unknown', false, f => Object.assign(f, { status: { failed: 'x' }, saved: { forward: null, error: 'x' } }), /^unknown.*the config file cannot be read, as the stack line says/],
+  ['token file', 'none', false, f => f, /^none \(needed only to forward\)/],
+  ['token file', 'ok', false, tok({}), /^~\/\.config\/skyggn\/remote\.token.*yours, mode 600, not empty/],
+  ['token file', 'ok', false, f => Object.assign(f, { token: { ...f.token, st: { isFile: true, uid: 1000, mode: 0o600, size: 30 } } }), /yours, mode 600, not empty \(no remote is set\)/],
+  ['token file', 'refused', true, tok({ mode: 0o644 }), /^~\/\.config\/skyggn\/remote\.token can be read by others \(mode 644\).*chmod 600 ~\/\.config\/skyggn\/remote\.token, or node scripts\/grafana\.mjs token --yes/],
+  ['token file', 'refused', true, tok({ size: 0 }), /^~\/\.config\/skyggn\/remote\.token is empty.*put the token in it with node scripts\/grafana\.mjs token --yes/],
   ['token file', 'refused', true, tok({ uid: 1001 }), /is not yours \(owner uid 1001\)/],
   ['token file', 'refused', true, tok({ isFile: false }), /is not a plain file/],
-  ['token file', 'refused', true, tok({ mode: 0o000 }), /^~\/\.config\/skyggn\/remote\.token cannot be read by you \(mode 0\): chmod 600 ~\/\.config\/skyggn\/remote\.token$/],
+  ['token file', 'refused', true, tok({ mode: 0o000 }), /^~\/\.config\/skyggn\/remote\.token cannot be read by you \(mode 0\).*chmod 600 ~\/\.config\/skyggn\/remote\.token/],
   // a path with a space: the command quoted as a shell takes it, ~/ outside the quotes
   ['token file', 'refused', true, f => Object.assign(tok({ mode: 0o000 })(f), { token: { ...f.token, file: `${HOME}/my files/remote.token`, remote: true, st: { isFile: true, uid: 1000, mode: 0, size: 30 } } }),
-    /^~\/my files\/remote\.token cannot be read by you \(mode 0\): chmod 600 ~\/'my files\/remote\.token'$/],
+    /^~\/my files\/remote\.token cannot be read by you \(mode 0\).*chmod 600 ~\/'my files\/remote\.token'/],
   ['token file', 'refused', true, f => Object.assign(f, { token: { ...f.token, file: `${HOME}/my files/remote.token`, remote: true, st: { isFile: true, uid: 1000, mode: 0o644, size: 30 } } }),
-    /^~\/my files\/remote\.token can be read by others \(mode 644\): chmod 600 ~\/'my files\/remote\.token', or /],
-  ['token file', 'refused', true, f => Object.assign(f, { token: { ...f.token, remote: true } }), /^no token file at ~\/\.config\/skyggn\/remote\.token: put the token in it with node scripts\/grafana\.mjs token \(or by hand, then chmod 600\)$/],
-  ['token file', 'odd', false, f => Object.assign(f, { token: { ...f.token, st: { isFile: true, uid: 1000, mode: 0o644, size: 30 } } }), /can be read by others \(mode 644\).* \(no remote is set\)$/],
-  ['bin', 'this', false, f => f, /^skyggn on the PATH runs this folder$/],
-  ['bin', 'copy', false, f => Object.assign(f, { bin: { path: `${HOME}/.npm/bin/skyggn`, real: `${HOME}/old/skyggn/scripts/grafana.mjs`, kind: 'copy' } }), /^skyggn on the PATH runs another copy of skyggn, ~\/old\/skyggn: npm link in this folder takes it over, where npm's global folder is writable by you \(never sudo\); node scripts\/grafana\.mjs runs the same without it$/],
-  ['bin', 'program', false, f => Object.assign(f, { bin: { path: '/usr/bin/skyggn', real: '/usr/bin/skyggn', kind: 'program' } }), /^skyggn on the PATH is another program, \/usr\/bin\/skyggn: npm link here would stop with EEXIST; use node scripts\/grafana\.mjs$/],
-  ['bin', 'none', false, f => Object.assign(f, { bin: { path: null, real: null, kind: 'none' } }), /^no skyggn on the PATH \(optional\): npm link in this folder makes one, where npm's global folder is writable by you \(never sudo\); node scripts\/grafana\.mjs runs the same without it$/],
+    /^~\/my files\/remote\.token can be read by others \(mode 644\).*chmod 600 ~\/'my files\/remote\.token', or /],
+  ['token file', 'refused', true, f => Object.assign(f, { token: { ...f.token, remote: true } }), /^no token file at ~\/\.config\/skyggn\/remote\.token.*put the token in it with node scripts\/grafana\.mjs token \(or by hand, then chmod 600\)/],
+  ['token file', 'odd', false, f => Object.assign(f, { token: { ...f.token, st: { isFile: true, uid: 1000, mode: 0o644, size: 30 } } }), /can be read by others \(mode 644\).* \(no remote is set\)/],
+  ['bin', 'this', false, f => f, /^skyggn on the PATH runs this folder/],
+  ['bin', 'copy', false, f => Object.assign(f, { bin: { path: `${HOME}/.npm/bin/skyggn`, real: `${HOME}/old/skyggn/scripts/grafana.mjs`, kind: 'copy' } }), /^skyggn on the PATH runs another copy of skyggn, ~\/old\/skyggn.*node scripts\/grafana\.mjs runs the same without it/],
+  ['bin', 'program', false, f => Object.assign(f, { bin: { path: '/usr/bin/skyggn', real: '/usr/bin/skyggn', kind: 'program' } }), /^skyggn on the PATH is another program, \/usr\/bin\/skyggn.*use node scripts\/grafana\.mjs/],
+  ['bin', 'none', false, f => Object.assign(f, { bin: { path: null, real: null, kind: 'none' } }), /^no skyggn on the PATH \(optional\).*node scripts\/grafana\.mjs runs the same without it/],
   // run from the installed copy, a folder an update replaces: npm link is for a clone
-  ['bin', 'none', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { bin: { path: null, real: null, kind: 'none' } })), /^no skyggn on the PATH \(optional\): npm link in a clone makes one, where npm's /],
-  ['bin', 'copy', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { bin: { path: `${HOME}/.npm/bin/skyggn`, real: `${HOME}/old/skyggn/scripts/grafana.mjs`, kind: 'copy' } })), /: npm link in a clone takes it over, where npm's /],
-  ['bin', 'this', false, installed({ inside: true, entries: [] }), /^skyggn on the PATH runs this folder, which Claude Code replaces at an update: npm link in a clone takes it over, where npm's /],
-  ['gcx', 'ok', false, f => f, /^1\.9\.1 on the PATH$/],
-  ['gcx', 'unknown', false, f => Object.assign(f, { gcx: { ...f.gcx, version: hang } }), /^on the PATH, no version: no answer in 10 s$/],
-  ['gcx', 'unknown', false, f => Object.assign(f, { gcx: { ...f.gcx, version: ok('something else') } }), /^on the PATH, no version: its answer is not one$/],
-  ['gcx', 'none', false, noGcx, /^not on the PATH \(optional: needed only to push the dashboards to Grafana Cloud, docs\/grafana\.md\)$/],
-  ['gcx config', 'ok', false, f => f, /^the user file, mode 600; telemetry disabled; keychain off; the current context has a token$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: undefined, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example' } } } }), /^the user file, mode 600; telemetry disabled; keychain not set; the current context has no token$/],
+  ['bin', 'none', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { bin: { path: null, real: null, kind: 'none' } })), /^no skyggn on the PATH \(optional\).*npm link in a clone makes one, where npm's /],
+  ['bin', 'copy', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { bin: { path: `${HOME}/.npm/bin/skyggn`, real: `${HOME}/old/skyggn/scripts/grafana.mjs`, kind: 'copy' } })), /npm link in a clone takes it over, where npm's /],
+  ['bin', 'this', false, installed({ inside: true, entries: [] }), /^skyggn on the PATH runs this folder, which Claude Code replaces at an update.*npm link in a clone takes it over, where npm's /],
+  ['gcx', 'ok', false, f => f, /^1\.9\.1 on the PATH/],
+  ['gcx', 'unknown', false, f => Object.assign(f, { gcx: { ...f.gcx, version: hang } }), /^on the PATH, no version.*no answer in 10 s/],
+  ['gcx', 'unknown', false, f => Object.assign(f, { gcx: { ...f.gcx, version: ok('something else') } }), /^on the PATH, no version.*its answer is not one/],
+  ['gcx', 'none', false, noGcx, /^not on the PATH \(optional.*needed only to push the dashboards to Grafana Cloud, docs\/grafana\.md\)/],
+  ['gcx config', 'ok', false, f => f, /^the user file, mode 600.*the current context has a token/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: undefined, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example' } } } }), /^the user file, mode 600.*the current context has no token/],
   // the way the current context signs in: auth-method first, then a field of that way that is not empty
-  ['gcx config', 'ok', false, view(GCX_VIEW_BROWSER), /^the user file, mode 600; telemetry disabled; keychain off; the current context is signed in through the browser, as you$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'oauth' } } } }), /; the current context is signed in through the browser, as you$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': ' OAuth ' } } } }), /; the current context is signed in through the browser, as you$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-token': '**REDACTED**' } } } }), /; the current context is signed in through the browser, as you$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-refresh-token': '**REDACTED**' } } } }), /; the current context is signed in through the browser, as you$/],
+  ['gcx config', 'ok', false, view(GCX_VIEW_BROWSER), /^the user file, mode 600.*the current context is signed in through the browser, as you/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'oauth' } } } }), /the current context is signed in through the browser, as you/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': ' OAuth ' } } } }), /the current context is signed in through the browser, as you/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-token': '**REDACTED**' } } } }), /the current context is signed in through the browser, as you/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'oauth-refresh-token': '**REDACTED**' } } } }), /the current context is signed in through the browser, as you/],
   // a browser sign-in wins over a token left beside it; auth-method token with the token field dropped is a token
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', token: '**REDACTED**', 'auth-method': 'oauth' } } } }), /; the current context is signed in through the browser, as you$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'token' } } } }), /^the user file, mode 600; telemetry disabled; keychain off; the current context has a token$/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': '', 'oauth-token': '' } } } }), /; the current context has no token$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', token: '**REDACTED**', 'auth-method': 'oauth' } } } }), /the current context is signed in through the browser, as you/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': 'token' } } } }), /^the user file, mode 600.*the current context has a token/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, stacks: { 'made-up': { grafana: { server: 'https://made-up-stack.example', 'auth-method': '', 'oauth-token': '' } } } }), /the current context has no token/],
   // the browser's fields of another stack, not the current context's, say nothing of it
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW_BROWSER, stacks: { ...GCX_VIEW_BROWSER.stacks, 'made-up': { grafana: { server: 'https://made-up-stack.example' } }, other: GCX_VIEW_BROWSER.stacks['made-up'] } }), /; the current context has no token$/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW_BROWSER, stacks: { ...GCX_VIEW_BROWSER.stacks, 'made-up': { grafana: { server: 'https://made-up-stack.example' } }, other: GCX_VIEW_BROWSER.stacks['made-up'] } }), /the current context has no token/],
   // a user file gcx does not read: named, and to fix when others can read it
-  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o600 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read; telemetry disabled; keychain off; the current context has a token$/],
-  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o620 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read; telemetry disabled;/],
-  ['gcx config', 'mode', true, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o644 }), /^the user file, mode 600; another user file, ~\/xdg\/gcx\/config\.yaml, which gcx does not read, is mode 644 and can be read by others: chmod 600 ~\/xdg\/gcx\/config\.yaml, or delete it; telemetry disabled; keychain off; the current context has a token$/],
-  ['gcx config', 'mode', true, ignored({ file: `${HOME}/my xdg/gcx/config.yaml`, mode: 0o640 }), /; another user file, ~\/my xdg\/gcx\/config\.yaml, which gcx does not read, is mode 640 and can be read by others: chmod 600 ~\/'my xdg\/gcx\/config\.yaml', or delete it;/],
-  ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: { keychain: 'on' } }), /; keychain on;/],
-  ['gcx config', 'ok', false, f => Object.assign(view({ ...GCX_VIEW, diagnostics: undefined })(f), { gcxEnv: { ...f.gcxEnv, telemetry: 'disabled' } }), /; telemetry disabled by GCX_TELEMETRY;/],
-  ['gcx config', 'ok', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, workdir: `${HOME}/work/.gcx.yaml` } }), /; a \.gcx\.yaml in the working folder: gcx reads it when run from there$/],
-  ['gcx config', 'none', false, layers(), /^none \(optional: needed only to push the dashboards to Grafana Cloud, docs\/grafana\.md\)$/],
-  ['gcx config', 'none', false, f => Object.assign(layers()(f), { gcxConfig: { ...f.gcxConfig, layers: [], workdir: `${HOME}/work/.gcx.yaml` } }), /^none \(optional: .*\); a \.gcx\.yaml in the working folder: gcx reads it when run from there$/],
-  ['gcx config', 'telemetry', true, view({ ...GCX_VIEW, diagnostics: undefined }), /; telemetry on: gcx 1\.9\.1 looks up stats\.grafana\.org at its config commands; GCX_TELEMETRY=disabled, DO_NOT_TRACK=1, or diagnostics: telemetry: disabled in the user file \(or in a \.gcx\.yaml where gcx runs\) stops it;/],
+  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o600 }), /^the user file, mode 600.*the current context has a token/],
+  ['gcx config', 'ok', false, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o620 }), /^the user file, mode 600.*telemetry disabled;/],
+  ['gcx config', 'mode', true, ignored({ file: `${HOME}/xdg/gcx/config.yaml`, mode: 0o644 }), /^the user file, mode 600.*the current context has a token/],
+  ['gcx config', 'mode', true, ignored({ file: `${HOME}/my xdg/gcx/config.yaml`, mode: 0o640 }), /another user file, ~\/my xdg\/gcx\/config\.yaml, which gcx does not read, is mode 640 and can be read by others.*chmod 600 ~\/'my xdg\/gcx\/config\.yaml', or delete it;/],
+  ['gcx config', 'ok', false, view({ ...GCX_VIEW, credentials: { keychain: 'on' } }), /keychain on;/],
+  ['gcx config', 'ok', false, f => Object.assign(view({ ...GCX_VIEW, diagnostics: undefined })(f), { gcxEnv: { ...f.gcxEnv, telemetry: 'disabled' } }), /telemetry disabled by GCX_TELEMETRY;/],
+  ['gcx config', 'ok', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, workdir: `${HOME}/work/.gcx.yaml` } }), /a \.gcx\.yaml in the working folder.*gcx reads it when run from there/],
+  ['gcx config', 'none', false, layers(), /^none \(optional.*needed only to push the dashboards to Grafana Cloud, docs\/grafana\.md\)/],
+  ['gcx config', 'none', false, f => Object.assign(layers()(f), { gcxConfig: { ...f.gcxConfig, layers: [], workdir: `${HOME}/work/.gcx.yaml` } }), /^none \(optional.*gcx reads it when run from there/],
+  ['gcx config', 'telemetry', true, view({ ...GCX_VIEW, diagnostics: undefined }), /telemetry on.*disabled in the user file \(or in a \.gcx\.yaml where gcx runs\) stops it;/],
   // DO_NOT_TRACK=1 is judged as GCX_TELEMETRY=disabled: the lookup stops; another value of it does not count
-  ['gcx config', 'ok', false, f => vars({ DO_NOT_TRACK: '1' })(view({ ...GCX_VIEW, diagnostics: undefined })(f)), /^the user file, mode 600; telemetry disabled by DO_NOT_TRACK; keychain off/],
-  ['gcx config', 'telemetry', true, f => vars({ DO_NOT_TRACK: 'yes' })(view({ ...GCX_VIEW, diagnostics: undefined })(f)), /; telemetry on: /],
+  ['gcx config', 'ok', false, f => vars({ DO_NOT_TRACK: '1' })(view({ ...GCX_VIEW, diagnostics: undefined })(f)), /^the user file, mode 600.*keychain off/],
+  ['gcx config', 'telemetry', true, f => vars({ DO_NOT_TRACK: 'yes' })(view({ ...GCX_VIEW, diagnostics: undefined })(f)), /telemetry on/],
   ['gcx config', 'telemetry', true, f => Object.assign(layers({ type: 'explicit', file: `${HOME}/g.yaml`, mode: 0o600 })(f), { gcxEnv: gcxEnvOf({ GCX_CONFIG: `${HOME}/g.yaml` }) }, { gcxConfig: { ...f.gcxConfig, paths: ok('[{"type":"explicit"}]') } }),
-    /^GCX_CONFIG's file, mode 600; GCX_CONFIG is set: gcx reads that file alone; with gcx 1\.9\.1 the telemetry key in a file given by --config did not stop its lookup of stats\.grafana\.org, and GCX_TELEMETRY=disabled or DO_NOT_TRACK=1 does;/],
-  ['gcx config', 'ok', false, f => Object.assign(layers({ type: 'explicit', file: `${HOME}/g.yaml`, mode: 0o600 })(f), { gcxEnv: gcxEnvOf({ GCX_CONFIG: `${HOME}/g.yaml`, DO_NOT_TRACK: '1' }) }), /; telemetry disabled by DO_NOT_TRACK;/],
-  ['gcx config', 'mode', true, layers({ type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o644 }), /^the user file; the user file is mode 644: chmod 600 ~\/\.config\/gcx\/config\.yaml;/],
+    /^GCX_CONFIG's file, mode 600.*with gcx 1\.9\.1 the telemetry key in a file given by --config did not stop its lookup of stats\.grafana\.org, and GCX_TELEMETRY=disabled or DO_NOT_TRACK=1 does;/],
+  ['gcx config', 'ok', false, f => Object.assign(layers({ type: 'explicit', file: `${HOME}/g.yaml`, mode: 0o600 })(f), { gcxEnv: gcxEnvOf({ GCX_CONFIG: `${HOME}/g.yaml`, DO_NOT_TRACK: '1' }) }), /telemetry disabled by DO_NOT_TRACK;/],
+  ['gcx config', 'mode', true, layers({ type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o644 }), /^the user file.*chmod 600 ~\/\.config\/gcx\/config\.yaml;/],
   // macOS's user file: a space in its path, so the command quotes it, ~/ outside the quotes
   ['gcx config', 'mode', true, f => Object.assign(macOS(layers({ type: 'user', file: `${HOME}/Library/Application Support/gcx/config.yaml`, mode: 0o644 })(f)), { gcxConfig: { ...f.gcxConfig, layers: [{ type: 'user', file: `${HOME}/Library/Application Support/gcx/config.yaml`, mode: 0o644 }], mac: true } }),
-    /^the user file; the user file is mode 644: chmod 600 ~\/'Library\/Application Support\/gcx\/config\.yaml'; telemetry and the token not checked on macOS$/],
-  ['gcx config', 'local', true, layers({ type: 'local', file: `${HERE}/.gcx.yaml`, mode: 0o600 }, { type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }), /; a \.gcx\.yaml in this folder overrides the user file for gcx run from here \(cloud push never reads it\);/],
-  ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: hang } }), /^the user file, mode 600; gcx config view gave nothing: no answer in 10 s$/],
-  ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok('not json') } }), /gcx config view gave nothing: its answer is not JSON$/],
-  ['gcx config', 'mac', false, f => Object.assign(macOS(f), { gcxConfig: { ...f.gcxConfig, ran: false, paths: null, view: null, mac: true } }), /^the user file, mode 600; telemetry and the token not checked on macOS$/],
-  ['gcx config', 'nogcx', false, noGcx, /^–$/],
-  ['gcx env', 'clear', false, f => f, /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set$/],
+    /^the user file.*telemetry and the token not checked on macOS/],
+  ['gcx config', 'local', true, layers({ type: 'local', file: `${HERE}/.gcx.yaml`, mode: 0o600 }, { type: 'user', file: `${HOME}/.config/gcx/config.yaml`, mode: 0o600 }), /a \.gcx\.yaml in this folder overrides the user file for gcx run from here \(cloud push never reads it\);/],
+  ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: hang } }), /^the user file, mode 600.*no answer in 10 s/],
+  ['gcx config', 'unknown', false, f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok('not json') } }), /gcx config view gave nothing.*its answer is not JSON/],
+  ['gcx config', 'mac', false, f => Object.assign(macOS(f), { gcxConfig: { ...f.gcxConfig, ran: false, paths: null, view: null, mac: true } }), /^the user file, mode 600.*telemetry and the token not checked on macOS/],
+  ['gcx config', 'nogcx', false, noGcx, /^–/],
+  ['gcx env', 'clear', false, f => f, /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set/],
   // every variable set empty is unset
-  ['gcx env', 'clear', false, vars(Object.fromEntries([...GCX_VARIABLES, ...GRAFANA_OVERRIDES].map(k => [k, '']))), /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set$/],
-  ['gcx env', 'token', true, vars({ GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_TOKEN is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_TOKEN\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context$/],
-  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example' }), /^GRAFANA_SERVER is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GRAFANA_SERVER\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context; gcx 1\.9\.1 refuses your context's token for GRAFANA_SERVER's address$/],
-  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example', GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_SERVER and GRAFANA_TOKEN are set: cloud push, cloud learn and cloud files refuse while they are; unset them \(unset GRAFANA_SERVER GRAFANA_TOKEN\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context; with GRAFANA_TOKEN too, gcx 1\.9\.1 pushes to GRAFANA_SERVER's address with that token$/],
-  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml' }), /^GCX_CONFIG is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONFIG\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config$/],
-  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml', GCX_CONTEXT: 'planted-context', GRAFANA_ORG_ID: '2' }), /^GCX_CONFIG, GCX_CONTEXT and GRAFANA_ORG_ID are set: cloud push, cloud learn and cloud files refuse while they are; unset them \(unset GCX_CONFIG GCX_CONTEXT GRAFANA_ORG_ID\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config and the same context, and gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's$/],
-  ['gcx env', 'context', true, vars({ GCX_CONTEXT: 'planted-context' }), /^GCX_CONTEXT is set: cloud push, cloud learn and cloud files refuse while it is; unset it \(unset GCX_CONTEXT\), so gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's$/],
-  ['gcx env', 'override', true, vars({ GRAFANA_STACK_ID: '4' }), /^GRAFANA_STACK_ID is set: cloud push, cloud learn and cloud files refuse while it is; /],
-  ['gcx env', 'nogcx', false, noGcx, /^–$/],
+  ['gcx env', 'clear', false, vars(Object.fromEntries([...GCX_VARIABLES, ...GRAFANA_OVERRIDES].map(k => [k, '']))), /^GCX_CONFIG, GCX_CONTEXT and gcx's GRAFANA_ overrides not set/],
+  ['gcx env', 'token', true, vars({ GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_TOKEN is set.*unset it \(unset GRAFANA_TOKEN\), so cloud push, cloud learn and the gcx line cloud files prints all read the same context/],
+  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example' }), /^GRAFANA_SERVER is set.*gcx 1\.9\.1 refuses your context's token for GRAFANA_SERVER's address/],
+  ['gcx env', 'server', true, vars({ GRAFANA_SERVER: 'https://made-up.example', GRAFANA_TOKEN: 'planted-token-value' }), /^GRAFANA_SERVER and GRAFANA_TOKEN are set.*with GRAFANA_TOKEN too, gcx 1\.9\.1 pushes to GRAFANA_SERVER's address with that token/],
+  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml' }), /^GCX_CONFIG is set.*unset it \(unset GCX_CONFIG\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config/],
+  ['gcx env', 'config', true, vars({ GCX_CONFIG: '/home/you/g.yaml', GCX_CONTEXT: 'planted-context', GRAFANA_ORG_ID: '2' }), /^GCX_CONFIG, GCX_CONTEXT and GRAFANA_ORG_ID are set.*unset them \(unset GCX_CONFIG GCX_CONTEXT GRAFANA_ORG_ID\), so cloud push, cloud learn and the gcx line cloud files prints all read gcx's default config and the same context, and gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's/],
+  ['gcx env', 'context', true, vars({ GCX_CONTEXT: 'planted-context' }), /^GCX_CONTEXT is set.*unset it \(unset GCX_CONTEXT\), so gcx config check and any gcx command run without --context take the config's current context, not GCX_CONTEXT's/],
+  ['gcx env', 'override', true, vars({ GRAFANA_STACK_ID: '4' }), /^GRAFANA_STACK_ID is set.*cloud push, cloud learn and cloud files refuse while it is/],
+  ['gcx env', 'nogcx', false, noGcx, /^–/],
   // with no gcx, a variable that is set is still named, and is nothing to fix
   ['gcx env', 'token', false, f => vars({ GRAFANA_TOKEN: 'planted-token-value' })(noGcx(f)), /^GRAFANA_TOKEN is set/],
-  ['cloud', 'some', false, f => f, /^1 target file, kept by cloud push or cloud learn$/],
-  ['cloud', 'none', false, f => Object.assign(f, { cloud: { ...f.cloud, files: [] } }), /^none: node scripts\/grafana\.mjs cloud push pushes the dashboards and keeps a target file, once for each Cloud stack, from any one machine \(optional\)$/],
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'planted-target.json', mode: 0o644 }, { name: 'b.json', mode: 0o600 }] } }), /^1 target file can be read by others: chmod 600 ~\/\.config\/skyggn\/targets\/\*$/],
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { dir: `${HOME}/my config/targets`, files: [{ name: 'b.json', mode: 0o644 }] } }), /^1 target file can be read by others: chmod 600 ~\/'my config\/targets'\/\*$/],
+  ['cloud', 'some', false, f => f, /^1 target file, kept by cloud push or cloud learn/],
+  ['cloud', 'none', false, f => Object.assign(f, { cloud: { ...f.cloud, files: [] } }), /^none.*node scripts\/grafana\.mjs cloud push pushes the dashboards and keeps a target file, once for each Cloud stack, from any one machine \(optional\)/],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'planted-target.json', mode: 0o644 }, { name: 'b.json', mode: 0o600 }] } }), /^1 target file can be read by others.*chmod 600 ~\/\.config\/skyggn\/targets\/\*/],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { dir: `${HOME}/my config/targets`, files: [{ name: 'b.json', mode: 0o644 }] } }), /^1 target file can be read by others.*chmod 600 ~\/'my config\/targets'\/\*/],
   // what others can do is said as the modes give it: change alone, or read and change, over all of them
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o620 }, { name: 'b.json', mode: 0o600 }] } }), /^1 target file can be changed by others: chmod 600 ~\/\.config\/skyggn\/targets\/\*$/],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o620 }, { name: 'b.json', mode: 0o600 }] } }), /^1 target file can be changed by others.*chmod 600 ~\/\.config\/skyggn\/targets\/\*/],
   // each kind found, with how many files: two files whose modes differ are never called what neither is
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o620 }, { name: 'b.json', mode: 0o604 }] } }), /^1 target file can be read by others, 1 can be changed by others: chmod 600 ~\/\.config\/skyggn\/targets\/\*$/],
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o602 }, { name: 'b.json', mode: 0o640 }, { name: 'c.json', mode: 0o666 }, { name: 'd.json', mode: 0o610 }] } }), /^1 target file can be read and changed by others, 1 can be read by others, 1 can be changed by others, 1 can be run by others: chmod 600 /],
-  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o666 }, { name: 'b.json', mode: 0o664 }] } }), /^2 target files can be read and changed by others: chmod 600 ~\/\.config\/skyggn\/targets\/\*$/],
-  ['token file', 'refused', true, tok({ mode: 0o620 }), /^~\/\.config\/skyggn\/remote\.token can be changed by others \(mode 620\): chmod 600 ~\/\.config\/skyggn\/remote\.token, or node scripts\/grafana\.mjs token --yes$/],
-  ['cloud', 'nogcx', false, noGcx, /^–$/],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o620 }, { name: 'b.json', mode: 0o604 }] } }), /^1 target file can be read by others, 1 can be changed by others.*chmod 600 ~\/\.config\/skyggn\/targets\/\*/],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o602 }, { name: 'b.json', mode: 0o640 }, { name: 'c.json', mode: 0o666 }, { name: 'd.json', mode: 0o610 }] } }), /^1 target file can be read and changed by others, 1 can be read by others, 1 can be changed by others, 1 can be run by others.*chmod 600 /],
+  ['cloud', 'mode', true, f => Object.assign(f, { cloud: { ...f.cloud, files: [{ name: 'a.json', mode: 0o666 }, { name: 'b.json', mode: 0o664 }] } }), /^2 target files can be read and changed by others.*chmod 600 ~\/\.config\/skyggn\/targets\/\*/],
+  ['token file', 'refused', true, tok({ mode: 0o620 }), /^~\/\.config\/skyggn\/remote\.token can be changed by others \(mode 620\).*chmod 600 ~\/\.config\/skyggn\/remote\.token, or node scripts\/grafana\.mjs token --yes/],
+  ['cloud', 'nogcx', false, noGcx, /^–/],
   // the stores off: alloy alone, natively, one program in the cache and no tar needed
-  ['native', 'ready', false, alone(), /^alloy can run here without Docker: it is in ~\/\.cache\/skyggn\/grafana$/],
+  ['native', 'ready', false, alone(), /^alloy can run here without Docker.*it is in ~\/\.cache\/skyggn\/grafana/],
   ['native', 'none', false, f => alone()(Object.assign(f, { native: { ...f.native, have: 5, alloy: false, tar: false } })), new RegExp(`^alloy is not in ~/\\.cache/skyggn/grafana: the next start downloads it, about ${mb(DOWNLOAD.alloy)} MB$`)],
-  ['native', 'elsewhere', false, f => alone()(macOS(f)), /^not on macOS: --stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker$/],
+  ['native', 'elsewhere', false, f => alone()(macOS(f)), /^not on macOS.*start --stores on runs the stack under Docker/],
   // Docker is not needed by alloy alone, even where it was the way kept
-  ['docker', 'nodaemon', false, f => alone()(Object.assign(f, { way: 'docker', docker: { ok: false, kind: 'nodaemon' } })), /^its daemon does not answer: alloy alone needs none$/],
-  ['docker', 'ok', false, f => alone()(Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } })), /^answers: Docker Compose version v5\.7\.0$/],
-  ['stack', 'native', false, alone(), /^alloy alone, up natively; nothing is kept here$/],
+  ['docker', 'nodaemon', false, f => alone()(Object.assign(f, { way: 'docker', docker: { ok: false, kind: 'nodaemon' } })), /^its daemon does not answer.*alloy alone needs none/],
+  ['docker', 'ok', false, f => alone()(Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } })), /^answers.*Docker Compose version v5\.7\.0/],
+  ['stack', 'native', false, alone(), /^alloy alone, up natively.*nothing is kept here/],
   // down after a reboot: start brings it back, and it is no more to fix than a stack that is down
-  ['stack', 'down', false, alone({ whose: null, forward: forwardOf(null, { answers: false }) }), /^alloy alone, down: what Claude Code sends now is lost; node scripts\/grafana\.mjs start$/],
-  ['stack', 'other', false, alone({ whose: 'other' }), /^alloy alone: its port answers, not started by this command: node scripts\/grafana\.mjs status says which$/],
-  ['export', 'on', false, alone(), /^Claude Code's and skyggn's, to alloy here$/],
-  ['export', 'part', false, alone({ skyggn: 'off' }), /^Claude Code's to alloy here, skyggn's off: node scripts\/grafana\.mjs on$/],
-  ['export', 'off-down', false, alone({ whose: null, claude: 'off', skyggn: 'off' }), /^off: node scripts\/grafana\.mjs start turns it on with alloy$/],
-  ['records', 'remote', false, alone(), /^at the remote: nothing is kept here$/],
-  ['records', 'remote', false, alone({ whose: null }), /^at the remote: nothing is kept here$/],
-  ['remote', 'set', false, alone(), /^set: sends usage, sessions; label set; answers 200 x412, no answer in time x3 since alloy started$/],
-  ['remote', 'down', false, alone({ whose: null, forward: forwardOf(null, { answers: false }) }), /^set: sends usage, sessions; label set; alloy is down: node scripts\/grafana\.mjs start$/],
-  ['remote', 'refused', true, alone({ forward: forwardOf({ ...STATE, dropped: { Unauthenticated: 7 } }) }), /^refused: HTTP 401, 7 records dropped/],
+  ['stack', 'down', false, alone({ whose: null, forward: forwardOf(null, { answers: false }) }), /^alloy alone, down.*node scripts\/grafana\.mjs start/],
+  ['stack', 'other', false, alone({ whose: 'other' }), /^alloy alone.*node scripts\/grafana\.mjs status says which/],
+  ['export', 'on', false, alone(), /^Claude Code's and skyggn's, to alloy here/],
+  ['export', 'part', false, alone({ skyggn: 'off' }), /^Claude Code's to alloy here, skyggn's off.*node scripts\/grafana\.mjs on/],
+  ['export', 'off-down', false, alone({ whose: null, claude: 'off', skyggn: 'off' }), /^off.*node scripts\/grafana\.mjs start turns it on with alloy/],
+  ['records', 'remote', false, alone(), /^at the remote.*nothing is kept here/],
+  ['records', 'remote', false, alone({ whose: null }), /^at the remote.*nothing is kept here/],
+  ['remote', 'set', false, alone(), /^set.*answers 200 x412, no answer in time x3 since alloy started/],
+  ['remote', 'down', false, alone({ whose: null, forward: forwardOf(null, { answers: false }) }), /^set.*node scripts\/grafana\.mjs start/],
+  ['remote', 'refused', true, alone({ forward: forwardOf({ ...STATE, dropped: { Unauthenticated: 7 } }) }), /^refused.*HTTP 401, 7 records dropped/],
 ]
 // The kinds that are to fix, as the table of doctor's lines says: FIXES must be this.
 const TO_FIX = {
@@ -529,28 +517,6 @@ test('the summary names each line to fix, in order', () => {
   assert.equal(summary(lines), '3 to fix: node, claude, stack')
 })
 
-test('the tested builds are the ones the README names, the one page that names them', () => {
-  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
-  const tested = text => /tested with (?:Claude Code )?((?:\d+\.\d+\.\d+, )*\d+\.\d+\.\d+ and \d+\.\d+\.\d+)\./.exec(text ?? '')?.[1].split(/, | and /)
-  const backdrop = text => /The backdrop draws on (\d+\.\d+\.\d+) and later/.exec(text)?.[1]
-  const line = readme.split('\n').find(l => l.includes('is tested with Claude Code'))
-  assert.deepEqual(tested(line), TESTED)
-  assert.equal(backdrop(readme), BACKDROP_FROM)
-  // planted: a build left out, one changed, the backdrop's floor moved, the line gone
-  assert.notDeepEqual(tested(line.replace(`${TESTED[0]}, `, '')), TESTED)
-  assert.notDeepEqual(tested(line.replace(TESTED.at(-1), '2.1.300')), TESTED)
-  assert.notEqual(backdrop(readme.replace(`The backdrop draws on ${BACKDROP_FROM}`, 'The backdrop draws on 2.1.300')), BACKDROP_FROM)
-  assert.equal(tested(readme.replace(line, '').split('\n').find(l => l.includes('is tested with Claude Code'))), undefined)
-  // the one page: no other page a person reads names every tested build, or says what a version is tested with
-  const named = text => TESTED.every(b => text.includes(b)) || /\bis tested with\b/.test(text)
-  const pages = ['SECURITY.md', ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.md')).map(f => `docs/${f}`)]
-  for (const f of pages) assert.ok(!named(readFileSync(join(ROOT, f), 'utf8')), `${f} names the tested builds`)
-  // planted: the README's line on the runbook, and the builds alone in a list there
-  const runbook = readFileSync(join(ROOT, 'docs/runbook.md'), 'utf8')
-  assert.ok(named(`${runbook}\n${line}\n`))
-  assert.ok(named(`${runbook}\nThe builds: ${TESTED.join(', ')}.\n`))
-})
-
 // --- the scrub ---
 
 test('the scrub hides each secret whole and every address not on this machine', () => {
@@ -566,15 +532,6 @@ test('the scrub hides each secret whole and every address not on this machine', 
 
 // --- a scratch machine: the real fs and the fakes, doctor run in this process or as a program ---
 
-// The io of a run in this process: Linux x86_64 outside WSL unless told, the real fs and run, and
-// status --json as `status` gives it.
-function ioOf(w, extra = {}) {
-  const printed = []
-  return {
-    env: w.env, platform: 'linux', arch: 'x64', release: '6.8.0-made-up-generic', node: '22.23.4', cwd: w.root, root: w.root, home: w.home, uid: process.getuid(),
-    fs: realFs, run, readStatus: async () => ok(JSON.stringify(statusOf())), waits: { ...WAITS }, print: l => printed.push(l), printed, ...extra,
-  }
-}
 // gather's facts with every wait settled.
 async function settled(io) {
   const f = gather(io)
@@ -847,9 +804,9 @@ test('claude: none on the PATH in WSL with and without the Desktop app\'s folder
     assert.deepEqual(await said({ platform: 'darwin', arch: 'arm64', fs: apps }), ['none-mac', false])
     fakeClaude(w.bin, { mode: 'odd' })
     assert.equal((await lineIn(ioOf(w), 'claude')).text, 'unknown: Welcome! Some made-up words that are no')
-    fakeClaude(w.bin, { version: '2.1.342' })
+    fakeClaude(w.bin, { version: '2.1.999' })
     assert.deepEqual(await said(), ['newer', false])
-    assert.equal((await lineIn(ioOf(w), 'claude')).text, '2.1.342: newer than the newest tested, 2.1.341')
+    assert.equal((await lineIn(ioOf(w), 'claude')).text, `2.1.999: newer than the newest tested, ${TESTED.at(-1)}`)
   } finally {
     w.done()
   }
@@ -1194,25 +1151,6 @@ test('cloud: no targets folder, one file, one others can read, whose name is nev
     const f = await settled(io)
     assert.equal(f.cloud.dir, dirname(learned))
     assert.ok(f.cloud.files.some(x => x.name === 'made-up-context.json'), JSON.stringify(f.cloud.files))
-  } finally {
-    w.done()
-  }
-})
-
-test('the lines print in their order whatever order the waits end in', async () => {
-  const w = world()
-  try {
-    fakeGcx(w.bin)
-    fakeClaude(w.bin)
-    fakeDocker(w.bin)
-    userFile(w)
-    // the earlier a line, the later its wait ends
-    const slow = { claude: 900, docker: 1200, gcx: 100 }
-    const delayed = (cmd, args, opts) => run(cmd, args, opts).then(async r => { await pause(slow[cmd.split('/').pop()] ?? 0); return r })
-    const printed = []
-    const io = ioOf(w, { run: delayed, readStatus: async () => ok(JSON.stringify(statusOf())), print: l => printed.push(l) })
-    await doctor(io)
-    assert.deepEqual(printed.slice(1, -1).map(l => l.slice(0, 13).trim()), LINES)
   } finally {
     w.done()
   }

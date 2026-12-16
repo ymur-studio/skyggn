@@ -1,10 +1,10 @@
 # CI on GitHub's hosted Ubuntu runner. Each job installs what a run needs, then runs scripts/ci.sh with
 # the same part and settings scripts/ci-builds.sh hands it on a person's machine: the commit part once,
-# and the build part on each tested Claude Code build. The commit job also sets SKYGGN_CI_SPEC_FILES for
-# its runner. No job runs a test of its own.
+# the build part on each tested Claude Code build, and the slow part once. The commit job also sets
+# SKYGGN_CI_SPEC_FILES for its runner. No job runs a test of its own.
 # Each action is pinned by its commit, with its tag beside it. A new push stops the run of the commit it
 # replaces on the same branch or tag; a run started by hand and a push's run never stop each other.
-# scripts/specs/ci-builds.spec.mjs holds this file to the driver.
+# scripts/specs/ci-workflow.spec.mjs holds this file to the driver, and every workflow file to its rules.
 name: ci
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude: ['2.1.318', '2.1.335', '2.1.337', '2.1.341']
+        claude: ['2.1.318', '2.1.337', '2.1.341', '2.1.346']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -114,6 +114,45 @@ jobs:
         if: always()
         with:
           name: ci-${{ matrix.claude }}
+          path: .ci
+          include-hidden-files: true
+          retention-days: 14
+
+  # Started by hand alone, as the build job is: a run by hand starts every job, the commit job, the four
+  # builds and this one. The slower specs wait on clocks and signals; the slow part runs them one file at
+  # a time by its own setting, so the job sets none.
+  slow:
+    name: the slower specs
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: the packages in package-lock.json
+        run: npm ci
+      - name: tmux and the DejaVu fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core
+          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi
+          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+      - name: scripts/ci.sh, the slow part
+        env:
+          SKYGGN_CI_PART: slow
+        run: scripts/ci.sh
+      - name: what failed
+        if: failure()
+        run: grep -n -A25 '^not ok' .ci/slow-specs.log | head -400 || true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ci-slow
           path: .ci
           include-hidden-files: true
           retention-days: 14

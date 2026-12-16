@@ -9,10 +9,12 @@
 # SKYGGN_ALT_CLAUDE=none leaves that out; a name that is no program to run fails that stage.
 # Each build's tests leave out the files that build cannot run (scripts/lib/builds.sh): a skipped
 # stage names each one, so a file left out never reads as passed.
-# SKYGGN_CI_PART picks the part of a run. all, the default, runs the build part and then the commit
-# part. build runs every check on a claude build and writes go and the script specs as skipped.
-# commit runs go and the script specs alone and calls no claude itself (one spec runs claude plugin
-# validate when a claude is on the PATH); its summary reads only those, each skipped spec test named.
+# SKYGGN_CI_PART picks the part of a run. all, the default, runs the build part, the commit part and
+# then the slow part. build runs every check on a claude build and writes go, the script specs and the
+# slow specs as skipped. commit runs go and the script specs alone and calls no claude itself (one spec
+# runs claude plugin validate when a claude is on the PATH), and writes the slow specs as skipped. slow
+# runs the specs under scripts/specs/slow/ alone, one file at a time: run it before a release. The
+# summary of commit or slow reads only that part's stages, each skipped spec test named.
 # SKYGGN_CI_LANES=1 runs the build part's lanes side by side after its head (scripts/ci/), each
 # heavy step under one lock at a time, the two stack checks at offsets of their own
 # (SKYGGN_CI_GRAFANA_OFFSET and SKYGGN_CI_ALLOY_OFFSET, 12000 and 13000 by default). Its stages and
@@ -20,7 +22,8 @@
 # SKYGGN_CI_LOCK names a lock folder that runs side by side share; a relative one is read from the folder
 # ci.sh was started in.
 # SKYGGN_CI_SPEC_FILES=<n> runs that many spec files side by side in the commit part; unset or empty,
-# node's own default. Any value but a whole number of 1 or more fails the script specs stage.
+# node's own default. Any value but a whole number of 1 or more fails the script specs stage. The slow
+# part runs one file at a time whatever it says.
 set -u
 case "${SKYGGN_CI_LOCK:-}" in
   '' | /*) ;;
@@ -30,12 +33,12 @@ cd "$(dirname "$0")/.."
 export NODE_NO_WARNINGS=1
 PART="${SKYGGN_CI_PART:-all}"
 case "$PART" in
-  all | build | commit) ;;
-  *) echo "SKYGGN_CI_PART is all, build or commit, not $PART"; exit 2 ;;
+  all | build | commit | slow) ;;
+  *) echo "SKYGGN_CI_PART is all, build, commit or slow, not $PART"; exit 2 ;;
 esac
 # Both stack checks read SKYGGN_GRAFANA_OFFSET: in lanes they would start their stacks on one block.
-# The commit part starts no stack, so it runs with the variable set.
-if [ "$PART" != commit ] && [ "${SKYGGN_CI_LANES:-}" = 1 ] && [ -n "${SKYGGN_GRAFANA_OFFSET+set}" ]; then
+# The commit and slow parts start no stack check, so they run with the variable set.
+if [ "$PART" != commit ] && [ "$PART" != slow ] && [ "${SKYGGN_CI_LANES:-}" = 1 ] && [ -n "${SKYGGN_GRAFANA_OFFSET+set}" ]; then
   echo "SKYGGN_CI_LANES=1 gives each stack check its own offset: unset SKYGGN_GRAFANA_OFFSET, and set SKYGGN_CI_GRAFANA_OFFSET or SKYGGN_CI_ALLOY_OFFSET"
   exit 2
 fi
@@ -58,26 +61,39 @@ commit_part() {
   fi
 }
 
+# The slow part: the specs under scripts/specs/slow/. The build and commit parts write it as skipped: it
+# runs before a release, not on every change. Skipped is not passed.
+slow_part() {
+  if [ "$PART" = build ] || [ "$PART" = commit ]; then
+    stage 'slow specs' skipped "left out with SKYGGN_CI_PART=$PART: run before a release, by SKYGGN_CI_PART=slow"
+  else
+    # shellcheck source=ci/slow.sh
+    . scripts/ci/slow.sh
+  fi
+}
+
 # The lanes' lock folder, .ci/.lock, goes once its run is done; one named by SKYGGN_CI_LOCK is shared.
 locks_done() {
   if [ -z "${SKYGGN_CI_LOCK:-}" ]; then rm -rf -- "$CI_LOCKS"; fi
 }
 
-# The commit part ran no build, so its summary reads its own stages alone.
-if [ "$PART" = commit ]; then
-  commit_part
+# The commit part and the slow part run no build, so the summary reads their own stages alone.
+if [ "$PART" = commit ] || [ "$PART" = slow ]; then
+  if [ "$PART" = commit ]; then commit_part; fi
+  slow_part
   locks_done
-  node scripts/ci-summary.mjs --part commit | tee .ci/summary.txt
+  node scripts/ci-summary.mjs --part "$PART" | tee .ci/summary.txt
   exit "${PIPESTATUS[0]}"
 fi
 
 if [ "${SKYGGN_CI_LANES:-}" != 1 ]; then
-  # One step at a time: the head, the sessions, the stack, the tests, then the commit part.
+  # One step at a time: the head, the sessions, the stack, the tests, the commit part, then the slow part.
   held heavy . scripts/ci/head.sh
   . scripts/ci/sessions.sh
   . scripts/ci/stack.sh
   . scripts/ci/tests.sh
   commit_part
+  slow_part
 else
   # The head in the foreground, then three lanes side by side, each with its stage lines in
   # .ci/stages.<lane>.tsv and its output in .ci/lane.<lane>.log. The lanes stay in ci.sh's process group,
@@ -158,7 +174,7 @@ else
   LANES="$!"
   (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.sessions.tsv; . scripts/ci/sessions.sh; exit 0) > .ci/lane.sessions.log 2>&1 < /dev/null &
   LANES="$LANES $!"
-  (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.tests.tsv; . scripts/ci/tests.sh; CI_STAGES=.ci/stages.commit.tsv; commit_part; exit 0) > .ci/lane.tests.log 2>&1 < /dev/null &
+  (CI_LANE=1; ci_traps; CI_STAGES=.ci/stages.tests.tsv; . scripts/ci/tests.sh; CI_STAGES=.ci/stages.commit.tsv; commit_part; CI_STAGES=.ci/stages.slow.tsv; slow_part; exit 0) > .ci/lane.tests.log 2>&1 < /dev/null &
   LANES="$LANES $!"
   ENDED=''
   set -- stack sessions tests
@@ -171,7 +187,7 @@ else
   trap - INT TERM HUP
   CI_STAGES=.ci/stages.tsv
   # in the order of a run one step at a time
-  for lane in head sessions stack tests commit; do
+  for lane in head sessions stack tests commit slow; do
     if [ -f ".ci/stages.$lane.tsv" ]; then cat ".ci/stages.$lane.tsv" >> .ci/stages.tsv; fi
   done
   for lane in sessions stack tests; do

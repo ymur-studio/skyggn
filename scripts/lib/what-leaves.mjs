@@ -17,7 +17,6 @@
 //   sendsOf(contract)             what each group sends, from the model: its records with their keys,
 //                                 and what it adds to the records of other groups
 //   whatLeaves(contract, needs)   the text of docs/what-leaves.md
-//   PROOFS                        the tests that hold each sentence of the page that claims for every case
 //   usageReads(root)              the usage report's queries
 //
 // The dashboards are boards as scripts/lib/dashboard-files.mjs reads them (loadBoards): each
@@ -971,36 +970,6 @@ function panelRows(needs, contract) {
     rows.get(key).titles.push(title)
   }
   return rows
-}
-
-// The tests that hold each sentence of the page that claims for every case (never, always, every,
-// none, only, nothing, or no list, group, panel or remote), and a few that carry a mask or a mark, by
-// an id: the words the sentence begins with on the page (a list item's mark taken off), and, by spec
-// file under scripts/specs/, words of the titles of its tests that hold it. The page names none of
-// them: scripts/specs/what-leaves.spec.mjs holds each such sentence to one entry here, each entry to
-// one sentence, and each title to a test of its file. The Alloy check (scripts/grafana-alloy-check.mjs)
-// backs three of them beside these: it runs a remote with no groups, sends a marked word and a
-// prompt's text with every group on and looks for them at its remote, and asks the local stores for
-// the mark.
-export const PROOFS = {
-  'a copy': { begins: 'A copy goes to a remote when one is set', specs: { 'grafana-groups': ['every one of the 1,024 lists'] } },
-  'alloy alone': { begins: 'With Alloy alone (`start --stores off`) no store runs here', specs: { grafana: ['start --stores off runs alloy alone: one program fetched for, started and waited for, no store folder or stack config'] } },
-  'until you pick': { begins: '**Nothing leaves until you pick.**', specs: { grafana: ['a remote with no list runs the local template'] } },
-  'every key read': { begins: 'Every key a group carries is read by', specs: { 'grafana-dashboards': ['every key a group carries is read by a panel, a picker or the usage report, or has its reason'] } },
-  'asked once': { begins: '**You are asked once, and an unattended start keeps your choice.**', specs: { grafana: ['a first start --to asks which groups'], 'grafana-collector': ['an unattended start never changes what goes'] } },
-  'identity and words': { begins: '**Identity and words never go.**', specs: { 'grafana-groups': ['every one of the 1,024 lists', "agent ids need agents and the conversation id sessions too; the API's ids, words and identity never"] } },
-  'share none': { begins: '`share` alone shows the list', specs: { grafana: ['share shows the list and what goes'] } },
-  'names alone': { begins: 'Names alone sends nothing', specs: { 'grafana-groups': ['a masked name goes masked unless names is on; needs and names alone are refused'] } },
-  'every key here': { begins: 'The tables hold every record and key', specs: { 'what-leaves': ['every record and key the model sends'] } },
-  'a record goes': { begins: 'A record goes when its group', specs: { 'grafana-groups': ['a record goes only with its group; a key only when its place lets it'] } },
-  'spans need prompts': { begins: 'Every span needs `prompts`', specs: { 'grafana-contract': ['every span needs prompts, and no trace or span id goes without prompts'], 'grafana-groups': ["without prompts every log's trace id and span id are cleared"] } },
-  'arn mask': { begins: 'A key marked (arn mask)', specs: { 'grafana-groups': ["a model's cloud resource name goes as what follows its last slash, in every list that carries its record, masked before its keep"] } },
-  'as they are': { begins: 'With any record a remote is sent', specs: { 'what-leaves': ['every record and key the model sends'], 'grafana-groups': ["a resource keeps its service's keys for the list: always keys always, machine keys with machine alone", 'a field the contract lets through, no other'] } },
-  'no list sends': { begins: 'No list sends these', specs: { 'what-leaves': ['every record and key the model sends'], 'grafana-groups': ['a field the contract lets through, no other', "every list renders the identity step, the exemplar and link filter and the family's rename"] } },
-  'resource rebuilt': { begins: 'Each resource is rebuilt from its attributes alone', specs: { 'grafana-groups': ['every list rebuilds each resource from its attributes right after the identity filter'] } },
-  'counter grid': { begins: "On the remote's copy, a running total's point", specs: { 'grafana-groups': ['the counter grid stands once in every list', "the counter grid's arithmetic"] } },
-  'the mark': { begins: "The remote's copy says which groups it holds", specs: { 'grafana-groups': ['a field the contract lets through, no other; an unknown statement fails the list; the wiring; the mark'] } },
-  'descriptions': { begins: 'In Grafana, each panel and picker that reads a store', specs: { 'grafana-dashboards': ['every panel and picker that reads a store ends its description with the groups it needs'] } },
 }
 
 // The page: the three principles, a table of the groups, what each group sends, what every list

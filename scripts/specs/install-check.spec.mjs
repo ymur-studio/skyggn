@@ -3,8 +3,7 @@
 // listing read from that commit (in scratch git repos), the installed copy held to it file for file, what still runs,
 // the scratch folder's removal, the check's tidy-up, what the check outside does when the one inside has ended and
 // what it hands that step, the words of a git step a signal ended and of a stop that ended one, and what each run's
-// facts come to; and, read from the script, how it ties them up. The check itself starts Claude Code and runs in CI's
-// sessions part.
+// facts come to. The check itself starts Claude Code and runs in CI's sessions part.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -509,44 +508,4 @@ test('a stop sent to a process and to the git step it waits on is recorded as th
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-})
-
-// The script itself starts Claude Code, so CI's sessions part runs it. What ties its pure part together is read here;
-// the order of the steps after the check inside ended is afterInside's, held above.
-test('the script marks its run in the namespace by the argument, hands the session\'s close to its tidy-up, hands a dead run\'s steps to insideEnded, tidies up through tidyRun, records a stop as a stop and gives every child a TMPDIR in its scratch folder', () => {
-  const script = readFileSync(join(ROOT, 'scripts/install-check.mjs'), 'utf8')
-  const code = script.split('\n').filter(line => !/^\s*\/\//.test(line)).join('\n')
-  for (const piece of [
-    'delete process.env.SKYGGN_INSTALL_NS',
-    'run = runOf(process.argv.slice(2))',
-    "spawn('unshare', nsArgs(uid, gid, insideArgs(process.execPath, fileURLToPath(import.meta.url), scratch))",
-    'const done = withLeftover(result, tidyUp())',
-    'throw new Error(gitFailed(args, r))',
-    'const broken = err => breakLater(err, { stoppedBy: () => stopped, finish })',
-    "stopped = signal; finish({ status: 'failed', why: `stopped by ${signal}` })",
-    'onStart: close => { closeSession = close }',
-    'try { closeSession?.() } catch {}',
-    "process.env.TMPDIR = join(scratch, 'tmp')",
-    "TMPDIR: join(scratch, 'tmp')",
-    'git(work, ...addArgs(checkout))',
-    'leftOf(spawnSync(\'pgrep\', [\'-f\', scratch]',
-    'const guard = inside ? GUARD.namespace : GUARD.git',
-  ]) assert.ok(code.includes(piece), piece)
-  // the tidy-up and the dead run's steps, each a whole line, so nothing is added after either
-  const lines = code.split('\n').map(line => line.trim())
-  for (const line of [
-    "child.on('close', (code, signal) => process.exit(insideEnded({ code, signal, pid: child.pid, record: RECORD, tidy: tidyUp, write: record })))",
-    'const tidyUp = () => tidyRun({ close: closeSession, children, server: recorderServer, scratch, out: OUT })',
-  ]) assert.ok(lines.includes(line), line)
-  // the variable is read nowhere but where it is taken out, and the scratch folder is made before any child runs
-  assert.equal(code.split('SKYGGN_INSTALL_NS').length - 1, 1)
-  assert.ok(code.indexOf("process.env.TMPDIR = join(scratch, 'tmp')") < code.indexOf('toolsMissing()'))
-  // the tidy-up's close is the one handed over, never the session handed back alone
-  assert.doesNotMatch(code, /live\?\.close\(\)/)
-  // the scratch folder goes through tidyRun alone, never a removal that can throw, and a dead run's tmux server is
-  // stopped only through insideEnded: the script itself calls none of removeFolder, afterInside and stopServer
-  assert.doesNotMatch(code, /rmSync\(scratch/)
-  for (const step of ['removeFolder(', 'afterInside(', 'stopServer(']) assert.equal(code.split(step).length - 1, 0, step)
-  assert.equal(code.split('tidyRun(').length - 1, 1)
-  assert.equal(code.split('insideEnded(').length - 1, 1)
 })

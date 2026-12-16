@@ -8,11 +8,11 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { boardOf } from '../lib/dashboard-files.mjs'
-import { ALLOY_PORT, IDENTITY_NAMES, PORTS } from '../lib/grafana.mjs'
+import { IDENTITY_NAMES, PORTS } from '../lib/grafana.mjs'
 import {
   KIND_LINES, LOW_SHARE, NOTE_TAG, USAGE_FILE, agentLines, askUrl, atTime, entriesOf, figureLines, gather, kindRows, localStamp, newestAgents, noteAnswer, noteBody, splitRows, usageArgs, usageDashboard, usageQueries, usageReport,
 } from '../lib/grafana-usage.mjs'
-import { callerEnv } from './fakes.mjs'
+import { BLOCKS, callerEnv, quietOffset } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = join(ROOT, 'scripts', 'grafana.mjs')
@@ -609,11 +609,6 @@ test('--at refuses a time the clocks skip in this machine\'s zone, and takes one
   assert.equal(await atIn('America/New_York', '2026-03-08 01:30'), String(Date.UTC(2026, 2, 8, 6, 30)))
 })
 
-test('help names the forms --at takes', async () => {
-  const r = await run([], {})
-  assert.match(r.out, /\[--at <time>\] {2}now unless --at gives "YYYY-MM-DD hh:mm", local, or ending Z or \+hh:mm \/ -hh:mm$/m)
-})
-
 test('Grafana\'s answer to a note is one line: taken, refused for the role, or refused', () => {
   assert.deepEqual(noteAnswer(200, '{"id":5}', new Date(2026, 9, 14, 9, 30).getTime()), { ok: true, line: 'noted at 2026-10-14 09:30 with the tag skyggn: the usage dashboard shows it' })
   assert.match(noteAnswer(403, '', 0).line, /HTTP 403.*Viewer.*by hand with the tag skyggn/)
@@ -647,25 +642,15 @@ async function fakeStore(answer) {
 }
 
 // The command with every port of its own: the given ones, the rest at the offset the spec is given
-// (never 0, a person's own stack), else at one far from a person's stack.
+// (never 0, a person's own stack), else at this process's quiet block. A given port is the system's
+// pick, among the temporary ports, where no block lies.
 const GIVEN = /^[1-9]\d*$/.test(process.env.SKYGGN_GRAFANA_OFFSET ?? '') ? process.env.SKYGGN_GRAFANA_OFFSET : ''
-const offsetOf = () => GIVEN || String(30000 + Math.floor(Math.random() * 500) * 10)
-// A given port is the system's pick, so it can land where the offset puts another of the command's
-// ports, and the command then refuses the two: take an offset clear of every given port.
-function offsetClearOf(ports) {
-  const given = new Set(Object.values(ports).map(Number))
-  const clear = o => [...PORTS, ALLOY_PORT].every(p => ports[p.key] !== undefined || !given.has(p.base + Number(o)))
-  for (let i = 0; i < 50; i += 1) {
-    const o = i === 0 ? offsetOf() : String(30000 + Math.floor(Math.random() * 500) * 10)
-    if (clear(o)) return o
-  }
-  throw new Error('no offset clear of the given ports')
-}
+const offsetOf = () => GIVEN || quietOffset()
 // `cli` another copy of the command, for a tree of the spec's own; `saved` the config file's text
 function run(args, ports, cli = CLI, saved = undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-usage-spec-'))
   if (saved !== undefined) writeFileSync(join(dir, 'grafana.json'), saved)
-  const env = callerEnv({ SKYGGN_GRAFANA_OFFSET: offsetClearOf(ports), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'), SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json') })
+  const env = callerEnv({ SKYGGN_GRAFANA_OFFSET: offsetOf(), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CONFIG: join(dir, 'grafana.json'), SKYGGN_GRAFANA_SETTINGS: join(dir, 'settings.json') })
   for (const [k, v] of Object.entries(ports)) env[PORTS.find(p => p.key === k).env] = String(v)
   return new Promise(done => {
     const child = spawn(process.execPath, [cli, ...args], { env })
@@ -680,12 +665,16 @@ function run(args, ports, cli = CLI, saved = undefined) {
   })
 }
 
-test('the command\'s own ports are at the offset the spec is given, when it is given one', async () => {
+test('the command\'s own ports are at the offset the spec is given, when it is given one, else at its quiet block', async () => {
   const r = await run(['usage'], {})
   assert.equal(r.code, 1)
   const port = Number(/127\.0\.0\.1:(\d+)/.exec(r.err)?.[1])
-  if (GIVEN) assert.equal(port, 9090 + Number(GIVEN))
-  else assert.ok(port >= 39090 && port < 44090, String(port))
+  const offset = port - PORTS.find(p => p.key === 'prometheus').base
+  if (GIVEN) assert.equal(offset, Number(GIVEN))
+  else {
+    assert.ok(offset >= BLOCKS.from && offset < BLOCKS.from + BLOCKS.count * 10 && offset % 10 === 0, `${port} is no block's Prometheus port`)
+    assert.equal(offset, Number(quietOffset()))
+  }
 })
 
 test('with no stack running, usage says so in one line and exits non-zero', async () => {
@@ -852,12 +841,6 @@ test('with no Grafana running, note says so in one line, and --at is refused for
   const at = await run(['status', '--at', '2026-10-14 09:30'], {})
   assert.equal(at.code, 1)
   assert.equal(at.err, '--at is for note\n')
-})
-
-test('the help names usage and note', async () => {
-  const r = await run(['help'], {})
-  assert.match(r.out, /\n {2}usage {9}\S.*\n {18}\[hours\] \[session\] /)
-  assert.match(r.out, /\n {2}note {10}\S.*\n {18}"<words>" \[--at <time>\] /)
 })
 
 test('with the stores off, usage, note and sample each refuse in one line, asking nothing of a store, of Grafana or of the collector\'s door', async () => {

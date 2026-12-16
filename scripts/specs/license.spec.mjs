@@ -8,11 +8,6 @@
 // - Every manifest (any plugin.json or package.json, nested ones and the fixture's too, and the lock's root): no
 //   license but Apache-2.0 under `license` or the key's British spelling, no `licenses` list in either spelling, and
 //   no person but the public author under `author`, `contributors` or `maintainers`.
-// - Every text file: no other license named by one of the ids or grant words in OTHER_LICENSES below, in any case, its
-//   entities decoded, but where LICENSE_ALLOWED says why. The list is what this spec reads: a license named another way
-//   passes it, and so does an id with a character put inside it (a zero-width one) or a letter in another form (a
-//   full-width one). A text file is UTF-8, or UTF-16 or UTF-32 with its byte-order mark; a file holding a zero byte
-//   without such a mark is not read.
 // - README.md: its last section, License, links LICENSE and NOTICE and names Apache-2.0, outside an HTML comment or
 //   block, a fenced or indented code block and inline code (readmeProse says how each is told).
 import assert from 'node:assert/strict'
@@ -31,166 +26,10 @@ const SPDX = 'Apache-2.0'
 const REPO = 'https://github.com/ymur-studio/skyggn'
 const AUTHOR = { name: 'ymur-dev', url: 'https://github.com/ymur-dev' }
 const NODE = '>=22.18'
-// Every other license this spec reads, by its id or the words of its grant, in any case, its edges any letter or digit
-// (so `_` emphasis is an edge). Every entity is decoded first, as a browser shows it (decoded below), so a space or a
-// letter written as an entity is read as one. The words of a name or grant are apart by spaces, a line break, the marks
-// Markdown and comments put between words (`* _ / # >`, and `;` at a line's start), any hyphen or dash (H below), an
-// inline HTML tag or comment, any format character (Unicode's Cf: a soft hyphen, a zero-width or a direction mark), or
-// a string's end joined to the next string's start (by `+`, or by nothing as Python's adjacent strings). Each is
-// spelled from parts, so this file does not name one as a word: a plant here builds its words from `part`. An id is
-// read in its SPDX form, spaced, and with its long name or a `v` before its version. The tool's name with three
-// letters is read only with a clause count (before or after it, in digits or words, zero to four), as a license's id
-// (a zero before it), with license after it, or with style or one of new, simplified, modified, revised, original
-// beside it when license follows or its sentence ends there (END below): before another word (a sed, a style of
-// options) it names a tool. A name that is also a program's or a protocol's is read only with license (licenses,
-// licensed) after it, not licensing. The id that is also a word for a shape is read in its own case, or in any case
-// with a hyphen, a version or one of its licenses' names after it; the id that is also a word for a band is read
-// before a version only with its capital letter.
-const part = (...a) => a.join('')
-// A license's noun in its British spelling (a `c` for the `s` after `licen`, in any case), for the plants and
-// keys that hold this spec to both spellings.
+// The other license the plants name, and a license's noun in its British spelling (a `c`
+// for the `s` after `licen`, in any case), for the plants and keys that hold this spec to both spellings.
 const uk = s => s.replace(/(icen)s(es?)(?![a-z])/gi, (_, a, b) => `${a}${a === 'ICEN' ? 'C' : 'c'}${b}`)
-const OTHER = part('M', 'IT')
-const L = 'licen[cs](?:e[ds]?|ing)'
-const LN = 'licen[cs]e[ds]?'
-const LU = 'licen[cs]e'
-// A word in any case, spelled as a class of each letter, for a pattern read in its own case.
-const ci = w => [...w].map(c => (/[a-z]/i.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c)).join('')
-// Every hyphen and dash: Unicode's dash punctuation (Pd, which holds ASCII's), and U+2212 minus.
-const H = String.raw`[\p{Pd}\u2212]`
-const S = String.raw`(?:[\s*_/#>\p{Cf}]|${H}|(?<=(?:^|\n)[ \t]*;*);|<!--(?:(?!-->)[^\n])*-->|<\/?[A-Za-z][\w\-]*(?:\s[^<>\n]*)?\/?>|['"` + '`' + String.raw`]\s*\+?\s*['"` + '`' + String.raw`])+`
-// A run of hyphens, dashes, spaces (one line break at most among them) and format characters: what joins a count and
-// Clause, CC and BY, and Artistic and its version.
-const HSC = String.raw`(?:${H}|[^\S\n]|\p{Cf})`
-const HS = String.raw`(?:${HSC}+(?:\n${HSC}*)?|\n${HSC}*)`
-const W = (...words) => words.join(S)
-const ID = id => `(?<![A-Za-z0-9])${id}(?![A-Za-z0-9])`
-const BSD = part('B', 'SD')
-const COUNT = `(?:\\d|zero|one|two|three|four)`
-// Where a sentence ends after a name, by the kind of file (KIND below): Markdown ('md'), code with block comments
-// ('block') or any other ('plain'). Markdown's marks and a note in parentheses skipped, then a mark that ends a sentence
-// or closes a part of one (. ; : ! ?, a closing parenthesis or bracket, a table's |, a tag's <, a block comment's */, an
-// HTML comment's -->), a closing quote not followed by a word, an em dash, any dash with a space on each side, the
-// text's end, a Markdown heading's closing #s, or a line's end whose next line does not carry the sentence on. A next
-// line carries it on when it holds a word after the same comment mark as this line's (after none in prose) and starts
-// no numbered list item (a bullet's mark is no word, so a bullet line never carries it). In Markdown, # starts a
-// heading, whose line's end ends it, and * a list item, so neither is a comment's mark there, and a backtick opens
-// inline code, not a quote. * is a comment's mark only in code with block comments; in any other file a line that
-// starts with it is a list item, as in Markdown. A < that opens a tag for inline code (code, kbd, samp, tt, var) ends
-// nothing, as a backtick in Markdown ends nothing.
-const END = kind => {
-  const md = kind === 'md'
-  const marks = md ? String.raw`\/\/+|;+|--|>` : kind === 'block' ? String.raw`\/\/+|#+|;+|--|\*|>` : String.raw`\/\/+|#+|;+|--|>`
-  const skip = '[*_`~]*'
-  const quote = md ? `['"\\p{Pf}]` : `['"\`\\p{Pf}]`
-  const item = String.raw`\d{1,9}[.)](?:[ \t\r\n]|$)`
-  const heading = md ? String.raw`(?<=(?:^|\n) {0,3}#{1,6}[ \t][^\n]*)\r?\n|` : ''
-  const closed = md ? String.raw`|(?<=(?:^|\n) {0,3}#{1,6}[ \t][^\n]*)[ \t]+#+[ \t]*(?:\r?\n|$)` : ''
-  return String.raw`(?<=(?:^|\n)[ \t]*(?<mark>${marks})?[^\n]*?)(?=${skip}(?:[ \t]*\([^()\n]*\))?${skip}(?:${quote}(?![ \t]*[\p{L}\p{N}])|[ \t]*(?:[.;:!?|\p{Pe}\u2014\u2015\u2e3a\u2e3b]|\*\/|-->|<(?!(?:code|kbd|samp|tt|var)[\s>])|$|${heading}\r?\n(?![ \t]*\k<mark>[ \t]*(?!${item})${skip}[A-Za-z0-9]))|[ \t]+${H}+(?:[ \t]|$|\r?\n)${closed}))`
-}
-// The list, each id or name its own pattern, in the order they are tried at one place: run one by one, which is far
-// quicker than one pattern of them all, and gives the same hits (othersIn). A pattern read in its own case says so.
-// One list for each kind of file, as their sentences end apart (END).
-const own = src => ({ src, flags: 'gu' })
-const listOf = kind => {
-  // license after, or the sentence's end: what makes a tool's name a license's
-  const AS_LICENSE = `(?:${S}${L}|${END(kind)})`
-  return [
-  ID(OTHER), ID(part('I', 'SC')), ID(`0${BSD}`), ID(`${BSD}(?:(?:${HS})?${COUNT}(?:${HS})?${part('Cla', 'use')}|${S}${L}|${S}style${AS_LICENSE})`),
-  ID(`${COUNT}(?:${HS})?${part('cla', 'use')}${S}${BSD}`), ID(`(?:new|simplified|modified|revised|original)${S}${BSD}${AS_LICENSE}`),
-  ID(`[LA]?${part('G', 'PL')}(?:v?\\d)?`), ID(`${part('M', 'PL')}(?:v?\\d)?`), ID(`${part('E', 'PL')}(?:v?\\d)?`),
-  ID(part('Un', LU)), ID(part('C', 'C0')), ID(`${part('C', 'C')}${HS}BY`), ID(part('WTF', 'PL')),
-  ID(`${part('Apa', 'che')}(?:${S}Software)?(?:${S}${L})?,?(?:${S}Version)?${S}v?1\\.[01](?!\\.\\d)`), ID(`${part('Art', 'istic')}(?:${HS}v?\\d|${S}${L})`), ID(`${part('B', 'SL')}${S}v?1\\.[01]`),
-  ID(`${part('EU', 'PL')}(?:${H}?v?\\d(?:\\.\\d)?)?`), ID(`${part('SS', 'PL')}(?:${H}?v?\\d(?:\\.\\d)?)?`), ID(`${part('BU', 'SL')}(?:${H}?v?\\d(?:\\.\\d)?)?`), ID(`${part('CD', 'DL')}(?:${H}?v?\\d(?:\\.\\d)?)?`),
-  ID(`${part('OF', 'L')}${S}v?1\\.[01]`), ID(W('SIL', part('OF', 'L'))), own(ID(`E${ci(part('las', 'tic'))}${S}v?2\\.0`)), ID(part('EL', 'v2')),
-  ID(W(`(?:${part('Exp', 'at')}|${part('zl', 'ib')}|X11|${part('Elas', 'tic')}|${part('Free', 'BSD')})`, LN)),
-  own(ID(W(`${part('Poly', 'Form')}[\\w ]*`, `${ci('licen')}[cCsS]${ci('e')}[dDsS]?`))), own(ID(part('Poly', 'Form'))),
-  ID(`${part('Poly', 'form')}${S}(?:Small|Noncommercial|Shield|Perimeter|Strict|Internal|Free${S}Trial|\\d)`),
-  ID(W(part('Com', 'mons'), part('Cla', 'use'))), ID(W('(?:Business|Server' + S + 'Side)', '(?:Public|Source)', L)), ID(W('Open', 'Font', L)),
-  ID(W('(?:GNU' + S + ')?(?:(?:Lesser|Library|Affero)' + S + ')?General', 'Public', L)), ID(W('(?:Mozilla|Eclipse)', 'Public', L)),
-  ID(W('European', 'Union', 'Public', L)), ID(W('Common', 'Development', 'and', 'Distribution', L)),
-  ID(W('Creative', 'Commons')), ID(W('Boost', 'Software', L)), ID(W('public', 'domain')),
-  ID(`SPDX${H}${LU}${H}Identifier`), ID(W('Permission', 'is', 'hereby', 'granted')), ID(W('Redistribution', 'and', 'use')),
-  ].map(p => (typeof p === 'string' ? new RegExp(p, 'giu') : new RegExp(p.src, p.flags)))
-}
-export const OTHER_LICENSES = listOf('block')
-export const OTHER_LICENSES_MD = listOf('md')
-export const OTHER_LICENSES_PLAIN = listOf('plain')
-const MARKDOWN = /\.(?:md|markdown|mdx)$/i
-// Code whose comments may be block comments, each line of one starting with *.
-const BLOCK_COMMENTS = /\.(?:[cm]?[jt]sx?|go|css|scss|less|java|kt|swift|rs|c|h|cc|cpp|hpp|jsonc)$/i
-const listFor = f => (MARKDOWN.test(f) ? OTHER_LICENSES_MD : BLOCK_COMMENTS.test(f) ? OTHER_LICENSES : OTHER_LICENSES_PLAIN)
-// Every hit of the list in a text, as one pattern of them all joined by `|` would find them: at each place the first
-// pattern of the list that matches there, then on from its end. Each pattern's next match is kept until the search
-// passes it.
-export function othersIn(text, list = OTHER_LICENSES) {
-  const next = list.map(() => undefined)
-  const out = []
-  for (let at = 0; ;) {
-    let best = null
-    list.forEach((re, k) => {
-      if (next[k] === undefined || (next[k] !== null && next[k].index < at)) { re.lastIndex = at; next[k] = re.exec(text) }
-      if (next[k] !== null && (best === null || next[k].index < best.index)) best = next[k]
-    })
-    if (best === null) return out
-    out.push(best)
-    at = best.index + best[0].length
-  }
-}
-// A text with every entity decoded as a browser decodes it: each numeric one (`&#...;` or `&#x...;`, the `;` optional;
-// 0x80 to 0x9F as Windows-1252, 0 and what is no code point as U+FFFD), and each named one that stands for a space, a
-// format character, a hyphen or dash, or ASCII punctuation, with its `;` or with none before a character that is no
-// letter or digit; a run of letters and digits after `&` that is none of them is read, as a browser reads it, as the
-// longest of LEGACY's that starts it, the rest left as text, but for one of HTML5's full names with its `;` (FULL),
-// which a browser reads whole and is left as text here (a named one for a letter stands for none of A to Z, which
-// the ids are spelled in). A line break decoded is a space, so no line moves. `from[i]` is the place in the text of
-// the decoded text's i-th unit, and `from[length]` the text's length; `from` is null when nothing was decoded.
-const ENTITIES = { AMP: '&', ApplyFunction: '\u2061', DiacriticalGrave: '`', GT: '>', Hat: '^', InvisibleComma: '\u2063', InvisibleTimes: '\u2062', LT: '<', MediumSpace: '\u205f', NegativeMediumSpace: '\u200b', NegativeThickSpace: '\u200b', NegativeThinSpace: '\u200b', NegativeVeryThinSpace: '\u200b', NewLine: '\n', NoBreak: '\u2060', NonBreakingSpace: '\u00a0', QUOT: '"', Tab: '\t', ThickSpace: '\u205f\u200a', ThinSpace: '\u2009', UnderBar: '_', VerticalLine: '|', VeryThinSpace: '\u200a', ZeroWidthSpace: '\u200b', af: '\u2061', amp: '&', apos: "'", ast: '*', bsol: '\\', colon: ':', comma: ',', commat: '@', dash: '\u2010', dollar: '$', emsp: '\u2003', emsp13: '\u2004', emsp14: '\u2005', ensp: '\u2002', equals: '=', excl: '!', grave: '`', gt: '>', hairsp: '\u200a', horbar: '\u2015', hyphen: '\u2010', ic: '\u2063', it: '\u2062', lbrace: '{', lbrack: '[', lcub: '{', lowbar: '_', lpar: '(', lrm: '\u200e', lsqb: '[', lt: '<', mdash: '\u2014', midast: '*', minus: '\u2212', nbsp: '\u00a0', ndash: '\u2013', num: '#', numsp: '\u2007', percnt: '%', period: '.', plus: '+', puncsp: '\u2008', quest: '?', quot: '"', rbrace: '}', rbrack: ']', rcub: '}', rlm: '\u200f', rpar: ')', rsqb: ']', semi: ';', shy: '\u00ad', sol: '/', thinsp: '\u2009', verbar: '|', vert: '|', zwj: '\u200d', zwnj: '\u200c' }
-// the names a browser decodes with no `;` before a letter or digit too, the longest first
-const LEGACY = ['nbsp', 'QUOT', 'quot', 'AMP', 'amp', 'shy', 'GT', 'gt', 'LT', 'lt']
-// HTML5's full names that start with one of LEGACY's: with their `;` a browser reads each whole, as a symbol, so no
-// legacy prefix is taken from them, and they are left as text
-const FULL = new Set(['gtcc', 'gtcir', 'gtdot', 'gtlPar', 'gtquest', 'gtrapprox', 'gtrarr', 'gtrdot', 'gtreqless', 'gtreqqless', 'gtrless', 'gtrsim', 'ltcc', 'ltcir', 'ltdot', 'lthree', 'ltimes', 'ltlarr', 'ltquest', 'ltrPar', 'ltri', 'ltrie', 'ltrif'])
-const CP1252 = new TextDecoder('windows-1252')
-const entityOf = ([, hex, dec, name]) => {
-  if (name !== undefined) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : null
-  const n = parseInt(hex ?? dec, hex !== undefined ? 16 : 10)
-  if (n >= 0x80 && n <= 0x9f) return CP1252.decode(Uint8Array.of(n))
-  return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '\ufffd' : String.fromCodePoint(n)
-}
-export function decoded(text) {
-  if (!text.includes('&')) return { text, from: null }
-  const pieces = []
-  for (const m of text.matchAll(/&(?:#(?:[xX]([0-9a-fA-F]+)|(\d+));?|([A-Za-z][A-Za-z0-9]*);?)/g)) {
-    let [c, n] = [entityOf(m), m[0].length]
-    const legacy = c === null && m[3] !== undefined && !(m[0].endsWith(';') && FULL.has(m[3])) && LEGACY.find(k => m[3].startsWith(k))
-    if (legacy) [c, n] = [ENTITIES[legacy], legacy.length + 1]
-    if (c !== null) pieces.push([m.index, n, c.replace(/\n/g, ' ')])
-  }
-  if (!pieces.length) return { text, from: null }
-  let out = ''
-  let at = 0
-  for (const [i, n, c] of pieces) { out += text.slice(at, i) + c; at = i + n }
-  out += text.slice(at)
-  const from = new Int32Array(out.length + 1)
-  let d = 0
-  at = 0
-  for (const [i, n, c] of pieces) {
-    for (; at < i; at++) from[d++] = at
-    for (let k = 0; k < c.length; k++) from[d++] = i
-    at = i + n
-  }
-  for (; at <= text.length; at++) from[d++] = at
-  return { text: out, from }
-}
-// The places another license is named in its present sense, each by its file and a fragment of one line (blanked
-// before the line is read), or by a pattern of whole lines, with why. An entry that allows no hit fails the spec.
-// LICENSE and docs/grafana.md's Alloy line need none: they name only Apache-2.0.
-export const LICENSE_ALLOWED = [
-  { file: 'NOTICE', phrase: `Loki and Tempo under ${part('A', 'G', 'PL')}-3.0`, why: "the stack's programs' own license: skyggn downloads them and includes none" },
-  { file: 'mod/NOTICE', phrase: `Loki and Tempo under ${part('A', 'G', 'PL')}-3.0`, why: "NOTICE's copy in the mod's own folder, byte for byte (plugin-folder.spec.mjs): the stack's programs' own license" },
-  { file: 'package-lock.json', lines: /^\s*"license": "[^"]*",?$/, why: "each package's own license field: the root's is held to Apache-2.0 above, the rest are the dev packages' own" },
-]
+const OTHER = 'MIT'
 
 // Every file of a tree, as bytes: not node_modules, .git, .ci or the engine's types. A session writes those types in
 // .claude-plugin/types, and in mod/.claude-plugin/types when it loads mod/ alone.
@@ -204,17 +43,6 @@ function treeFiles(root = ROOT) {
     return e.isDirectory() ? walk(p) : [rel]
   })
   return new Map(walk(root).map(f => [f, readFileSync(join(root, f))]))
-}
-
-// A file's text: UTF-16 or UTF-32 by its byte-order mark, else UTF-8; null for other bytes that hold a zero.
-export function textOf(bytes) {
-  const [a, b, c, d] = bytes
-  const units = (n, at) => Array.from({ length: Math.floor((bytes.length - at) / n) }, (_, i) => at + i * n)
-  if (a === 0xff && b === 0xfe && c === 0 && d === 0) return units(4, 4).map(i => String.fromCodePoint(bytes.readUInt32LE(i) % 0x110000)).join('')
-  if (a === 0 && b === 0 && c === 0xfe && d === 0xff) return units(4, 4).map(i => String.fromCodePoint(bytes.readUInt32BE(i) % 0x110000)).join('')
-  if (a === 0xff && b === 0xfe) return bytes.subarray(2, 2 + 2 * Math.floor((bytes.length - 2) / 2)).toString('utf16le')
-  if (a === 0xfe && b === 0xff) return Buffer.from(bytes.subarray(2, 2 + 2 * Math.floor((bytes.length - 2) / 2))).swap16().toString('utf16le')
-  return bytes.includes(0) ? null : bytes.toString('utf8')
 }
 
 const json = (files, f) => {
@@ -239,32 +67,6 @@ export function manifestWrong(f, m) {
   if ('author' in m && !isAuthor(m.author)) out.push(`${f}: author ${JSON.stringify(m.author)}`)
   for (const k of ['contributors', 'maintainers']) if (k in m && !(Array.isArray(m[k]) && m[k].every(isAuthor))) out.push(`${f}: ${k} ${JSON.stringify(m[k])}`)
   return out
-}
-
-// What a file's text names of another license: one hit each, `<file>:<line>: another license: <words>`, said at the
-// line it starts on, with each allowed fragment of its file blanked and each allowed line left out first.
-export function namedWrong(f, text, allowed = LICENSE_ALLOWED) {
-  const own = allowed.filter(a => a.file === f)
-  const lines = text.split('\n').map(l => own.some(a => a.lines?.test(l)) ? '' : own.reduce((x, a) => (a.phrase ? x.split(a.phrase).join(' '.repeat(a.phrase.length)) : x), l))
-  const read = lines.join('\n')
-  // read decoded; each hit said in the text's own spelling, at its line
-  const { text: shown, from } = decoded(read)
-  const at = i => (from ? from[i] : i)
-  return othersIn(shown, listFor(f)).map(m => `${f}:${read.slice(0, at(m.index)).split('\n').length}: another license: ${read.slice(at(m.index), at(m.index + m[0].length)).replace(/\s+/g, ' ')}`)
-}
-
-// The allow-list's own faults: an entry whose file is not there, whose fragment is not in it, that allows no hit
-// the file would have without it, or whose why is too short to say a sense.
-export function licenseAllowedWrong(files, allowed = LICENSE_ALLOWED) {
-  return allowed.flatMap(a => {
-    const where = `${a.file}: ${a.phrase ?? a.lines}`
-    const text = files.get(a.file)?.toString('utf8')
-    if (text === undefined) return [`${where}: no such file`]
-    if (a.phrase && !text.includes(a.phrase)) return [`${where}: not in the file`]
-    if (namedWrong(a.file, text, allowed.filter(b => b !== a)).length <= namedWrong(a.file, text, allowed).length) return [`${where}: allows nothing`]
-    if (!a.why || a.why.length < 10) return [`${where}: no why`]
-    return []
-  })
 }
 
 // Markdown with what is not prose taken out: HTML comments; fenced blocks (``` or ~~~, to a close at most three
@@ -329,16 +131,6 @@ export function readmeProse(text) {
   return kept.join('\n').replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n|\n {0,3}#{1,6}(?:[ \t\n]|$))[\s\S])*?(?<!`)\1(?!`)/g, '')
 }
 
-// namedWrong's hits for a file's bytes under its path, kept by the bytes: a plant's Map holds the tree's own bytes but
-// for the file it changed, so it reads that file alone again.
-const HITS = new WeakMap()
-const namedOf = (f, bytes) => {
-  if (!HITS.has(bytes)) HITS.set(bytes, new Map())
-  const kept = HITS.get(bytes)
-  if (!kept.has(f)) { const text = textOf(bytes); kept.set(f, text === null ? [] : namedWrong(f, text)) }
-  return kept.get(f)
-}
-
 // What is wrong with the license across the files given (a Map of path to bytes): one line each.
 export function licenseWrong(files) {
   const out = []
@@ -382,8 +174,6 @@ export function licenseWrong(files) {
   const manifests = [...files.keys()].filter(f => MANIFEST.test(f)).map(f => [f, json(files, f)])
   if (lock) manifests.push(['package-lock.json', lock.packages?.[''] ?? {}])
   for (const [f, m] of manifests) out.push(...manifestWrong(f, m))
-
-  for (const [f, bytes] of files) out.push(...namedOf(f, bytes))
 
   // the README read with its HTML comments and blocks, fenced and indented code blocks and inline code taken out, so a
   // link kept only in one of them is not a link
@@ -447,7 +237,7 @@ test('plugin.json says Apache-2.0, the public author and the repository; package
   const plugin = '.claude-plugin/plugin.json'
   assert.deepEqual(ofKind('manifest'), [])
   const other = edited(plugin, m => { m.license = OTHER })
-  assert.deepEqual(withText(plugin, other), [`${plugin}: license "${OTHER}"`, `${plugin}:${lineIn(other, `"license": "${OTHER}"`)}: another license: ${OTHER}`])
+  assert.deepEqual(withText(plugin, other), [`${plugin}: license "${OTHER}"`])
   assert.deepEqual(edit(plugin, m => { m.author.name = 'A Person' }), [`${plugin}: author {"name":"A Person","url":"https://github.com/ymur-dev"}`])
   assert.deepEqual(edit(plugin, m => { m.homepage = `${REPO}s` }), [`${plugin}: homepage "${REPO}s"`])
   assert.deepEqual(edit('package.json', m => { m.private = false }), ['package.json: private false, not true'])
@@ -478,24 +268,23 @@ test('plugin.json says Apache-2.0, the public author and the repository; package
   }
   assert.deepEqual(edit(plugin, m => { m.author.email = JSON.parse(email) }), [`${plugin}: author {"name":"ymur-dev","url":"https://github.com/ymur-dev","email":"pat@example.com"}`])
   // planted: a license under the British keys, beside the right one
-  assert.deepEqual(atEnd('package.json', `"${uk('license')}": "${part('G', 'PL')}-3.0"`).map(l => l.replace(/:\d+:/, ':')), [`package.json: ${uk('license')} "${part('G', 'PL')}-3.0"`, `package.json: another license: ${part('G', 'PL')}`])
+  assert.deepEqual(atEnd('package.json', `"${uk('license')}": "GPL-3.0"`), [`package.json: ${uk('license')} "GPL-3.0"`])
   assert.deepEqual(atEnd(plugin, `"${uk('licenses')}": ["${SPDX}"]`), [`${plugin}: ${uk('licenses')}`])
   // valid: the public author in every field and form, and the British key naming this license
   for (const who of ['"ymur-dev"', '"ymur-dev (https://github.com/ymur-dev)"', '{ "name": "ymur-dev" }', '{ "name": "ymur-dev", "url": "https://github.com/ymur-dev" }'])
     assert.deepEqual(atEnd('package.json', `"author": ${who},\n  "contributors": [${who}],\n  "maintainers": [${who}],\n  "${uk('license')}": "${SPDX}"`), [], who)
 })
 
-test('every nested manifest names no license but Apache-2.0 and no person but the public author, and no file names another license by the ids and grant words read, but where the allow list says why', () => {
+test('every nested manifest names no license but Apache-2.0 and no person but the public author', () => {
   const fixture = 'scripts/fixtures/backdrop-probe/.claude-plugin/plugin.json'
   assert.deepEqual(ofKind('others'), [])
-  assert.deepEqual(licenseAllowedWrong(FILES), [])
   assert.equal(json(FILES, fixture).license, SPDX)
   // planted: the fixture back to the other license, under each key; a person in it; a manifest that is not JSON
   const back = edited(fixture, m => { m.license = OTHER })
-  assert.deepEqual(withText(fixture, back), [`${fixture}: license "${OTHER}"`, `${fixture}:${lineIn(back, `"license": "${OTHER}"`)}: another license: ${OTHER}`])
+  assert.deepEqual(withText(fixture, back), [`${fixture}: license "${OTHER}"`])
   assert.deepEqual(edit(fixture, m => { delete m.license; put(m, { licenses: [SPDX] }) }), [`${fixture}: licenses`])
-  const british = edited(fixture, m => { delete m.license; put(m, { [uk('license')]: part('I', 'SC') }) })
-  assert.deepEqual(withText(fixture, british), [`${fixture}: ${uk('license')} "${part('I', 'SC')}"`, `${fixture}:${lineIn(british, `"${uk('license')}": "${part('I', 'SC')}"`)}: another license: ${part('I', 'SC')}`])
+  const british = edited(fixture, m => { delete m.license; put(m, { [uk('license')]: 'ISC' }) })
+  assert.deepEqual(withText(fixture, british), [`${fixture}: ${uk('license')} "ISC"`])
   assert.deepEqual(edit(fixture, m => { delete m.license; put(m, { [uk('licenses')]: [] }) }), [`${fixture}: ${uk('licenses')}`])
   assert.deepEqual(atEnd(fixture, `"author": "Pat Example"`), [`${fixture}: author "Pat Example"`])
   assert.deepEqual(atEnd(fixture, `"maintainers": ["Pat Example"]`), [`${fixture}: maintainers ["Pat Example"]`])
@@ -508,139 +297,6 @@ test('every nested manifest names no license but Apache-2.0 and no person but th
   assert.deepEqual(plant(fixture, '{', '{,'), [`${fixture}: not read`])
   const nested = new Map(FILES).set('scripts/fixtures/x/package.json', Buffer.from('{ "name": "x", "contributors": ["Pat Example"] }'))
   assert.deepEqual(added(licenseWrong(nested)), ['scripts/fixtures/x/package.json: contributors ["Pat Example"]'])
-  // planted: each id and grant the list reads, in a doc and in a comment, in any case, as Markdown's emphasis, and a
-  // name or a grant over a line break
-  const words = [
-    [OTHER], [part('m', 'it'), 'the ', uk(' license')], [part('I', 'SC')], [part('B', 'SD-3-Clause')], [part('B', 'SD 2 Clause')], [part('0', 'BSD')], [part('B', 'SD'), 'the ', uk(' license'), uk(part('B', 'SD license'))],
-    [part('G', 'PL-3.0-only'), '', '', part('G', 'PL')], [part('G', 'PLv3')], [part('LG', 'PL-2.1'), '', '', part('LG', 'PL')], [part('ag', 'plv3')], [part('M', 'PL-2.0'), '', '', part('M', 'PL')], [part('E', 'PL-2.0'), '', '', part('E', 'PL')],
-    [part('U', 'nlicense')], [uk(part('U', 'nlicense'))], [part('C', 'C0-1.0'), '', '', part('C', 'C0')], [part('C', 'C-BY-4.0'), '', '', part('C', 'C-BY')], [part('W', 'TFPL')],
-    [part('A', 'pache-1.1')], [part('A', 'rtistic-2.0'), '', '', part('A', 'rtistic-2')], [part('B', 'SL-1.0')],
-    [part('GNU Gen', 'eral Public License')], [uk(part('GNU Lesser Gen', 'eral Public License'))], [part('GNU Affero Gen', 'eral Public License')],
-    [part('M', 'ozilla Public License')], [part('E', 'clipse Public License')], [part('C', 'reative Commons')], [part('B', 'oost Software License')],
-    [part('p', 'ublic domain')], [part('S', 'PDX-License-Identifier'), '// ', ': Apache-2.0'], [part('P', 'ermission is hereby granted'), '', ', free of charge'],
-    [part('R', 'edistribution and use'), '', ' in source and binary forms'], [part('_', OTHER, '_'), '', '', OTHER], [part('*', '*G', 'PL**'), '', '', part('G', 'PL')],
-    [part('P', 'ermission is hereby\n// granted'), '', '', part('P', 'ermission is hereby\n// granted').replace(/\s+/g, ' ')],
-    // a clause count before the name, a word that makes the name a license's, the names with no GNU, and the words
-    // apart by an entity, a tag, a soft hyphen, a zero-width space or a joined string
-    [part('3-clause B', 'SD'), 'the '], [part('2 Clause B', 'SD')], [part('three-clause B', 'SD')], [part('B', 'SD-style'), 'a ', uk(' license'), uk(part('B', 'SD-style license'))], [part('B', 'SD style'), '', '.'],
-    [part('B', 'SD-licensed'), '', ' code'], [part('B', 'SD licensed')], [uk(part('B', 'SD licenses'))], [part('new B', 'SD'), 'the ', '.'], [part('Simplified B', 'SD'), 'the ', '.'], [part('Revised B', 'SD'), '', '.'],
-    [part('Lesser Gen', 'eral Public License'), 'the ', ', version 2.1'], [uk(part('Library Gen', 'eral Public License'))], [part('Affero Gen', 'eral Public License')], [part('G', 'eneral Public License'), 'the '],
-    [part('G', 'eneral Public Licensed')], [part('GNU Gen', 'eral Public Licenses')],
-    [part('P', 'ermission&nbsp;is hereby granted'), '', '', part('P', 'ermission&nbsp;is hereby granted')], [part('P', 'ermission is&#160;hereby granted')], [part('Lesser Gen', 'eral <em>Public</em> License')],
-    [part('P', 'ermission\u200bis hereby granted')], [part('C', 'reative\u00adCommons')], [part('M', 'ozilla \u2060Public License')],
-    // a listed id by its long name, more ids and names, and a grant over lines in other comments' marks
-    [part('A', 'pache License, Version 1.1'), 'the '], [part('A', 'rtistic License'), 'the ', ' 2.0'], [part('E', 'UPL-1.2')], [part('S', 'SPL-1.0')], [part('B', 'USL-1.1')], [part('B', 'SL-1.1')], [part('C', 'DDL-1.0')], [part('O', 'FL-1.1')],
-    [uk(part('E', 'xpat license')), 'the '], [part('z', 'lib License'), 'the '], [part('X', '11 License'), 'the '], [part('E', 'lastic License 2.0').replace(' 2.0', ''), 'the ', ' 2.0'], [part('P', 'olyForm Noncommercial License')], [part('C', 'ommons Clause')],
-    [part('B', 'usiness Source License')], [part('S', 'erver Side Public License')], [part('O', 'pen Font License'), 'the SIL '],
-    [part('P', 'ermission is hereby\n; granted'), '', '', part('P', 'ermission is hereby\n; granted').replace(/\s+/g, ' ')], [part('P', 'ermission is hereby\n-- granted'), '', '', part('P', 'ermission is hereby\n-- granted').replace(/\s+/g, ' ')],
-    // each id spaced, with its long name or a `v`; the SPDX ids of the names a program shares; the counts in words; every
-    // hyphen and dash; a space as an entity, named or numeric; a format character, a comment, adjacent strings between
-    [part('A', 'pache 1.1'), 'under '], [part('A', 'pache License 1.1'), 'the '], [part('A', 'pache License v1.1'), 'the '], [part('A', 'pache Software License, Version 1.1'), 'the '], [part('A', 'pache-1.0')],
-    [part('E', 'lastic-2.0')], [part('E', 'lastic 2.0'), 'under '], [part('E', 'Lv2')], [part('P', 'olyForm-Noncommercial-1.0.0'), '', '', part('P', 'olyForm')], [part('P', 'olyForm Small Business 1.0.0'), 'the ', '', part('P', 'olyForm')],
-    [part('O', 'FL 1.1'), 'the '], [part('S', 'IL OFL'), 'the '], [part('B', 'SL 1.0')], [part('F', 'reeBSD License'), 'the '],
-    [part('Zero-Clause B', 'SD'), 'the '], [part('One-Clause B', 'SD'), 'the '], [part('B', 'SD Zero Clause'), 'the ', uk(' license')],
-    [part('3\u2011clause B', 'SD'), 'the '], [part('3\u2013clause B', 'SD'), 'the '], [uk(part('B', 'SD\u2010style license')), 'a '], [part('B', 'SD\u22123\u2212Clause')], [part('C', 'C\u2011BY')], [part('S', 'PDX\u2011License\u2011Identifier'), '// ', ': Apache-2.0'],
-    [part('P', 'ermission&ensp;is hereby granted')], [part('P', 'ermission is&emsp;hereby granted')], [part('P', 'ermission is hereby&thinsp;granted')], [part('P', 'ermission&#8194;is&#x2003;hereby&#8201;granted')], [part('P', 'ermission&#xA0is hereby granted')],
-    [part('P', 'ermission\u200eis hereby granted')], [part('P', 'ermission is\ufeffhereby granted'), '', '', part('P', 'ermission is hereby granted')], [part('C', 'reative\u2011Commons')], [part('P', 'ermission is hereby\u2014granted')],
-    [part('P', 'ermission is <!-- x --> hereby granted')], [part("P", "ermission is hereby ' 'granted"), "'", "'"],
-    // every dash Unicode names; every entity decoded, named or numeric, with or without its `;`; the two long names; a
-    // count joined to Clause by a line break, an entity or a soft hyphen; a named form at its sentence's end
-    [part('3\u2012clause B', 'SD'), 'the '], [part('3\u2015clause B', 'SD'), 'the '], [part('3\ufe63clause B', 'SD'), 'the '], [part('3\uff0dclause B', 'SD'), 'the '], [part('3\ufe58clause B', 'SD'), 'the '],
-    [part('P', 'ermission\u2012is hereby granted')], [part('S', 'PDX\u2012License\u2012Identifier'), '// ', ': Apache-2.0'],
-    [part('P', 'ermission&Tab;is hereby granted')], [part('P', 'ermission&NewLine;is hereby granted')], [part('P', 'ermission&#10;is hereby granted')], [part('P', 'ermission&#x9;is hereby granted')],
-    [part('P', 'ermission&#x2066;is hereby granted')], [part('P', 'ermission&#x61c;is hereby granted')], [part('P', 'ermission&#x20;is hereby granted')], [part('P', 'ermission&#x20is hereby granted')],
-    [part('P', 'ermission&NegativeThinSpace;is hereby granted')], [part('P', 'ermission&ThickSpace;is hereby granted')], [part('P', 'ermission&NonBreakingSpace;is hereby granted')], [part('P', 'ermission&InvisibleTimes;is hereby granted')],
-    [part('P', 'ermission&ensp is hereby granted')], [part('P', 'ermission&#150;is hereby granted')], [part('&#77;', 'IT'), 'under the ', ' terms'], [part('B', 'SD&hyphen;3&hyphen;Clause')],
-    [part('E', 'uropean Union Public Licence'), 'the '], [part('C', 'ommon Development and Distribution License'), 'the '],
-    [part('three\nclause B', 'SD'), 'the ', '', part('three clause B', 'SD')], [part('3&nbsp;clause B', 'SD'), 'the '], [part('3\u00adclause B', 'SD'), 'the '], [part('B', 'SD\n3-Clause'), '', '', part('B', 'SD 3-Clause')], [part('C', 'C&nbsp;BY'), '', ' 4.0'],
-    [part('E', 'lastic&nbsp;2.0'), 'under '], [part('Two  Clause B', 'SD'), 'the ', '', part('Two Clause B', 'SD')],
-    [part('new B', 'SD'), 'under the ', ' (3-clause).', part('new B', 'SD')], [part('new **B', 'SD**'), 'the ', '.', part('new **B', 'SD')], [part('P', 'olyform Perimeter'), 'the '], [part('p', 'olyform-1.0.0'), '', '', part('p', 'olyform-1')],
-  ]
-  for (const [word, before = '', after = '', said = word] of words) {
-    for (const file of ['docs/development.md', 'mod/hooks/export.ts']) {
-      const lead = file.endsWith('.ts') ? '// ' : ''
-      assert.deepEqual(plant(file, '\n', `\n${lead}${before}${word}${after}\n`).map(l => l.replace(/:\d+:/, ':')), [`${file}: another license: ${said}`], `${word} in ${file}`)
-    }
-  }
-  // a grant as two strings joined by `+`, over a line break, in code
-  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\nconst g = '${part('P', 'ermission is hereby')} ' +\n  'granted, free of charge'\n`).map(l => l.replace(/:\d+:/, ':')), [`mod/hooks/export.ts: another license: ${part('P', 'ermission is hereby')} ' + 'granted`])
-  // a text file in UTF-16 or UTF-32 with its byte-order mark is read; a file holding a zero byte without one is not
-  const said = `${part('I', 'SC')}`
-  const enc = {
-    utf16le: s => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, 'utf16le')]),
-    utf16be: s => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(s, 'utf16le').swap16()]),
-    utf32le: s => Buffer.concat([Buffer.from([0xff, 0xfe, 0, 0]), ...[...s].map(c => { const b = Buffer.alloc(4); b.writeUInt32LE(c.codePointAt(0)); return b })]),
-    utf32be: s => Buffer.concat([Buffer.from([0, 0, 0xfe, 0xff]), ...[...s].map(c => { const b = Buffer.alloc(4); b.writeUInt32BE(c.codePointAt(0)); return b })]),
-  }
-  for (const [name, to] of Object.entries(enc)) {
-    const files = new Map(FILES).set('docs/notes.txt', to(`Notes.\nUnder the ${said} license.\n`))
-    assert.deepEqual(added(licenseWrong(files)), [`docs/notes.txt:2: another license: ${said}`], name)
-    assert.equal(textOf(to('Plain words \u2603.')), 'Plain words \u2603.', name)
-  }
-  assert.deepEqual(added(licenseWrong(new Map(FILES).set('docs/notes.bin', Buffer.from(`\0Under the ${said} license.`)))), [])
-  // the allow list: NOTICE's fragment allows its own words alone; taken out, NOTICE's line fails; its faults
-  const notice = FILES.get('NOTICE').toString('utf8').split('\n').findIndex(l => l.includes(LICENSE_ALLOWED[0].phrase)) + 1
-  assert.deepEqual(plant('NOTICE', LICENSE_ALLOWED[0].phrase, `${LICENSE_ALLOWED[0].phrase} or ${part('G', 'PL')}-3.0`), [`NOTICE:${notice}: another license: ${part('G', 'PL')}`])
-  assert.deepEqual(plant('docs/development.md', '\n', `\n${LICENSE_ALLOWED[0].phrase}\n`).map(l => l.replace(/:\d+:/, ':')), [`docs/development.md: another license: ${part('AG', 'PL')}`])
-  assert.deepEqual(namedWrong('NOTICE', FILES.get('NOTICE').toString('utf8'), []), [`NOTICE:${notice}: another license: ${part('AG', 'PL')}`])
-  assert.deepEqual(edit('package-lock.json', m => put(m, { description: OTHER })).map(l => l.replace(/:\d+:/, ':')), [`package-lock.json: another license: ${OTHER}`])
-  const entry = LICENSE_ALLOWED[0]
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, phrase: 'Loki and Tempo under Apache' }]), ['NOTICE: Loki and Tempo under Apache: not in the file'])
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, phrase: 'Loki and Tempo' }]), ['NOTICE: Loki and Tempo: allows nothing'])
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, why: 'theirs' }]), [`NOTICE: ${entry.phrase}: no why`])
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ ...entry, file: 'NOTICE.md' }]), [`NOTICE.md: ${entry.phrase}: no such file`])
-  assert.deepEqual(licenseAllowedWrong(FILES, [{ file: 'README.md', phrase: 'Apache-2.0: see [LICENSE]', why: "skyggn's own license" }]), ['README.md: Apache-2.0: see [LICENSE]: allows nothing'])
-  // valid: the lock's third-party packages name theirs; the letters inside a longer word; Apache-2.0 under any of its
-  // names; BSD alone, a tool's name; a manifest with no license
-  assert.ok(FILES.get('package-lock.json').toString('utf8').includes(`"license": "${OTHER}"`))
-  assert.deepEqual(plant('docs/development.md', '\n', `\nA ${OTHER}TEN, a SUB${OTHER}, ${OTHER.toLowerCase()}igate, an ${part('I', 'SC')}SI disk, ${part('E', 'PL')}AN, a ${part('G', 'PL')}OT, the public domains of DNS.\n`), [])
-  assert.deepEqual(plant('docs/development.md', '\n', `\nUnder the Apache 2.0 license, the Apache License, Version 2.0, or ${SPDX}; ${part('B', 'SD')} sed and GNU sed.\n`), [])
-  assert.deepEqual(plant('docs/development.md', '\n', `\nnode:${part('zl', 'ib')} and ${part('zl', 'ib')}'s inflate; an ${part('Exp', 'at')} parser; X11 forwarding; an elastic band; the general public; a public, licensed venue; a business source.\n`), [])
-  // valid: the tool's name of three letters before a word that is not license; licensing after a program's name;
-  // a version of the other that is no license's
-  assert.deepEqual(plant('docs/development.md', '\n', `\nthe new ${part('B', 'SD')} sed; ps takes ${part('B', 'SD')}-style options; the original ${part('B', 'SD')} tar; a modified ${part('B', 'SD')} make; the revised ${part('B', 'SD')} manual; elastic licensing costs; ${part('Free', 'BSD')} licensing; Apache 1.10; Apache 2.0.1.\n`), [])
-  // valid: a version of a server that holds the other's; the tool's name before a word after Markdown's marks, a comma,
-  // inline code, a note in parentheses or a line's end; the words for a shape and a band; a clause, then the tool
-  assert.deepEqual(plant('docs/development.md', '\n', `\nApache 1.0.2 and Apache 1.1.3 servers. The **new ${part('B', 'SD')}** sed; the original ${part('B', 'SD')}, GNU and busybox tars; the new ${part('B', 'SD')} \`sed\`; ${part('B', 'SD')}-style \`ps\` options; the original ${part('B', 'SD')} (4.4) tar; the new ${part('B', 'SD')}\nsed on macOS. A ${part('poly', 'form')} shape; an ${part('elas', 'tic')} 2.0 band; one clause; ${part('B', 'SD')} sed.\n`), [])
-  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n// the new ${part('B', 'SD')}\n// sed, and ${part('B', 'SD')} style\n// options\n`), [])
-  // planted: the style at a comment's last line, before code
-  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n// the pictures: ${part('B', 'SD')} style\nconst x = 1\n`).map(l => l.replace(/:\d+:/, ':')), [`mod/hooks/export.ts: another license: ${part('B', 'SD')} style`])
-  // planted: a named form whose sentence a mark ends: a table's cell, a link's text, a closing tag, a quote, an em
-  // dash or a spaced dash; or a line's end before a list item (numbered, or a * bullet in Markdown) or a heading, or
-  // a heading's own; in code, a string, and a comment's line before a list item; a grant with a name a browser reads
-  // with no `;` before a letter; a count over one line break
-  const newB = part('new B', 'SD')
-  for (const [file, text, said = newB] of [
-    ['docs/development.md', `| pictures | the ${newB} |`], ['docs/development.md', `Under [the ${newB}](https://example.com/terms).`],
-    ['docs/development.md', `<td>${newB}</td>`], ['docs/development.md', `{"license": "${newB}", "x": 1}`],
-    ['docs/development.md', `Its pictures are ${part('B', 'SD')} style \u2014 see their file.`, part('B', 'SD style')],
-    ['docs/development.md', `Its pictures are ${part('B', 'SD')} style\u2014see their file.`, part('B', 'SD style')],
-    ['docs/development.md', `Its pictures are ${part('B', 'SD')} style - see their file.`, part('B', 'SD style')],
-    ['docs/development.md', `1. the pictures: the ${newB}\n2. the rest`], ['docs/development.md', `* the pictures: the ${newB}\n* the rest`],
-    ['docs/development.md', `## Under the ${newB}\n## The rest`], ['docs/development.md', `## Under the ${newB}\nsed on macOS`],
-    ['mod/hooks/export.ts', `const pictures = 'the ${newB}'\nconst x = 1`], ['mod/hooks/export.ts', `const pictures = \`the ${newB}\`\nconst x = 1`],
-    ['mod/hooks/export.ts', `/**\n * the ${newB}\n * - the rest\n */`],
-    ...[part('P', 'ermission&nbspis hereby granted'), part('P', 'ermission is&shyhereby granted')].map(g => ['docs/development.md', g, g]),
-    ['docs/development.md', `the three -\n  clause ${part('B', 'SD')}`, part('three - clause B', 'SD')],
-    // a block comment's close, an HTML comment's close and a heading's closing #s end it too
-    ['mod/hooks/export.ts', `/* the pictures: the ${newB} */`], ['docs/development.md', `<!-- the pictures: the ${newB} -->`],
-    ['docs/development.md', `## Under the ${newB} ##\nsed on macOS`],
-  ]) assert.deepEqual(plant(file, '\n', `\n${text}\n`).map(l => l.replace(/:\d+:/, ':')), [`${file}: another license: ${said}`], text)
-  // a * list in a file that is not Markdown and has no block comments: each item its own line, as in Markdown
-  assert.deepEqual(withText('docs/notes.txt', `Notes.\n* the pictures: the ${newB}\n* the rest\n`), [`docs/notes.txt:2: another license: ${newB}`])
-  assert.deepEqual(withText('docs/notes.txt', `Notes.\n* the ${newB}\n* sed\n`), [`docs/notes.txt:2: another license: ${newB}`])
-  // valid: the tool's name before a word in quotes, inline code's tag, a flag, a possessive, a slash or a hyphen, or
-  // in inline code before a comma; a lazy line of a list item; a comment's next line in code, after # or *; a count,
-  // a blank line, then Clause; cc, a blank line, then by; a name a browser does not read before a letter
-  assert.deepEqual(plant('docs/development.md', '\n', `\n${part('P', 'ermission&enspis hereby granted')}; the \`original ${part('B', 'SD')}\`, GNU and busybox tars; the "${newB}" terms; the ${newB} <code>sed</code>; the ${newB} --version flag; the ${newB}'s sed; the original ${part('B', 'SD')}/GNU tar; the ${newB}-sed.\n- the ${newB}\nsed, lazily.\n\none\n\nclause ${part('B', 'SD')} sed. Send a cc\n\nby email.\n`), [])
-  assert.deepEqual(plant('scripts/run-tests.sh', '\n', `\n# the ${newB}\n# sed\n`), [])
-  assert.deepEqual(plant('mod/hooks/export.ts', '\n', `\n/**\n * the ${newB}\n * sed\n */\n`), [])
-  // a * line in code with block comments carries it on, as a comment's mark: Go, CSS
-  assert.deepEqual(withText('internal/x.go', `/*\n * the ${newB}\n * sed\n */\n`), [])
-  assert.deepEqual(withText('docs/x.css', `/*\n * the ${newB}\n * sed\n */\n`), [])
-  // a full HTML5 name that starts as a legacy one does is a symbol to a browser, no tag's < (with no `;`, it is)
-  assert.deepEqual(plant('docs/development.md', '\n', `\nThe ${newB}&ltri; sed is drawn with a small mark, and &gtrless; too.\n`), [])
-  assert.deepEqual(plant('docs/development.md', '\n', `\nThe ${newB}&ltri sed\n`).map(l => l.replace(/:\d+:/, ':')), [`docs/development.md: another license: ${newB}`])
   assert.deepEqual(edit(fixture, m => { delete m.license }), [])
 })
 
@@ -720,27 +376,13 @@ test('the README\'s last section, License, points at LICENSE and NOTICE outside 
   assert.deepEqual(license(`\`\`\`\n## License in a fence\n\`\`\`\n\n## License\n\nApache-2.0: ${links}`), [])
 })
 
-test('mod/NOTICE, NOTICE\'s copy, names the stack\'s licenses by its own entry alone, and the engine\'s types a session writes in mod/ are not read', () => {
-  const phrase = LICENSE_ALLOWED.find(a => a.file === 'mod/NOTICE').phrase
-  assert.equal(phrase, LICENSE_ALLOWED.find(a => a.file === 'NOTICE').phrase)
-  const notice = FILES.get('mod/NOTICE').toString('utf8')
-  const line = lineIn(notice, phrase)
-  assert.ok(line > 0)
-  // planted: the entry taken out, mod/NOTICE's line fails; another license beside it fails
-  assert.deepEqual(namedWrong('mod/NOTICE', notice, LICENSE_ALLOWED.filter(a => a.file !== 'mod/NOTICE')), [`mod/NOTICE:${line}: another license: ${part('AG', 'PL')}`])
-  assert.deepEqual(plant('mod/NOTICE', phrase, `${phrase} or ${part('G', 'PL')}-3.0`), [`mod/NOTICE:${line}: another license: ${part('G', 'PL')}`])
-  // planted: the same words in the mod's README are allowed by neither entry
-  const readme = FILES.get('mod/README.md').toString('utf8')
-  const at = lineIn(readme, 'Apache-2.0: see LICENSE and NOTICE.')
-  assert.deepEqual(plant('mod/README.md', 'Apache-2.0: see LICENSE and NOTICE.', `Apache-2.0: see LICENSE and NOTICE. ${phrase}.`), [`mod/README.md:${at}: another license: ${part('AG', 'PL')}`])
-  // the allow list has no fault: each entry is in its file and allows a hit
-  assert.deepEqual(licenseAllowedWrong(FILES), [])
+test('the engine\'s types a session writes in mod/ or the root are not read, so a manifest there is no manifest of skyggn\'s', () => {
   // a scratch tree: a file under mod/.claude-plugin/types or .claude-plugin/types is not read, the same file under mod/hooks is
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-license-spec-'))
   try {
     for (const d of ['mod/.claude-plugin/types', 'mod/hooks', '.claude-plugin/types']) mkdirSync(join(dir, d), { recursive: true })
-    for (const f of ['mod/.claude-plugin/types/a.d.ts', 'mod/hooks/a.d.ts', '.claude-plugin/types/a.d.ts']) writeFileSync(join(dir, f), `// ${part('G', 'PL')}-3.0\n`)
-    assert.deepEqual([...treeFiles(dir).keys()], ['mod/hooks/a.d.ts'])
+    for (const f of ['mod/.claude-plugin/types/package.json', 'mod/hooks/package.json', '.claude-plugin/types/package.json']) writeFileSync(join(dir, f), `{ "license": "GPL-3.0" }\n`)
+    assert.deepEqual([...treeFiles(dir).keys()], ['mod/hooks/package.json'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

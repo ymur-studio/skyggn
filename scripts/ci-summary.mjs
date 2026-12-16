@@ -1,34 +1,34 @@
 #!/usr/bin/env node
 // Reads what scripts/ci.sh left in .ci/ and prints the summary. Exits 1 on any failure.
 // Given a folder, it reads that one instead: its spec runs it on folders made up for each case.
-// With --part commit it reads the commit part's stages alone, since the build part did not run.
+// With --part commit or --part slow it reads that part's stages alone, since the other parts did not run.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { STEPS, surfacesOf } from '../mod/hooks/scenarios.ts'
-import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
+import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, slowSummary, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
 
 const args = process.argv.slice(2)
 const at = args.indexOf('--part')
 const part = at < 0 ? 'all' : args[at + 1]
 if (at >= 0) args.splice(at, 2)
-if (!['all', 'build', 'commit'].includes(part)) {
-  console.error(`--part is all, build or commit, not ${part ?? 'nothing'}`)
+if (!['all', 'build', 'commit', 'slow'].includes(part)) {
+  console.error(`--part is all, build, commit or slow, not ${part ?? 'nothing'}`)
   process.exit(2)
 }
 const CI = args[0] || join(dirname(fileURLToPath(import.meta.url)), '../.ci')
 const json = (name, fallback) => (existsSync(join(CI, name)) ? JSON.parse(readFileSync(join(CI, name), 'utf8')) : fallback)
 const log = existsSync(join(CI, 'test.log')) ? readFileSync(join(CI, 'test.log'), 'utf8') : ''
 
-// each spec test the script specs skipped, named with its reason (specs.log, as node wrote it)
-const specsLog = existsSync(join(CI, 'specs.log')) ? readFileSync(join(CI, 'specs.log'), 'utf8') : undefined
+// each spec test a spec stage skipped, named with its reason (specs.log and slow-specs.log, as node wrote them)
+const logOf = name => (existsSync(join(CI, name)) ? readFileSync(join(CI, name), 'utf8') : undefined)
 const written = withSpecSkips(readFileSync(join(CI, 'stages.tsv'), 'utf8').split('\n').filter(Boolean).map(line => {
   const [name, status, why] = line.split('\t')
   return { name, status, why: why ?? '' }
-}), specsLog)
-if (part === 'commit') {
-  const { ok, text } = commitSummary(written)
+}), { 'script specs': logOf('specs.log'), 'slow specs': logOf('slow-specs.log') })
+if (part === 'commit' || part === 'slow') {
+  const { ok, text } = (part === 'commit' ? commitSummary : slowSummary)(written)
   console.log(text)
   process.exit(ok ? 0 : 1)
 }

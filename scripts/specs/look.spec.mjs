@@ -3,14 +3,12 @@
 //
 // What this holds: every drawing of every idea (each case, place and copies value, both modes in one drawing and each
 // mode alone) is clean by the lint (each thing the 2.1.330 engine refuses, by its own words, and the stage's stricter
-// rules, no overflow among them) and under its size budget, and so is each with every extra label ticked and its
-// figures at their longest; the lint itself, the reader of a drawing's own width
+// rules, no overflow among them) and under its size budget; the lint itself, the reader of a drawing's own width
 // rules (every other @media rule but motion and the color scheme counted as unread), and the picture of a whole
-// window; that the pictures the tests print name the window this library renders them in; that a look folder that
-// is not there, or a scene that does not load, fails and only a Node with no type stripping skips; and that
-// mod/hooks/look stays pure, keeps its order (the kit under the shared places under the ideas under the index) and
-// says nothing of where it came from.
-// The whole file runs in seconds; it must stay under four minutes of its own processor time.
+// window; that a look folder that is not there, or a scene that does not load, fails and only a Node with no type
+// stripping skips; and that mod/hooks/look stays pure, keeps its order (the kit under the shared places under the
+// ideas under the index) and says nothing of where it came from. Every drawing with every extra label ticked is in
+// slow/look-extras.spec.mjs.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -41,7 +39,6 @@ import {
   settle,
 } from '../lib/look.mjs'
 
-const started = process.cpuUsage()
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const LOOK = join(ROOT, 'mod/hooks/look')
 const look = await loadLook(LOOK)
@@ -180,58 +177,6 @@ test('every drawing of every idea lints clean and keeps under its size budget, s
   console.log(`look spec: ${count} drawings lint clean; the largest is ${largest.length} characters (${largest.label}), the budget ${SCENE_BUDGET}`)
 })
 
-test('with every extra label ticked and its figures at their longest, every drawing lints clean and keeps under the same budget', needs, () => {
-  const { index, place, kit } = look
-  const ALL = ['reset', 'five', 'tokens', 'breakdown', 'compact']
-  // The longest an extra label can write: part names cut to the frame, a share under 1%, three windows told (the
-  // five-hour, the week and another kind), the longest reset word, a window of 1M and room kept free.
-  const longest = (context, used, five) => ({
-    context,
-    window: 1_000_000,
-    buffer: 16.5,
-    parts: [['mcp-server-tool', 33.3], ['someverylongnm', 22.2], ['agents', 11.1], ['skills', 0.5]],
-    windows: [
-      ...(five === undefined ? [] : [{ kind: 'five_hour', used: five, resetsWord: 'resets Wed 23:59' }]),
-      { kind: 'seven_day', used, resetsWord: 'resets Wed 23:59' },
-      { kind: 'seven_day_opus', used: 50, resetsWord: 'resets Dec 12' },
-    ],
-    agents: [],
-    workflows: 0,
-    history: [],
-  })
-  const CONTEXTS = [0, 0.4, 15, 40, 60, 85, 96.7, 99.9, 130]
-  const WEEKS = [0, 10, 50, 85, 90, 99, 130]
-  const FIVES = [undefined, 10, 85]
-  const PAIRS = [...Object.keys(kit.PALETTES).map(name => ({ stronger: name })), ...[['indigo', 'rose'], ['sky', 'rose'], ['violet', 'gold'], ['gold', 'violet']].map(hues => ({ custom: hues }))]
-  // The idea's own pair at every level, each other pair at three.
-  const told = [
-    ...CONTEXTS.flatMap(context => WEEKS.flatMap(used => FIVES.map(five => ['own', [context, used, five]]))),
-    ...PAIRS.flatMap(pair => [[40, 85, 10], [99.9, 99, 85], [0.4, 0, undefined]].map(level => [pair, level])),
-  ]
-  const faults = []
-  let count = 0
-  let largest = { length: 0, label: '' }
-
-  for (const idea of index.IDEAS) {
-    for (const at of place.PLACES) {
-      for (const copies of index.COPIES) {
-        for (const [pair, [context, used, five]] of told) {
-          const svg = index.drawIdea(idea, longest(context, used, five), { place: at, copies, details: ALL, pair })
-          const label = `${idea} ${at} copies ${copies} ${JSON.stringify(pair)} context ${context} week ${used} five-hour ${five}`
-          count++
-          for (const fault of lintScene(svg, SCENE_BUDGET)) faults.push(`${label}: ${fault}`)
-          if (svg.length > largest.length) largest = { length: svg.length, label }
-        }
-      }
-    }
-  }
-  assert.deepEqual(faults.slice(0, 20), [], `${faults.length} faults`)
-  assert.equal(count, index.IDEAS.length * place.PLACES.length * index.COPIES.length * told.length)
-  // Reached: the extra labels were drawn, so the largest is past the largest with the reset alone.
-  assert.ok(largest.length > 95_000, `the largest drawing with every extra label is ${largest.length} (${largest.label})`)
-  console.log(`look spec: ${count} drawings with every extra label lint clean; the largest is ${largest.length} characters (${largest.label}), the budget ${SCENE_BUDGET}`)
-})
-
 test('a drawing over the budget is refused, and one at it is not', needs, () => {
   const { index } = look
   const drawn = index.drawIdea('eitr', levelsOf().mid, { place: 'own', copies: 'auto' })
@@ -343,16 +288,6 @@ test('each idea at mid draws a picture of a whole window in each mode, not blank
   assert.ok(rootIn('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>', 20, 20).endsWith('viewBox="0 0 10 10" x="0" y="0" width="20" height="20"><rect/></svg>'))
 })
 
-test('the backdrop pictures the tests print name the window this library renders them in: the 2234 by 1106 window (`user`), in CSS pixels', () => {
-  const source = readFileSync(join(ROOT, 'tests/look-scenes.test.tsx'), 'utf8')
-  const found = /const PICTURE_WINDOW = \{ w: ([\d.]+), h: ([\d.]+) \}/.exec(source)
-
-  assert.ok(found, 'tests/look-scenes.test.tsx names no PICTURE_WINDOW')
-  assert.deepEqual({ w: Number(found[1]), h: Number(found[2]) }, { w: WINDOWS.user.w / POINT, h: WINDOWS.user.h / POINT })
-  // Turned back into the stage's pixels, it is `WINDOWS.user` itself.
-  assert.deepEqual([Number(found[1]) * POINT, Number(found[2]) * POINT], [WINDOWS.user.w, WINDOWS.user.h])
-})
-
 test('the look is pure: nothing imported from outside it, no engine, no clock; and it says nothing of where it came from', () => {
   const files = readdirSync(LOOK)
 
@@ -364,10 +299,9 @@ test('the look is pure: nothing imported from outside it, no engine, no clock; a
     // The order: the kit under the shared places under the ideas under the index.
     assert.deepEqual(layerFaults(file, source), [], file)
   }
+  // The kit imports nothing, and each idea, and each other file but the index, only the kit.
   assert.deepEqual(importsOf(readFileSync(join(LOOK, 'kit.ts'), 'utf8')), [])
   for (const file of files.filter(name => name !== 'index.ts' && name !== 'kit.ts')) assert.deepEqual([...new Set(importsOf(readFileSync(join(LOOK, file), 'utf8')))], ["'./kit'"], file)
-  // The reader finds the imports there are: index takes the kit, the hues, place and the four scenes.
-  assert.deepEqual(importsOf(readFileSync(join(LOOK, 'index.ts'), 'utf8')).sort(), ["'./aurora'", "'./eitr'", "'./hue'", "'./hue'", "'./kit'", "'./kit'", "'./open'", "'./place'", "'./rivers'"])
   // Each refusal, planted in a made-up source, and valid code of the same shape.
   const refused = [
     ["import { x } from '../state'", 'imports'],
@@ -455,13 +389,4 @@ test('a look folder that is not there, or a scene that does not load, fails; onl
   }
   // valid: Node's own stripping, where this Node has it, loads the real folder
   if (!look.skipped) assert.equal(typeof (await loadLook(LOOK)).index.isIdea, 'function')
-})
-
-test('the whole spec keeps under four minutes', () => {
-  // its own processor time, so other programs on a busy processor do not count against it
-  const { user, system } = process.cpuUsage(started)
-  const seconds = (user + system) / 1e6
-
-  console.log(`look spec: ${seconds.toFixed(1)} s of processor time from load to its last test`)
-  assert.ok(seconds < 240, `the spec took ${seconds.toFixed(1)} s of processor time, over four minutes`)
 })

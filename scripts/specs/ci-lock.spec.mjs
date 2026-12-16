@@ -1,64 +1,19 @@
-// The lock a heavy step holds (held in scripts/ci/lib.sh), taken by many shells at once, and the free blocks
-// of ports the specs' own stacks take beside a run's stack checks (freeOffset in scripts/specs/fakes.mjs).
-// Each run of held is lib.sh sourced in a made-up mod, with stubs first on the PATH where a test needs them.
+// The lock a heavy step holds (held in scripts/ci/lib.sh), and the blocks of ports the specs take beside a run's
+// stack checks and each other (quietOffset, freeOffset and giveBack in scripts/specs/fakes.mjs).
+// Each run of held is lib.sh sourced in a made-up mod (scripts/specs/ci-stubs.mjs). Where the lock waits, and many
+// takers at once, are in slow/ci-lock-waits.spec.mjs.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import { ports } from '../lib/grafana.mjs'
-import { BLOCKS, CLAIMS, callerEnv, claimsWrong, freeOffset, heldPorts, meetsHeld, portsAt, quietOffset } from './fakes.mjs'
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const read = f => readFileSync(join(ROOT, f), 'utf8')
-// node's test runner reads `timeout`: several times what the slowest test here takes on a loaded machine
-const LONG = { timeout: 120_000 }
-// How long a run of bash here may take, then a KILL: a sync run holds node's own limit off until it returns.
-const RUN_MS = 60_000
-
-// A made-up mod holding lib.sh as the repo has it, or as `texts` changes it, and builds.sh, which it sources.
-// A step that notes its window writes it in STUB_TIMES, with the real node as STUB_NODE.
-function madeUp(texts = {}) {
-  const top = mkdtempSync(join(tmpdir(), 'skyggn-ci-lock-'))
-  const dir = join(top, 'mod')
-  for (const d of ['scripts/lib', 'scripts/ci', '.ci']) mkdirSync(join(dir, d), { recursive: true })
-  for (const d of ['tmp', 'bin']) mkdirSync(join(top, d))
-  writeFileSync(join(dir, '.ci/kept'), '')
-  for (const f of ['scripts/lib/builds.sh', 'scripts/ci/lib.sh']) writeFileSync(join(dir, f), texts[f] ?? read(f))
-  const files = { times: join(top, 'times.log') }
-  const env = extra => callerEnv({
-    PATH: `${join(top, 'bin')}:${process.env.PATH}`, HOME: top, TMPDIR: join(top, 'tmp'), STUB_NODE: process.execPath, STUB_TIMES: files.times,
-    SKYGGN_CI_LANES: undefined, SKYGGN_CI_LOCK: undefined, STUB_LOCKS: undefined, ...extra,
-  })
-  const lines = f => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : [])
-  return {
-    top, dir, env, files,
-    times: () => lines(files.times).map(l => { const [name, start, end, nice] = l.split(' '); return { name, start: Number(start), end: Number(end), nice: Number(nice) } }),
-    done: () => rmSync(top, { recursive: true, force: true }),
-  }
-}
-
-// Two windows overlap when one starts before the other ends.
-const overlaps = times => times.flatMap((a, i) => times.slice(i + 1).filter(b => a.start < b.end && b.start < a.end).map(b => `${a.name} and ${b.name}`))
-
-// held run alone: lib.sh sourced in a made-up mod, the lock folder named, each step a line of bash.
-function held(script, extra = {}, timeout = 20_000) {
-  const m = madeUp()
-  try {
-    const lock = join(m.top, 'lock')
-    const r = spawnSync('bash', ['-c', `set -u\n. scripts/ci/lib.sh\n${script}`], { cwd: m.dir, encoding: 'utf8', timeout, env: m.env({ SKYGGN_CI_LOCK: lock, ...extra }) })
-    const locks = existsSync(lock) ? readdirSync(lock) : undefined
-    return { code: r.status, out: `${r.stdout}${r.stderr}`, locks }
-  } finally {
-    m.done()
-  }
-}
-// A pid no process has: a child's, once it has ended.
-const deadPid = () => spawnSync('true').pid
+import { RUN_MS, deadPid, held, lockTree as madeUp, read } from './ci-stubs.mjs'
+import { BLOCKS, CLAIMS, OWN_CLAIM, claimsWrong, cleanEnv, freeOffset, giveBack, heldPorts, meetsHeld, portsAt, quietOffset, startOf } from './fakes.mjs'
+import { startCase } from './grafana-fakes.mjs'
 
 test('held runs its step under the lock and frees it after, when the step fails too', () => {
   const r = held('held heavy sh -c \'cut -d" " -f1 "$1"; exit 3\' - "$SKYGGN_CI_LOCK/heavy"; echo "rc $?"; ls "$SKYGGN_CI_LOCK"')
@@ -71,23 +26,6 @@ test('held runs its step under the lock and frees it after, when the step fails 
   // with the lanes off and no lock named, held just runs the step
   const plain = held('held heavy sh -c \'echo ran; exit 4\'; echo "rc $?"; ls -A .ci', { SKYGGN_CI_LOCK: undefined })
   assert.equal(plain.out, 'ran\nrc 4\nkept\n')
-})
-
-test('held takes over a lock whose holder is gone, and waits for one whose holder lives', () => {
-  const stale = held(`mkdir -p "$SKYGGN_CI_LOCK"; echo "${deadPid()} 1" > "$SKYGGN_CI_LOCK/heavy"; held heavy echo ran; echo "rc $?"`)
-  assert.match(stale.out, /^the heavy lock's holder, pid \d+, is gone: taking it over\nran\nrc 0\n$/)
-  assert.deepEqual(stale.locks, [])
-  const lost = held('mkdir -p "$SKYGGN_CI_LOCK"; : > "$SKYGGN_CI_LOCK/heavy"; held heavy echo ran', {}, 20_000)
-  assert.match(lost.out, /^waiting for the heavy lock\nthe heavy lock's holder is gone: taking it over\nran\n$/)
-  // a live holder: this spec's own process
-  const live = held(`mkdir -p "$SKYGGN_CI_LOCK"; echo "${process.pid} 1" > "$SKYGGN_CI_LOCK/heavy"; held heavy echo ran`, {}, 3000)
-  // stopped while it waits: it ends as a stop ends it, and the lock it never held stays its holder's
-  assert.equal(live.code, 143, live.out)
-  assert.equal(live.out, `waiting for the heavy lock, held by pid ${process.pid}\n`)
-  assert.deepEqual(live.locks, ['heavy'])
-  // the grafana lock is apart from the heavy one
-  const apart = held(`mkdir -p "$SKYGGN_CI_LOCK"; echo "${process.pid} 1" > "$SKYGGN_CI_LOCK/heavy"; held grafana echo ran`)
-  assert.equal(apart.out, 'ran\n')
 })
 
 test('a taker that read a gone holder never removes the lock taken after it', () => {
@@ -110,135 +48,6 @@ test('a taker that read a gone holder never removes the lock taken after it', ()
   } finally {
     m.done()
   }
-})
-
-test('a mark left by a taker that is gone is dropped, and the step runs; one whose maker lives is waited for, a look each second', () => {
-  const dead = deadPid()
-  const plant = mark => `mkdir -p "$SKYGGN_CI_LOCK"; echo "${dead} 4242" > "$SKYGGN_CI_LOCK/heavy"; echo "${mark}" > "$SKYGGN_CI_LOCK/heavy.gone.${dead}.4242"; `
-  const r = held(`${plant(`${deadPid()} 7`)}held heavy echo ran; echo "rc $?"; ls "$SKYGGN_CI_LOCK"`, {}, 10_000)
-  assert.equal(r.code, 0, r.out)
-  assert.equal(r.out, `the heavy lock's holder, pid ${dead}, is gone: taking it over\nran\nrc 0\n`)
-  // an empty mark, its maker gone as it made it: dropped after five looks
-  const empty = held(`mkdir -p "$SKYGGN_CI_LOCK"; echo "${dead} 4242" > "$SKYGGN_CI_LOCK/heavy"; : > "$SKYGGN_CI_LOCK/heavy.gone.${dead}.4242"; held heavy echo ran`, {}, 20_000)
-  assert.equal(empty.code, 0, empty.out)
-  assert.match(empty.out, /ran\n$/)
-  // a mark whose maker lives (this spec's own process): waited for, never a tight loop
-  const live = held(`${plant(`${process.pid} 7`)}held heavy echo ran`, {}, 3000)
-  assert.equal(live.code, 143, live.out)
-  assert.equal(live.out, `the heavy lock's holder, pid ${dead}, is gone: taking it over\n`)
-  assert.deepEqual(live.locks.sort(), ['heavy', `heavy.gone.${dead}.4242`])
-  // planted: a mark the taker cannot make read as the lock dropped, as it was: no step runs, in a tight loop
-  const lib = read('scripts/ci/lib.sh')
-  const busy = '  elif kill -0 "${seen%% *}" 2> /dev/null; then\n    return 1\n  fi\n  ci_drop "$mark" "$seen"\n'
-  assert.ok(lib.includes(busy))
-  const m = madeUp({ 'scripts/ci/lib.sh': lib.replace(busy, '  fi\n  return 0\n') })
-  try {
-    const lock = join(m.top, 'lock')
-    const p = spawnSync('bash', ['-c', `set -u\n. scripts/ci/lib.sh\n${plant(`${deadPid()} 7`)}held heavy echo ran`], { cwd: m.dir, encoding: 'utf8', timeout: 3000, env: m.env({ SKYGGN_CI_LOCK: lock }) })
-    assert.ok(!p.stdout.includes('ran'), p.stdout)
-  } finally {
-    m.done()
-  }
-})
-
-test('a stop while a taker drops a gone holder leaves no mark behind', LONG, async () => {
-  const lib = read('scripts/ci/lib.sh')
-  const run = async text => {
-    const m = madeUp(text ? { 'scripts/ci/lib.sh': text } : {})
-    let child
-    try {
-      // cat, slow while a mark is there: the stop lands while the taker holds it (the step's settings are
-      // hidden from what held runs, so the lock folder is named to it apart)
-      writeFileSync(join(m.top, 'bin/cat'), `#!/bin/sh\nfor f in "$STUB_LOCKS"/*.gone.*; do if [ -e "$f" ]; then : > "$STUB_TIMES"; sleep 2; fi; break; done\nPATH="\${PATH#*:}" exec cat "$@"\n`)
-      chmodSync(join(m.top, 'bin/cat'), 0o755)
-      const lock = join(m.top, 'lock')
-      mkdirSync(lock)
-      writeFileSync(join(lock, 'heavy'), `${deadPid()} 4242\n`)
-      child = spawn('bash', ['-c', 'set -u\n. scripts/ci/lib.sh\nheld heavy echo ran'], { cwd: m.dir, stdio: 'ignore', detached: true, env: m.env({ SKYGGN_CI_LOCK: lock, STUB_LOCKS: lock }) })
-      const ended = new Promise(resolve => child.on('exit', code => resolve(code)))
-      for (let i = 0; i < 200 && !existsSync(m.files.times); i++) await new Promise(resolve => setTimeout(resolve, 25))
-      assert.ok(existsSync(m.files.times), 'the taker never made its mark')
-      child.kill('SIGTERM')
-      let timer
-      const code = await Promise.race([ended, new Promise(resolve => { timer = setTimeout(() => resolve('hung'), RUN_MS) })])
-      clearTimeout(timer)
-      assert.notEqual(code, 'hung', `the taker never ended: still running ${RUN_MS / 1000} s after the TERM`)
-      child = undefined
-      return { code, left: readdirSync(lock).filter(f => f.includes('.gone.')) }
-    } finally {
-      // a taker that went wrong is stopped whole, with the slow cat under it
-      if (child) try { process.kill(-child.pid, 'SIGKILL') } catch {}
-      m.done()
-    }
-  }
-  const r = await run()
-  assert.equal(r.code, 143)
-  assert.deepEqual(r.left, [])
-  // planted: the mark not named for the clean-up, so it stays
-  const named = '    CI_MARK="$mark"\n'
-  assert.ok(lib.includes(named))
-  assert.equal((await run(lib.replace(named, ''))).left.length, 1)
-})
-
-// Many shells at once, round after round, each trying once to make the same lock file: a round with
-// other than one maker. A mkdir that answers 0 to every caller is first on the PATH, as one that is not
-// atomic can be: the lock must not hang on it.
-function race(lib, { takers = 12, rounds = 40, take = 'ci_make "$F"' } = {}) {
-  const m = madeUp(lib ? { 'scripts/ci/lib.sh': lib } : {})
-  try {
-    writeFileSync(join(m.top, 'bin/mkdir'), `#!/bin/sh\nfor a in "$@"; do case "$a" in -*) ;; *) /bin/mkdir -p "$a" 2> /dev/null ;; esac; done\nexit 0\n`)
-    chmodSync(join(m.top, 'bin/mkdir'), 0o755)
-    const script = `set -u\n. scripts/ci/lib.sh\nbad=0\nfor r in $(seq ${rounds}); do\n  F="$PWD/.ci/race.$r"; W="$PWD/.ci/won.$r"\n  for t in $(seq ${takers}); do ( CI_ME=$t; if ${take}; then echo "$t" >> "$W"; fi ) & done\n  wait\n  n=$(cat "$W" 2> /dev/null | wc -l | tr -d ' ')\n  if [ "$n" != 1 ]; then bad=$((bad + 1)); fi\ndone\necho "$bad"`
-    const r = spawnSync('bash', ['-c', script], { cwd: m.dir, encoding: 'utf8', timeout: RUN_MS, killSignal: 'SIGKILL', env: m.env({}) })
-    return { code: r.status, bad: Number(r.stdout.trim()), out: r.stdout + r.stderr }
-  } finally {
-    m.done()
-  }
-}
-
-test('of many shells taking the lock at once, exactly one makes it, round after round, with a mkdir that is not atomic first on the PATH', LONG, () => {
-  const r = race()
-  assert.equal(r.code, 0, r.out)
-  assert.equal(r.bad, 0, r.out)
-  // planted: the lock taken by mkdir, as a folder: two callers at once can both be told 0
-  assert.ok(race(undefined, { take: 'mkdir "$F"' }).bad > 0)
-  // planted: noclobber off, so the file is made whether it is there or not
-  const lib = read('scripts/ci/lib.sh')
-  assert.ok(lib.includes('  set -C\n'))
-  assert.ok(race(lib.replace('  set -C\n', '  set +C\n')).bad > 0)
-})
-
-test('of many shells that find the lock\'s holder gone at once, one takes it over at a time, and each step runs once', LONG, () => {
-  const dead = deadPid()
-  const step = 'sh -c \'if [ -e "$0" ]; then echo clash; fi; : > "$0"; sleep 0.2; rm -f "$0"; echo ran\' "$PWD/.ci/inside"'
-  const r = held(`mkdir -p "$SKYGGN_CI_LOCK"; echo "${dead} 4242" > "$SKYGGN_CI_LOCK/heavy"\nfor t in 1 2 3 4 5 6 7 8; do ( held heavy ${step} ) & done\nwait\nls "$SKYGGN_CI_LOCK"`, {}, 50_000)
-  assert.equal(r.code, 0, r.out)
-  const lines = r.out.split('\n').filter(l => !/^(?:the heavy lock's holder|waiting for the heavy lock)/.test(l)).filter(Boolean)
-  assert.deepEqual(lines, Array(8).fill('ran'), r.out)
-  assert.deepEqual(r.locks, [])
-})
-
-test('three steps under held heavy at once never overlap; each takes the lock in turn', LONG, () => {
-  const step = name => `held heavy sh -c 's=$("$STUB_NODE" -e "process.stdout.write(String(Date.now()))"); sleep 1; echo "${name} $s $("$STUB_NODE" -e "process.stdout.write(String(Date.now()))") 0" >> "$STUB_TIMES"'`
-  const run = lib => {
-    const m = madeUp(lib ? { 'scripts/ci/lib.sh': lib } : {})
-    try {
-      writeFileSync(join(m.top, 'bin/mkdir'), `#!/bin/sh\nfor a in "$@"; do case "$a" in -*) ;; *) /bin/mkdir -p "$a" 2> /dev/null ;; esac; done\nexit 0\n`)
-      chmodSync(join(m.top, 'bin/mkdir'), 0o755)
-      const r = spawnSync('bash', ['-c', `set -u\n. scripts/ci/lib.sh\n(${step('one')}) &\n(${step('two')}) &\n(${step('three')}) &\nwait`], { cwd: m.dir, encoding: 'utf8', timeout: RUN_MS, killSignal: 'SIGKILL', env: m.env({ SKYGGN_CI_LANES: '1' }) })
-      return { code: r.status, out: r.stdout + r.stderr, times: m.times(), lockLeft: readdirSync(join(m.dir, '.ci/.lock')) }
-    } finally {
-      m.done()
-    }
-  }
-  const r = run()
-  assert.equal(r.code, 0, r.out)
-  assert.equal(r.times.length, 3, r.out)
-  assert.deepEqual(overlaps(r.times), [])
-  assert.deepEqual(r.lockLeft, [])
-  // planted: noclobber off, so every taker makes the lock
-  const lib = read('scripts/ci/lib.sh')
-  assert.notDeepEqual(overlaps(run(lib.replace('  set -C\n', '  set +C\n')).times), [])
 })
 
 test('held puts the run\'s settings back when it can make no lock folder, and the step does not run', () => {
@@ -315,7 +124,7 @@ async function drawnAt(index, env, scratch, busy = []) {
 
 // The claims this process holds in the shared folder.
 const ownShared = () => (existsSync(CLAIMS) ? readdirSync(CLAIMS) : []).filter(f => {
-  try { return Number(readFileSync(join(CLAIMS, f), 'utf8')) === process.pid } catch { return false }
+  try { return readFileSync(join(CLAIMS, f), 'utf8') === OWN_CLAIM } catch { return false }
 })
 
 // Whether every port freeOffset binds to look at a stack at `offset` is free now: a stack running at 12000
@@ -348,8 +157,8 @@ test('freeOffset passes over every block that meets a held offset, at the first 
       free++
       if (await drawnAt(index, {}, scratch) === offset) drawn++
     }
-    // the second block it looks at, after a first it finds busy: its walk steps 13 blocks at a time
-    const back = (index - 13 + count) % count
+    // the second block it looks at, after a first it finds busy: its walk steps BLOCKS.step blocks at a time
+    const back = (index - BLOCKS.step + count) % count
     const before = from + back * 10
     const second = await drawnAt(back, env, scratch, [before])
     assert.ok(second !== offset && second !== String(before) && !meetsHeld(Number(second), held), `${offset} after ${before}: ${second}`)
@@ -365,10 +174,145 @@ test('with every block it may give claimed, quietOffset and freeOffset each say 
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const claims = join(scratch, 'full')
   mkdirSync(claims, { mode: 0o700 })
-  // a claim of a live process (this one) on the first port of every block either may give
-  const blocks = [...Array(500).keys()].map(i => 30000 + i * 10).concat([...Array(BLOCKS.count).keys()].map(i => BLOCKS.from + i * 10))
-  for (const offset of blocks) writeFileSync(join(claims, String(portsAt(offset)[0])), `${process.pid}\n`)
-  assert.throws(() => quietOffset(claims), { message: `no quiet ports: 500 tries each met a port claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine` })
-  await assert.rejects(freeOffset({}, Math.random, claims), { message: `no free ports: every block the specs may take has a port in use, or one claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine` })
+  // a claim of a live process (this one) on the first port of every block both may give
+  for (const offset of blockList()) writeFileSync(join(claims, String(portsAt(offset)[0])), `${process.pid}\n`)
+  const says = what => `no ${what} ports: every block the specs may take has a port in use, or one claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`
+  assert.throws(() => quietOffset(claims), { message: says('quiet') })
+  await assert.rejects(freeOffset({}, Math.random, claims), { message: says('free') })
   assert.deepEqual(ownShared(), [])
+})
+
+// Every offset BLOCKS holds.
+const blockList = () => [...Array(BLOCKS.count).keys()].map(i => BLOCKS.from + i * 10)
+// A random for a taker that starts its walk at block `index`.
+const at = index => () => (index + 0.5) / BLOCKS.count
+// A folder of claims of a test's own, removed when the test ends.
+function claimsOf(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-ci-lock-claims-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+// The ports a folder of claims holds claims on.
+const claimedIn = dir => readdirSync(dir).map(Number).sort((a, b) => a - b)
+const sorted = list => [...list].sort((a, b) => a - b)
+// The index of a block whose every port is free now, from `start` on, and none of whose ports are in `not`.
+async function freeBlock(start, not = []) {
+  for (let i = 0; i < BLOCKS.count; i++) {
+    const index = (start + i) % BLOCKS.count
+    const offset = String(BLOCKS.from + index * 10)
+    if (portsAt(offset).some(p => not.includes(p))) continue
+    if (await bindsAt(offset)) return index
+  }
+  throw new Error('no block with every port free')
+}
+
+test('no block either taker gives holds a port at or above the temporary ports, where the system picks a port for a listen on port 0', async t => {
+  let temporary = 32768
+  try { temporary = Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]) || 32768 } catch {}
+  for (const offset of blockList()) assert.ok(Math.max(...portsAt(offset)) < temporary, `${offset}: ${Math.max(...portsAt(offset))}`)
+  // quietOffset gives one block a folder of claims, each from a random start; freeOffset at either end of the walk
+  const got = []
+  for (let i = 0; i < 20; i++) got.push(quietOffset(claimsOf(t)))
+  got.push(await freeOffset({}, () => 0, claimsOf(t)), await freeOffset({}, () => 0.999999, claimsOf(t)))
+  for (const offset of got) assert.ok(Math.max(...portsAt(offset)) < temporary, `${offset}: ${Math.max(...portsAt(offset))} is a temporary port`)
+})
+
+test('quietOffset gives one block for a process however often it is called, and cleanEnv holds it', t => {
+  const claims = claimsOf(t)
+  const first = quietOffset(claims)
+  for (let i = 0; i < 5; i++) assert.equal(quietOffset(claims), first)
+  assert.deepEqual(claimedIn(claims), sorted(portsAt(first)))
+  const dir = claimsOf(t)
+  assert.equal(cleanEnv(dir).SKYGGN_GRAFANA_OFFSET, quietOffset())
+  assert.equal(cleanEnv(dir).SKYGGN_GRAFANA_OFFSET, quietOffset())
+})
+
+test('a claim whose pid has ended, or lives with another start time, is taken over; one of a living process with its own start time is not', async t => {
+  const ownStart = startOf(process.pid)
+  if (ownStart === undefined) return t.skip('no /proc here: a claim is the pid alone')
+  assert.equal(OWN_CLAIM, `${process.pid} ${ownStart}\n`)
+  const gone = spawnSync(process.execPath, ['-e', '0']).pid
+  const parent = `${process.ppid} ${startOf(process.ppid)}\n`
+  const cases = [
+    ['an ended pid', `${gone} ${ownStart}\n`, true],
+    ['this pid with another start time', `${process.pid} ${Number(ownStart) + 1}\n`, true],
+    ['this process', OWN_CLAIM, false],
+    ['a living process', parent, false],
+  ]
+  let index = 0
+  for (const [name, text, takenOver] of cases) {
+    index = await freeBlock(index + 1)
+    const offset = String(BLOCKS.from + index * 10)
+    const claims = claimsOf(t)
+    for (const port of portsAt(offset)) writeFileSync(join(claims, String(port)), text)
+    const got = await freeOffset({}, at(index), claims)
+    if (takenOver) {
+      assert.equal(got, offset, name)
+      for (const port of portsAt(offset)) assert.equal(readFileSync(join(claims, String(port)), 'utf8'), OWN_CLAIM, name)
+    } else {
+      assert.notEqual(got, offset, name)
+      for (const port of portsAt(offset)) assert.equal(readFileSync(join(claims, String(port)), 'utf8'), text, name)
+    }
+    // no file of a takeover is left beside the claims
+    assert.deepEqual(readdirSync(claims).filter(f => !/^\d+$/.test(f)), [], name)
+  }
+})
+
+test('a block that shares a port with a claimed block is passed over: a block is taken when any of its ports is', async t => {
+  let index = Math.floor(BLOCKS.count / 3)
+  do index = await freeBlock(index + 1)
+  while (!(await bindsAt(String(BLOCKS.from + (index + 10) * 10))))
+  const offset = BLOCKS.from + index * 10
+  // offsets 100 apart share a port: one's Loki is the other's Grafana
+  const near = offset + 100
+  assert.ok(portsAt(offset).some(p => portsAt(near).includes(p)))
+  const claims = claimsOf(t)
+  for (const port of portsAt(offset)) writeFileSync(join(claims, String(port)), OWN_CLAIM)
+  const got = await freeOffset({}, at(index + 10), claims)
+  assert.notEqual(got, String(near))
+  assert.ok(!portsAt(got).some(p => portsAt(offset).includes(p)), got)
+})
+
+test('a block one of whose ports another socket holds, Alloy\'s too, is passed over by either taker, and its claim given back', async t => {
+  let start = 0
+  for (const [taker, which] of [['quiet', 0], ['quiet', -1], ['free', 0], ['free', -1]]) {
+    const index = await freeBlock(start)
+    start = index + 50
+    const offset = String(BLOCKS.from + index * 10)
+    const port = portsAt(offset).at(which)
+    const server = createServer()
+    await new Promise(done => server.listen({ port, host: '127.0.0.1', exclusive: true }, done))
+    try {
+      const claims = claimsOf(t)
+      const got = taker === 'quiet' ? quietOffset(claims, at(index)) : await freeOffset({}, at(index), claims)
+      assert.notEqual(got, offset, `${taker}, port ${port}`)
+      // only the block given is claimed
+      assert.deepEqual(claimedIn(claims), sorted(portsAt(got)), `${taker}, port ${port}`)
+    } finally {
+      await new Promise(done => server.close(done))
+    }
+  }
+})
+
+test('a start case gives its block back when it is done, once every port is free, and the process never takes it again', async t => {
+  const c = await startCase('absent')
+  const files = portsAt(c.offset).map(p => join(CLAIMS, String(p)))
+  for (const f of files) assert.equal(readFileSync(f, 'utf8'), OWN_CLAIM, f)
+  c.done()
+  for (const f of files) assert.ok(!existsSync(f) || readFileSync(f, 'utf8') !== OWN_CLAIM, `${f} is still this process's claim`)
+  const index = (Number(c.offset) - BLOCKS.from) / 10
+  assert.notEqual(await freeOffset({}, at(index), claimsOf(t)), c.offset)
+  // a block with a port in use stays claimed
+  const claims = claimsOf(t)
+  const held = await freeOffset({}, Math.random, claims)
+  const server = createServer()
+  await new Promise(done => server.listen({ port: portsAt(held)[0], host: '127.0.0.1', exclusive: true }, done))
+  try {
+    assert.equal(giveBack(held, claims), false)
+    assert.deepEqual(claimedIn(claims), sorted(portsAt(held)))
+  } finally {
+    await new Promise(done => server.close(done))
+  }
+  assert.equal(giveBack(held, claims), true)
+  assert.deepEqual(claimedIn(claims), [])
 })

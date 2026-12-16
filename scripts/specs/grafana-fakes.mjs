@@ -2,8 +2,10 @@
 // cliAsync), a stub docker that runs a made-up compose project (stubDocker), a start case around it
 // (startCase, alloyCase), the native stack with servers in its programs' place (servedStack), a stack
 // this command did not start (strangerStack), a zip writer, the settings layouts on and off keep, and
-// the small readers of /proc they use, and what a stop must leave of the data (storeData, dataFiles). Not a spec: CI runs scripts/specs/*.spec.mjs, and this file
-// only serves them. Free ports, the stores' answers and the cache of fake programs are in fakes.mjs.
+// the small readers of /proc they use, what a stop must leave of the data (storeData, dataFiles) and
+// of a settings file (BEFORE, SESSIONS), whether a port is taken, and a made-up token (madeUp).
+// Not a spec: CI runs scripts/specs/*.spec.mjs and scripts/specs/slow/*.spec.mjs, and this file only
+// serves them. Free ports, the stores' answers and the cache of fake programs are in fakes.mjs.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
@@ -13,8 +15,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 
-import { ALLOY, ALLOY_DATA, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
-import { CLI, callerEnv, fakeCache, freeOffset, keepAnswers, endAll as killAll } from './fakes.mjs'
+import { ALLOY, ALLOY_DATA, ALLOY_PORT, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
+import { CLI, callerEnv, fakeCache, freeOffset, giveBack, keepAnswers, endAll as killAll } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const scratch = () => mkdtempSync(join(tmpdir(), 'skyggn-grafana-spec-'))
@@ -268,7 +270,8 @@ process.exit(0)
 }
 
 // A data folder, a fake cache (whose programs exit at once, so a native start fails fast), free
-// ports, a settings file, and a docker of the given kind first on the PATH.
+// ports (Alloy's too), a settings file, and a docker of the given kind first on the PATH. done() gives
+// the block back to the other spec files once every port of it is free.
 export async function startCase(mode) {
   const dir = scratch()
   const docker = stubDocker(dir, mode)
@@ -281,11 +284,22 @@ export async function startCase(mode) {
   }
   return {
     dir, docker, offset, file, env, ports: ports({ SKYGGN_GRAFANA_OFFSET: offset }),
-    done: () => { docker.stop(); rmSync(dir, { recursive: true, force: true }) },
+    done: () => { docker.stop(); rmSync(dir, { recursive: true, force: true }); giveBack(offset) },
   }
 }
 
 export const lines = text => text.trim().split('\n')
+
+// Whether something still listens on the port: a port that cannot be bound is taken.
+export const taken = port => new Promise(done => {
+  const s = createServer().once('error', () => done(true)).listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => done(false)))
+})
+// What stop says last of the sessions already running, and a settings file of the person's own that
+// stop must give back as it was.
+export const SESSIONS = 'sessions already running keep their export until they end, and skyggn\'s sending until /reload-plugins'
+export const BEFORE = '{\n    "model": "opus",\n    "env": {\n        "FOO": "1"\n    }\n}\n'
+// A made-up token: no one's, never a real one.
+export const madeUp = () => `glc_spec_${Math.random().toString(36).slice(2)}_MADEUP`
 
 // A file of made-up data in each store's folder and Alloy's, as a stack that ran keeps there.
 export function storeData(data) {
@@ -374,29 +388,11 @@ syncBuiltinESMExports()
 
 export const COMPOSE_ALLOY = join(ROOT, 'grafana', 'docker-compose.alloy.yml')
 
-// A free block of ports with Alloy's own port free too.
-const ALLOY_TRIES = 50
-export async function alloyOffset() {
-  for (let i = 0; i < ALLOY_TRIES; i++) {
-    const offset = await freeOffset()
-    const port = 12345 + Number(offset)
-    if (port > 65535) continue
-    const ok = await new Promise(done => {
-      const s = createServer().once('error', () => done(false)).listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => done(true)))
-    })
-    if (ok) return offset
-  }
-  throw new Error(`no free ports: ${ALLOY_TRIES} free blocks each had Alloy's port, 12345 above the offset, in use or past 65535`)
-}
-
-// A start case whose ports leave room for Alloy's, with a made-up token file beside the config
-// file, as the command looks for it by default: mode 600, ending in a line break.
+// A start case with a made-up token file beside the config file, as the command looks for it by
+// default: mode 600, ending in a line break. Its block holds Alloy's port, free as the rest.
 export async function alloyCase(mode) {
   const c = await startCase(mode)
-  c.offset = await alloyOffset()
-  c.env.SKYGGN_GRAFANA_OFFSET = c.offset
-  c.ports = ports({ SKYGGN_GRAFANA_OFFSET: c.offset })
-  c.alloyPort = 12345 + Number(c.offset)
+  c.alloyPort = ALLOY_PORT.base + Number(c.offset)
   c.token = `glc_spec_${Math.random().toString(36).slice(2)}_MADEUP`
   c.tokenFile = join(c.dir, 'remote.token')
   writeFileSync(c.tokenFile, `${c.token}\n`, { mode: 0o600 })

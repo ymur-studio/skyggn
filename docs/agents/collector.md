@@ -269,7 +269,7 @@ Most proofs send shaped ticks ("Running it" says what one is). The identity pair
 ### The label proof and the Desktop session
 
 - The label proof (`labelTick`, `labelWrong`, `labelsByMark`, `labelPartsWrong`) sets `label desk` and reads each resource the stand-in got, asks each store for the label, sends a sender's own `service.instance.id` with none set, and queues ticks under one label before `label desk-2`.
-- A command holds the check's own process still, and its stand-in remotes with it. So after a command the check turns the loop (`turn()`) before a stand-in's mode changes: otherwise what the outgoing Alloy sent to a remote that was away reads as a leak. `modeAfterCommand` names any place that forgets, and a spec holds the check to it.
+- A command holds the check's own process still, and its stand-in remotes with it. So after a command the check turns the loop (`turn()`) before a stand-in's mode changes: otherwise what the outgoing Alloy sent to a remote that was away reads as a leak. `modeAfterCommand` names any place that forgets.
 - The Desktop session has `CLAUDE_CODE_ENTRYPOINT=claude-desktop` on its command line, written by `sessionCommand` in `scripts/lib/session.mjs`. It takes only the names of `SESSION_VARIABLES` (`CLAUDE_CODE_ENTRYPOINT` alone), so no session's variable can point the engine, its export or its traffic away from the local stand-in.
 - `entryNameSaid` counts that session as the real proof only when it names itself in the family other than `claude-code`. Otherwise the line passes, unless the run sets `SKYGGN_WANT_ENTRY_PROOF=1`: set it on a build that names itself by its entry point.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs CI on several Claude Code builds side by side, and the commit part once.
+# Runs CI on several Claude Code builds side by side, the commit part once, then the slow part once.
 #
 #   scripts/ci-builds.sh [--entry-proof] <claude> [[--entry-proof] <claude>…]
 #
@@ -12,23 +12,25 @@
 # 12000+2000i and 13000+2000i. The builds run no specs: the commit part runs them, and they keep off
 # every build's offsets. All the builds share one lock, so one heavy step runs at a time. Once the first
 # build's head has run its type-check, its types go into the repo, and the commit part
-# (SKYGGN_CI_PART=commit) runs here under the same lock, beside the builds still running.
+# (SKYGGN_CI_PART=commit) runs here under the same lock, beside the builds still running. Once every build
+# and the commit part have ended, the slow part (SKYGGN_CI_PART=slow) runs alone, in a copy of its own.
 # --entry-proof sets SKYGGN_WANT_ENTRY_PROOF=1 for the build named after it alone.
 #
 # Memory: each run is in a systemd-run user scope with a cap of its own and no swap. The caps together
 # stay under what the machine has free as it starts (free's available column), less a 1 GiB margin:
 # each build's cap is in proportion to the 4400 MB a build needs (a plugin test round, about 3.4 GB,
 # and a stack), the commit part's to the 2048 MB it is given. It refuses to start when that share is
-# under those figures.
+# under those figures. The slow part, which runs once the others have ended, takes the commit part's cap.
 # SKYGGN_CI_MEMORY      every run's cap in place of that share, in K, M, G or T (6G, 6000M); it is
 #                       refused under the 4400 MB a build needs, and the caps together must still fit
 # SKYGGN_CI_UNCAPPED=1  runs with no cap where systemd-run cannot make a user scope
 #
 # Records: each build's .ci in .ci/builds/<version>/, with what its ci.sh printed in run.log; the
-# commit part's own in .ci/, with what it printed in .ci/builds/commit.log. It prints a line `stamp <id>`
+# commit part's own in .ci/, with what it printed in .ci/builds/commit.log; the slow part's .ci in
+# .ci/builds/slow/, with what its ci.sh printed in run.log. It prints a line `stamp <id>`
 # as it starts, and once every record is written, .ci/builds/stamp holds that id, then the line
-# `commit .ci` when the commit part's .ci is of this run. It ends with one line for each build and one
-# for the commit part: passed, passed for what ran with the count and names of the stages skipped, or
+# `commit .ci` when the commit part's .ci is of this run. It ends with one line for each build, one for
+# the commit part and one for the slow part: passed, passed for what ran with the count and names of the stages skipped, or
 # FAILED with why; with the scope's memory peak and its oom kills. An oom kill fails its run. A run that
 # leaves a process behind after its ci.sh ended fails, naming each, and those processes are stopped.
 # Exits 1 when any run failed, 2 when it could not start.
@@ -316,6 +318,13 @@ stop_all() {
   rm -rf -- "$W"
   exit "$1"
 }
+# From this trap to the last exit code read, neither the driver's own lines nor a function they run, its
+# own or one of a file it sources, holds a command substitution or sources a file: bash lets an INT go that
+# comes as it collects a command substitution whose command has ended by itself, so a Ctrl-C there would
+# not stop the driver. A look at ps, git or systemctl goes to a file under W, and a cgroup file is read
+# with read; a process substitution read with `< <(...)` is allowed, as an INT that comes as it ends runs
+# the trap. Each line the driver prints from here on is one command's, so what a stop says never shares a
+# line. No spec reads this rule: hold to it in each change here.
 trap 'stop_all 130' INT
 trap 'stop_all 143' TERM
 trap 'stop_all 129' HUP
@@ -352,8 +361,10 @@ while [ "$i" -lt "$N" ]; do
   copy_tree "$W/${VERSIONS[$i]}" || fail "could not copy the mod to $W/${VERSIONS[$i]}"
   i=$((i + 1))
 done
+# the slow part's copy, made with the builds' so it holds the same tree
+copy_tree "$W/slow" || fail "could not copy the mod to $W/slow"
 
-# Run i (each build, then the commit part at N): its pid (PID), scope (UNIT), cap in MB (CAP), and its
+# Run i (each build, then the commit part at N and the slow part at N + 1): its pid (PID), scope (UNIT), cap in MB (CAP), and its
 # scope's cgroup (CG), memory peak in bytes (PEAK) and oom kills (OOMS), as last read; with no scope, the
 # processes seen under it each second (SEEN).
 PID=()
@@ -383,9 +394,8 @@ start_ci() {
 }
 # Reads run $1's scope, while there is one: the largest memory.peak and oom_kill count seen. With no
 # scope, notes the processes under the run.
-# No command substitution here, nor anywhere else the driver runs from its INT trap to the last exit code
-# read: bash lets a Ctrl-C go that comes as it collects one whose command has ended by itself. A look at ps or
-# systemctl goes to a file under W.
+# No command substitution here: the comment at the INT trap says why. A look at ps or systemctl goes to a
+# file under W.
 memory_of() {
   local i="$1" at p o k v more
   if [ -z "$CAPPED" ]; then
@@ -492,12 +502,15 @@ CAP[N]="$CAP_COMMIT"
 mkdir -p .ci && : > "$MARK"
 start_ci "$TREE" "$W/run-commit.log" "$N" -u SKYGGN_CI_LANES -u SKYGGN_WANT_ENTRY_PROOF SKYGGN_CI_PART=commit SKYGGN_CI_LOCK="$W/lock" SKYGGN_CI_HELD_OFFSETS="$HELD"
 
-# Each run's exit code, with its scope read each second until it ends.
+# Each run's exit code, with its scope read each second until it ends. The slow part starts once every
+# build and the commit part have ended, never beside them, and is waited for the same way.
+SLOW=$((N + 1))
+LAST="$N"
 CODES=()
 going=$((N + 1))
 while [ "$going" -gt 0 ]; do
   i=0
-  while [ "$i" -le "$N" ]; do
+  while [ "$i" -le "$LAST" ]; do
     if [ -z "${CODES[i]:-}" ]; then
       memory_of "$i"
       if ! kill -0 "${PID[i]}" 2> /dev/null; then
@@ -509,6 +522,16 @@ while [ "$going" -gt 0 ]; do
     fi
     i=$((i + 1))
   done
+  if [ "$going" = 0 ] && [ "$LAST" = "$N" ]; then
+    date +%H:%M:%S > "$W/now"
+    IFS= read -r now < "$W/now"
+    echo "the slow part, in $W/slow, $now"
+    UNIT[SLOW]="skyggn-ci-slow-$$.scope"
+    CAP[SLOW]="$CAP_COMMIT"
+    start_ci "$W/slow" "$W/run-slow.log" "$SLOW" -u SKYGGN_CI_LANES -u SKYGGN_WANT_ENTRY_PROOF -u SKYGGN_CI_LOCK -u SKYGGN_CI_HELD_OFFSETS SKYGGN_CI_PART=slow
+    LAST="$SLOW"
+    going=1
+  fi
   if [ "$going" -gt 0 ]; then sleep 1; fi
 done
 
@@ -570,7 +593,7 @@ cp "$W/run-commit.log" .ci/builds/commit.log
 VERDICTS=()
 FAILED=0
 i=0
-while [ "$i" -le "$N" ]; do
+while [ "$i" -le "$SLOW" ]; do
   if [ "$i" -lt "$N" ]; then
     v="${VERSIONS[$i]}"
     rec=".ci/builds/$v"
@@ -579,11 +602,18 @@ while [ "$i" -le "$N" ]; do
     cp "$W/run-$v.log" "$rec/run.log"
     name="Claude Code $v"
     sum="$rec/summary.txt"
-  else
+  elif [ "$i" = "$N" ]; then
     rec=.ci
     log=.ci/builds/commit.log
     name='the commit part'
     sum="${OURS:+$rec/summary.txt}"
+  else
+    rec=.ci/builds/slow
+    log="$rec/run.log"
+    if [ -d "$W/slow/.ci" ]; then cp -a "$W/slow/.ci" "$rec"; else mkdir -p "$rec"; fi
+    cp "$W/run-slow.log" "$rec/run.log"
+    name='the slow part'
+    sum="$rec/summary.txt"
   fi
   echo
   echo "---- $name: $rec/summary.txt ----"

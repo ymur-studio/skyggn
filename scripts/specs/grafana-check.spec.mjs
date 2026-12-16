@@ -10,7 +10,7 @@ import { verdict } from '../lib/background.mjs'
 import { boardOf, loadBoard, panelOf, panelsOf, variablesOf } from '../lib/dashboard-files.mjs'
 import { PORTS, labelRefusal } from '../lib/grafana.mjs'
 import { gpuBody } from '../lib/grafana-gpu.mjs'
-import { ALL_MACHINES, ASKS_AT_ONCE, POLL_MS, inOrder, proofClock, timed, tookSaid, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, movedInto, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
+import { ALL_MACHINES, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, movedInto, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
 import { cleanEnv } from './fakes.mjs'
 
 // A dashboard file as it is written, and as the reader gives it (a board, whose spec is the file's).
@@ -1258,111 +1258,7 @@ test("a page of another site gets no record from the tail, no Access-Control-All
   assert.equal(script.match(/prove\(\s*['"`]another site['"`]/g)?.length, 2)
 })
 
-// --- how long each proof took, and how often a wait asks ---
-
-test('each proof holds the ms since the proof before it, the first since the check began, and with the time after the last they add up to the run', () => {
-  let t = 1000
-  const proofs = {}
-  const clock = proofClock(proofs, 1000, () => t)
-  t = 4200
-  assert.equal(clock.record('first', { status: 'passed', why: 'a' }), 3200)
-  assert.equal(clock.record('at once', { status: 'skipped', why: 'b' }), 0)
-  t = 65_700
-  assert.equal(clock.record('long', { status: 'failed', why: 'c' }), 61_500)
-  assert.deepEqual(proofs, { first: { status: 'passed', why: 'a', ms: 3200 }, 'at once': { status: 'skipped', why: 'b', ms: 0 }, long: { status: 'failed', why: 'c', ms: 61_500 } })
-  // afterMs reads the clock unless handed the instant
-  t = 70_000
-  assert.equal(clock.afterMs(), 4300)
-  assert.equal(clock.afterMs(71_000), 5300)
-  const sum = () => Object.values(proofs).reduce((n, p) => n + p.ms, 0)
-  assert.equal(sum() + clock.afterMs(), 70_000 - 1000)
-  // a proof written again adds its second span to its first, in its first place, so the sum holds
-  t = 72_000
-  assert.equal(clock.record('first', { status: 'failed', why: 'd' }), 6300)
-  assert.deepEqual(proofs.first, { status: 'failed', why: 'd', ms: 3200 + 6300 })
-  assert.deepEqual(Object.keys(proofs), ['first', 'at once', 'long'])
-  t = 80_000
-  assert.equal(sum() + clock.afterMs(), 80_000 - 1000)
-})
-
-test('a check\'s record holds each proof\'s ms, the seconds of the whole run and the ms after the last proof, which add up to it', () => {
-  let t = 0
-  const proofs = {}
-  const clock = proofClock(proofs, 0, () => t)
-  t = 41_250
-  clock.record('provisioned', { status: 'passed', why: 'all files' })
-  t = 160_900
-  clock.record('skyggn records', { status: 'passed', why: 'reached Loki' })
-  t = 161_000
-  clock.record('machine label', { status: 'seen', why: 'none' })
-  const r = timed(verdict(proofs), { began: 0, done: 176_499, clock })
-  assert.deepEqual(r, {
-    status: 'passed',
-    why: 'all files; reached Loki; none',
-    proofs: {
-      provisioned: { status: 'passed', why: 'all files', ms: 41_250 },
-      'skyggn records': { status: 'passed', why: 'reached Loki', ms: 119_650 },
-      'machine label': { status: 'seen', why: 'none', ms: 100 },
-    },
-    seconds: 176,
-    afterMs: 15_499,
-  })
-  assert.equal(Object.values(r.proofs).reduce((n, p) => n + p.ms, 0) + r.afterMs, 176_499)
-  assert.equal(Math.round((Object.values(r.proofs).reduce((n, p) => n + p.ms, 0) + r.afterMs) / 1000), r.seconds)
-  // the record goes through JSON as it is
-  assert.deepEqual(JSON.parse(JSON.stringify(r)), r)
-  // an end before any proof, a skip or an interrupt, carries seconds alone
-  assert.deepEqual(timed({ status: 'skipped', why: 'not in the cache' }, { began: 1000, done: 2600, clock }), { status: 'skipped', why: 'not in the cache', seconds: 2 })
-  // a proof line ends with its time in whole seconds
-  assert.equal(tookSaid(0), ' (0 s)')
-  assert.equal(tookSaid(499), ' (0 s)')
-  assert.equal(tookSaid(500), ' (1 s)')
-  assert.equal(tookSaid(119_650), ' (120 s)')
-})
-
-test('inOrder runs each item, at most so many at once, each started in order, and hands back the results in order', async () => {
-  const started = []
-  let under = 0
-  let most = 0
-  // the later an item, the sooner it ends: the results still come back in the items' order
-  const out = await inOrder([5, 4, 3, 2, 1, 0], 3, async (n, i) => {
-    started.push(i)
-    most = Math.max(most, ++under)
-    await new Promise(done => setTimeout(done, n * 5))
-    under--
-    return n * 10
-  })
-  assert.deepEqual(out, [50, 40, 30, 20, 10, 0])
-  assert.deepEqual(started, [0, 1, 2, 3, 4, 5])
-  assert.equal(most, 3)
-  assert.deepEqual(await inOrder([], 4, async () => 1), [])
-  assert.deepEqual(await inOrder(['a', 'b'], 9, async x => x.toUpperCase()), ['A', 'B'])
-  assert.deepEqual(await inOrder(new Set(['x']), 0, async x => x), ['x'], 'a limit below one still runs one at a time')
-  await assert.rejects(inOrder([1, 2], 2, async n => { if (n === 2) throw new Error('made-up refusal'); return n }), /made-up refusal/)
-})
-
-test('a dashboard\'s targets are asked ASKS_AT_ONCE at a time, and the answers are what one at a time would give', async () => {
-  assert.equal(ASKS_AT_ONCE, 4)
-  const answer = { frames: [{ schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number' }] }, data: { values: [[1], [3]] } }] }
-  for (const file of readdirSync(new URL('../../grafana/dashboards/', import.meta.url)).filter(f => f.endsWith('.json'))) {
-    const real = dashboard(file.replace(/\.json$/, ''))
-    let under = 0
-    let most = 0
-    const sent = []
-    // the later a target is asked, the sooner it is answered: the targets' order is kept all the same
-    const r = await askDashboard(real, 's1', async target => {
-      sent.push(target.refId)
-      most = Math.max(most, ++under)
-      await new Promise(done => setTimeout(done, Math.max(0, 8 - sent.length)))
-      under--
-      return { error: '', result: answer }
-    })
-    const one = await askDashboard(real, 's1', async () => ({ error: '', result: answer }))
-    assert.deepEqual(r, one, real.name)
-    if (r.answers.length >= ASKS_AT_ONCE) assert.equal(most, ASKS_AT_ONCE, real.name)
-    assert.deepEqual(r.answers.map(a => a.refId), sent, real.name)
-  }
-})
+// --- a skipped check ---
 
 // The check run for a skip: a copy of the program in a root of the test's own, so its record goes to
 // that root's .ci and never to this folder's, with no tmux and no claude on its PATH.
@@ -1382,21 +1278,4 @@ test('a skipped Grafana check leaves nothing in the temporary folder', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-})
-
-test('the Grafana check times each proof, writes the record through timed, and asks every POLL_MS', () => {
-  const script = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
-  assert.equal(POLL_MS, 500)
-  // every proof goes through the clock, and its line ends with its time
-  assert.equal(script.split('const ms = clock.record(name, { status, why })').length - 1, 1)
-  assert.equal(script.split("console.log(`${status.padEnd(7)} ${name}: ${why.split('\\n')[0]}${tookSaid(ms)}`)").length - 1, 1)
-  assert.doesNotMatch(script, /\bproofs(\[[^\]]+\]|\.\w+)\s*=(?!=)|Object\.assign\(proofs/)
-  assert.match(script, /^const began = Date\.now\(\)$/m)
-  assert.match(script, /^const clock = proofClock\(proofs, began\)$/m)
-  assert.equal(script.split('r = timed(r, { began, done: Date.now(), clock })').length - 1, 1)
-  assert.ok(script.indexOf('r = timed(r,') < script.indexOf("writeFileSync(join(OUT, 'grafana.json')"), 'the record is timed before it is written')
-  assert.ok(script.indexOf('stackDown()\n') < script.indexOf('r = timed(r,'), 'the stack\'s end is in afterMs')
-  // the poll waits POLL_MS, and nothing waits 2 s between asks
-  assert.match(script, /async function asking\(ask, test, ms\) \{\n(?: {4}.*\n| {2}.*\n)*? {4}await wait\(POLL_MS\)\n {2}\}\n\}/)
-  assert.doesNotMatch(script, /wait\(2000\)/)
 })

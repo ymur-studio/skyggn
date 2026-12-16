@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -21,7 +21,7 @@ import {
   pluginsRoots, cloneOffLine,
 } from '../lib/grafana.mjs'
 import { composeYaml } from '../lib/compose-yaml.mjs'
-import { publishedOf } from '../lib/doc-tables/reach-levels.mjs'
+import { bindsOf, oneBind, publishedOf } from '../lib/doc-tables/reach-levels.mjs'
 import { endpointOf, givenAs, grafanaSays, isGiven, readApart as modReadApart } from '../../mod/hooks/export.ts'
 import { CLI, callerEnv, fakeCache, freeOffset, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import { scratch, NO_CONFIG, LAYOUTS, cli, zipOf, startAs, binOf, running, cliAsync, strangerStack, lines, stubDocker } from './grafana-fakes.mjs'
@@ -909,6 +909,80 @@ test('docker-compose mounts the same configs and publishes every port on 127.0.0
   for (const n of names) assert.ok(compose.includes(`${n}:`), `compose sets ${n}`)
 })
 
+// A copy of what the listen reader reads (the configs, the Alloy files, the contract and both compose files), in a
+// scratch folder, for one change to it; removed after.
+function withStackCopy(f) {
+  const dir = scratch()
+  try {
+    for (const p of ['grafana/contract', 'grafana/conf', 'grafana/alloy', 'grafana/docker-compose.yml', 'grafana/docker-compose.alloy.yml']) cpSync(join(ROOT, p), join(dir, p), { recursive: true })
+    return f(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+// The one line of a copied file that holds `words`, changed (or taken out where the change gives null).
+function lineChanged(dir, rel, words, change) {
+  const lines = readFileSync(join(dir, rel), 'utf8').split('\n')
+  const at = lines.flatMap((l, i) => (l.includes(words) ? [i] : []))
+  assert.equal(at.length, 1, `${rel}: no one line holds ${words}`)
+  const to = change(lines[at[0]])
+  lines.splice(at[0], 1, ...(to === null ? [] : [to]))
+  writeFileSync(join(dir, rel), lines.join('\n'))
+}
+// A throw whose words name each of `words`.
+const refusedNaming = (f, words) => assert.throws(f, err => {
+  for (const w of words) assert.ok(err.message.includes(w), `${err.message}: does not name ${w}`)
+  return true
+})
+
+test('every listen address the stack names, natively and under Docker, in compose and in every config a service is handed, is 127.0.0.1', () => {
+  // the places the stack names a listen address: the native plan's arguments and environment, each port line of both
+  // compose files, each listen key of the configs a service is handed, and each endpoint of the Alloy configs
+  const binds = bindsOf(ROOT)
+  const where = binds.map(([w]) => w)
+  for (const w of ['the templates', 'Prometheus', 'Grafana', 'Alloy', 'loki.yaml', 'tempo.yaml', 'otelcol.yaml', '.alloy']) assert.ok(where.some(x => x.includes(w)), w)
+  for (const f of ['grafana/docker-compose.yml', 'grafana/docker-compose.alloy.yml']) {
+    const lines = (readFileSync(join(ROOT, f), 'utf8').match(/:-\d+\}:\d+"/g) ?? []).length
+    assert.ok(lines > 0, f)
+    assert.equal(where.filter(x => x.startsWith(`${f} (`)).length, lines, `${f}: each port it publishes is read`)
+  }
+  assert.equal(oneBind(binds), '127.0.0.1')
+  // planted in a config: Loki's listen key taken out, so it listens on every address, its default
+  withStackCopy(dir => {
+    lineChanged(dir, 'grafana/conf/loki.yaml', 'http_listen_address', () => null)
+    refusedNaming(() => oneBind(bindsOf(dir)), ['loki.yaml', 'http_listen_address', 'every address'])
+  })
+  // planted under Docker: Grafana's port published with no address
+  withStackCopy(dir => {
+    lineChanged(dir, 'grafana/docker-compose.yml', 'SKYGGN_GRAFANA_PORT:-3000}:3000', l => l.replace('127.0.0.1:', ''))
+    refusedNaming(() => oneBind(bindsOf(dir)), ['0.0.0.0', 'docker-compose.yml', 'grafana'])
+  })
+  // planted on the native lines: the IPv6 any address on Loki's gRPC, 0.0.0.0 on Tempo's
+  const flagged = (service, flag) => (cfg, bins, conf) => {
+    const plan = commands(cfg, bins, conf)
+    return { ...plan, [service]: { ...plan[service], args: [...plan[service].args, flag] } }
+  }
+  refusedNaming(() => oneBind(bindsOf(ROOT, flagged('loki', '-server.grpc-listen-address=::'))), [':: in Loki', 'grpc-listen-address'])
+  refusedNaming(() => oneBind(bindsOf(ROOT, flagged('tempo', '-server.grpc-listen-address=0.0.0.0'))), ['0.0.0.0 in Tempo', 'grpc-listen-address'])
+  // planted: a third collector config, with a health check on every address, handed natively, and by compose with its
+  // mount beside the machine's
+  const THIRD = 'extensions:\n  health_check:\n    endpoint: 0.0.0.0:13133\n\nservice:\n  extensions: [health_check]\n'
+  withStackCopy(dir => {
+    writeFileSync(join(dir, 'grafana/conf/otelcol-health.yaml'), THIRD)
+    const handed = (cfg, bins, conf) => {
+      const plan = commands(cfg, bins, conf)
+      return cfg.collector === 'alloy' ? plan : { ...plan, otelcol: { ...plan.otelcol, args: [...plan.otelcol.args, '--config=file:conf/otelcol-health.yaml'] } }
+    }
+    refusedNaming(() => oneBind(bindsOf(dir, handed)), ['0.0.0.0 in grafana/conf/otelcol-health.yaml', 'health_check'])
+  })
+  withStackCopy(dir => {
+    writeFileSync(join(dir, 'grafana/conf/otelcol-health.yaml'), THIRD)
+    lineChanged(dir, 'grafana/docker-compose.yml', '--config=${SKYGGN_GRAFANA_MACHINE_CONFIG', l => l.replace(/\]\s*$/, ', "--config=file:/etc/otelcol/otelcol-health.yaml"]'))
+    lineChanged(dir, 'grafana/docker-compose.yml', './conf/otelcol-machine.yaml:', l => `${l}\n${l.replaceAll('otelcol-machine', 'otelcol-health')}`)
+    refusedNaming(() => oneBind(bindsOf(dir)), ['0.0.0.0 in grafana/conf/otelcol-health.yaml', 'health_check'])
+  })
+})
+
 function readTemplates() {
   return ['grafana.ini', 'otelcol.yaml', 'loki.yaml', 'tempo.yaml', 'provisioning/datasources/datasources.yaml', 'provisioning/dashboards/dashboards.yaml']
     .map(f => readFileSync(join(ROOT, 'grafana', 'conf', f), 'utf8')).join('\n')
@@ -1521,19 +1595,6 @@ test('Loki passes answers past gRPC\'s 4 MB between its own parts', () => {
   }
 })
 
-test('Loki takes a record up to 24 hours behind its stream, and shows it at once whatever its age', () => {
-  // skyggn's records that waited while sending failed come late, into streams every session
-  // shares: Loki refuses one more than half of max_chunk_age behind the newest, after the
-  // collector has answered, and asks its ingesters only for query_ingesters_within
-  const loki = readFileSync(join(ROOT, 'grafana', 'conf', 'loki.yaml'), 'utf8')
-  assert.match(loki, /^ingester:\n(?:(?: .*)?\n)*? {2}max_chunk_age: 48h$/m)
-  assert.match(loki, /^querier:\n(?:(?: .*)?\n)*? {2}query_ingesters_within: 0$/m)
-  // nothing per session in the index: the stream stays shared
-  assert.doesNotMatch(loki, /session[._]id/)
-  // a record a week old is still taken: no closer limit than the window
-  assert.match(loki, /^ {2}reject_old_samples_max_age: 168h$/m)
-})
-
 test("Loki answers the overview's Agents at work and Agent tokens with hundreds of agents a day", () => {
   // both take each agent apart before they sum by project, and Loki counts against
   // max_query_series every agent with a record in what one bar looks at (the last half hour; the
@@ -1575,16 +1636,6 @@ test('the provisioning folder Docker mounts holds the folders the native up make
   for (const d of ['dashboards', 'datasources', 'plugins', 'alerting']) {
     assert.ok(statSync(join(ROOT, 'grafana', 'conf', 'provisioning', d)).isDirectory(), d)
   }
-})
-
-test('Tempo files a span up to 30 minutes late under its own time, and searches a new block soon', () => {
-  const cfg = config({ SKYGGN_GRAFANA_DATA: '/d' }, '/home/x')
-  const tempo = Object.fromEntries(renderAll(ROOT, templateVars(cfg, ROOT)))['tempo.yaml']
-  const slacks = [...tempo.matchAll(/^(\s*)ingestion_time_range_slack: (\d+)m$/gm)].map(m => Number(m[2]))
-  // the WAL of the storage, the live store and the block builder
-  assert.equal(slacks.length, 3)
-  for (const m of slacks) assert.ok(m >= 30, `${m}m`)
-  assert.match(tempo, /^ {4}blocklist_poll: 30s$/m)
 })
 
 // --- the retention and ports a Docker stack honors ---

@@ -1,5 +1,6 @@
 // The mod's own plugin folder, mod/, which an install by name copies alone:
-// - the marketplace file's one entry takes its source from ./mod;
+// - the marketplace file's one entry takes its source from ./mod, and an install by name takes skyggn@skyggn;
+// - every file there is UTF-8 text, and the stack's commands are not there;
 // - mod/ holds its manifest, hooks/, types/index.d.ts, README.md, LICENSE and NOTICE, and nothing else;
 // - no file there is over 256 KiB, and there is no package.json, lockfile or link: Claude Code runs a package
 //   manager at an install only for a plugin folder that holds a package.json and a lockfile, and Anthropic's plugin
@@ -10,6 +11,7 @@
 //   the manifest the tests and the session checks load (the root's) and the one that ships (mod/'s) say the same; and
 //   no other key of either holds a string that starts with ./, which would name a file under the root in one and
 //   under mod/ in the other;
+// - the version the pane shows (VERSION in mod/hooks/scenarios.ts), package.json's and its lock's are the manifest's;
 // - its README gives the line that installs skyggn by name and the oldest tested build, in at least 40 words, the
 //   least validate's directory finding asks of a plugin's README;
 // - there is no hooks/hooks.json at the root, tracked or not: with one there, Claude Code loads neither copy of the
@@ -20,13 +22,14 @@
 // files themselves.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
+import { VERSION } from '../../mod/hooks/scenarios.ts'
 import { TESTED } from '../lib/doctor.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -177,6 +180,31 @@ test('a source other than ./mod, or a second entry, is refused; the one entry fr
   assert.deepEqual(plant(f => { f.market.plugins[0] = { source: './mod', name: f.market.plugins[0].name } }), [])
 })
 
+// Every file under mod/ on disk, by its path from the root, with its bytes.
+const onDisk = (dir = 'mod') => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? onDisk(`${dir}/${e.name}`) : e.isFile() ? [[`${dir}/${e.name}`, read(`${dir}/${e.name}`)]] : []))
+
+test('every file under mod/ is UTF-8 text, with no control character but a tab, a line feed or a carriage return', () => {
+  const files = onDisk()
+  assert.ok(files.some(([f]) => f === 'mod/hooks/register.tsx'))
+  const wrong = files.flatMap(([f, bytes]) => {
+    let text
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return [`${f} is not UTF-8`] }
+    const control = text.match(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/)
+    return control ? [`${f} holds the control character ${control[0].charCodeAt(0)}`] : []
+  })
+  assert.deepEqual(wrong, [])
+})
+
+test('an install by name takes skyggn@skyggn, the marketplace\'s one entry from ./mod', () => {
+  const market = json('.claude-plugin/marketplace.json')
+  assert.deepEqual(market.plugins.filter(p => p.source === './mod').map(p => `${p.name}@${market.name}`), ['skyggn@skyggn'])
+})
+
+test('the stack\'s commands stay outside mod/: no grafana.mjs and no scripts/ there, and package.json\'s bin is scripts/grafana.mjs', () => {
+  assert.deepEqual(onDisk().map(([f]) => f).filter(f => f.endsWith('grafana.mjs') || f.startsWith('mod/scripts/')), [])
+  assert.equal(json('package.json').bin?.skyggn, 'scripts/grafana.mjs')
+})
+
 test('a file beside what ships is refused at mod/\'s top, in .claude-plugin/ or in types/; a new file under hooks/ passes', () => {
   for (const path of ['mod/notes.md', 'mod/.claude-plugin/icon.png', 'mod/types/extra.d.ts', 'mod/tsconfig.json', 'mod/tests/a.test.tsx']) {
     assert.deepEqual(plant(withFile(path)), [`${path}: mod/ holds its manifest, hooks/, types/index.d.ts, README.md, LICENSE and NOTICE alone`], path)
@@ -266,6 +294,18 @@ test('mod/\'s manifest is the root\'s but for the root\'s hooks key and its type
   const root = json('.claude-plugin/plugin.json')
   const mod = json('mod/.claude-plugin/plugin.json')
   for (const rel of [root.hooks, root.types, join('mod', mod.types)]) assert.ok(lstatSync(join(ROOT, rel)).isFile(), rel)
+})
+
+test('the version the pane shows matches the manifest', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
+  assert.equal(VERSION, manifest.version)
+})
+
+test('package.json and its lock give the manifest\'s version', () => {
+  const read = file => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'))
+  const { version } = read('.claude-plugin/plugin.json')
+  const lock = read('package-lock.json')
+  assert.deepEqual([read('package.json').version, lock.version, lock.packages[''].version], [version, version, version])
 })
 
 test('mod/README.md gives the install line from the manifest, the oldest tested build, and 40 words or more outside code', () => {

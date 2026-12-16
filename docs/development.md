@@ -26,11 +26,12 @@ scripts/ci.sh
 `scripts/ci.sh` costs no model tokens and takes several minutes. It ends with a line for each check: passed, failed, or skipped with why. A skip is never a pass.
 
 - `SKYGGN_CI_PART=commit scripts/ci.sh` runs only `go` and the script specs, with no Claude Code session: enough for a change to the scripts, the docs, the stack or the dashboards' Go. A change to the mod's own words needs the build part, `SKYGGN_CI_PART=build`.
+- `SKYGGN_CI_PART=slow scripts/ci.sh` runs only the slower specs, those under `scripts/specs/slow/`, one file at a time: the signal, timing and tmux cases, and the matrices of many variants. Run it before a release, and after a change to a script one of them drives. A whole run ends with them; the commit and build parts show them as skipped.
 - `SKYGGN_SKIP_TERMINAL=1` leaves out the checks that start a real `claude`, which then show as skipped.
 - `scripts/run-tests.sh [file…]` runs only the mod's tests, a file at a time, each under a 1.4 GB memory cap. Without `systemd-run` it stops, and `SKYGGN_TEST_UNCAPPED=1` runs the tests without a cap.
 - `go test ./...` runs the dashboards' Go tests; [What the checks cover](dashboards.md#what-the-checks-cover) says what they hold.
-- `SKYGGN_CI_LANES=1` runs the stages side by side, and `scripts/ci-builds.sh <claude>…` runs the build part on several Claude Code builds at once: both are for a machine with memory to spare.
-- `.github/workflows/ci.yml` runs on GitHub's hosted Ubuntu runner: its `commit` job runs the commit part on each push, four spec files side by side, and its `build` job, started by hand (Run workflow, on the repository's Actions tab), installs each tested Claude Code build from npm and runs the build part on it in lanes. Each job calls `scripts/ci.sh` as a run on your machine does, and keeps `.ci` as an artifact for 14 days.
+- `SKYGGN_CI_LANES=1` runs the stages side by side, and `scripts/ci-builds.sh <claude>…` runs the build part on several Claude Code builds at once, then the slower specs alone: both are for a machine with memory to spare.
+- `.github/workflows/ci.yml` runs on GitHub's hosted Ubuntu runner: its `commit` job runs the commit part on each push, four spec files side by side; started by hand (Run workflow, on the Actions tab), which starts every job, its `build` job installs each tested Claude Code build from npm and runs the build part in lanes, and its `slow` job runs the slower specs, one file at a time. Each job calls `scripts/ci.sh` as a run on your machine does, and keeps `.ci` as an artifact for 14 days.
 - There the stack checks show as skipped, as the stack's programs are not in the runner's cache, and so do the spec tests that need `claude` or the engine's types.
 
 `mod/hooks/scenarios.ts` holds the steps the mod and the tests share, each marked `none`, `human-eyes` or `real-agents`. How a run is put together is in [the agents' page on testing](agents/testing.md).
@@ -65,9 +66,10 @@ By default the Grafana check starts a stack of its own at offset 12000, and the 
 | grafana on the real engine | A stack of its own holds a session's records, with no prompt's words, no identity and no label naming the host, and every panel answers. |
 | grafana through alloy | Alloy in the collector's place forwards each list of groups; Alloy alone (`start --stores off`) sends with no store, the token in its file alone. |
 | go | The dashboards' Go: `go mod verify`, `gofmt`, `go vet` and `go test`, offline; `.ci/go.log` holds what each said. |
-| script specs | Every spec under `scripts/specs/`, each in a process of its own; one log, `.ci/specs.log`. |
+| script specs | Every spec directly under `scripts/specs/`, each in a process of its own; one log, `.ci/specs.log`. |
+| slow specs | Every spec under `scripts/specs/slow/`, one file at a time, each in a process of its own: the signal, timing and tmux cases, and the matrices of many variants; one log, `.ci/slow-specs.log`. Skipped in the build and commit parts. |
 
-`scripts/specs/license.spec.mjs` holds the license: LICENSE, NOTICE, the manifests' Apache-2.0, and no other license named but where its allow list says why.
+`scripts/specs/license.spec.mjs` holds the license: LICENSE, NOTICE and the manifests' Apache-2.0.
 
 ### Validate's warnings
 
@@ -92,7 +94,7 @@ node scripts/terminal-check.mjs --update
 
 ## With Node alone
 
-The specs under `scripts/specs/` need Node and `npm install`, and `scripts/specs/visual.spec.mjs` needs the DejaVu fonts too, at their path in [What it needs](#what-it-needs): two of its tests draw backdrop pictures with them, and fail without them. `scripts/specs/look.spec.mjs` draws with them too, and passes without them. A spec drives fakes of the programs it runs, and a test that needs the real one (`claude`, tmux, `script`, the engine's types) shows as skipped without it, with why.
+The specs under `scripts/specs/` need Node and `npm install`, and `scripts/specs/visual.spec.mjs` needs the DejaVu fonts too, at their path in [What it needs](#what-it-needs): two of its tests draw backdrop pictures with them, and skip without them, saying why. `scripts/specs/look.spec.mjs` draws with them too, and passes without them. A spec drives fakes of the programs it runs, and a test that needs the real one (`claude`, tmux, `script`, the engine's types) shows as skipped without it, with why.
 
 Run them as a user who is not root (as root, the tests of a file's mode or owner skip), one at a time, under the guard that refuses the network:
 
@@ -100,11 +102,11 @@ Run them as a user who is not root (as root, the tests of a file's mode or owner
 NODE_OPTIONS="--import=$PWD/scripts/specs/no-network.mjs" node --test scripts/specs/docs.spec.mjs
 ```
 
-`SKYGGN_CI_PART=commit scripts/ci.sh` runs every spec file under that guard and names each skip.
+`SKYGGN_CI_PART=commit scripts/ci.sh` runs every spec file directly under `scripts/specs/` under that guard and names each skip, and `SKYGGN_CI_PART=slow scripts/ci.sh` those under `scripts/specs/slow/`.
 
 In a container, give the specs a first process that takes stopped processes away, as `docker run --init` does: where nothing does, a stopped process stays as a zombie, and the tests that check nothing is left running fail.
 
-After a change to a page, or to what one is made from, run `node scripts/doc-tables.mjs` and `node scripts/what-leaves.mjs`, which write the blocks made from the code and [What leaves this machine](what-leaves.md), then the `docs`, `doc-tables`, `agent-docs` and `what-leaves` specs. What a page must keep (sentences, pointers, figures from the code) is pinned in `scripts/specs/docs-pins/`, one module a page.
+After a change to a page, or to what one is made from, run `node scripts/doc-tables.mjs` and `node scripts/what-leaves.mjs`, which write the blocks made from the code and [What leaves this machine](what-leaves.md), then the `docs`, `doc-tables`, `agent-docs` and `what-leaves` specs. What a page takes from the code (figures, the commands' words it quotes) and the wider claims it must not make are held in `scripts/specs/docs-pins/`, one module a page. The `docs` spec also fails on a reworded sentence that a module names word for word, or that one of its checks plants into: change the module or the plant with the page. The rest of a page is a person's read.
 
 ## The look kit
 

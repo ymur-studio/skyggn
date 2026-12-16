@@ -48,11 +48,6 @@ function fnOf(source, head) {
   assert.ok(at >= 0, `no ${head}`)
   return source.slice(at + 1, source.indexOf('\n}\n', at) + 2)
 }
-// Every hook a file registers, with its body: from its `on(` line to the line that closes it at
-// the same indent.
-const hooksIn = source => [...source.matchAll(/^( *)on\('([\w.]+)'[^\n]*\n([\s\S]*?)\n\1\}\)/gm)].map(m => ({ event: m[2], body: m[3] }))
-// The engine calls a text makes by a dot, noun then verb (`$.ui.resolve` is ui.resolve).
-const callsIn = text => [...codeOf(text).join('\n').matchAll(/\$\s*\.\s*(\w+)\s*!?\s*\.\s*(\w+)/g)].map(m => `${m[1]}.${m[2]}`)
 // Each arm of perform's switch by its case: its code lines, a braced arm's closing brace left out.
 function armsOf(perform) {
   const arms = {}
@@ -95,15 +90,63 @@ test('the pure parts, the look and any folder under hooks take nothing from the 
   assert.deepEqual(rest.flatMap((file, i) => (SOURCES[MOVED.length + i].match(kept) ?? []).map(name => `${file}: ${name}`)), [])
 })
 
-test('the mod calls one tool, in one place, and it is TaskStop', () => {
-  const calls = SOURCES.flatMap(source => [...source.matchAll(/\$\.tool\.call\(([^)]*)\)/g)].map(m => m[1]))
-  // It carries the person's consent: the call is only ever a press of theirs.
-  assert.deepEqual(calls, ["{ tool: 'TaskStop', task_id: id, consent }"])
-  // No other way to it: `$.tool` is named nowhere else, by a dot or by a key.
+// Every file under mod/ (what an install by name copies), each as text, by its path from the root.
+const modTexts = (dir = 'mod') => readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap(entry => (entry.isDirectory() ? modTexts(`${dir}/${entry.name}`) : entry.isFile() ? [[`${dir}/${entry.name}`, readFileSync(join(ROOT, dir, entry.name), 'utf8')]] : []))
+// Whether each act of a kind a scenarios line builds is on a demo's id, written as a quoted 'demo-…' (an act of that
+// kind written any other way fails).
+const onDemo = (line, kind) => (line.match(new RegExp(`\\bdo['"]?\\s*:\\s*['"\`]${kind}`, 'g')) ?? []).length === [...line.matchAll(new RegExp(`do: '${kind}[\\w-]*', id: 'demo-`, 'g'))].length
+// The code lines of perform's arms whose case starts with a word, as `case: line`.
+const armLines = (arms, start) => Object.entries(arms).filter(([c]) => c.startsWith(start)).flatMap(([c, lines]) => lines.map(line => `${c}: ${line}`))
+
+test('the mod calls one tool, TaskStop, in stopTask alone, which acts.ts calls only in its confirm-stop cases; a confirm-stop act is built only by a confirm row, inside a confirm-stop case or on a demo\'s id', () => {
+  // The call carries the person's consent: it is only ever a press of theirs on yes, stop
+  // (tests/controls.test.tsx holds what the press does).
+  const stop = fnOf(fileOf('changes.ts'), 'async function stopTask(')
+  const calls = FILES.flatMap((file, i) => [...SOURCES[i].matchAll(/\$\.tool\.call\(([^)]*)\)/g)].map(m => [file, m[1]]))
+  assert.deepEqual(calls.map(([file]) => file), ['hooks/changes.ts'])
+  assert.ok(stop.includes(`$.tool.call(${calls[0][1]})`), 'the tool call is outside stopTask')
+  assert.match(calls[0][1], /\btool: 'TaskStop'/)
+  // No other way to it: `$.tool` is named nowhere else, by a dot or by a key, nor on another receiver, nor taken out.
   assert.equal(SOURCES.flatMap(source => source.match(/\$\s*(?:\.\s*tool\b|\[)/g) ?? []).length, 1)
-  // Nor on another receiver: `tool` reached as a member by any name but the event's own `e`, by a key, or taken out.
-  assert.deepEqual(reaching(toolReach), ["hooks/changes.ts: const answer = (await $.tool.call({ tool: '', task_id: id, consent })) as { deny?: string; isError?: boolean; text?: string }"])
+  const reached = reaching(toolReach)
+  assert.deepEqual(reached.filter(entry => !entry.startsWith('hooks/changes.ts: ') || !codeOf(stop).map(bareOf).map(line => line.trim()).includes(entry.slice('hooks/changes.ts: '.length))), [])
   assert.deepEqual(takenOut('tool'), [])
+  // stopTask is called only in perform's confirm-stop cases.
+  const arms = armsOf(fnOf(fileOf('acts.ts'), 'async function perform('))
+  const callers = FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => /\bstopTask\s*\(/.test(line) && !line.startsWith('async function stopTask(')).map(line => `${file}: ${line}`))
+  const inConfirm = armLines(arms, 'confirm-stop').filter(line => /\bstopTask\s*\(/.test(line))
+  assert.ok(inConfirm.length > 0)
+  assert.equal(callers.length, inConfirm.length, callers.join('\n'))
+  assert.ok(callers.every(entry => entry.startsWith('hooks/acts.ts: ')), callers.join('\n'))
+  // A confirm-stop act is built by a confirm row (the pane's yes), inside a confirm-stop case, or in the scenarios on
+  // a demo's id, and nowhere else; the act's type names it with an id alone.
+  const confirmLines = armLines(arms, 'confirm-stop').map(entry => entry.slice(entry.indexOf(': ') + 2))
+  const built = FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => /\bdo['"]?\s*:\s*['"`]confirm-stop/.test(line)).map(line => [file, line]))
+  assert.ok(built.some(([file]) => file === 'hooks/pane.tsx'))
+  const wrong = built.filter(([file, line]) => !(file === 'hooks/pane.tsx' ? line.includes('confirmRow(')
+    : file === 'hooks/acts.ts' ? confirmLines.includes(line)
+      : file === 'hooks/scenarios.ts' ? /^\| \{ do: 'confirm-stop[\w-]*'; id: string \}$/.test(line) || onDemo(line, 'confirm-stop')
+        : false))
+  assert.deepEqual(wrong.map(([file, line]) => `${file}: ${line}`), [])
+})
+
+test('the mod sends an agent a message in one place, perform\'s send case, and a send act is built only by the message box and by the scenarios on a demo\'s id', () => {
+  // What is sent is the words typed (tests/controls.test.tsx holds it); here, where the one send is.
+  const send = /\bsession\s*!?\s*(?:\?\.|\.)\s*send\b|\[\s*['"`]send['"`]\s*\]/
+  const sends = FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => send.test(bareOf(line))).map(line => `${file}: ${line}`))
+  const arm = armsOf(fnOf(fileOf('acts.ts'), 'async function perform('))['send'] ?? []
+  assert.deepEqual(sends.filter(entry => !entry.startsWith('hooks/acts.ts: ') || !arm.includes(entry.slice('hooks/acts.ts: '.length))), [])
+  assert.equal(FILES.flatMap((file, i) => SOURCES[i].match(/\$\.session\.send\(/g) ?? []).length, 1)
+  assert.equal(arm.filter(line => line.includes('$.session.send(')).length, 1)
+  // A send act comes from the message box's submit in the pane, or from a scenario on a demo's id, whose send case
+  // tells what it would have sent and sends nothing.
+  const built = FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => /\bdo['"]?\s*:\s*['"`]send['"`]/.test(line)).map(line => [file, line]))
+  const box = built.filter(([file, line]) => file === 'hooks/pane.tsx' && line.includes('onSubmit='))
+  assert.equal(box.length, 1, 'the message box does not build the one send act of the pane')
+  const wrong = built.filter(([file, line]) => !(file === 'hooks/pane.tsx' ? box.some(([, l]) => l === line)
+    : file === 'hooks/scenarios.ts' ? /^\| \{ do: 'send'; id: string; text: string \}$/.test(line) || onDemo(line, 'send')
+      : false))
+  assert.deepEqual(wrong.map(([file, line]) => `${file}: ${line}`), [])
 })
 
 // The code lines of a text with quoted strings blanked and a comment at a line's end cut: a name
@@ -134,20 +177,6 @@ test('the counts that hold the theme, the store and the tool to their places see
   for (const plain of ['f({ store: 1 })', 'const x = { store }', 'type T = { store?: S }', 'const { store } = e.props as { store?: string }', 'const { store } = e', 'const { store } = props\n']) assert.equal(outOf(plain).length, 0, plain)
 })
 
-test('the theme and the store are reached only on their pinned lines, on any receiver, and never taken out of an object', () => {
-  assert.deepEqual(reaching(nounReach('theme')), ['hooks/backdrop.tsx: await $.theme!.set({ backdrop: { scene: idea } })', 'hooks/backdrop.tsx: await inTime($, $.theme!.clear())'])
-  assert.deepEqual(reaching(nounReach('store')), [
-    'hooks/picks.ts: value = tidyDefault(await inTime($, $.store.get(LOOK_DEFAULT)))',
-    'hooks/picks.ts: const list = tidyPicks(await inTime($, $.store.get(PICKS)))',
-    'hooks/picks.ts: const others = othersOf(await inTime($, $.store.get(PICKS)), id)',
-    'hooks/picks.ts: await lateWrite($, PICKS, $.store.set(PICKS, [...others, [id, picks]].slice(-PICKS_KEPT)).finally(answered), () => keepPicks($), taken)',
-    'hooks/picks.ts: const own = tidyPicks(await inTime($, $.store.get(PICKS))).filter(([at]) => at === id).pop()?.[1]',
-    'hooks/picks.ts: const asRead: unknown = await inTime($, $.store.get(LOOK_DEFAULT))',
-    'hooks/picks.ts: await lateWrite($, LOOK_DEFAULT, $.store.set(LOOK_DEFAULT, record).then(() => (standing = !standing || standing.at < at ? { at, record } : standing)), () => keepDefault($, () => standing?.record ?? null, heldDefault))',
-  ])
-  assert.deepEqual([...takenOut('theme'), ...takenOut('store')], [])
-})
-
 // `http` taken as a member or used as an object, by a dot, an optional chain or a key; `fetch`
 // called by any name before it; `$` cast, or asserted not null, which hides it from the rest.
 const httpReached = source => source.match(/(?:\?\.|\.)\s*http\b|\[\s*['"`]http['"`]\s*\]|\bhttp\s*(?:\?\.|\.|\[|!)/g) ?? []
@@ -171,30 +200,43 @@ test('the counts that hold the mod to one fetch see one written any other way', 
   for (const plain of ['`${a}`', 'a$ !== b', '/x$/.test(s)', 'const $x = 1', 'f($, e)']) assert.deepEqual(castsOf$(plain), [], plain)
 })
 
-test('the mod fetches in two places, the records and the session\'s point, and both addresses come from the option alone', () => {
+test('the mod fetches only in records.ts, in two places, the records and the session\'s point, and both addresses come from the otlpEndpoint option alone', () => {
+  // Every line of every file under mod/ that names an http fetch is in records.ts (README: the fetch lines).
+  assert.deepEqual(modTexts().flatMap(([file, text]) => text.split('\n').filter(line => line.includes('$.http.fetch')).map(() => file)).filter(file => file !== 'mod/hooks/records.ts'), [])
+  // It posts to the outbox's two addresses, and nothing else ever.
   const fetches = SOURCES.flatMap(source => [...source.matchAll(/\$\.http\.fetch\(([^,)]*)/g)].map(m => m[1]))
-  // It posts JSON to the outbox's two addresses, and nothing else ever (the point's is sent from
-  // records.ts, which comes before register.tsx in FILES).
-  assert.deepEqual(fetches, ['out.points', 'out.url'])
-  assert.equal(SOURCES.flatMap(source => source.match(/\$\s*\.\s*http\b/g) ?? []).length, 2)
-  // No other way to it, whatever the receiver: `http` is reached twice, `fetch` called twice.
-  assert.equal(SOURCES.flatMap(httpReached).length, 2)
-  assert.equal(SOURCES.flatMap(fetchCalled).length, 2)
+  assert.deepEqual(fetches.sort(), ['out.points', 'out.url'])
+  // No other way to it, whatever the receiver: `http` reached and `fetch` called only at those calls, and `$` never cast.
+  assert.equal(SOURCES.flatMap(source => source.match(/\$\s*\.\s*http\b/g) ?? []).length, fetches.length)
+  assert.equal(SOURCES.flatMap(httpReached).length, fetches.length)
+  assert.equal(SOURCES.flatMap(fetchCalled).length, fetches.length)
   assert.deepEqual(SOURCES.flatMap(castsOf$), [])
-  assert.match(REGISTER, /answerBy\(\$, \$\.http\.fetch\(out\.url, \{ method: 'POST', headers: \{ 'content-type': 'application\/json' \}, body, redirect: 'manual' \} as HttpInit\), POST_WAIT_MS\)\n {6}\.then\(answer => settle\(answer\.ok === true, isRedirect\(answer\)\), \(\) => settle\(false\)\)\n/)
-  assert.match(REGISTER, /\$\.http\.fetch\(out\.points, \{ method: 'POST', headers: \{ 'content-type': 'application\/json' \}, body, redirect: 'manual' \} as HttpInit\)\n {8}\.then\(answer => \(isRedirect\(answer\) \? redirectedAt\(\$, out\) : undefined\)\)\n {8}\.catch\(\(\) => \{\}\)/)
-  // Those addresses are set once, when the outbox is made, from the option read at load: the
-  // point's is the records' own base.
+  // Those addresses are set once, when the outbox is made from the option read at load: the point's comes from the
+  // records' own (metricsOf, which tests/export.test.tsx holds).
   assert.equal((REGISTER.match(/\.(?:url|points)\s*=(?!=)/g) ?? []).length, 0)
   assert.deepEqual([...REGISTER.matchAll(/outboxTo\(([^)]*)\)/g)].map(m => m[1]), ['url: string', 'limits.otlp'])
-  assert.match(REGISTER, /return \{ url, points: metricsOf\(url\), pointed: new Map\(\), waiting: /)
-  assert.match(EXPORT, /\nexport function metricsOf\(endpoint: string\): string \{\n  return endpoint \? `\$\{endpoint\.slice\(0, -'\/v1\/logs'\.length\)\}\/v1\/metrics` : ''\n\}\n/)
+  const outbox = fnOf(fileOf('records.ts'), 'function outboxTo(')
+  assert.match(outbox, /\{ url, points: metricsOf\(url\),/)
   assert.deepEqual([...REGISTER.matchAll(/\botlp: ([^,}\n]+)/g)].map(m => m[1].trim()), ["''", 'endpointOf(options.otlpEndpoint)'])
   assert.equal((REGISTER.match(/\botlp\s*=/g) ?? []).length, 0)
   // The session's id is asked in that same place, and the pure part asks the engine nothing.
   assert.equal(SOURCES.flatMap(source => source.match(/\$\s*\.\s*session\s*\.\s*id\b/g) ?? []).length, 1)
   assert.equal((EXPORT.match(/\$\s*[.[(]/g) ?? []).length, 0)
   assert.doesNotMatch(EXPORT, /from 'claude-code'/)
+})
+
+test('otlpEndpoint, the one address, is empty by default in both manifests, so the mod sends nothing until a person gives one', () => {
+  for (const file of ['.claude-plugin/plugin.json', 'mod/.claude-plugin/plugin.json']) {
+    const config = JSON.parse(readFileSync(join(ROOT, file), 'utf8')).userConfig
+    assert.equal(config?.otlpEndpoint?.default, '', `${file}: otlpEndpoint is not empty by default`)
+  }
+})
+
+test('no call type the mod makes could open a port: none in tests/allowed-calls.txt names a listen, a serve, a socket, a port, a bind or the net', () => {
+  // docs.spec holds that each call type is placed by what it reaches, in the README's What it can reach.
+  const calls = readFileSync(join(ROOT, 'tests/allowed-calls.txt'), 'utf8').split('\n').filter(Boolean)
+  assert.ok(calls.length > 0)
+  assert.deepEqual(calls.filter(call => /listen|serve|socket|port\b|bind|\.net\b/i.test(call)), [])
 })
 
 test('an agent\'s report is read to send only when otlpReports is exactly true, and goes only as found', () => {
@@ -447,122 +489,6 @@ test('the session\'s own folder is asked in one function, once at a load and onl
   ])
 })
 
-test('how sending goes is said in fixed words: a toast at each flip while the thread is on, none while it is off, and the foot', () => {
-  // Every toast about sending is one of two constants, said only where a POST was answered.
-  assert.deepEqual([...REGISTER.matchAll(/^const SENDING_\w+ = .*$/gm)].map(m => m[0]), [
-    "const SENDING_FAILS = 'skyggn: sending fails'",
-    "const SENDING_AGAIN = 'skyggn: sending again'",
-  ])
-  // There: answered and what follows it, the last of records.ts (the flip, which a point's redirect says too), and the
-  // figures' own file, usage.ts, whole.
-  const records = SOURCES[FILES.indexOf('hooks/records.ts')]
-  assert.ok(records.includes('async function answered('))
-  const answered = `${records.slice(records.indexOf('async function answered('))}\n${SOURCES[FILES.indexOf('hooks/usage.ts')]}`
-  assert.deepEqual([...answered.matchAll(/\$\.ui\.toast\(([^)]*)\)/g)].map(m => m[1]), ['SENDING_FAILS', 'SENDING_AGAIN'])
-  assert.deepEqual([...REGISTER.matchAll(/\bSENDING_(?:FAILS|AGAIN)\b/g)].length, 4)
-  // A flip is written always, and toasted only while the last send was made with the thread on: the quiet
-  // branch first, saying nothing, then the two toasts, each on its own flip.
-  assert.match(answered, /\n {2}if \(was\.at === 0 \|\| was\.ok !== ok\) \{\n {4}await update\(\$, exported, \(\) => \(\{ ok, at: now \}\)\)\n {4}if \(out\.quiet\) \{\n(?: {6}\/\/[^\n]*\n)* {4}\} else if \(!ok\) \$\.ui\.toast\(SENDING_FAILS\)\n {4}else if \(was\.at > 0\) \$\.ui\.toast\(SENDING_AGAIN\)\n {2}\}\n/)
-  assert.deepEqual(linesNaming(records, /\bflipped\(/), ['if (!out.redirected) await flipped($, out, ok, now)', 'else if (redirected) await flipped($, out, false, now)', 'async function flipped($: EngineInterface, out: Outbox, ok: boolean, now: number): Promise<void> {', 'await flipped($, out, false, await $.clock.now())'])
-  // The flag is the thread's off as the poller read it at the send, written at each send and read there alone.
-  assert.deepEqual(linesNaming(records, /\bquiet\b/), [
-    'quiet: boolean',
-    "return { url, points: metricsOf(url), pointed: new Map(), waiting: backlog(), posted: new Set(), sending: false, busy: false, wait: 0, until: 0, present: new Set(), sessionId: '', project: '', rooted: false, surface: '', startedAt: 0, starts: new Map(), stirs: 0, stirsPointed: 0, quiet: false, redirected: false }",
-    'async function sendRecords($: EngineInterface, out: Outbox, now: number, quiet = false): Promise<void> {',
-    'out.quiet = quiet',
-    'if (out.quiet) {',
-  ])
-  assert.deepEqual(linesNaming(REGISTER, /\bisQuiet\b/), ['const isQuiet = await isOff($)', 'void sendRecords($, out, now, isQuiet)'])
-  // The foot's mark: skyggn's own sending, never the engine exporter's word.
-  assert.match(REGISTER, /const sentMark = sent\.at > 0 \? \(sent\.ok \? 'sending ✓' : 'sending ✕'\) : ''/)
-  assert.doesNotMatch(REGISTER, /'export [✓✕]'/)
-})
-
-test('the session\'s own figures are asked in one function, with the summary and never full, only at a start and a measure, and only with usage on', () => {
-  // The one place: the summary, the estimate that sends no request.
-  assert.match(REGISTER, /\nasync function askUsage\(\$: EngineInterface\): Promise<SessionUsage> \{\n  return await \$\.session\.usage\(\{ breakdown: 'summary' \}\)\n\}\n/)
-  assert.equal(SOURCES.flatMap(source => source.match(/\$\s*\.\s*session\s*\.\s*usage\b/g) ?? []).length, 1)
-  // `full` counts each part with the API: it is written nowhere, as a word or a value.
-  assert.equal(SOURCES.flatMap(source => source.match(/['"]full['"]/g) ?? []).length, 0)
-  assert.deepEqual(SOURCES.flatMap(source => source.match(/breakdown\s*:\s*[^\s,}]+/g) ?? []), ["breakdown: 'summary'"])
-  // Asked by one function, which keeps the answer; that is called at a start and at a measure, each behind the option.
-  assert.deepEqual([...REGISTER.matchAll(/\baskUsage\b(\([^)]*\))?/g)].map(m => m[0]), ['askUsage($: EngineInterface)', 'askUsage($)'])
-  // That one call is the keeping's, in whichever file either lives.
-  const keeping = REGISTER.slice(REGISTER.indexOf('\nfunction keepUsage('), REGISTER.indexOf('\n}\n', REGISTER.indexOf('\nfunction keepUsage(')))
-  assert.match(keeping, /^\nfunction keepUsage\(\$: EngineInterface, isTurn: boolean\): Promise<void> \{\n  const run = usageQueue\.then\(async \(\) => \{\n    try \{\n      const told = await inTime\(\$, askUsage\(\$\)\)\n/)
-  assert.deepEqual([...REGISTER.matchAll(/^.*\bkeepUsage\(\$,.*$/gm)].map(m => m[0].trim()), [
-    'if (limits.usage) await keepUsage($, false)',
-    "if (limits.usage && (moved.includes('context') || moved.includes('rateLimits'))) await keepUsage($, moved.includes('context'))",
-  ])
-  const started = REGISTER.slice(REGISTER.indexOf("  on('session.start', async ($, e, next) => {\n"))
-  // The start's tail: the look fold's kept presses read, a failure taken, inside the hold every /skyggn off
-  // and on waits for, which is let go when that read ends, whatever the registrations threw; then the
-  // figures once the hold is let go (the read's end, or the wait's bound), so a thread kept off is off
-  // before anything is asked; then, once the read itself is done, the backdrop put back, last of all; for
-  // every start, whoever is at the prompt or none.
-  const startBody = started.slice(0, started.indexOf('\n  })\n'))
-  assert.match(startBody, /\n(?: {6}\/\/[^\n]*\n)* {6}picked = loadPicks\(\$\)\.catch\(\(\) => \{\n(?: {8}\/\/[^\n]*\n)* {6}\}\)\n {4}\} finally \{\n {6}void picked\.finally\(picksDone\)\n {4}\}\n(?: {4}\/\/[^\n]*\n)* {4}await picksRead\(\)\n {4}if \(limits\.usage\) await keepUsage\(\$, false\)\n(?: {4}\/\/[^\n]*\n)* {4}await picked\n {4}await restore\(\$\)\n\n {4}return next\(e\)$/)
-  assert.match(startBody, /\n {4}const picksDone = holdTurns\(\$\)\n {4}let picked: Promise<void> = Promise\.resolve\(\)\n {4}try \{\n/)
-  assert.deepEqual(linesNaming(startBody, /\bpicked\b/), ['let picked: Promise<void> = Promise.resolve()', 'picked = loadPicks($).catch(() => {', 'void picked.finally(picksDone)', 'await picked'])
-  // The hold is taken before the commands are registered, so no /skyggn can come first.
-  assert.ok(startBody.indexOf('const picksDone = holdTurns($)') > 0)
-  assert.ok(startBody.indexOf('const picksDone = holdTurns($)') < startBody.indexOf("$.command.register({ name: 'skyggn',"))
-  // The hold: let go by whichever comes first, the start's call at the read's end or its bound on the clock,
-  // a few seconds, so a store that never answers holds no command past it; each cancels the other.
-  const acts = fileOf('acts.ts')
-  assert.match(fileOf('picks.ts'), /\nconst PICKS_WAIT_MS = 3000\n/)
-  assert.deepEqual(filesWith(/\bPICKS_WAIT_MS\s*=(?!=)/g, true), { 'hooks/picks.ts': 1 })
-  assert.deepEqual(codeOf(fnOf(acts, 'function holdTurns(')), [
-    'function holdTurns($: EngineInterface): () => void {',
-    'let done = () => {}',
-    'picksAt = new Promise<void>(resolve => {',
-    'done = resolve',
-    '})',
-    'const bound = $.clock.every(PICKS_WAIT_MS, () => {',
-    'bound.cancel()',
-    'done()',
-    '})',
-    'return () => {',
-    'bound.cancel()',
-    'done()',
-    '}',
-    '}',
-  ])
-  // /skyggn: the help and a word it does not take answer before the wait; everything else after it.
-  const skyggn = REGISTER.slice(REGISTER.indexOf("on('command.run', { command: 'skyggn' }"), REGISTER.indexOf("on('command.run', { command: 'skyggn-clear' }"))
-  assert.equal((skyggn.match(/\bpicksRead\(\)/g) ?? []).length, 1)
-  const waited = skyggn.indexOf('await picksRead()')
-  assert.ok(skyggn.indexOf("if (arg === 'help')") < waited)
-  assert.ok(skyggn.indexOf("if (arg !== '' && arg !== 'off' && arg !== 'on')") < waited)
-  assert.ok(waited < skyggn.indexOf("if (arg === 'off')"))
-  assert.ok(waited < skyggn.indexOf('turnSkyggn('))
-  assert.match(fileOf('pane.tsx'), /\bisInteractive\b/)
-  assert.doesNotMatch(startBody, /\bisInteractive\b/)
-  const measured = REGISTER.slice(REGISTER.indexOf("  on('session.measure', async ($, e, next) => {\n"))
-  assert.match(measured.slice(0, measured.indexOf('\n  })\n')), /keepUsage\(\$, moved\.includes\('context'\)\)\n    return measured$/)
-  // The option is read once, at load: on unless it is false.
-  assert.deepEqual([...REGISTER.matchAll(/^.*\boptions\.usage\b.*$/gm)].map(m => m[0].trim()), ['usage: options.usage !== false,'])
-  assert.match(REGISTER, /let limits = \{[^\n]*\busage: true, reports: false \}/)
-})
-
-// Each Svg element written in a file, from `<Svg` to its own `/>`.
-const svgsOf = text => [...text.matchAll(/<Svg\b[\s\S]*?\/>/g)].map(m => m[0])
-
-test('the band\'s strip is an image: band.tsx draws its one Svg with no isInteractive; the pane\'s floor and hover layer are its two frames on Desktop, the picture between them an image', () => {
-  const band = svgsOf(fileOf('band.tsx'))
-  assert.equal(band.length, 1)
-  assert.match(band[0], /alt=\{STRIP_ALT\}/)
-  assert.deepEqual(codeOf(fileOf('band.tsx')).filter(line => /\bisInteractive\b/.test(line)), [])
-  // The pane's Svgs in the order written, each by its alt and whether it is a frame: Desktop's
-  // floor, picture and hover layer, then the phone's and the editor's one joined picture.
-  assert.deepEqual(svgsOf(fileOf('pane.tsx')).map(svg => [svg.match(/alt=\{(\w+)\}/)?.[1], /\bisInteractive\b/.test(svg)]), [
-    ['FLOOR_ALT', true],
-    ['HOLOGRAM_ALT', false],
-    ['HOVER_ALT', true],
-    ['HOLOGRAM_ALT', true],
-  ])
-})
-
 test('the figures stay in the session: none is in a record skyggn sends, and none is logged', () => {
   // The pure part of the sending names nothing of them.
   assert.doesNotMatch(EXPORT, /usage|rateLimit|percentUsed|resetsAt|breakdown|measure|window|history|context|\bctx\b/i)
@@ -600,316 +526,6 @@ test('the figures stay in the session: none is in a record skyggn sends, and non
   for (const part of [sending, records]) assert.doesNotMatch(part, backdropOrKept)
   // Nothing is logged anywhere: no log call, no console.
   assert.equal(SOURCES.flatMap(source => source.match(/\$\s*\.\s*ui\s*\.\s*log\b|\bconsole\s*\./g) ?? []).length, 0)
-})
-
-test('the theme is named twice, both in backdrop.tsx: a set of the scene alone, and a clear that takes nothing', () => {
-  // Named by a dot alone (`$` by a key is pinned to the one tool above), and never taken out of `$`.
-  assert.deepEqual(filesWith(/\$\s*\.\s*theme\b/g), { 'hooks/backdrop.tsx': 2 })
-  assert.deepEqual(SOURCES.flatMap(source => source.match(/\{[^{}]*\btheme\b[^{}]*\}\s*=\s*\$(?![\w$])/g) ?? []), [])
-  assert.deepEqual(SOURCES.flatMap(source => linesNaming(source, /\$\s*\.\s*theme\b/)), ['await $.theme!.set({ backdrop: { scene: idea } })', 'await inTime($, $.theme!.clear())'])
-})
-
-test('the theme is cleared only while a set of skyggn\'s stands, at a press of off, when skyggn is turned off in this thread, when a reset loads picks kept off and when a pick\'s set answers while it is off; and the fold says the engine has none only after a set threw a TypeError', () => {
-  const backdrop = fileOf('backdrop.tsx')
-  // The three flags live in backdrop.tsx's code alone, and are set on these lines only.
-  assert.deepEqual(filesWith(/\b(?:hasNoTheme|isOursDrawn)\b/g, true), { 'hooks/backdrop.tsx': 11 })
-  assert.deepEqual(filesWith(/\bpicking\b/g, true), { 'hooks/backdrop.tsx': 4 })
-  assert.deepEqual(linesNaming(backdrop, /\b(?:hasNoTheme|isOursDrawn|picking)\s*(?:[-+]=|=(?!=))/), [
-    'let hasNoTheme = false',
-    'let isOursDrawn = false',
-    'let picking = 0',
-    'if (!again) picking += 1',
-    'isOursDrawn = true',
-    'if (error instanceof TypeError) hasNoTheme = true',
-    'if (!again) picking -= 1',
-    'isOursDrawn = false',
-    'isOursDrawn = false',
-  ])
-  // A set: the flag only once a pick's set resolved, never for a set again, and a pick's set that answers
-  // while the thread is off cleared at once; the picks in flight counted; the line in place of the menu only
-  // for a missing noun.
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function pickIdea(')), [
-    'async function pickIdea($: Themed, idea: Idea, again = false): Promise<boolean> {',
-    'if (!again) picking += 1',
-    'try {',
-    'await $.theme!.set({ backdrop: { scene: idea } })',
-    'if (!again) {',
-    'isOursDrawn = true',
-    'isOwed = false',
-    'if (isHidden) await turnOff($)',
-    '}',
-    'return true',
-    '} catch (error) {',
-    'if (error instanceof TypeError) hasNoTheme = true',
-    'return false',
-    '} finally {',
-    'if (!again) picking -= 1',
-    '}',
-    '}',
-  ])
-  // A clear: nothing unless an idea of skyggn's stands, and none stands from the moment it is sent.
-  // One sent while the thread is off is owed back at on.
-  // It says whether it sent the clear, which the off reply names.
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function turnOff(')), ['async function turnOff($: Themed): Promise<boolean> {', 'if (!isOursDrawn) return false', 'isOursDrawn = false', 'if (isHidden) isOwed = true', 'try {', 'await inTime($, $.theme!.clear())', '} catch {', '}', 'return true', '}'])
-  // Another plugin's Backdrop asked for: its theme stands, so skyggn's does not, and none is owed; the hook's first lines.
-  const drawn = hooksIn(backdrop).filter(hook => hook.event === 'ui.render')
-  assert.equal(drawn.length, 1)
-  assert.deepEqual(codeOf(drawn[0].body).slice(0, 4), ['if (e.props.plugin !== OURS) {', 'isOursDrawn = false', 'isOwed = false', '}'])
-  assert.deepEqual(codeOf(fnOf(backdrop, 'function canBackdrop(')), ['function canBackdrop(): boolean {', 'return !hasNoTheme', '}'])
-  assert.deepEqual(codeOf(fnOf(backdrop, 'function ideaShown(')), ["function ideaShown(picked: Idea | 'off'): Idea | 'off' {", "return isOursDrawn ? picked : 'off'", '}'])
-  // What the off reply reads to name the backdrop: whether that off's own clear was sent (turnSkyggn's word).
-  assert.deepEqual(linesNaming(REGISTER, /\boffSaid\b/), [
-    'const offSaid = (isBackdrop: boolean, isSending: boolean) =>',
-    "return { text: turned ? offSaid(turned === 'cleared', outbox !== undefined && !outbox.redirected) : ALREADY_OFF }",
-  ])
-  // The put-back: an idea's set, never a clear, then a redraw; a start with no idea to put back asks nothing.
-  // The thread's off is in the module's memory too, set by turnSkyggn, whatever turns skyggn off or on
-  // (/skyggn off and on and alone, the fold's turn off here, the pane's turn on, a demo and the walkthrough), and
-  // by pickedUp from the picks a reset loaded again; read by a pick's set and by a clear, which then owes the idea back.
-  assert.deepEqual(linesNaming(backdrop, /\bisHidden\b/), ['let isHidden = false', 'isHidden = hidden', 'if (isHidden) await turnOff($)', 'if (isHidden) isOwed = true'])
-  assert.deepEqual(codeOf(fnOf(backdrop, 'function markHidden(')), ['function markHidden(hidden: boolean): void {', 'isHidden = hidden', '}'])
-  assert.deepEqual(linesNaming(REGISTER, /\bmarkHidden\(/), ['function markHidden(hidden: boolean): void {', 'markHidden(!on)', 'markHidden(picks.off === true)'])
-  // A reset that loads picks kept off clears an idea of skyggn's that stands, as off does, and owes it to on.
-  // One whose picks draw no idea clears one of skyggn's that stands, as a press of backdrop off does, with nothing owed.
-  assert.deepEqual(codeOf(fnOf(fileOf('acts.ts'), 'async function pickedUp(')), ['async function pickedUp($: EngineInterface, picks: Chosen): Promise<void> {', 'markHidden(picks.off === true)', 'const turns = carriedTurns()', 'if (picks.off === true || !isIdea((await drawnLook($)).backdrop)) {', 'if ((await turnOff($)) && picks.off === true) offCleared = turns', '}', 'await restoreAgain($)', "$.ui.invalidate('ui.render')", '}'])
-  assert.deepEqual(linesNaming(fnOf(fileOf('acts.ts'), 'async function turnSkyggn('), /\bmarkHidden\(/), ['markHidden(!on)'])
-  // Off in this thread, skyggn's Backdrop passes its scene on before it reads anything else of it.
-  assert.deepEqual(codeOf(drawn[0].body).slice(4, 6), ["if (e.surface !== 'desktop' || e.props.plugin !== OURS) return next(e)", 'if (await isOff($)) return next(e)'])
-  // The put-back: nothing in a thread kept off, which on then owes; at on, only what is owed: a clear made
-  // while off, or a start kept off, and nothing once the idea is set again or another plugin's Backdrop was asked
-  // for. Nothing else owes it, so on sets nothing over another plugin's theme.
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function restore(')), ['async function restore($: EngineInterface): Promise<void> {', 'if (await isOff($)) {', 'isOwed = true', 'return', '}', 'const { backdrop } = await drawnLook($)', 'if (!isIdea(backdrop)) return', "const setting = pickIdea($, backdrop).then(() => $.ui.invalidate('ui.render'))", 'try {', 'await inTime($, setting)', '} catch {', '}', '}'])
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function putBack(')), ['async function putBack($: EngineInterface): Promise<void> {', 'if (!isOwed) return', 'await restore($)', '}'])
-  // After a reset, the put-back only where an idea of skyggn's stood before it or one is owed: nothing over another
-  // plugin's theme.
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function restoreAgain(')), ['async function restoreAgain($: EngineInterface): Promise<void> {', 'if (isOursDrawn || isOwed) await restore($)', '}'])
-  assert.deepEqual(linesNaming(REGISTER, /\brestoreAgain\b/), ['async function restoreAgain($: EngineInterface): Promise<void> {', 'await restoreAgain($)'])
-  assert.deepEqual(filesWith(/\bisOwed\b/g, true), { 'hooks/backdrop.tsx': 7 })
-  // Nothing is owed once a pick's set has answered: a refused set leaves what was owed, at a start, a reset and on.
-  assert.deepEqual(linesNaming(backdrop, /\bisOwed\b/), ['let isOwed = false', 'isOwed = false', 'if (isHidden) isOwed = true', 'isOwed = true', 'if (!isOwed) return', 'if (isOursDrawn || isOwed) await restore($)', 'isOwed = false'])
-  // Its clear stands in two places alone, in any file: after a pick's set resolved, and where the engine asks for
-  // another plugin's Backdrop.
-  const owedCleared = FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => /\bisOwed\s*=\s*false\b/.test(bareOf(line)) && !/^let\b/.test(line)).map(line => `${file}: ${line}`))
-  assert.deepEqual(owedCleared, ['hooks/backdrop.tsx: isOwed = false', 'hooks/backdrop.tsx: isOwed = false'])
-  const picked = codeOf(fnOf(backdrop, 'async function pickIdea('))
-  assert.ok(picked.indexOf('isOwed = false') > picked.indexOf('await $.theme!.set({ backdrop: { scene: idea } })'))
-  assert.deepEqual(codeOf(drawn[0].body).filter(line => /\bisOwed\b/.test(line)), ['isOwed = false'])
-  // The set again: only while an idea of skyggn's stands and no pick's set is in flight, a palette press only with
-  // colors at palette, a dot only when it moved a hue the drawing is in, and no flag set.
-  assert.deepEqual(codeOf(fnOf(backdrop, 'async function setAgain(')), [
-    "async function setAgain($: Themed, press: 'colors' | 'palette' | 'hue', moved: readonly string[] = []): Promise<void> {",
-    'const drawn = await drawnLook($)',
-    'const { backdrop, colors } = drawn',
-    "if (!isOursDrawn || picking > 0 || !isIdea(backdrop) || (press === 'palette' && colors !== 'palette')) return",
-    "if (press === 'hue' && !moved.some(key => hueKeysOf(drawn).includes(key))) return",
-    'await pickIdea($, backdrop, true)',
-    '}',
-  ])
-  assert.deepEqual(codeOf(fnOf(backdrop, 'function hueKeysOf(')), [
-    'function hueKeysOf(drawn: InForce): string[] {',
-    "if (drawn.colors === 'custom') return ['context', 'week']",
-    "return drawn.colors === 'palette' && drawn.palette === 'custom' ? ['paneAccent', 'paneUsage'] : []",
-    '}',
-  ])
-})
-
-test('the theme is set only by a press of an idea in the fold, by a press of colors, of the palette while colors is palette or of a dot that moved a hue the drawing is in, and by the put-back the start calls, a turn on calls where it is owed and a reset\'s load calls, once; cleared only by a press of exactly off, by a turn off (/skyggn off or the fold\'s turn off here), by a reset\'s load of picks kept off and by a pick\'s set that answers while off; and a refused pick writes nothing', () => {
-  assert.deepEqual(linesNaming(REGISTER, /\bpickIdea\b/), ['async function pickIdea($: Themed, idea: Idea, again = false): Promise<boolean> {', "const setting = pickIdea($, backdrop).then(() => $.ui.invalidate('ui.render'))", 'await pickIdea($, backdrop, true)', 'else if (!isIdea(scene) || !(await pickIdea($, scene))) {'])
-  // The set again is made from the fold's three arms alone, each after its pick is written.
-  assert.deepEqual(linesNaming(REGISTER, /\bsetAgain\b/), [
-    "async function setAgain($: Themed, press: 'colors' | 'palette' | 'hue', moved: readonly string[] = []): Promise<void> {",
-    "await setAgain($, 'palette')",
-    "await setAgain($, 'colors')",
-    "await setAgain($, 'hue', Object.keys(moved))",
-  ])
-  assert.deepEqual(linesNaming(REGISTER, /\bturnOff\b/), ['if (isHidden) await turnOff($)', 'async function turnOff($: Themed): Promise<boolean> {', "if (scene === 'off') await turnOff($)", "if ((await turnOff($)) || clearedFor(turn)) turned = 'cleared'", 'if ((await turnOff($)) && picks.off === true) offCleared = turns'])
-  // backdrop.tsx's header names those four roads to a clear: a press of off, a turn off, a reset's load and a pick's set in flight.
-  const backdropHead = fileOf('backdrop.tsx').slice(0, fileOf('backdrop.tsx').indexOf('\nimport ')).replace(/\n\/\/ /g, ' ')
-  assert.match(backdropHead, /; cleared only on a press of off, wherever skyggn is turned off \(\/skyggn off, the look fold's turn off here\), or after a reset whose picks are kept off or draw no idea \(`pickedUp` in acts\.ts\), while an idea of skyggn's stands \(a pick's set in flight then is cleared when it answers\)\. /)
-  assert.deepEqual(linesNaming(REGISTER, /\brestore\b/), ['async function restore($: EngineInterface): Promise<void> {', 'await restore($)', 'if (isOursDrawn || isOwed) await restore($)', 'await restore($)'])
-  assert.deepEqual(linesNaming(REGISTER, /\bputBack\b/), ['async function putBack($: EngineInterface): Promise<void> {', 'if (on) await putBack($)'])
-  // /skyggn off and on, in one function: off clears after its write, on puts back what is owed after its keeping.
-  assert.deepEqual(codeOf(fnOf(fileOf('acts.ts'), 'async function turnSkyggn(')), [
-    "async function turnSkyggn($: EngineInterface, on: boolean): Promise<'' | 'turned' | 'cleared'> {",
-    'const turn = turnTyped(on)',
-    'await picksAt',
-    'if (await resetSeen($)) {',
-    'const loading = (async () => {',
-    'await followed()',
-    'if (!(await resetSeen($))) return',
-    'const picks = await keepAtMove($)',
-    'if (picks) await pickedUp($, picks)',
-    '})()',
-    'await within($, loading.catch(() => {}))',
-    '}',
-    'noteTurn()',
-    'const found = tidyChosen(await read($, chosen)).off === true',
-    'const was = isCarried(turn) ? turn.wasOff : found',
-    "if (was === !on) return ''",
-    'const id = askTurnId($)',
-    'markHidden(!on)',
-    "let turned: 'turned' | 'cleared' = 'turned'",
-    'if (on) {',
-    'await update($, chosen, c => {',
-    'const { off: _, ...rest } = tidyChosen(c)',
-    'return rest',
-    '})',
-    '} else {',
-    'await update($, chosen, c => ({ ...tidyChosen(c), off: true }))',
-    "if ((await turnOff($)) || clearedFor(turn)) turned = 'cleared'",
-    '}',
-    'await keepPicks($, id)',
-    'if (on) await putBack($)',
-    "$.ui.invalidate('ui.render')",
-    'return turned',
-    '}',
-  ])
-  // Called from /skyggn's own words, the look fold's turn off here, the pane's turn on, and the demo and the
-  // walkthrough that turn skyggn on: no other hook, and no tool's.
-  const turns = MOVED.flatMap(file => linesNaming(SOURCES[FILES.indexOf(file)], /\bturnSkyggn\(/).filter(line => !line.startsWith('async function')).map(line => `${file}: ${line}`))
-  assert.deepEqual(turns, [
-    'hooks/acts.ts: await turnSkyggn($, false)',
-    'hooks/walk.ts: const wasOff = await turnSkyggn($, true)',
-    "hooks/walk.ts: const said = (await turnSkyggn($, true)) ? ON_AGAIN : ''",
-    'hooks/pane.tsx: <Button key="skyggn-on" label="turn on" onPress={() => turnSkyggn($, true)} />',
-    'hooks/register.tsx: const turned = await turnSkyggn($, false)',
-    'hooks/register.tsx: if (arg === \'on\') return { text: (await turnSkyggn($, true)) ? ON_AGAIN : ALREADY_ON }',
-    'hooks/register.tsx: const wasOff = await turnSkyggn($, true)',
-  ])
-  assert.deepEqual(armsOf(fnOf(fileOf('acts.ts'), 'async function perform('))['turn-off'], ['await turnSkyggn($, false)', 'return'])
-  // The hooks whose own body calls it: the three commands, and the pane's drawing for its turn on; the fold's
-  // turn off here reaches it through perform, a press.
-  const hooked = MOVED.flatMap(file => [...SOURCES[FILES.indexOf(file)].matchAll(/^( *)on\(('[\w.]+'(?:, \{[^}]*\})?)[^\n]*\n([\s\S]*?)\n\1\}\)/gm)].filter(m => /\bturnSkyggn\(/.test(m[3])).map(m => `${file}: ${m[2]}`))
-  assert.deepEqual(hooked, [
-    "hooks/walk.ts: 'command.run', { command: 'skyggn-demo' }",
-    "hooks/walk.ts: 'command.run', { command: 'skyggn-walkthrough' }",
-    "hooks/pane.tsx: 'ui.render', { component: 'Pane', requestId: PANE }",
-    "hooks/register.tsx: 'command.run', { command: 'skyggn' }",
-  ])
-  // The press's two lines are perform's arm for the backdrop: the clear for off alone, a value
-  // neither off nor an idea redrawn and dropped, an idea written and kept only once its set resolved.
-  const arms = armsOf(fnOf(fileOf('acts.ts'), 'async function perform('))
-  assert.ok(Object.keys(arms).length > 10)
-  assert.deepEqual(arms.backdrop, [
-    'const scene = act.scene',
-    "if (scene === 'off') await turnOff($)",
-    'else if (!isIdea(scene) || !(await pickIdea($, scene))) {',
-    "$.ui.invalidate('ui.render')",
-    'return',
-    '}',
-    'const { id } = await pressed($, c => ({ ...tidyChosen(c), backdrop: scene }))',
-    'await keepPicks($, id)',
-    'return',
-  ])
-  assert.deepEqual(arms.palette, ['const { id } = await pressed($, c => ({ ...tidyChosen(c), palette: paneColorsOf(act.value) }))', "await setAgain($, 'palette')", 'await keepPicks($, id)', 'return'])
-  assert.deepEqual(arms.colors, ['const { id } = await pressed($, c => ({ ...tidyChosen(c), colors: backdropColorsOf(act.value) }))', "await setAgain($, 'colors')", 'await keepPicks($, id)', 'return'])
-  assert.deepEqual(arms['band-colors'], ['const { id } = await pressed($, c => ({ ...tidyChosen(c), bandColors: bandColorsOf(act.value) }))', 'await keepPicks($, id)', 'return'])
-  assert.deepEqual(arms.hue, [
-    'const moved = huesMoved(await drawnLook($), act.key, act.value)',
-    'const { id } = await pressed($, c => ({ ...tidyChosen(c), ...moved }))',
-    "await setAgain($, 'hue', Object.keys(moved))",
-    'await keepPicks($, id)',
-    'return',
-  ])
-  assert.deepEqual(arms.extra, [
-    'const { extras } = await drawnLook($)',
-    'const { id } = await pressed($, c => ({ ...tidyChosen(c), extras: extrasTurned(extrasOf(tidyChosen(c).extras) ?? extras, act.word) }))',
-    'await keepPicks($, id)',
-    'return',
-  ])
-  // The put-back is the start's.
-  const started = hooksIn(fileOf('register.tsx')).filter(hook => hook.event === 'session.start')
-  assert.equal(started.length, 1)
-  assert.deepEqual(linesNaming(started[0].body, /\brestore\b/), ['await restore($)'])
-})
-
-test('no hook body clears the theme or calls it: the put-back at a start sets, through restore', () => {
-  const hooks = MOVED.flatMap(file => hooksIn(SOURCES[FILES.indexOf(file)]).map(hook => ({ file, ...hook })))
-  // Every hook is read, and a call in a body is seen there.
-  assert.equal(hooks.length, (REGISTER.match(/^ *on\('/gm) ?? []).length)
-  assert.equal(hooks.length, lines('tests/allowed-hooks.txt').length)
-  assert.ok(hooks.some(hook => hook.file === 'hooks/backdrop.tsx' && callsIn(hook.body).includes('ui.resolve')))
-  assert.ok(hooks.some(hook => hook.event === 'session.start' && hook.body.includes('await restore($)')))
-  assert.deepEqual(hooks.filter(hook => /\bturnOff\b|\$\s*\.\s*theme\b/.test(codeOf(hook.body).join('\n'))).map(hook => `${hook.file}: ${hook.event}`), [])
-})
-
-test('a redraw is asked in nine places: after the put-back that tried a set, after a press of the backdrop that wrote nothing, when the default held changes, when skyggn is turned off or on, and once a reset\'s picks are loaded again, beside the four that were there', () => {
-  // The four in the backdrop's code, turnSkyggn and pickedUp are on their pinned lines: restore's last, the arm's,
-  // turnSkyggn's last before it says it changed something (all above), and pickedUp's last.
-  assert.deepEqual(filesWith(/\binvalidate\b/g, true), { 'hooks/acts.ts': 3, 'hooks/backdrop.tsx': 1, 'hooks/band.tsx': 1, 'hooks/pane.tsx': 1, 'hooks/picks.ts': 1, 'hooks/register.tsx': 2 })
-  // The default's: only when what is held changed, whether a start read it or a press wrote it.
-  assert.deepEqual(codeOf(fnOf(fileOf('picks.ts'), 'function hold(')), [
-    'function hold($: EngineInterface, value: DefaultLook): void {',
-    'const isChanged = JSON.stringify(value) !== JSON.stringify(held)',
-    'held = value',
-    "if (isChanged) $.ui.invalidate('ui.render')",
-    '}',
-  ])
-  assert.deepEqual(linesNaming(fileOf('picks.ts'), /\bhold\(/), ['function hold($: EngineInterface, value: DefaultLook): void {', 'hold($, value)', 'hold($, after(written))'])
-  assert.deepEqual(linesNaming(fileOf('backdrop.tsx'), /\binvalidate\b/), ["const setting = pickIdea($, backdrop).then(() => $.ui.invalidate('ui.render'))"])
-  assert.deepEqual(linesNaming(fileOf('acts.ts'), /\binvalidate\b/), ["$.ui.invalidate('ui.render')", "$.ui.invalidate('ui.render')", "$.ui.invalidate('ui.render')"])
-  assert.deepEqual(linesNaming(fnOf(fileOf('acts.ts'), 'async function turnSkyggn('), /\binvalidate\b/), ["$.ui.invalidate('ui.render')"])
-  assert.deepEqual(codeOf(fnOf(fileOf('acts.ts'), 'async function pickedUp(')).at(-2), "$.ui.invalidate('ui.render')")
-})
-
-test('register calls the areas\' helpers in the order walkHooks, bandHooks, paneHooks, backdropHooks, and registers nothing after the Backdrop hook', () => {
-  const body = codeOf(fnOf(fileOf('register.tsx'), 'export const register: Register = ('))
-  const HELPERS = ['walkHooks', 'bandHooks', 'paneHooks', 'backdropHooks']
-  assert.deepEqual(body.filter(line => /\b\w+Hooks\b/.test(line)), HELPERS.map(name => `${name}(on)`))
-  assert.deepEqual(body.slice(-2), ['backdropHooks(on)', '}'])
-  // Each is called there alone.
-  for (const name of HELPERS) assert.deepEqual(linesNaming(REGISTER, new RegExp(`\\b${name}\\b`)).filter(line => !line.startsWith('export function') && !line.startsWith('function')), [`${name}(on)`], name)
-})
-
-test('the backdrop draws only one of the ideas, the one the thread\'s picks name', () => {
-  // Outside the look, an idea is drawn in one place.
-  assert.deepEqual(Object.keys(filesWith(/\bdrawIdea\(/g, true)).filter(file => !file.startsWith('hooks/look/')), ['hooks/backdrop.tsx'])
-  assert.equal(filesWith(/\bdrawIdea\(/g, true)['hooks/backdrop.tsx'], 1)
-  // There, after the line that passes on anything else, and with the scene and the picks not set again after it.
-  const code = codeOf(hooksIn(fileOf('backdrop.tsx')).find(hook => hook.event === 'ui.render').body)
-  const guard = code.indexOf('if (!isIdea(scene) || picks.backdrop !== scene) return next(e)')
-  assert.ok(guard > 0)
-  assert.ok(code.findIndex(line => line.includes('drawIdea(')) > guard)
-  assert.deepEqual(code.flatMap((line, i) => (/\b(?:scene|picks)\s*=(?!=)/.test(line) ? [i < guard] : [])), [true, true])
-})
-
-// A fold act written in a file: `do` as a key, bare or quoted, then a fold act's name in any quote, with any spacing.
-const FOLD_ACT = /(?<![\w$])(['"]?)do\1\s*:\s*(['"`])(?:switch|palette|backdrop|labels|copies|colors|band-colors|hue|make-default|forget-default|open-button|extra)\2/g
-
-test('no run of the tour, the eye checks or the walkthrough presses in the look fold: a pick there is the person\'s alone, and pane.tsx writes the fold\'s 18 acts, its rows\' own', async () => {
-  const { STEPS, TOUR, eyeChecks, uiAct } = await import('../../mod/hooks/scenarios.ts')
-  const FOLD = ['switch', 'palette', 'backdrop', 'labels', 'copies', 'colors', 'band-colors', 'hue', 'make-default', 'forget-default', 'open-button', 'extra']
-  const runs = [...TOUR, ...eyeChecks('desktop'), ...eyeChecks('terminal'), ...STEPS].flatMap(stop => stop.run ?? [])
-  assert.ok(runs.length > 20)
-  assert.deepEqual(runs.filter(act => FOLD.includes(act.do)), [])
-  assert.deepEqual([{ do: 'backdrop', scene: 'rivers' }, { do: 'labels', place: 'top' }, { do: 'copies', value: '2' }, { do: 'colors', value: 'palette' }, { do: 'band-colors', value: 'ember' }, { do: 'hue', key: 'context', value: 'rose' }, { do: 'make-default', keys: ['palette'] }, { do: 'forget-default' }, { do: 'open-button', on: false }, { do: 'extra', word: 'tokens' }].map(uiAct), [
-    { select: 'look-idea', value: 'rivers' },
-    { select: 'look-labels', value: 'top' },
-    { select: 'look-copies-pick', value: '2' },
-    { select: 'look-tint-pick', value: 'palette' },
-    { select: 'look-band-palette', value: 'ember' },
-    { press: 'look-hue-context-rose' },
-    { press: 'look-default-make-press' },
-    { press: 'look-default-forget-press' },
-    { press: 'look-open-button-off' },
-    { press: 'look-extra-tokens' },
-  ])
-  // In the files read as one, a press in the fold is made only by the fold's own rows.
-  assert.deepEqual(Object.fromEntries(Object.entries(filesWith(FOLD_ACT, true)).filter(([file]) => MOVED.includes(file))), { 'hooks/pane.tsx': 18 })
-})
-
-test('the count of fold acts reads each way one can be written, and passes over what is no fold act', () => {
-  const count = text => (text.match(FOLD_ACT) ?? []).length
-  for (const act of ["{ do: 'backdrop', scene: 'rivers' }", '{ do: "backdrop", scene: x }', '{ do:`palette`, value }', "{ 'do' : 'labels' }", '{ "do":"copies", value: v }', "{do:'switch', what}", "{ do :\t'switch' }", '{ do: "colors", value }', "{ do: 'band-colors', value }", '{ do: "hue", key, value: hue }', "{ do: 'make-default', keys }", '{ do: "forget-default" }', "{ do: 'open-button', on: to }", "{ do: 'extra', word }"]) assert.equal(count(act), 1, act)
-  for (const plain of ["{ do: 'open', id: LOOK_FOLD }", "{ undo: 'backdrop' }", "{ todo: \"palette\" }", "{ scene: 'backdrop' }", "const word = 'do backdrop'", "{ do: 'backdrops' }", "{ do: 'demo', scenario: 'copies' }", "{ 'do\": 'labels' }", "{ do: 'color' }", "{ id: 'eyes-colors' }", "{ todo: 'hue' }", "{ do: 'hues' }", "{ do: 'band-color' }", "{ id: 'eyes-backdrop-colors' }", "{ do: 'extras' }", "{ id: 'eyes-backdrop-extras' }"]) assert.equal(count(plain), 0, plain)
-})
-
-test('the backdrop and the keeping make only their own calls: the theme, a redraw and a drawing, and the store and the clock its bound runs by', () => {
-  assert.deepEqual(callsIn(fileOf('backdrop.tsx')), ['theme.set', 'theme.clear', 'ui.invalidate', 'ui.resolve'])
-  assert.deepEqual(callsIn(fileOf('picks.ts')), ['clock.every', 'ui.invalidate', 'store.get', 'store.get', 'store.get', 'clock.every', 'store.set', 'store.get', 'store.get', 'store.set'])
-  assert.ok(callsIn(fileOf('records.ts')).includes('http.fetch'))
-  // Neither gives `$` a second name or takes it apart.
-  for (const name of ['backdrop.tsx', 'picks.ts']) assert.deepEqual(codeOf(fileOf(name)).join('\n').match(/=\s*\$(?![\w$.])/g) ?? [], [], name)
 })
 
 // Each wait on the engine's store, the session's id, the theme or an http fetch that a text makes and a bound does
@@ -1099,321 +715,33 @@ const fetchInits = text => {
 // be written `as HttpInit` alone (2.1.318's types have no `redirect`).
 const asksManual = args => /,\s*\{(?:[^{}]|\{[^{}]*\})*?\bredirect\s*:\s*(['"`])manual\1(?:[^{}]|\{[^{}]*\})*\}(?:\s+as\s+HttpInit)?\s*$/.test(args)
 
-test('every http fetch in hooks/ asks not to follow a redirect, and a redirect it is answered with stops the sending for the load: no retry and no point', () => {
+test('every http fetch in hooks/ asks not to follow a redirect: redirect: \'manual\' at the top of its init object', () => {
+  // What a redirect then does (the sending stops for the load: no retry, no point) is tests/export.test.tsx's.
   const inits = FILES.flatMap((file, i) => fetchInits(SOURCES[i]).map(args => ({ file, args })))
-  assert.equal(inits.length, 2)
+  // Every fetch the counts above see is read here.
+  assert.ok(inits.length > 0)
+  assert.equal(inits.length, SOURCES.flatMap(fetchCalled).length)
   assert.deepEqual(inits.filter(({ args }) => !asksManual(args)).map(({ file, args }) => `${file}: ${args}`), [])
   for (const fault of ['$.http.fetch(url, { method: \'POST\', body })', "$.http.fetch(url, { method: 'POST', redirect: 'follow' })", "$.http.fetch(url, { headers: { redirect: 'manual' }, body })", "$.http.fetch(url, { body }) // redirect: 'manual'",
     "$.http.fetch(url, {\n  body,\n  // redirect: 'manual',\n})", '$.http.fetch(url)', "$.http.fetch(url, { redirect: manual })", "$.http.fetch(url, { body } as HttpInit)", "$.http.fetch(url, { body, redirect: 'manual' } as unknown)"]) assert.ok(fetchInits(fault).some(args => !asksManual(args)), fault)
   for (const plain of ["$.http.fetch(url, { method: 'POST', body, redirect: 'manual' })", "$.http.fetch(url, { method: 'POST', body, redirect: 'manual' } as HttpInit)", "$.http.fetch(url, { redirect: \"manual\", method: 'POST' })", "$.http.fetch(url, {\n  headers: { a: 'b' },\n  redirect: 'manual',\n})"]) assert.ok(fetchInits(plain).every(asksManual), plain)
-  const records = fileOf('records.ts')
-  // A 3xx is a redirect; a POST of records answered with one fails and marks the outbox, and so does a point's.
-  assert.deepEqual(codeOf(fnOf(records, 'function isRedirect(')), ['function isRedirect(answer: { status: number }): boolean {', 'return answer.status >= 300 && answer.status < 400', '}'])
-  assert.deepEqual(linesNaming(records, /\bredirected\b/), [
-    'redirected: boolean',
-    "return { url, points: metricsOf(url), pointed: new Map(), waiting: backlog(), posted: new Set(), sending: false, busy: false, wait: 0, until: 0, present: new Set(), sessionId: '', project: '', rooted: false, surface: '', startedAt: 0, starts: new Map(), stirs: 0, stirsPointed: 0, quiet: false, redirected: false }",
-    'if (out.redirected) return',
-    'if (out.redirected) return',
-    'const settle = (ok: boolean, redirected = false) => answered($, out, batch, ok, redirected)',
-    'async function answered($: EngineInterface, out: Outbox, batch: Rec[], ok: boolean, redirected = false): Promise<void> {',
-    'if (redirected) out.redirected = true',
-    'if (!out.redirected) await flipped($, out, ok, now)',
-    'else if (redirected) await flipped($, out, false, now)',
-    'if (out.redirected) return',
-    'out.redirected = true',
-  ])
-  // Nothing more is sent once it is marked: the sending and the point return first, before they read or ask anything.
-  assert.equal(codeOf(fnOf(records, 'async function sendRecords('))[1], 'if (out.redirected) return')
-  assert.equal(codeOf(fnOf(records, 'function sendPoints('))[1], 'if (out.redirected) return')
-  // /skyggn-grafana names it.
-  assert.match(EXPORT, /\n {4}at\.redirected \? 'not sending: otlpEndpoint answered with a redirect, which skyggn does not follow'\n/)
 })
 
-test('the store is named seven times, all in picks.ts, under two fixed keys: the fold\'s tidy presses by thread, 200 threads at most, and the default for new threads', () => {
-  assert.deepEqual(filesWith(/\$\s*\.\s*store\b/g), { 'hooks/picks.ts': 7 })
-  assert.deepEqual(SOURCES.flatMap(source => source.match(/\{[^{}]*\bstore\b[^{}]*\}\s*=\s*\$(?![\w$])/g) ?? []), [])
-  const picks = fileOf('picks.ts')
-  // The key, a fixed text, first in every call; the cap, a fixed number.
-  assert.deepEqual(filesWith(/\bPICKS\s*=(?!=)/g, true), { 'hooks/picks.ts': 1 })
-  assert.match(picks, /\nconst PICKS = 'look-picks-1'\n/)
-  assert.deepEqual(filesWith(/\bLOOK_DEFAULT\s*=(?!=)/g, true), { 'hooks/picks.ts': 1 })
-  assert.match(picks, /\nconst LOOK_DEFAULT = 'look-default-1'\n/)
-  assert.deepEqual([...picks.matchAll(/\$\s*\.\s*store\s*\.\s*(\w+)\s*\(\s*([^,)]*)/g)].map(m => `${m[1]} ${m[2]}`), ['get LOOK_DEFAULT', 'get PICKS', 'get PICKS', 'set PICKS', 'get PICKS', 'get LOOK_DEFAULT', 'set LOOK_DEFAULT'])
-  assert.deepEqual(filesWith(/\bPICKS_KEPT\s*=(?!=)/g, true), { 'hooks/picks.ts': 1 })
-  assert.match(picks, /\nconst PICKS_KEPT = 200\n/)
-  assert.deepEqual(filesWith(/\bID_KEPT\s*=(?!=)/g, true), { 'hooks/picks.ts': 1 })
-  assert.match(picks, /\nconst ID_KEPT = 128\n/)
-  // At a start: the default's get, then the list's. At a press: the list's get and set. What is set
-  // is the thread's presses read tidy, beside the others as stored, the newest 200.
-  assert.deepEqual(codeOf(fnOf(picks, 'async function loadDefault(')), [
-    'async function loadDefault($: EngineInterface): Promise<void> {',
-    'let value: DefaultLook = {}',
-    'try {',
-    'value = tidyDefault(await inTime($, $.store.get(LOOK_DEFAULT)))',
-    '} catch {',
-    '}',
-    'hold($, value)',
-    '}',
-  ])
-  // A read that answers after a keeping began (an off typed once the start's wait ran out) loads nothing.
-  assert.deepEqual(codeOf(fnOf(picks, 'async function loadPicks(')), [
-    'async function loadPicks($: EngineInterface): Promise<void> {',
-    'await loadDefault($)',
-    'const own = tidyChosen(await read($, chosen))',
-    'if (Object.keys(own).length > 0) {',
-    'isOffKept = own.off === true',
-    'thread = own',
-    'return',
-    '}',
-    'const before = keeps',
-    'const list = tidyPicks(await inTime($, $.store.get(PICKS)))',
-    'if (list.length === 0) return',
-    'const id = await inTime($, askId($))',
-    'const kept = list.filter(([at]) => at === id).pop()?.[1]',
-    'if (keeps !== before) return',
-    'keptUnder = id',
-    'if (!id || !kept || Object.keys(kept).length === 0) return',
-    'isOffKept = kept.off === true',
-    'thread = kept',
-    'await update($, chosen, () => kept)',
-    '}',
-  ])
-  // A keeping's count is read by the start's read alone: no keeping's write waits on it.
-  assert.deepEqual(linesNaming(picks, /\bkeeps\b/), ['let keeps = 0', 'const before = keeps', 'if (keeps !== before) return', 'keeps += 1'])
-  // Keepings read and write the list one after another: each takes its place with the picks it read, and reads
-  // the list only once every earlier keeping is done with it, its write taken, refused or given up at its bound, so
-  // every keeping not refused or given up writes its own id's entry over every earlier one's, and none is skipped.
-  // A reset seen as a keeping begins, or one that landed while it asked the id or read the state, takes it the
-  // reset's way, where a turn's entry still goes under the id the turn asked before that reset; and a write given up
-  // at its bound that the store takes later is followed by a fresh keeping.
-  // A place is settled once its own keeping and every earlier one are done, so one that writes nothing frees none early.
-  assert.deepEqual(linesNaming(picks, /\blisted\b/), ['let listed: Promise<void> = Promise.resolve()', 'const earlier = listed', 'listed = earlier.then(() => mine)'])
-  assert.deepEqual(linesNaming(picks, /\bearlier\b/), ['type Place = { earlier: Promise<void>; done: () => void }', 'const earlier = listed', 'listed = earlier.then(() => mine)', 'return { earlier, done }', 'await place.earlier'])
-  assert.deepEqual(linesNaming(picks, /\bdone\b/), ['place.done()', 'at.done()', 'type Place = { earlier: Promise<void>; done: () => void }', 'let done = () => {}', 'done = resolve', 'return { earlier, done }'])
-  assert.deepEqual(linesNaming(picks, /\bqueued\(/), ['const place = queued()', 'const at = place ?? queued()', 'function queued(): Place {'])
-  assert.deepEqual(codeOf(fnOf(picks, 'async function keepPicks(')), [
-    'async function keepPicks($: EngineInterface, turn?: Promise<TurnId>): Promise<void> {',
-    'keeps += 1',
-    'const resetsAt = resets',
-    'try {',
-    'if (await resetSeen($)) return await keptAtReset($, turn)',
-    'const asked = turn ? await turn : undefined',
-    'if (asked && asked.resets < resets) return await keptAtReset($, turn)',
-    'const id = asked ? asked.id : await inTime($, askId($))',
-    'if (!id) return',
-    'const mine = tidyChosen(await read($, chosen))',
-    'const place = queued()',
-    'try {',
-    'if ((await resetSeen($)) || resets !== resetsAt) return await keptAtReset($, turn, place)',
-    'isOffKept = mine.off === true',
-    'thread = mine',
-    'await listWrite($, place, id, mine, () => {',
-    'keptUnder = id',
-    '})',
-    '} finally {',
-    'place.done()',
-    '}',
-    '} catch {',
-    '} finally {',
-    'if (turn) void turn.then(letGo)',
-    '}',
-    '}',
-  ])
-  assert.deepEqual(codeOf(fnOf(picks, 'async function keptAtReset(')), [
-    'async function keptAtReset($: EngineInterface, turn?: Promise<TurnId>, place?: Place): Promise<void> {',
-    'if (lent) thread = tidyChosen(await read($, chosen))',
-    'const asked = turn ? await turn : undefined',
-    'if (!asked || !asked.id || resets <= asked.resets) return',
-    'const held = heldAt.get(asked.resets + 1)',
-    'if (!held || [...loadedUnder].some(([at, under]) => at > asked.resets && under === asked.id)) return',
-    'if ((await inTime($, askId($))) === asked.id) return',
-    'const at = place ?? queued()',
-    'try {',
-    'await listWrite($, at, asked.id, held)',
-    '} finally {',
-    'at.done()',
-    '}',
-    '}',
-  ])
-  // The picks a keeping at a reset writes are those held at the first reset after its id was asked, and it writes
-  // nothing under an id any reset after the ask loaded under: the picks kept by the count of resets, only while an ask
-  // asked just before that reset is out (from `askTurnId` until its keeping is done), and dropped once none is; the
-  // ids kept for each reset an ask still out was asked before, and dropped once no ask out was asked before them.
-  assert.deepEqual(linesNaming(picks, /\basksOut\b/), [
-    'const asksOut = new Map<number, number>()',
-    'asksOut.set(at, (asksOut.get(at) ?? 0) + 1)',
-    'const left = (asksOut.get(asked.resets) ?? 1) - 1',
-    'asksOut.set(asked.resets, left)',
-    'asksOut.delete(asked.resets)',
-    'const oldest = Math.min(...asksOut.keys())',
-    'if (asksOut.has(resets - 1)) heldAt.set(resets, thread)',
-    'if ([...asksOut.keys()].some(at => at < resets)) loadedUnder.set(resets, id)',
-  ])
-  assert.deepEqual(linesNaming(picks, /\bheldAt\b/), ['const heldAt = new Map<number, Chosen>()', 'heldAt.delete(asked.resets + 1)', 'const held = heldAt.get(asked.resets + 1)', 'if (asksOut.has(resets - 1)) heldAt.set(resets, thread)'])
-  assert.deepEqual(linesNaming(picks, /\bloadedUnder\b/), ['const loadedUnder = new Map<number, string>()', 'for (const at of [...loadedUnder.keys()]) if (at <= oldest) loadedUnder.delete(at)', 'if (!held || [...loadedUnder].some(([at, under]) => at > asked.resets && under === asked.id)) return', 'if ([...asksOut.keys()].some(at => at < resets)) loadedUnder.set(resets, id)'])
-  assert.deepEqual(codeOf(fnOf(picks, 'function letGo(')), [
-    'function letGo(asked: TurnId): void {',
-    'const left = (asksOut.get(asked.resets) ?? 1) - 1',
-    'if (left > 0) {',
-    'asksOut.set(asked.resets, left)',
-    'return',
-    '}',
-    'asksOut.delete(asked.resets)',
-    'heldAt.delete(asked.resets + 1)',
-    'const oldest = Math.min(...asksOut.keys())',
-    'for (const at of [...loadedUnder.keys()]) if (at <= oldest) loadedUnder.delete(at)',
-    '}',
-  ])
-  assert.deepEqual(linesNaming(picks, /\bletGo\b/), ['function letGo(asked: TurnId): void {', 'if (turn) void turn.then(letGo)'])
-  assert.equal((picks.match(/\bheldAtReset\b/g) ?? []).length, 0)
-  assert.deepEqual(codeOf(fnOf(picks, 'function queued(')), [
-    'function queued(): Place {',
-    'const earlier = listed',
-    'let done = () => {}',
-    'const mine = new Promise<void>(resolve => {',
-    'done = resolve',
-    '})',
-    'listed = earlier.then(() => mine)',
-    'return { earlier, done }',
-    '}',
-  ])
-  assert.deepEqual(codeOf(fnOf(picks, 'async function listWrite(')), [
-    'async function listWrite($: EngineInterface, place: Place, id: string, picks: Chosen, taken?: () => void): Promise<void> {',
-    'await place.earlier',
-    'const others = othersOf(await inTime($, $.store.get(PICKS)), id)',
-    'outUnder.set(id, (outUnder.get(id) ?? 0) + 1)',
-    'let isSettled = false',
-    'const settled = () => {',
-    'if (isSettled) return',
-    'isSettled = true',
-    'lapse?.cancel()',
-    'const left = (outUnder.get(id) ?? 1) - 1',
-    'if (left > 0) outUnder.set(id, left)',
-    'else outUnder.delete(id)',
-    '}',
-    'const lapsed = () => {',
-    'lapsedUnder.add(id)',
-    'settled()',
-    '}',
-    'const answered = () => {',
-    'lapsedUnder.delete(id)',
-    'settled()',
-    '}',
-    'const lapse = lapsedUnder.has(id) ? undefined : $.clock.every(OUT_LAPSE_MS, lapsed)',
-    'await lateWrite($, PICKS, $.store.set(PICKS, [...others, [id, picks]].slice(-PICKS_KEPT)).finally(answered), () => keepPicks($), taken)',
-    '}',
-  ])
-  // A write of the list is out under its id until the store answers it or its own bound passes, a multiple of
-  // PICKS_WAIT_MS well past a store a few seconds slow: one the store never answers holds the follow under that id
-  // no longer, and one taken late within it is not written again by the follow.
-  assert.match(picks, /\nconst OUT_LAPSE_MS = 3 \* PICKS_WAIT_MS\n/)
-  assert.deepEqual(linesNaming(picks, /\bOUT_LAPSE_MS\b/), ['const lapse = lapsedUnder.has(id) ? undefined : $.clock.every(OUT_LAPSE_MS, lapsed)', 'const OUT_LAPSE_MS = 3 * PICKS_WAIT_MS'])
-  assert.deepEqual(linesNaming(picks, /\blapse\b/), ['lapse?.cancel()', 'const lapse = lapsedUnder.has(id) ? undefined : $.clock.every(OUT_LAPSE_MS, lapsed)'])
-  // A write that lapsed marks its id: the next write under it has no bound of its own, and any answer of a write
-  // under it takes the mark away, so while the store answers none the follow writes once more at most.
-  assert.deepEqual(linesNaming(picks, /\blapsedUnder\b/), ['lapsedUnder.add(id)', 'lapsedUnder.delete(id)', 'const lapse = lapsedUnder.has(id) ? undefined : $.clock.every(OUT_LAPSE_MS, lapsed)', 'const lapsedUnder = new Set<string>()'])
-  // A write given up at its bound that the store takes later is kept again only where another write of the same
-  // key was taken while it was out: a late one with nothing taken meanwhile is final, so a store slow on every write
-  // gets no endless chain of keepings. The list's and the default's both go through it.
-  assert.deepEqual(codeOf(fnOf(picks, 'async function lateWrite(')), [
-    'async function lateWrite($: EngineInterface, key: string, writing: Promise<unknown>, again: () => Promise<void>, taken?: () => void): Promise<void> {',
-    'const before = takenOf.get(key) ?? 0',
-    'let isGivenUp = false',
-    'try {',
-    'await inTime($, writing.then(() => {',
-    'const now = (takenOf.get(key) ?? 0) + 1',
-    'takenOf.set(key, now)',
-    'if (isGivenUp && now !== before + 1) return again()',
-    'taken?.()',
-    'return undefined',
-    '}))',
-    '} catch (error) {',
-    'isGivenUp = true',
-    'throw error',
-    '}',
-    '}',
-  ])
-  assert.deepEqual(linesNaming(picks, /\blateWrite\(/).map(line => line.split(',').slice(0, 2).join(',')), ['await lateWrite($, PICKS', 'async function lateWrite($: EngineInterface, key: string', 'await lateWrite($, LOOK_DEFAULT'])
-  assert.deepEqual(linesNaming(picks, /\btakenOf\b/), ['const takenOf = new Map<string, number>()', 'const before = takenOf.get(key) ?? 0', 'const now = (takenOf.get(key) ?? 0) + 1', 'takenOf.set(key, now)'])
-  // The default's write: the record read again just before, and what this load holds only once the
-  // store took it.
-  assert.deepEqual(codeOf(fnOf(picks, 'async function keepDefault(')), [
-    'async function keepDefault($: EngineInterface, change: (asRead: Record<string, unknown>) => Record<string, unknown> | null, after: (written: Record<string, unknown> | null) => DefaultLook): Promise<void> {',
-    'let written: Record<string, unknown> | null',
-    'try {',
-    'const asRead: unknown = await inTime($, $.store.get(LOOK_DEFAULT))',
-    "written = change(asRead && typeof asRead === 'object' && !Array.isArray(asRead) ? (asRead as Record<string, unknown>) : {})",
-    'defaults += 1',
-    'const at = defaults',
-    'const record = written',
-    'await lateWrite($, LOOK_DEFAULT, $.store.set(LOOK_DEFAULT, record).then(() => (standing = !standing || standing.at < at ? { at, record } : standing)), () => keepDefault($, () => standing?.record ?? null, heldDefault))',
-    '} catch {',
-    'return',
-    '}',
-    'hold($, after(written))',
-    '}',
-  ])
-  assert.deepEqual(codeOf(fnOf(picks, 'export function tidyPicks(')), [
-    'export function tidyPicks(held: unknown): [string, Chosen][] {',
-    'if (!Array.isArray(held)) return []',
-    "return held.flatMap((entry: unknown): [string, Chosen][] => (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && entry[0] !== '' && entry[0].length <= ID_KEPT ? [[entry[0], tidyChosen(entry[1])]] : [])).slice(-PICKS_KEPT)",
-    '}',
-  ])
-})
-
-test('the store is reached only at a start, at a press in the fold, when skyggn is turned off or on, while it is off where the session\'s id moves, and after a reset of the state', () => {
-  assert.deepEqual(linesNaming(REGISTER, /\bloadPicks\b/), ['async function loadPicks($: EngineInterface): Promise<void> {', 'picked = loadPicks($).catch(() => {'])
-  assert.deepEqual(linesNaming(hooksIn(fileOf('register.tsx')).find(hook => hook.event === 'session.start').body, /\bloadPicks\b/), ['picked = loadPicks($).catch(() => {'])
-  assert.deepEqual(linesNaming(REGISTER, /\bloadDefault\b/), ['async function loadDefault($: EngineInterface): Promise<void> {', 'await loadDefault($)'])
-  // The first after the function is the keeping again after a write the store took past its bound, the second the
-  // follow of a moved id, the third the keeping after a reset (picks.ts, pinned in the id's test); the eleven in
-  // acts.ts follow, each with the id its turn or press asked.
-  assert.deepEqual(linesNaming(REGISTER, /\bkeepPicks\b/).filter(line => !/^(?:import|export) \{/.test(line)), ['async function keepPicks($: EngineInterface, turn?: Promise<TurnId>): Promise<void> {', 'await lateWrite($, PICKS, $.store.set(PICKS, [...others, [id, picks]].slice(-PICKS_KEPT)).finally(answered), () => keepPicks($), taken)', 'if (id && id !== keptUnder && !outUnder.has(id)) await keepPicks($)', 'else if (own || Object.keys(picks).length > 0) await keepPicks($)', ...Array(11).fill('await keepPicks($, id)')])
-  // The last is turnSkyggn's, with the id it asked before its write, whose callers the theme's test names: three
-  // commands, the pane's turn on and the fold's press.
-  assert.deepEqual(linesNaming(fnOf(fileOf('acts.ts'), 'async function turnSkyggn('), /\bkeepPicks\b|\baskTurnId\b/), ['const id = askTurnId($)', 'await keepPicks($, id)'])
-  // Each of the fold's nine arms keeps, as the line before its return, and forget default keeps the
-  // thread's pinned look; no other arm does.
-  const arms = armsOf(fnOf(fileOf('acts.ts'), 'async function perform('))
-  assert.ok(Object.keys(arms).length > 10)
-  assert.deepEqual(Object.keys(arms).filter(act => arms[act].includes('await keepPicks($, id)')), ['switch', 'palette', 'backdrop', 'labels', 'copies', 'extra', 'colors', 'band-colors', 'hue', 'forget-default'])
-  for (const act of ['switch', 'palette', 'backdrop', 'labels', 'copies', 'extra', 'colors', 'band-colors', 'hue']) assert.deepEqual(arms[act].slice(-2), ['await keepPicks($, id)', 'return'], act)
-  // A press is the thread's from the moment it is made, as a turn is: each arm writes its pick through `pressed`
-  // alone, which sees a reset first, puts the press into the module's memory before its keeping awaits anything, and
-  // asks the id its entry goes under at once; no arm writes the picks any other way.
-  for (const act of ['switch', 'palette', 'backdrop', 'labels', 'copies', 'extra', 'colors', 'band-colors', 'hue', 'forget-default']) {
-    assert.equal(arms[act].filter(line => line.startsWith('const { id } = await pressed($, c => ')).length, 1, act)
-    assert.equal(arms[act].filter(line => /\bupdate\(/.test(line)).length, 0, act)
+test('the store is reached only in picks.ts, on any receiver, and each reach is a get or a set under one of two fixed keys: the fold\'s tidy presses by thread, and the default for new threads', () => {
+  // What is kept under each key, and when, is the mod's tests' (tests/fold.test.tsx and the backdrop tests).
+  const store = nounReach('store')
+  assert.deepEqual(reaching(store).filter(line => !line.startsWith('hooks/picks.ts: ')), [])
+  assert.deepEqual(takenOut('store'), [])
+  // In picks.ts, every word store in the code is the engine's store, called with a key by its name.
+  const code = codeOf(fileOf('picks.ts')).map(bareOf).join('\n')
+  const calls = [...code.matchAll(/\$\s*\.\s*store\s*\.\s*(get|set)\s*\(\s*(\w+)/g)].map(m => m[2])
+  assert.equal(calls.length, (code.match(/\bstore\b/g) ?? []).length)
+  assert.deepEqual([...new Set(calls)].sort(), ['LOOK_DEFAULT', 'PICKS'])
+  // Each key is a fixed text, set once, in picks.ts alone.
+  for (const key of ['PICKS', 'LOOK_DEFAULT']) {
+    assert.deepEqual(filesWith(new RegExp(`\\b${key}\\s*=(?!=)`, 'g'), true), { 'hooks/picks.ts': 1 }, key)
+    assert.match(fileOf('picks.ts'), new RegExp(`\\nconst ${key} = '[\\w-]+'\\n`), key)
   }
-  assert.deepEqual(codeOf(fnOf(fileOf('acts.ts'), 'async function pressed(')), [
-    'async function pressed($: EngineInterface, change: (c: Chosen) => Chosen): Promise<{ id: Promise<TurnId> }> {',
-    'await resetSeen($)',
-    'let was: Chosen = {}',
-    'let now: Chosen = {}',
-    'await update($, chosen, c => {',
-    'was = tidyChosen(c)',
-    'now = change(c)',
-    'return now',
-    '})',
-    'return { id: pressMade($, was, now) }',
-    '}',
-  ])
-  assert.deepEqual(codeOf(fnOf(fileOf('picks.ts'), 'function pressMade(')), [
-    'function pressMade($: EngineInterface, was: Chosen, now: Chosen): Promise<TurnId> {',
-    'thread = { ...thread, ...pressedSince(was, now, false) }',
-    'return askTurnId($)',
-    '}',
-  ])
-  // An id asked counts every reset this load has seen, one owed then among them: a keeping whose id was asked before
-  // a reset never writes the state as it reads it after that reset under that id, but the thread's picks as this load
-  // held them at that reset (`keptAtReset`).
-  assert.deepEqual(codeOf(fnOf(fileOf('picks.ts'), 'async function askTurnId(')).slice(0, 2), ['async function askTurnId($: EngineInterface): Promise<TurnId> {', 'const at = resets'])
-  // The default is written by its three rows alone, each once, as the line before its return, and again after a late
-  // write of it (`lateWrite`).
-  assert.deepEqual(linesNaming(REGISTER, /\bkeepDefault\(/).length, 5)
-  assert.deepEqual(Object.keys(arms).filter(act => arms[act].some(line => /\bkeepDefault\(/.test(line))), ['make-default', 'forget-default', 'open-button'])
-  for (const act of ['make-default', 'forget-default', 'open-button']) assert.match(arms[act].at(-2), /^await keepDefault\(\$, /, act)
-  assert.deepEqual(arms['forget-default'].slice(0, -2), ['const look = await drawnLook($)', 'const drawn = chosenOf(look, drawnKeys(look))', 'const { id } = await pressed($, c => ({ ...tidyChosen(c), ...drawn }))', 'await keepPicks($, id)'])
 })
 
 // One mod's state lines as two engine builds print them. A later build may add notes.
@@ -1492,12 +820,4 @@ test('the approved hooks are exactly the ones the mod registers, one a line', { 
   const registered = hooksOf(`${validated.stdout}${validated.stderr}`)
   assert.ok(registered.length > 0, 'validate listed no hooks')
   assert.deepEqual(lines('tests/allowed-hooks.txt'), registered)
-})
-
-test('session.start starts the poller after only the session folder\'s ask, which waits only where records are sent', () => {
-  const register = fileOf('register.tsx')
-  const start = register.indexOf("on('session.start'")
-  const before = codeOf(register.slice(start, register.indexOf('$.clock.every(', start)))
-  assert.deepEqual(before.filter(line => /\bawait\b/.test(line)), ['const root = await askRoot($, outbox)'])
-  assert.equal(before[1], 'if (outbox) {')
 })

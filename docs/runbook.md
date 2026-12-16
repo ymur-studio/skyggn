@@ -34,7 +34,7 @@ There are two ways.
 5. Open a new thread. A thread that was open before may not know skyggn's commands.
    - In a terminal, `◈ skyggn  [ open ]` stands above the prompt from the start.
    - In a Desktop app that reads the settings setup wrote (not on Windows: section 1), `◈ skyggn` and its **open** button stand there from your first message on.
-6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.19.0`.
+6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.20.0`.
 
 ## 3. First look
 
@@ -98,7 +98,7 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 
 ## 7. Updating
 
-skyggn installed by name: `claude plugin update skyggn@skyggn`. The new version loads in the next session. Each update copies the new `mod` folder alone and fetches nothing from npm ([What it can reach](../README.md#what-it-can-reach-and-how-to-check)). The rest of this section is for a clone.
+skyggn installed by name: `claude plugin marketplace update skyggn`, then `claude plugin update skyggn@skyggn`. The first brings Claude Code's copy of the marketplace up to date; without it, the update can report the version you have as the latest. The new version loads in the next session. Each update copies the new `mod` folder alone and fetches nothing from npm ([What it can reach](../README.md#what-it-can-reach-and-how-to-check)). The rest of this section is for a clone.
 
 1. `git pull` in its folder. With a dashboard of your own changed, settle its Go, then run `go generate ./...` ([the dashboards' runbook](dashboards.md)): the JSON is made from the Go, so take either side of a conflict there.
 2. Run `/reload-plugins` in each open thread: an open thread runs the version it loaded until then. The pane's foot shows which.

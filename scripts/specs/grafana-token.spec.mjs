@@ -1,23 +1,22 @@
-// Identity held back at the door (--identity and the account switch), the machine's own figures and
-// the graphics card's (--machine and --gpu), the token command, the help, and this machine's label.
-// The fakes are in grafana-fakes.mjs; nothing here reaches the network.
+// Identity held back at the door (--identity and the account switch), the token command, and this
+// machine's label. --machine and --gpu are in grafana-machine.spec.mjs, the help and Windows in
+// child.spec.mjs. The fakes are in grafana-fakes.mjs; nothing here reaches the network.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 
 import {
-  SERVICES, exportKeys, queueName, ownAccount, withoutAccount, accountOutOfStep, labelChangeLine, tokenFileRefusal, helpCommands,
+  SERVICES, exportKeys, queueName, ownAccount, withoutAccount, accountOutOfStep, labelChangeLine, tokenFileRefusal,
 } from '../lib/grafana.mjs'
 import { CLI, callerEnv, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import {
   scratch, NO_CONFIG, cli, startAs, running, cliAsync, COMPOSE, startCase, lines, SCRIPT, servedStack, alloyCase, procText, pidOf, exeOf, stopServed,
-  waitingMetrics, envOf, fileOfAnother, NO_FILE_OF_ANOTHER, storeData, dataFiles,
+  waitingMetrics, envOf, fileOfAnother, NO_FILE_OF_ANOTHER, storeData, dataFiles, madeUp,
 } from './grafana-fakes.mjs'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never runs on the default ports, which are a person's own stack's.
 const QUIET = quietOffset()
 // Nor does it read a person's config file: cli and cliAsync hand it NO_CONFIG,
@@ -332,212 +331,8 @@ test('a Docker stack from before the door is brought over by the next start, sai
   }
 })
 
-// --- the machine's own figures and the graphics card's ---
-
-// A made-up nvidia-smi beside the stub docker: one card, or one that fails.
-function fakeSmiIn(bin, { fails = false } = {}) {
-  const smi = join(bin, 'nvidia-smi')
-  writeFileSync(smi, fails
-    ? '#!/bin/sh\necho "NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver." >&2\nexit 9\n'
-    : '#!/bin/sh\necho "0, Example GPU, 37, 6000, 16000, 52, 61.25"\n')
-  chmodSync(smi, 0o755)
-}
-const gpuPid = data => { try { return Number(readFileSync(join(data, 'run', 'gpu.pid'), 'utf8')) } catch { return 0 } }
-const isPoller = pid => procText(pid, 'cmdline').includes(join(ROOT, 'scripts', 'grafana-gpu.mjs'))
-
-test('--gpu and --machine are for start and up, take on or off, and are refused before anything starts', async () => {
-  for (const [args, line] of [
-    [['on', '--gpu', 'on'], '--gpu is for start and up'],
-    [['status', '--machine', 'off'], '--machine is for start and up'],
-    [['start', '--machine', 'maybe'], '--machine takes on or off, not "maybe"'],
-    [['up', '--gpu', '1'], '--gpu takes on or off, not "1"'],
-  ]) {
-    const r = await cliAsync(args, { SKYGGN_GRAFANA_OFFSET: QUIET })
-    assert.equal(r.code, 1, args.join(' '))
-    assert.equal(r.err.trim(), line, args.join(' '))
-  }
-})
-
-test('under Docker, start --gpu on starts the card\'s poller once, status says so, --gpu off and stop stop it, and the choice is remembered', { timeout: 120_000 }, async () => {
-  const c = await startCase('ok')
-  fakeSmiIn(c.docker.PATH)
-  const data = c.env.SKYGGN_GRAFANA_DATA
-  const env = { ...c.env, SKYGGN_GRAFANA_GPU_EVERY_MS: '1000' }
-  const pids = []
-  try {
-    const r = await cliAsync(['start', '--yes', '--gpu', 'on', '--settings', c.file], env)
-    assert.equal(r.code, 0, r.err + r.out)
-    assert.ok(lines(r.out).includes('GPU figures every 30 s (nvidia-smi)'), r.out)
-    const pid = gpuPid(data)
-    pids.push(pid)
-    assert.ok(running(pid) && isPoller(pid))
-    assert.deepEqual(JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')).gpu, 'on')
-    // it reads the card and sends to the collector's own port
-    const log = join(data, 'run', 'gpu.log')
-    for (let i = 0; i < 100 && !/sending the figures of 1 card/.test(existsSync(log) ? readFileSync(log, 'utf8') : ''); i++) await pause(50)
-    assert.match(readFileSync(log, 'utf8'), /sending the figures of 1 card/)
-    // never twice: a second start leaves the one that runs
-    const again = await cliAsync(['start', '--settings', c.file], env)
-    assert.equal(again.code, 0, again.err)
-    assert.equal(gpuPid(data), pid)
-    assert.ok(!again.out.includes('GPU figures every'), again.out)
-    const st = await cliAsync(['status', '--settings', c.file], env)
-    assert.ok(lines(st.out).includes(`gpu          on, every 30 s: the poller runs (pid ${pid}); start --gpu off stops it`), st.out)
-    assert.ok(!st.out.includes('machine '), st.out)
-    // --gpu off stops it and forgets the choice
-    const off = await cliAsync(['start', '--gpu', 'off', '--settings', c.file], env)
-    assert.ok(lines(off.out).includes('GPU figures off: stopped the poller'), off.out)
-    assert.ok(!running(pid))
-    assert.equal(JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')).gpu, undefined)
-    assert.ok(!(await cliAsync(['status', '--settings', c.file], env)).out.includes('gpu '))
-    // on again, then stop: gone with the stack
-    await cliAsync(['start', '--gpu', 'on', '--settings', c.file], env)
-    const second = gpuPid(data)
-    pids.push(second)
-    assert.ok(running(second) && second !== pid)
-    const s = await cliAsync(['stop', '--settings', c.file], env)
-    assert.ok(lines(s.out).includes('stopped the GPU poller'), s.out)
-    assert.ok(!running(second))
-    assert.ok(!existsSync(join(data, 'run', 'gpu.pid')))
-  } finally {
-    killAll(pids.filter(Boolean))
-    c.done()
-  }
-})
-
-test('start --gpu on with no nvidia-smi says so in one plain line and starts the rest; one that fails is tried by the poller', { timeout: 60_000 }, async () => {
-  const c = await startCase('ok')
-  const data = c.env.SKYGGN_GRAFANA_DATA
-  const pids = []
-  try {
-    const r = await cliAsync(['start', '--yes', '--gpu', 'on', '--settings', c.file], c.env)
-    assert.equal(r.code, 0, r.err + r.out)
-    assert.equal(lines(r.out).filter(l => /nvidia-smi|\bGPU\b/.test(l)).join('\n'), 'no nvidia-smi here: no GPU figures (the rest of the stack runs)')
-    assert.match(c.docker.log(), /\bup -d\b/)
-    assert.equal(gpuPid(data), 0)
-    // one that fails now: started all the same, and it says why it has nothing yet
-    fakeSmiIn(c.docker.PATH, { fails: true })
-    const f = await cliAsync(['start', '--settings', c.file], c.env)
-    assert.ok(lines(f.out).includes('GPU figures every 30 s, once nvidia-smi answers (nvidia-smi failed (exit 9: NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver.))'), f.out)
-    pids.push(gpuPid(data))
-    assert.ok(running(pids[0]))
-  } finally {
-    await cliAsync(['stop', '--settings', c.file], c.env)
-    for (const pid of pids) assert.ok(!running(pid))
-    killAll(pids.filter(Boolean))
-    c.done()
-  }
-})
-
-test('under Docker, --machine off hands compose the first config again and SKYGGN_GRAFANA_MACHINE=off, recreates the collector alone, and status says so', { timeout: 60_000 }, async () => {
-  const c = await startCase('ok')
-  const env = { ...c.env, COMPOSE_PROJECT_NAME: 'mine' }
-  const upEnv = () => c.docker.envLog().split(/\n(?=\S)/).filter(b => /^compose .* up -d/.test(b))
-  try {
-    assert.equal((await cliAsync(['start', '--yes', '--settings', c.file], env)).code, 0)
-    assert.match(upEnv().at(-1), /\n {2}SKYGGN_GRAFANA_MACHINE=on\n/)
-    assert.match(upEnv().at(-1), /\n {2}SKYGGN_GRAFANA_MACHINE_CONFIG=file:\/etc\/otelcol\/otelcol-machine\.yaml\n/)
-    const labels = () => Object.fromEntries(readFileSync(join(c.dir, 'docker.pids.labels'), 'utf8').trim().split('\n').map(l => l.split('\t')))
-    const before = labels()
-    const off = await cliAsync(['start', '--machine', 'off', '--settings', c.file], env)
-    assert.equal(off.code, 0, off.err + off.out)
-    assert.equal(upEnv().length, 2)
-    assert.match(upEnv().at(-1), /\n {2}SKYGGN_GRAFANA_MACHINE=off\n/)
-    assert.match(upEnv().at(-1), /\n {2}SKYGGN_GRAFANA_MACHINE_CONFIG=file:\/etc\/otelcol\/otelcol\.yaml\n/)
-    assert.ok(lines(off.out).includes('its configs or its arguments changed since it started: restarting otelcol'), off.out)
-    const after = labels()
-    assert.deepEqual(SERVICES.filter(s => before[s] !== after[s]), ['otelcol'])
-    assert.equal(JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')).machine, 'off')
-    const st = await cliAsync(['status', '--settings', c.file], env)
-    assert.ok(lines(st.out).includes('machine      off: the machine\'s memory and load are not collected (start --machine on collects them)'), st.out)
-    // remembered: a plain start keeps it off and runs compose no more
-    await cliAsync(['start', '--settings', c.file], env)
-    assert.equal(upEnv().length, 2)
-    const on = await cliAsync(['start', '--machine', 'on', '--settings', c.file], env)
-    assert.equal(upEnv().length, 3)
-    assert.match(upEnv().at(-1), /\n {2}SKYGGN_GRAFANA_MACHINE=on\n/)
-    assert.deepEqual(labels(), before, on.out)
-    assert.equal(JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')).machine, undefined)
-    assert.ok(!(await cliAsync(['status', '--settings', c.file], env)).out.includes('machine '))
-  } finally {
-    c.done()
-  }
-})
-
-test('the native stack: a start whose collector fails readiness stops the card\'s poller with the stack, and leaves no gpu.pid', { timeout: 90_000 }, async () => {
-  const c = await startCase('absent')
-  const s = servedStack(c.dir)
-  const data = c.env.SKYGGN_GRAFANA_DATA
-  const bin = join(c.dir, 'smi')
-  mkdirSync(bin)
-  fakeSmiIn(bin)
-  const env = { ...c.env, PATH: `${bin}:${c.env.PATH}`, SKYGGN_GRAFANA_GPU_EVERY_MS: '1000' }
-  const pids = []
-  try {
-    const first = await s.run(['start', '--native', '--yes', '--gpu', 'on', '--settings', c.file], env)
-    assert.equal(first.code, 0, first.err + first.out)
-    pids.push(gpuPid(data))
-    assert.ok(running(pids[0]) && isPoller(pids[0]))
-    // a change that restarts the collector, which then never becomes ready
-    const failed = await s.run(['start', '--machine', 'off', '--settings', c.file], { ...env, SKYGGN_SPEC_FAIL: 'otelcol' })
-    assert.equal(failed.code, 1, failed.err + failed.out)
-    assert.match(failed.err, /^otelcol did not become ready; stopped the stack and the GPU poller\. Log: /m)
-    assert.ok(!running(pids[0]), 'the poller outlived the stack')
-    assert.ok(!existsSync(join(data, 'run', 'gpu.pid')))
-    for (const svc of SERVICES) assert.ok(!existsSync(join(data, 'run', `${svc}.pid`)) || !running(pidOf(data, svc)), svc)
-  } finally {
-    await cliAsync(['down'], env)
-    for (const svc of SERVICES) {
-      try { killAll([Number(readFileSync(join(data, 'run', `${svc}.pid`), 'utf8'))]) } catch {}
-    }
-    killAll(pids.filter(Boolean))
-    c.done()
-  }
-})
-
-test('the native stack: --machine off restarts the collector alone without its second config, on brings it back, and the card\'s poller stops with down', { timeout: 90_000 }, async () => {
-  const c = await startCase('absent')
-  const s = servedStack(c.dir)
-  const data = c.env.SKYGGN_GRAFANA_DATA
-  const bin = join(c.dir, 'smi')
-  mkdirSync(bin)
-  fakeSmiIn(bin)
-  const env = { ...c.env, PATH: `${bin}:${c.env.PATH}` }
-  const args = () => procText(pidOf(data, 'otelcol'), 'cmdline')
-  const pids = []
-  try {
-    const first = await s.run(['start', '--native', '--yes', '--settings', c.file], env)
-    assert.equal(first.code, 0, first.err + first.out)
-    assert.match(args(), /--config=file:\S+\/conf\/otelcol-machine\.yaml/)
-    const off = await s.run(['up', '--machine', 'off'], env)
-    assert.equal(off.code, 0, off.err + off.out)
-    assert.equal(lines(off.out)[0], 'its configs or its arguments changed since it started: restarting otelcol')
-    assert.doesNotMatch(args(), /otelcol-machine\.yaml/)
-    assert.equal(s.starts().length, SERVICES.length + 1)
-    assert.equal(JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')).machine, 'off')
-    const on = await s.run(['up', '--machine', 'on', '--gpu', 'on'], env)
-    assert.equal(lines(on.out)[0], 'its configs or its arguments changed since it started: restarting otelcol')
-    assert.match(args(), /otelcol-machine\.yaml/)
-    assert.ok(lines(on.out).includes('GPU figures every 30 s (nvidia-smi)'), on.out)
-    pids.push(gpuPid(data))
-    assert.ok(running(pids[0]) && isPoller(pids[0]))
-    const d = await cliAsync(['down'], env)
-    assert.match(lines(d.out)[0], /^stopped .*, the GPU poller; data kept in /)
-    assert.ok(!running(pids[0]))
-  } finally {
-    await cliAsync(['down'], env)
-    for (const svc of SERVICES) {
-      try { killAll([Number(readFileSync(join(data, 'run', `${svc}.pid`), 'utf8'))]) } catch {}
-    }
-    killAll(pids.filter(Boolean))
-    c.done()
-  }
-})
-
 // --- the token command, and this machine's label ---
 
-// A made-up token: no one's, never a real one.
-const madeUp = () => `glc_spec_${Math.random().toString(36).slice(2)}_MADEUP`
 // The command with its stdin fed as `feed` says (a string written and closed, or a function given
 // the child), run under umask 000 so a mode is the command's own, not the umask's.
 function tokenRun(args, env, feed = '', { preload } = {}) {
@@ -746,94 +541,6 @@ test('a spec is handed a file of another owner only where its owner is known not
   assert.equal(fileOfAnother({ uid: 1000 }, st(0, { isFile: () => false })), undefined)
   // and the reason a test is skipped for is there exactly when no file is
   assert.equal(Boolean(NO_FILE_OF_ANOTHER), fileOfAnother() === undefined)
-})
-
-test('--help and -h print the help as the first word or right after a command, exit 0, and read no config', () => {
-  const help = cli(['help']).out
-  assert.ok(help.includes('\n  help          this list; --help and -h print it too, first or after a command but note and label\n'), 'the help does not name help, --help and -h')
-  const named = helpCommands(help)
-  assert.deepEqual(named, ['setup', 'start', 'stop', 'up', 'down', 'status', 'doctor', 'on', 'off', 'sample', 'reset', 'share', 'label', 'token', 'usage', 'note', 'cloud', 'help'])
-  const dir = scratch()
-  try {
-    // a config file that is no JSON and an offset no command takes: a read of either stops a command
-    const file = join(dir, 'grafana.json')
-    writeFileSync(file, '{not json')
-    const env = { SKYGGN_GRAFANA_CONFIG: file, SKYGGN_GRAFANA_OFFSET: 'bad', SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CACHE: join(dir, 'cache'), SKYGGN_GRAFANA_SETTINGS: join(dir, 's.json'), HOME: join(dir, 'home') }
-    assert.equal(cli(['status'], env).code, 1, 'the planted config stops a command that reads it')
-    const asked = [['--help'], ['-h'], ['--help', '--yes'], ['-h', 'status'], ...named.filter(w => w !== 'note' && w !== 'label').flatMap(w => [[w, '--help'], [w, '-h']])]
-    for (const args of asked) {
-      const r = cli(args, env)
-      assert.deepEqual([r.code, r.out, r.err], [0, help, ''], args.join(' '))
-    }
-    assert.deepEqual(readdirSync(dir), ['grafana.json'])
-    assert.equal(readFileSync(file, 'utf8'), '{not json')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('--help and -h keep their place: a token on the line is refused first, note leaves them to the parser, label to its rule, an unknown word to the parser', () => {
-  const env = { SKYGGN_GRAFANA_OFFSET: QUIET }
-  const token = madeUp()
-  for (const args of [['--help', `--token=${token}`], [`--token=${token}`, '-h'], ['status', '--help', '--token', token]]) {
-    const r = cli(args, env)
-    assert.equal(r.code, 1, args.join(' '))
-    assert.match(r.err, /^a token is never given on the command line/, args.join(' '))
-    assert.ok(!r.out.includes(token) && !r.err.includes(token), args.join(' '))
-  }
-  // note's words may begin with a dash: Node's parser speaks, as it does for any option note does not take
-  for (const h of ['-h', '--help']) {
-    const r = cli(['note', h], env)
-    assert.equal(r.code, 1, `note ${h}`)
-    assert.ok(r.err.startsWith(`Unknown option '${h}'.`), r.err)
-    assert.equal(r.out, '')
-  }
-  // a label that begins with a dash gets the label's rule
-  for (const h of ['-h', '-x', '--help']) {
-    const r = cli(['label', h], env)
-    assert.equal(r.code, 1, `label ${h}`)
-    assert.equal(r.out, '', `label ${h}`)
-    if (h === '--help') assert.ok(r.err.startsWith("Unknown option '--help'."), r.err)
-    else assert.ok(r.err.startsWith('a label is 1 to 32 letters, digits, dashes or underscores'), r.err)
-  }
-  // after a word that is no command, and after a command's own word, it is the parser's
-  for (const args of [['bogus', '--help'], ['status', '--yes', '-h'], ['share', 'usage', '--help']]) {
-    const r = cli(args, env)
-    assert.equal(r.code, 1, args.join(' '))
-    assert.equal(r.out, '', args.join(' '))
-  }
-})
-
-test('on Windows itself every command but the help refuses in one line: run it in the Linux side (WSL), whose Claude Code\'s settings it writes', async () => {
-  const dir = scratch()
-  const preload = join(dir, 'win.mjs')
-  // Windows as Node reports it, and no network at all
-  writeFileSync(preload, "Object.defineProperty(process, 'platform', { value: 'win32' })\nglobalThis.fetch = () => { throw new Error('no network in this spec') }\n")
-  const env = { SKYGGN_GRAFANA_CONFIG: join(dir, 'cfg', 'grafana.json'), SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CACHE: join(dir, 'cache'), SKYGGN_GRAFANA_SETTINGS: join(dir, 's.json'), SKYGGN_GRAFANA_OFFSET: QUIET, HOME: join(dir, 'home'), PATH: join(dir, 'bin') }
-  const line = 'on Windows, run this in the Linux side (WSL): it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on the Windows side reads its own settings'
-  const help = cli(['help']).out
-  try {
-    const named = helpCommands(help).filter(w => w !== 'help')
-    assert.ok(named.length >= 14, named.join(' '))
-    const refused = [
-      ...named.map(w => [w]),
-      ['token', '--stdin'], ['token', '--remove'], ['label', 'desk'], ['label', '--none'], ['share', 'usage,sessions', '--yes'], ['usage', '6'], ['note', 'a made-up note'],
-      ['start', '--to', 'https://otlp.example.test/otlp', '--user', '424242', '--share', 'usage,sessions', '--yes', '--settings', join(dir, 's.json')],
-      ['on', '--settings', join(dir, 's.json')], ['reset', '--yes'], ['status', '--yes'], ['bogus'],
-    ]
-    for (const args of refused) {
-      const r = await tokenRun(args, env, `${madeUp()}\n`, { preload })
-      assert.deepEqual([r.code, r.out, r.err.trim()], [1, '', line], args.join(' '))
-    }
-    // the help, all three ways, and no word
-    for (const args of [[], ['help'], ['--help'], ['-h'], ['status', '--help'], ['token', '-h']]) {
-      const r = await tokenRun(args, env, '', { preload })
-      assert.deepEqual([r.code, r.out, r.err], [0, help, ''], args.join(' ') || 'no word')
-    }
-    assert.deepEqual(readdirSync(dir), ['win.mjs'])
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
 })
 
 // The token command at a terminal (script(1)): `typing` is handed the child once the prompt shows.

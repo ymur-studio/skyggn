@@ -43,8 +43,8 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 
 ## Commands
 
-- `npm install`, then `scripts/ci.sh`, which costs no model tokens and takes several minutes. `SKYGGN_SKIP_TERMINAL=1` skips the real `claude` checks, which then show as skipped. `SKYGGN_CI_PART=commit` runs only `go` and the script specs, and starts no Claude Code session: the run for a change to the scripts, the docs, the stack or the dashboards' Go. `build` runs the rest.
-- The mod's own words are checked by the build part's tests. One spec runs `claude plugin validate` only with a `claude` on the PATH, and some tests need tmux or the engine's types; each skip shows in the summary. More in `docs/agents/testing.md`.
+- `npm install`, then `scripts/ci.sh`, which costs no model tokens and takes several minutes. `SKYGGN_CI_PART=commit` runs only `go` and the script specs, with no Claude Code session: the run for a change to the scripts, the docs, the stack or the dashboards' Go. `build` runs the checks on a Claude Code build, and `slow` the slower specs under `scripts/specs/slow/`, before a release.
+- `SKYGGN_SKIP_TERMINAL=1` skips the real `claude` checks, which then show as skipped. The mod's own words are checked by the build part's tests. One spec runs `claude plugin validate` only with a `claude` on the PATH, and some tests need tmux or the engine's types; each skip shows in the summary. More in `docs/agents/testing.md`.
 - The Grafana check needs the stack's programs in its cache: `~/.cache/skyggn/grafana` once `node scripts/grafana.mjs up` has run, or another that `SKYGGN_GRAFANA_CACHE` names. Without them it shows as skipped. It never downloads, and never touches the default data folder, which is a person's own stack's.
 - It uses offset 12000 unless `SKYGGN_GRAFANA_OFFSET` is set. `SKYGGN_CI_LANES=1`, which runs lanes side by side (`docs/agents/testing.md`), uses `SKYGGN_CI_GRAFANA_OFFSET` (12000) and `SKYGGN_CI_ALLOY_OFFSET` (13000) instead. Never set one to the offset of a person's own stack (0 by default).
 - After an intended change to what the mod draws: `node scripts/update-snapshots.mjs`, `node scripts/visual.mjs .ci/test.log --update`, `node scripts/visual.mjs --approve <names>` and `node scripts/terminal-check.mjs --update`. Read every regenerated file. Run `--approve` only after a person has looked at each image.
@@ -56,12 +56,12 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 
 ## The map
 
-The tests named are where to start, not every test that asserts the area's behavior.
+The tests named are where to start, not every test that asserts the area's behavior. A spec named may be in `scripts/specs/slow/`, with the slower ones.
 
 The files under `mod/hooks/` share state by these rules; the whole set is in `docs/agents/engine.md`, "How the files under mod/hooks/ share state".
 
 - Declare each atom a file reads or updates in a plain one-line `const` of that file, alike in every file, never exported or passed to another file's function: validate refuses one imported or passed, and `scripts/specs/atoms.spec.mjs` holds the rest.
-- A new atom needs its key in `mod/types/index.d.ts` and the count in that spec.
+- A new atom needs its key in `mod/types/index.d.ts`.
 - What is on show is read through `currentView` or `currentWords` and written through `change` (`mod/hooks/state.ts`).
 - No file imports `mod/hooks/register.tsx`, the imports under `mod/hooks/` have no cycle (`scripts/specs/imports.spec.mjs`), and `mod/hooks/export.ts` makes no `$` call.
 
@@ -110,12 +110,12 @@ The areas:
   - `mod/hooks/scenarios.ts`: demo data and fixtures, the `STEPS` list shared by the walkthrough and CI, the tour, and `VERSION`.
   - `mod/hooks/walkcards.tsx`: the walkthrough's cards in the pane.
   - `mod/hooks/demo.ts`: a demo loaded and wiped, what a press on a fake agent would have done, and the walkthrough or tour ended with it; `mod/hooks/walk.ts`: the walkthrough, the tour and the eye checks started, moved on and judged, and the `/skyggn-demo` and `/skyggn-walkthrough` commands (`walkHooks`).
-  - Tests: `demo`, `tour`, `walkthrough`, `steps`; specs `summary`, `ci-summary`, `agents`.
-- **The state contract**, read first `docs/agents/engine.md`: `mod/types/index.d.ts`; spec `types`.
+  - Tests: `demo`, `tour`, `walkthrough`, `steps`; specs `ci-summary`, `plugin-folder`, `workflows`.
+- **The state contract**, read first `docs/agents/engine.md`: `mod/types/index.d.ts`; spec `typecheck`.
 - **The stack**, read first `docs/agents/stack.md`: `scripts/grafana.mjs` (the command; `package.json`'s `bin`), `scripts/lib/grafana.mjs` (its pure part), `grafana/` (configs, the dashboards' and the Folder's generated files, compose), `scripts/grafana-gpu.mjs`, `scripts/grafana-check.mjs`. The pages quote lines the command prints: after a change to a printed line, run spec `docs` too.
   - `scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part: the dashboards pushed to a Grafana Cloud stack with gcx, and gcx's guided sign-in; `scripts/lib/dashboard-files.mjs`: the reader of the dashboard files' panels, queries and variables, by v2's keys.
   - `scripts/lib/doctor.mjs` and `scripts/lib/setup.mjs` (`doctor` and `setup`), `scripts/lib/child.mjs` (doctor's children, setup's waits, and both commands' stop at a signal).
-  - Specs: `grafana-stack`, `grafana-start`, `grafana-keep`, `grafana-collector`, `grafana`, `grafana-token` (with `scripts/specs/grafana-fakes.mjs`), `grafana-dashboards`, `grafana-demo`, `grafana-machine`, `grafana-check`, `grafana-cloud`, `dashboard-files`, `doctor`, `doctor-children`, `setup`, `status-json`, `start-way`, `child` (with `scripts/specs/fakes.mjs`).
+  - Specs: `grafana-stack`, `grafana-start`, `grafana-keep`, `grafana-collector`, `grafana`, `grafana-token` (with `scripts/specs/grafana-fakes.mjs`), `grafana-dashboards`, `grafana-demo`, `grafana-machine`, `grafana-check`, `grafana-cloud`, `dashboard-files`, `doctor`, `setup` (with `scripts/specs/setup-fakes.mjs`), `status-json`, `start-way`, `child` (with `scripts/specs/fakes.mjs`).
 - **The dashboards as code**, read first `docs/agents/stack.md`: the four dashboards in Go with Grafana's Foundation SDK, as Grafana's v2 dashboard resources; `grafana/dashboards/*.json` and `grafana/folders/skyggn.json` (the Folder they are filed in) are their output.
   - `go.mod`, `go.sum` and `.gitattributes`; `cmd/skyggn-dashboards/main.go`, which `go generate ./...` runs to write the JSON; `internal/dashboards/` (one file a dashboard, and what they share); `internal/queries/queries.go` (the query texts more than one dashboard asks, and the usage command's).
   - Tests: `internal/dashboards/files_test.go`, `internal/dashboards/write_test.go`, `internal/dashboards/links_test.go`; specs `go-check`, `grafana-dashboards`, `dashboard-files`, `grafana-usage`, `docs`.
@@ -125,13 +125,13 @@ The areas:
 - **Tests, specs and checks**, read first `docs/agents/testing.md`: `tests/` (the mod's tests by area), `scripts/` (CI, the image and snapshot tools, the real-engine checks, `scripts/lib/`, `scripts/specs/`, `scripts/probes/`, `scripts/fixtures/`), and the go stage, `scripts/go-check.mjs` with its pure part `scripts/lib/go-check.mjs`.
   - `scripts/specs/no-network.mjs`: the guard every spec run loads through `NODE_OPTIONS`, and a spec's children through `cleanEnv` in `scripts/specs/fakes.mjs`.
   - `scripts/doc-tables.mjs`: writes each block of the pages that is made from the code, and the files a block gives (the levels' two pictures, from `scripts/lib/doc-tables/reach-levels.mjs`); run it after a change to what one is made from (`docs/agents/testing.md` names each).
-  - Specs: `go-check`, `ci-summary`, `ci-lanes`, `ci-stops`, `ci-lock`, `ci-builds` (with the hosted workflow), `no-network`, `doc-tables`, `docs` (its data in `scripts/specs/docs-pins/`); `license` holds what every file says of the license; `plugin-folder` holds what `mod/` ships, and `install-check` the pure part of `scripts/install-check.mjs` (the install by name on a real engine).
+  - Specs: `go-check`, `ci-summary` and `ci-lock` (with `scripts/specs/ci-stubs.mjs`), `ci-workflow` (the workflow files), `no-network`, `doc-tables`, `docs` (its data in `scripts/specs/docs-pins/`); `license` holds LICENSE, NOTICE and the manifests' license; `plugin-folder` holds what `mod/` ships, and `install-check` the pure part of `scripts/install-check.mjs` (the install by name).
 
 ## Over the line limit
 
 No file under `mod/hooks/` is over 1,200 lines unless it is listed here with its reason; `scripts/specs/agent-docs.spec.mjs` holds that, and that the map names every file under `mod/hooks/`.
 
-- `mod/hooks/scenarios.ts`: plain node loads it (`scripts/ci-summary.mjs`, and the summary, ci-summary and agents specs). Node needs a re-export path written with `.ts`, which the engine's type config refuses, and node refuses the form the type config takes; so the file cannot be split into parts that re-export each other.
+- `mod/hooks/scenarios.ts`: plain node loads it (`scripts/ci-summary.mjs`, and the ci-summary, plugin-folder and workflows specs). Node needs a re-export path written with `.ts`, which the engine's type config refuses, and node refuses the form the type config takes; so the file cannot be split into parts that re-export each other.
 
 ## Topic files
 
@@ -142,4 +142,4 @@ No file under `mod/hooks/` is over 1,200 lines unless it is listed here with its
 - `docs/agents/telemetry.md`: what Claude Code exports and what skyggn sends.
 - `docs/agents/stack.md`: the local stack, its command, its stores and dashboards (and the Go that writes them), and the Grafana check.
 - `docs/agents/collector.md`: the collector, identity at the door, Alloy and Alloy alone, forwarding, and the Alloy check.
-- `docs/agents/testing.md`: the test sandbox, the specs and the real-engine checks.
+- `docs/agents/testing.md`: the test sandbox, the specs, how to write one, and the real-engine checks.

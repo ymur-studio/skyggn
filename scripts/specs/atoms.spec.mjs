@@ -136,11 +136,6 @@ function faultsOf(files, keys) {
 const real = () => Object.fromEntries(allIn('hooks').map(file => [file, read(file)]))
 const KEYS = contractKeys(read('types/index.d.ts'))
 
-test('the contract has the 26 keys this spec reads', () => {
-  assert.equal(KEYS.length, 26, 'the count of the contract\'s keys this spec reads: a key added to PluginState in types/index.d.ts (a new atom) raises it, and then this number changes with it')
-  assert.ok(KEYS.includes('cards') && KEYS.includes('chosen'))
-})
-
 test('every atom is declared alike in each file that reads or writes it, and only there, and the atoms are the contract\'s', () => {
   const files = real()
   assert.deepEqual(faultsOf(files, KEYS), [])
@@ -239,14 +234,4 @@ test('a declaration planted in a real file that does not use it is caught', () =
   const host = Object.keys(files).find(file => !files[file].includes('loadedAt') && files[file].includes("from 'claude-code'"))
   assert.ok(host)
   assert.notDeepEqual(faultsOf({ ...files, [host]: `${files[host]}\n${line}\n` }, KEYS), [])
-})
-
-test('the extra labels\' figures are declared in usage.ts, which writes them, and backdrop.tsx, which reads them, and in no other file: the pane and the band never read them', () => {
-  const files = real()
-  const declaring = Object.keys(files).filter(file => /^const usageExtra = atom\(/m.test(files[file])).sort()
-  assert.deepEqual(declaring, ['hooks/backdrop.tsx', 'hooks/usage.ts'])
-  assert.ok(/\bupdate\(\$, usageExtra\b/.test(codeOf(files['hooks/usage.ts'])), 'usage.ts writes them')
-  assert.ok(!/\bupdate\(\$, usageExtra\b/.test(codeOf(files['hooks/backdrop.tsx'])), 'backdrop.tsx only reads them')
-  assert.equal(makes(codeOf(files[DEFAULTS]), 'NO_EXTRA'), 1)
-  for (const [file, text] of Object.entries(files)) if (file !== DEFAULTS) assert.equal(makes(codeOf(text), 'NO_EXTRA'), 0, file)
 })

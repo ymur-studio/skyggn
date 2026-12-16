@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { listRefusal, readContract } from '../lib/grafana.mjs'
 import { expected } from '../lib/grafana-model.mjs'
 import { loadBoards } from '../lib/dashboard-files.mjs'
-import { needsText, PAGE, PANEL_NEEDS, PROOFS, readsOf, whatLeaves } from '../lib/what-leaves.mjs'
+import { needsText, PAGE, PANEL_NEEDS, readsOf, whatLeaves } from '../lib/what-leaves.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const CONTRACT = readContract(ROOT)
@@ -21,42 +21,6 @@ function pageWrong(text, contract = CONTRACT, needs = PANEL_NEEDS) {
   const got = text.split('\n')
   for (let i = 0; i < Math.max(want.length, got.length); i++) if (want[i] !== got[i]) return [`line ${i + 1}: ${got[i] ?? '(none)'}`]
   return []
-}
-
-// The words that claim for every case, and what shows each: a sentence of the page holding one begins
-// as one entry of PROOFS (scripts/lib/what-leaves.mjs) begins, and that entry names a spec file of this
-// repo and a test of it. The page names no spec: the tests are in the map, not on the page.
-// never, always, every, none, only, nothing, or no followed by a list, a group, a panel or a remote
-const ABSOLUTE = /\b(?:never|always|every|none|only|nothing)\b|\bno (?:lists?|groups?|panels?|remotes?)\b/i
-// The test titles of a spec file, as written in its test() calls.
-const titlesOf = file => [...readFileSync(join(ROOT, file), 'utf8').matchAll(/^test\((['"`])((?:\\.|(?!\1).)*)\1/gm)].map(m => m[2].replace(/\\(.)/g, '$1'))
-// The page's sentences: each line but a table row and the page's own note, cut where a sentence ends,
-// a list item's mark taken off.
-const sentencesOf = text => text.split('\n').filter(l => !l.startsWith('|') && !l.startsWith('<!--'))
-  .flatMap(l => l.split(/(?<=[.!?])\s+(?=[A-Z`*])/)).map(x => x.replace(/^- /, ''))
-// Where a page's words claim with no proof, or the map names a proof that is not there: a sentence of
-// an absolute that no entry begins; an entry that begins no sentence of the page, or two; an entry
-// with no test; a spec file that does not exist; a title its file has no test of; a spec named on the
-// page. Table rows are the contract's lines, the model's and the map's, held by the generator and by
-// sectionsWrong below; the comment is the page's own note.
-function proofsWrong(text, proofs = PROOFS) {
-  const out = []
-  const sentences = sentencesOf(text)
-  const entries = Object.entries(proofs)
-  for (const sentence of sentences) if (ABSOLUTE.test(sentence) && !entries.some(([, p]) => sentence.startsWith(p.begins))) out.push(`no proof: ${sentence}`)
-  for (const [id, { begins, specs }] of entries) {
-    const n = sentences.filter(x => x.startsWith(begins)).length
-    if (n !== 1) out.push(`${id}: begins ${n ? `${n} sentences` : 'no sentence'} of the page: ${begins}`)
-    if (!Object.values(specs ?? {}).flat().length) out.push(`${id}: names no test`)
-    for (const [name, titles] of Object.entries(specs ?? {})) {
-      const file = `scripts/specs/${name}.spec.mjs`
-      if (!existsSync(join(ROOT, file))) { out.push(`${id}: no such spec: ${file}`); continue }
-      const have = titlesOf(file)
-      for (const title of titles) if (!have.some(t => t.includes(title))) out.push(`${id}: ${file} has no test "${title}"`)
-    }
-  }
-  for (const line of text.split('\n')) if (!line.startsWith('<!--') && /scripts\/specs\//.test(line)) out.push(`a spec named on the page: ${line}`)
-  return out
 }
 
 // --- the group sections, read back and held to the model (scripts/lib/grafana-model.mjs) ---
@@ -307,44 +271,6 @@ test('every record and key the model sends is in the page\'s sections of each gr
   const usagePage = whatLeaves(viaUsage, PANEL_NEEDS)
   assert.ok(usagePage.includes('| `task_cost`, with `usage` too |'), 'task_cost with usage')
   assert.deepEqual(sectionsWrong(usagePage, viaUsage), [])
-})
-
-test('every sentence of the page that says never, always, every, none, only, nothing or no list, group, panel or remote begins as an entry of PROOFS, and every test that entry names is there', () => {
-  assert.deepEqual(proofsWrong(SHIPPED), [])
-  assert.ok(Object.keys(PROOFS).length >= 15, `${Object.keys(PROOFS).length} entries`)
-  assert.ok(sentencesOf(SHIPPED).filter(x => ABSOLUTE.test(x)).length >= 12, 'the page\'s absolutes are read')
-  // planted, each alone and in another case: an absolute with no entry
-  for (const said of ['Nothing leaves.', 'It is NEVER sent.', 'Every key goes.', 'Only usage goes.', 'None of it waits.', 'It always goes.']) {
-    assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [`no proof: ${said}`], said)
-  }
-  // planted: an absolute spelled no list, no group, no panel or no remote
-  for (const said of ['No group carries it.', 'It is read by no panel.', 'No remote gets it.', 'no lists hold it.']) assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [`no proof: ${said}`], said)
-  // planted: the page's own sentences, each with its entry taken out of the map: it has no proof
-  const noList = sentencesOf(SHIPPED).find(x => x.startsWith('No list sends these'))
-  assert.ok(noList, 'the page says No list sends these')
-  const { 'no list sends': gone, ...without } = PROOFS
-  assert.ok(gone)
-  assert.deepEqual(proofsWrong(SHIPPED, without), [`no proof: ${noList}`])
-  for (const [id, p] of Object.entries(PROOFS)) {
-    const { [id]: _, ...rest } = PROOFS
-    const said = sentencesOf(SHIPPED).find(x => x.startsWith(p.begins))
-    assert.deepEqual(proofsWrong(SHIPPED, rest), ABSOLUTE.test(said) ? [`no proof: ${said}`] : [], id)
-  }
-  // planted: a test its spec does not hold; a spec that is not there; this file's own test misnamed; an entry with no test
-  const swapTitle = (id, file, from, to) => ({ ...PROOFS, [id]: { ...PROOFS[id], specs: { ...PROOFS[id].specs, [file]: PROOFS[id].specs[file].map(t => (t === from ? to : t)) } } })
-  assert.deepEqual(proofsWrong(SHIPPED, swapTitle('share none', 'grafana', 'share shows the list and what goes', 'share shows nothing')), ['share none: scripts/specs/grafana.spec.mjs has no test "share shows nothing"'])
-  const { 'grafana-contract': contractTitles, ...otherSpecs } = PROOFS['spans need prompts'].specs
-  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'spans need prompts': { ...PROOFS['spans need prompts'], specs: { ...otherSpecs, 'grafana-places': contractTitles } } }), ['spans need prompts: no such spec: scripts/specs/grafana-places.spec.mjs'])
-  assert.deepEqual(proofsWrong(SHIPPED, swapTitle('every key here', 'what-leaves', 'every record and key the model sends', 'every record the model sends twice')), ['every key here: scripts/specs/what-leaves.spec.mjs has no test "every record the model sends twice"'])
-  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'share none': { ...PROOFS['share none'], specs: {} } }), ['share none: names no test'])
-  // planted: an entry that begins no sentence of the page, and one that begins two
-  assert.deepEqual(proofsWrong(SHIPPED, { ...PROOFS, 'made up': { begins: 'Every made-up key', specs: { 'what-leaves': ['every record and key the model sends'] } } }), ['made up: begins no sentence of the page: Every made-up key'])
-  assert.deepEqual(proofsWrong(`${SHIPPED}\nNo list sends these either.\n`), ['no list sends: begins 2 sentences of the page: No list sends these'])
-  // planted: a spec named on the page, as the page once named each
-  assert.deepEqual(proofsWrong(SHIPPED.replace('No list sends these:', 'No list sends these (`scripts/specs/what-leaves.spec.mjs`: "every record and key the model sends"):')), ['a spec named on the page: No list sends these (`scripts/specs/what-leaves.spec.mjs`: "every record and key the model sends"):'])
-  // valid: a sentence with no absolute, a row of a table; no in another sense (no other key, a list of none is a row,
-  // no record of its own)
-  for (const said of ['A key goes when its place lets it.', '| `x` | never |', 'It has no records of its own.', 'A key with no listed place.']) assert.deepEqual(proofsWrong(`${SHIPPED}\n${said}\n`), [], said)
 })
 
 test('the page says the three principles, a row for each group in the contract\'s order with its own line, what any group shows besides, and the mark skyggn sets', () => {

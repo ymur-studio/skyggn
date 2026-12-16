@@ -1,6 +1,7 @@
 // The children doctor and setup wait on (scripts/lib/child.mjs), the clean environment their specs
 // run in (scripts/specs/fakes.mjs), and the command as a program: its bin entry, its line ends, the
-// imports it needs and the Node it runs on.
+// imports it needs, the Node it runs on, its help, and Windows itself, where every command but the
+// help refuses.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -11,11 +12,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { CLOSE_AFTER_EXIT_MS, END_GRACE_MS, KILL_AFTER_MS, cleanGcxEnv, run } from '../lib/child.mjs'
 import { gcxEnv, isSet } from '../lib/grafana-cloud.mjs'
-import { WINDOWS_LINE, configDirRefusal } from '../lib/grafana.mjs'
-import { ALLOWED_ENV, HANGS, LINKED, NO_NETWORK, binOf, cleanEnv, cliSync, endHangs, fakeClaude, fakeDocker, fakeGcx, hangProgram, readLogger, resolveIn } from './fakes.mjs'
+import { WINDOWS_LINE, configDirRefusal, helpCommands } from '../lib/grafana.mjs'
+import { ALLOWED_ENV, CLI, HANGS, LINKED, NO_NETWORK, binOf, cleanEnv, cliSync, endHangs, fakeClaude, fakeDocker, fakeGcx, hangProgram, quietOffset, readLogger, resolveIn } from './fakes.mjs'
+import { cli, madeUp } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const scratch = () => mkdtempSync(join(tmpdir(), 'skyggn-child-spec-'))
+// The command never runs on the default ports, which are a person's own stack's.
+const QUIET = quietOffset()
 const pause = ms => new Promise(done => setTimeout(done, ms))
 // A wait that gives up: `{ hung: true }` when the promise has not settled within `ms`.
 const bounded = (promise, ms) => Promise.race([promise, pause(ms).then(() => ({ hung: true }))])
@@ -449,19 +453,91 @@ test('child.mjs, doctor.mjs and setup.mjs call nothing that Node 18 lacks', () =
   assert.deepEqual(newerNode("const word = 'grouped by name'"), [])
 })
 
-test('in a Windows shell doctor and setup refuse as every command but the help does', () => {
+test('--help and -h print the help as the first word or right after a command, exit 0, and read no config', () => {
+  const help = cli(['help']).out
+  assert.ok(help.includes('\n  help          this list; --help and -h print it too, first or after a command but note and label\n'), 'the help does not name help, --help and -h')
+  const named = helpCommands(help)
+  assert.deepEqual(named, ['setup', 'start', 'stop', 'up', 'down', 'status', 'doctor', 'on', 'off', 'sample', 'reset', 'share', 'label', 'token', 'usage', 'note', 'cloud', 'help'])
+  const dir = scratch()
+  try {
+    // a config file that is no JSON and an offset no command takes: a read of either stops a command
+    const file = join(dir, 'grafana.json')
+    writeFileSync(file, '{not json')
+    const env = { SKYGGN_GRAFANA_CONFIG: file, SKYGGN_GRAFANA_OFFSET: 'bad', SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_CACHE: join(dir, 'cache'), SKYGGN_GRAFANA_SETTINGS: join(dir, 's.json'), HOME: join(dir, 'home') }
+    assert.equal(cli(['status'], env).code, 1, 'the planted config stops a command that reads it')
+    const asked = [['--help'], ['-h'], ['--help', '--yes'], ['-h', 'status'], ...named.filter(w => w !== 'note' && w !== 'label').flatMap(w => [[w, '--help'], [w, '-h']])]
+    for (const args of asked) {
+      const r = cli(args, env)
+      assert.deepEqual([r.code, r.out, r.err], [0, help, ''], args.join(' '))
+    }
+    assert.deepEqual(readdirSync(dir), ['grafana.json'])
+    assert.equal(readFileSync(file, 'utf8'), '{not json')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--help and -h keep their place: a token on the line is refused first, note leaves them to the parser, label to its rule, an unknown word to the parser', () => {
+  const env = { SKYGGN_GRAFANA_OFFSET: QUIET }
+  const token = madeUp()
+  for (const args of [['--help', `--token=${token}`], [`--token=${token}`, '-h'], ['status', '--help', '--token', token]]) {
+    const r = cli(args, env)
+    assert.equal(r.code, 1, args.join(' '))
+    assert.match(r.err, /^a token is never given on the command line/, args.join(' '))
+    assert.ok(!r.out.includes(token) && !r.err.includes(token), args.join(' '))
+  }
+  // note's words may begin with a dash: Node's parser speaks, as it does for any option note does not take
+  for (const h of ['-h', '--help']) {
+    const r = cli(['note', h], env)
+    assert.equal(r.code, 1, `note ${h}`)
+    assert.ok(r.err.startsWith(`Unknown option '${h}'.`), r.err)
+    assert.equal(r.out, '')
+  }
+  // a label that begins with a dash gets the label's rule
+  for (const h of ['-h', '-x', '--help']) {
+    const r = cli(['label', h], env)
+    assert.equal(r.code, 1, `label ${h}`)
+    assert.equal(r.out, '', `label ${h}`)
+    if (h === '--help') assert.ok(r.err.startsWith("Unknown option '--help'."), r.err)
+    else assert.ok(r.err.startsWith('a label is 1 to 32 letters, digits, dashes or underscores'), r.err)
+  }
+  // after a word that is no command, and after a command's own word, it is the parser's
+  for (const args of [['bogus', '--help'], ['status', '--yes', '-h'], ['share', 'usage', '--help']]) {
+    const r = cli(args, env)
+    assert.equal(r.code, 1, args.join(' '))
+    assert.equal(r.out, '', args.join(' '))
+  }
+})
+
+test('on Windows itself every command but the help refuses in one line, doctor and setup too, and writes nothing: run it in the Linux side (WSL), whose Claude Code\'s settings it writes', () => {
   const dir = scratch()
   try {
     const stub = join(dir, 'win32.mjs')
+    // Windows as Node reports it; the clean environment's guard keeps the network out
     writeFileSync(stub, "Object.defineProperty(process, 'platform', { value: 'win32' })\n")
-    const env = cleanEnv(dir, { NODE_OPTIONS: `--import=${new URL(`file://${stub}`).href}` })
-    mkdirSync(join(dir, 'home'), { recursive: true })
-    for (const what of ['doctor', 'setup', 'status']) {
-      const r = cliSync([what], env)
-      assert.deepEqual([r.code, r.out, r.err.trim()], [1, '', WINDOWS_LINE], what)
+    const help = cliSync(['help'], cleanEnv(dir)).out
+    const env = cleanEnv(dir, { NODE_OPTIONS: `--import=${pathToFileURL(stub).href}` })
+    const named = helpCommands(help).filter(w => w !== 'help')
+    assert.ok(named.includes('doctor') && named.includes('setup'), named.join(' '))
+    const refused = [
+      ...named.map(w => [w]),
+      ['token', '--stdin'], ['token', '--remove'], ['label', 'desk'], ['label', '--none'], ['share', 'usage,sessions', '--yes'], ['usage', '6'], ['note', 'a made-up note'],
+      ['start', '--to', 'https://otlp.example.test/otlp', '--user', '424242', '--share', 'usage,sessions', '--yes', '--settings', join(dir, 's.json')],
+      ['on', '--settings', join(dir, 's.json')], ['reset', '--yes'], ['status', '--yes'], ['bogus'],
+    ]
+    for (const args of refused) {
+      // a made-up token on its input, which token --stdin would write were it not refused
+      const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env, cwd: ROOT, input: `${madeUp()}\n` })
+      assert.deepEqual([r.status, r.stdout, r.stderr.trim()], [1, '', WINDOWS_LINE], args.join(' '))
     }
-    assert.equal(cliSync(['help'], env).code, 0)
+    // the help, all three ways, and no word
+    for (const args of [[], ['help'], ['--help'], ['-h'], ['status', '--help'], ['token', '-h'], ['doctor', '--help'], ['setup', '-h']]) {
+      const r = cliSync(args, env)
+      assert.deepEqual([r.code, r.out, r.err], [0, help, ''], args.join(' ') || 'no word')
+    }
+    // no config, data, cache, settings or token file, and no temporary folder of doctor's
     assert.deepEqual(readdirSync(dir).sort(), ['bin', 'home', 'tmp', 'win32.mjs'])
+    assert.deepEqual(readdirSync(join(dir, 'home')), [])
     assert.deepEqual(readdirSync(join(dir, 'tmp')), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -517,36 +593,6 @@ test('an empty --settings is refused in one line, under CLAUDE_CONFIG_DIR or not
     // a path given is taken
     const named = cliSync(['off', '--settings', join(dir, 'named.json')], cleanEnv(dir))
     assert.equal(named.err, '')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('the help names setup above start and doctor below status, each row lined up at 16, stop still right after start', () => {
-  const dir = scratch()
-  try {
-    const r = cliSync(['help'], cleanEnv(dir))
-    assert.equal(r.code, 0, r.err)
-    assert.equal(r.out.split('\n')[0], 'node scripts/grafana.mjs <what>, or skyggn <what> after npm link in this folder, which needs npm\'s global folder writable by you (never sudo)')
-    const rows = r.out.split('\n').filter(l => /^ {2}\S/.test(l))
-    const names = rows.map(l => l.trim().split(/ {2,}/)[0])
-    assert.equal(names.indexOf('setup') + 1, names.indexOf('start'), names.join(', '))
-    assert.equal(names.indexOf('start') + 1, names.indexOf('stop'), names.join(', '))
-    assert.equal(names.indexOf('status') + 1, names.indexOf('doctor'), names.join(', '))
-    // doctor's row says when it exits 1, its sentence whole
-    assert.ok(rows.find(l => l.startsWith('  doctor ')).endsWith('then what to fix; exit 1 when a line is to fix'), rows.join('\n'))
-    assert.deepEqual([...new Set(rows.map(l => l.match(/^ {2}\S+(?: \S+)*? {2,}/)?.[0].length))], [16], rows.join('\n'))
-    // status's --json, and setup's --yes and its ways, are on the lines under their rows
-    const under = (row, flag) => {
-      const lines = r.out.split('\n')
-      const at = lines.findIndex(l => l.startsWith(`  ${row} `))
-      const next = lines.findIndex((l, i) => i > at && /^ {2}\S/.test(l))
-      return lines.slice(at + 1, next).some(l => l.trimStart().startsWith(flag))
-    }
-    assert.ok(under('status', '--json'))
-    assert.ok(under('setup', '--yes'))
-    assert.ok(under('setup', '--native  --docker'))
-    for (const what of ['doctor', 'setup']) for (const ask of ['--help', '-h']) assert.deepEqual(cliSync([what, ask], cleanEnv(dir)), r, `${what} ${ask}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

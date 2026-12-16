@@ -165,8 +165,11 @@ test('start --native --yes with no program in the cache reaches its first downlo
 const wholeEnv = text => codeOf(text, true).split('\n').flatMap((l, i) => (/\.\.\.\s*process\.env\b(?!\s*[.?[])|\benv\s*:\s*process\.env\b(?!\s*[.?[])/.test(l) ? [i + 1] : []))
 
 test('every spec spreads the caller\'s environment into a child only through callerEnv, which leaves out CLAUDE_CONFIG_DIR and names a settings file of its own', () => {
+  // every .mjs of the specs' folder and of scripts/specs/slow, where the slower ones are
   const specs = dirname(fileURLToPath(import.meta.url))
-  const wrong = readdirSync(specs).filter(n => n.endsWith('.mjs') && n !== 'fakes.mjs').flatMap(n => wholeEnv(readFileSync(join(specs, n), 'utf8')).map(at => `${n}:${at}`))
+  const files = ['', 'slow'].flatMap(d => readdirSync(join(specs, d)).filter(n => n.endsWith('.mjs') && n !== 'fakes.mjs').map(n => (d ? `${d}/${n}` : n)))
+  assert.ok(files.includes('slow/doctor-children.spec.mjs'), files.join(' '))
+  const wrong = files.flatMap(n => wholeEnv(readFileSync(join(specs, n), 'utf8')).map(at => `${n}:${at}`))
   assert.deepEqual(wrong, [])
   // in-test plants: each way of handing the whole of it, and the valid forms
   assert.deepEqual(wholeEnv("spawn(x, [], { env: { ...process.env, A: '1' } })"), [1])

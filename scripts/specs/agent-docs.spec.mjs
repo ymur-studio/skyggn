@@ -95,12 +95,15 @@ test('each area of the map names its topic file, and every test or spec it names
   const areas = lines.filter(l => l.startsWith('- **'))
   assert.ok(areas.length >= 10, `the map has ${areas.length} areas`)
   for (const a of areas) assert.match(a, /`docs\/agents\/[\w./-]+\.md`/, `this area of the map names no topic file: ${a.slice(0, 80)}`)
-  // In a Tests line a name is a file of tests/ until the word spec, and a spec of scripts/specs after it.
+  // In a Tests line a name is a file of tests/ until the word spec, and a spec of scripts/specs after it,
+  // or of scripts/specs/slow, where the slower ones are.
   const named = lines.map(l => l.match(/^\s*- (Tests|Specs?):(.*)$/)).filter(Boolean).flatMap(([, head, rest]) => rest.split(';').flatMap(part => {
     let kind = head === 'Tests' ? 'test' : 'spec'
     return [...part.matchAll(/\bspecs?\b|`([^`]+)`/gi)].flatMap(([word, name]) => {
       if (!name) { kind = 'spec'; return [] }
-      return [name.includes('/') ? name : kind === 'test' ? `tests/${name}.test.tsx` : `scripts/specs/${name}.spec.mjs`]
+      if (name.includes('/')) return [name]
+      if (kind === 'test') return [`tests/${name}.test.tsx`]
+      return [['scripts/specs', 'scripts/specs/slow'].map(d => `${d}/${name}.spec.mjs`).find(f => existsSync(join(ROOT, f))) ?? `scripts/specs/${name}.spec.mjs`]
     })
   }))
   assert.ok(named.length >= 30, `the map names ${named.length} tests and specs`)

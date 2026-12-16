@@ -38,6 +38,7 @@ const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
 // as well as its configs (nativeSumsOf), which changed all five natively and none under Docker.
 // Grafana's snapshots kept on this machine and no migration to Grafana Cloud (grafana.ini) change
 // Grafana's alone, both ways, and so do grafana.ini's comments.
+// One test, near ALLOY_NATIVE below, holds every pinned sum.
 const NATIVE = { prometheus: 'b5d63feca1611256', loki: '51333dad9c5500fa', tempo: '44196f2f2cbc919b', otelcol: '8695f67cd31b91f1', grafana: '48635e910ceb401b' }
 const DOCKER = { prometheus: '2cc8f5ea4d76d9e0', loki: '1908478d8355f99f', tempo: 'e5b3bb939bc3c5d1', otelcol: 'b531289a5fe01e6d', grafana: 'd7657672e55f0692' }
 const DOCKER_ADMIN = { ...DOCKER, grafana: 'c952d67e47c1b965' }
@@ -50,15 +51,6 @@ function pinnedNative() {
   const vars = templateVars(cfg, '/r')
   return nativeSumsOf(confFiles(join(ROOT, 'grafana', 'conf')).map(([rel, text]) => [rel, render(text, vars)]), commands(cfg, BINS, '/d/conf'))
 }
-
-test('the plain stack\'s config sums are today\'s, natively and under Docker', () => {
-  assert.deepEqual(pinnedNative(), NATIVE)
-  const files = confFiles(join(ROOT, 'grafana', 'conf'))
-  const compose = readFileSync(COMPOSE, 'utf8').trim()
-  // the command adds what the collector holds back of identity to its sum
-  assert.deepEqual(confSums(files, { '*': compose, grafana: 'Editor', otelcol: 'identity=drop' }), DOCKER)
-  assert.deepEqual(confSums(files, { '*': compose, grafana: 'Admin', otelcol: 'identity=drop' }), DOCKER_ADMIN)
-})
 
 test('a native service\'s sum takes its argument list: an argument changed moves that service\'s sum alone, and the configs still count', () => {
   const cfg = config({ SKYGGN_GRAFANA_DATA: '/d', SKYGGN_GRAFANA_OFFSET: '10000' }, '/home/x')
@@ -968,14 +960,29 @@ const alloySum = cfg => {
 }
 const MACHINE_FWD = { ...FWD, share: ['usage', 'sessions', 'machine'] }
 
-test('with the stores on, the collector\'s sum under Alloy is these pinned values: local, forwarding, with a label, with the machine\'s figures off', () => {
+// One change detector for every pinned sum: the plain stack's, natively and under Docker, and the
+// collector's under Alloy with the stores on. A sum that moves restarts the service it is for.
+const RESTARTS = 'this change restarts every running stack: say so in the release notes, then pin the new sums'
+
+test('every pinned sum is today\'s: the plain stack\'s natively and under Docker, and the collector\'s under Alloy with the stores on (local, forwarding, with a label, with the machine\'s figures off)', () => {
+  const files = confFiles(join(ROOT, 'grafana', 'conf'))
+  const compose = readFileSync(COMPOSE, 'utf8').trim()
   const machine = { machine: 'off', identity: 'keep', gpu: 'on' }
-  assert.deepEqual({
-    local: alloySum(alloyCfg()),
-    forward: alloySum(alloyCfg(FWD)),
-    label: alloySum(alloyCfg({ ...FWD, label: 'desk' })),
-    machine: alloySum(Object.assign(alloyCfg(MACHINE_FWD), machine)),
-  }, ALLOY_NATIVE)
+  const now = {
+    native: pinnedNative(),
+    // the command adds what the collector holds back of identity to its sum
+    docker: confSums(files, { '*': compose, grafana: 'Editor', otelcol: 'identity=drop' }),
+    dockerAdmin: confSums(files, { '*': compose, grafana: 'Admin', otelcol: 'identity=drop' }),
+    alloy: {
+      local: alloySum(alloyCfg()),
+      forward: alloySum(alloyCfg(FWD)),
+      label: alloySum(alloyCfg({ ...FWD, label: 'desk' })),
+      machine: alloySum(Object.assign(alloyCfg(MACHINE_FWD), machine)),
+    },
+  }
+  const pinned = { native: NATIVE, docker: DOCKER, dockerAdmin: DOCKER_ADMIN, alloy: ALLOY_NATIVE }
+  const moved = Object.entries(pinned).flatMap(([way, sums]) => Object.keys(sums).filter(s => now[way][s] !== sums[s]).map(s => `${way} ${s} is now ${now[way][s]}`))
+  assert.deepEqual(moved, [], `${RESTARTS}: ${moved.join(', ')}`)
   // "on" said in so many words is the stores left on
   assert.equal(alloySum({ ...alloyCfg(FWD), stores: 'on' }), ALLOY_NATIVE.forward)
   assert.equal(storesOf(alloyCfg(FWD)), 'on')

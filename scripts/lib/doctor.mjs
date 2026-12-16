@@ -37,7 +37,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = join(ROOT, 'scripts', 'grafana.mjs')
 
 // The builds the mod's calls are run on before a release, and the first whose engine draws a backdrop.
-export const TESTED = ['2.1.318', '2.1.335', '2.1.337', '2.1.341']
+export const TESTED = ['2.1.318', '2.1.337', '2.1.341', '2.1.346']
 export const BACKDROP_FROM = '2.1.330'
 
 // The lines, in the order they print.

@@ -26,7 +26,7 @@ A person's reference is [Grafana](../grafana.md), and [Working on the dashboards
 
 - `help`, `--help` and `-h` print the help (`helpAsked`; the comment on `COMMANDS` names the two commands after which they do not).
 - The help is read after the refusal of a token on the command line, and before the label's dash rule, the parser and any read of the config file; the comments in `main` say why each comes where it does.
-- On Windows itself (`win32`) every other run refuses in `WINDOWS_LINE` (`windowsRefusal`), after the token refusal and before the config file is read, so nothing reads or writes a config on Windows itself. Node there has no owner and made-up modes, and Claude Code's settings and the token file are in the Linux side. `scripts/specs/grafana-token.spec.mjs` holds both.
+- On Windows itself (`win32`) every other run refuses in `WINDOWS_LINE` (`windowsRefusal`), after the token refusal and before the config file is read, so nothing reads or writes a config on Windows itself. Node there has no owner and made-up modes, and Claude Code's settings and the token file are in the Linux side. `scripts/specs/child.spec.mjs` holds both.
 
 ### Children, signals and gcx's environment
 
@@ -100,7 +100,7 @@ The copy and the mark are all that stands between the command and a person's set
 - While off, `sample`, `usage`, `note` and `share none` refuse in one line. `status` shows one `alloy alone` row (`ALONE_SHOWN`), its data line and the remote's lines, and no keeps, identity, last records or unlisted names; `status --json` gives `stores` as off.
 - Doctor reads `stores` from `status --json`; its line for Alloy alone down, which says that what Claude Code sends meanwhile is lost, is not a thing to fix.
 - start's and up's last lines are `aloneLines`: what goes where, where the dashboards come from (`DASHBOARDS_ALONE`, which names `node scripts/grafana.mjs cloud push` for the person's own terminal, unless another machine pushed them, and [The dashboards in Grafana Cloud](../grafana.md#the-dashboards-in-grafana-cloud)), and how a session's link is had. Nothing starts Alloy alone again after a reboot.
-- Specs: `grafana.spec.mjs`, `grafana-start.spec.mjs`, `grafana-alloy.spec.mjs`, `status-json.spec.mjs` and `doctor.spec.mjs`.
+- Specs: `grafana.spec.mjs`, `grafana-stores-off.spec.mjs` (the switch on a running stack), `grafana-start.spec.mjs`, `grafana-alloy.spec.mjs`, `status-json.spec.mjs` and `doctor.spec.mjs`.
 
 ### The machine's and the card's figures
 
@@ -167,7 +167,7 @@ The copy and the mark are all that stands between the command and a person's set
   - Without it, on Grafana Cloud, a first push makes the folder `skyggn` with no rights for gcx's service account, and files none of the four dashboards in it. A folder `skyggn` made before without those rights keeps none, since a push only updates it. The check's refusal (gcx exit 4) names a 403 on the Folder, and a push that refused a part names that folder first, then an Admin's copy at the top of Dashboards (`FOLDER_RIGHTS`): Edit on the folder for the service account mends it.
   - The signals: a Ctrl-C is noted for the whole run and stops it at the next step with that step's line; a SIGHUP or SIGTERM stops gcx's group and waits for it (`stopGroup`: SIGINT, then SIGTERM, then SIGKILL), removes its folder, prints what is true then (`run.end`) and exits 129 or 143. Once the run is ending, the flow's own stops print nothing.
   - Every way the run ends prints one line of what is true then, such as `nothing written`, `nothing pushed`, or, where gcx may have pushed part, the command to run again.
-- Specs: `grafana-cloud.spec.mjs`, against a fake gcx on the PATH and a terminal made with `script`; and for the lines that name `cloud push`, `setup.spec.mjs`, `grafana.spec.mjs`, `grafana-alloy.spec.mjs` and `doctor.spec.mjs`.
+- Specs: `grafana-cloud.spec.mjs`, against a fake gcx on the PATH and a terminal made with `script` (both in `scripts/specs/cloud-fakes.mjs`), with the sign-in's walk, the gcx failure and Ctrl-C cases and the long stops in `slow/grafana-cloud-signin.spec.mjs`; and for the lines that name `cloud push`, `setup.spec.mjs`, `grafana.spec.mjs`, `grafana-alloy.spec.mjs` and `doctor.spec.mjs`.
 - `cloud learn <context>` and `cloud files <context>` are the same way in a person's own hands: `cloud learn` keeps the picks, and `cloud files` writes the push folder and prints the push line the person runs with gcx (`gcxLine`). A person's steps are in [The dashboards in Grafana Cloud](../grafana.md#the-dashboards-in-grafana-cloud).
 - `cloud learn` and `cloud files` refuse a context name that is empty, holds `/`, `\`, `..` or a control character, starts with `-`, or is dots alone (`contextRefusal`): a context name names the target file and the push folder. `cloud` takes no flag, so no flag answers for the person.
 - Then both refuse in one line while `GCX_CONFIG`, `GCX_CONTEXT` or any of `GRAFANA_OVERRIDES` is set and not empty, naming each set and never its value (`gcxVariableRefusal`), so `cloud learn` and the push line read the same config and context. The comments on `GCX_VARIABLES` and `GRAFANA_OVERRIDES` say what each changes.
@@ -216,7 +216,7 @@ The copy and the mark are all that stands between the command and a person's set
   - Each data source picker opens empty (`current` text and value `""`), so Grafana opens it on the first data source of its plugin.
   - The overview's and usage's `traces` picker, whose label no query carries, is set by no import, and their links carry it into the session dashboard (`var-traces`).
   - Locally the provisioning (`grafana/conf/provisioning/datasources/datasources.yaml`) holds one store of each type, which the Grafana check fills the variables with (`LOCAL_UIDS`).
-- The dashboards spec refuses a store's uid written anywhere in the four files and a target on a store other than its variable (`fixedUids`). It also refuses a hidden query or a disabled transformation in the files as written, and on the start dashboard a picker, an annotation or a query (`startWrong`).
+- The dashboards spec refuses a store's uid written anywhere in the four files and a target on a store other than its variable (`fixedUids`). It also refuses a hidden query or a disabled transformation in the files as written. The start dashboard holds no picker, annotation or query.
 
 ### Pickers
 
@@ -236,7 +236,7 @@ The copy and the mark are all that stands between the command and a person's set
 
 ### Panels
 
-- Where a record may not carry a name, a panel shows the id's first eight in its place, and the dashboards spec wants the else branch of every name template (`fallbackWrong`, `templateWrong`).
+- Where a record may not carry a name, a panel shows the id's first eight in its place: every name template has its else branch.
 
 **Money.**
 
@@ -258,7 +258,7 @@ The copy and the mark are all that stands between the command and a person's set
 - No kind's share of the cost is drawn on the usage dashboard: the records carry one `cost_usd` a request, and a kind's price differs by model and by how long a write is kept, so any split would be a guess.
 - **Avoidable spend** (`avoidableSpend`) names three causes, each 0 where requests exist and none is of it, and counts each request under one cause at most: main requests that wrote the context again, agents whose newest record is `failed` or `stopped`, and `prompt_suggestion` requests. The first counts a session's first large write too, since it cannot be told apart from a cold resume.
 - **Main context** is each main-thread request's whole prompt, the largest in each interval, a line a session, dashed at 200,000 and 1,000,000 tokens, two window sizes, since the records do not say which a thread had.
-- A request's who comes from its `query_source` in one place, the `WHO` template and `MAIN` filter the dashboards spec pins: `agent:…` a subagent, `sdk` or `repl_main_thread…` main, anything else other, never main.
+- A request's who comes from its `query_source` in one place, the `WHO` template: `agent:…` a subagent, `sdk` or `repl_main_thread…` main, anything else other, never main.
 - A request carrying neither `cache_creation_5m_tokens` nor `cache_creation_1h_tokens` is drawn from `cache_creation_tokens` as `no split`, never as 0, and a kind with no tokens draws no series.
 - Its annotations are Grafana's own tagged `skyggn`: no date or moment is written into the file. A share divides by a whole kept only above 0, so nothing reads 0 of 0.
 
@@ -270,7 +270,7 @@ The copy and the mark are all that stands between the command and a person's set
 **Descriptions and Needs.**
 
 - Every panel of the four dashboards has a description, its (i), written in the panel's Go function: one line of at most 240 characters naming at least one record it reads in the contract's words.
-- None tells history in the words `HISTORY` lists. The dashboards spec holds these (`describedWrong`), and holds what a description names to what its panel reads (`readsWrong`).
+- None tells history. These rules are a person's read: no spec holds them.
 - Every panel and picker that reads a store ends its description with ` Needs: <groups>.`, the groups it needs to draw at a remote, then, if any, ` More with <groups>.`, the groups that only add a column, a link or a name (`needsWrong`). The 240 characters are counted before that tail.
 - The tail is `PANEL_NEEDS` in `scripts/lib/what-leaves.mjs`, which `readsOf` holds to what the queries read: a read needs the groups of the records it may draw from and of the keys it filters on, and any other key it reads is More. `readsOf` refuses a query form it cannot follow.
 - Every key a group carries is read by a target, a picker or the usage report, or has a `reason` in the contract (`unreasoned`, `falseReasons`). That a description says all a panel reads is left to the eye.
@@ -279,15 +279,15 @@ The copy and the mark are all that stands between the command and a person's set
 **Agents over time.**
 
 - The session's **Agents over time** draws each agent's states from its records: a state runs to its next record, so a last state would run to the chart's edge. A state with no newer record ends half an hour after its record (`insertNulls`, Grafana's Disconnect values), the half hour **Agents at work** counts an agent silent that long out by.
-- An agent's states once it is over (`done`, `failed`, `stopped`, `ended`) are faint, those at work strong, so a failed agent's strong bar is its time at work. No override sets its `mappings`, `color`, `custom.insertNulls` or `custom.spanNulls`, and its description's `ends after` says the half hour `insertNulls` holds (`timelineWrong`).
-- Its **Run** box is written `` workflow_run_id=~`${run:regex}.*` ``: Grafana escapes the regex signs typed, and the backtick string takes a typed quote or backslash as it is. No other place on the three dashboards reads the box, as `$run`, `${run}`, `${run:…}` or `[[run]]` (`runReadsWrong`).
+- An agent's states once it is over (`done`, `failed`, `stopped`, `ended`) are faint, those at work strong, so a failed agent's strong bar is its time at work. No override sets its `mappings`, `color`, `custom.insertNulls` or `custom.spanNulls`, and its description's `ends after` says the half hour `insertNulls` holds.
+- Its **Run** box is written `` workflow_run_id=~`${run:regex}.*` ``: Grafana escapes the regex signs typed, and the backtick string takes a typed quote or backslash as it is. No other place on the three dashboards reads the box, as `$run`, `${run}`, `${run:…}` or `[[run]]`.
 
 ### Links
 
 - Each dashboard links to the other three on the same range, with the variables (`includeVars`), but where a link would carry a session into a menu that reads it otherwise.
   - The overview's and usage's **Session** link, and the session dashboard's **Overview** link, carry every picker but the session (`pickersLink`), so the session dashboard opens on its first session and the overview on All.
-  - The session dashboard's **Usage** link keeps the session (`headerLinksWrong`).
-- Every other link into the session dashboard from the overview or usage, a panel's own or a data link, carries no `includeVars` and reads no `$session` in any spelling, no `__all_variables`, and the page's own address (`__url.params`) only with `var-session` taken out: it opens a row's own session (`sessionLinksWrong`).
+  - The session dashboard's **Usage** link keeps the session.
+- Every other link into the session dashboard from the overview or usage, a panel's own or a data link, carries no `includeVars` and reads no `$session` in any spelling, no `__all_variables`, and the page's own address (`__url.params`) only with `var-session` taken out: it opens a row's own session.
 - A `${machine}` at All is written `.*`, which the other dashboard reads back as All. A row of **Requests**, **Tool results** or **Asked you** opens its trace by an internal link on `${traces}`.
 - From a log line to its trace and from a span to its logs are settings of the data sources, not of a dashboard (locally Loki's derived field `TraceID` and Tempo's `tracesToLogsV2` in `datasources.yaml`), so a push or an import carries neither: `docs/grafana.md` says how to set them in Grafana Cloud, with the local file's own query.
 

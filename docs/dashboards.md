@@ -167,10 +167,8 @@ Example: an **API errors** table on the overview, under **Failures**.
 2. Place it with an id one above its dashboard's highest, as in `at(24, 0, 74, 24, 5, apiErrorsTable())`, and move what sits below it down by its height. An id placed twice, or two panels on one cell, fail `go test`.
 3. Find its groups in `grafana/contract/records.v1.json`: each record names its `group` (`api_error` is in `requests`), and `needs` lists the groups another group needs. End the description with them: `Needs: requests.`
 4. `go generate ./...`. `go test ./...` then fails `TestThePlacesAreTheLayout` until `theLayout` holds the new places.
-5. The specs fail, each naming what to add: an entry in `PANEL_NEEDS`; the panel in `MUST_HAVE_DATA`, or in `MAY_BE_EMPTY` with a comment saying why the Grafana check cannot fill it; a sort default in `SORTS`; and the counts of panels and queries some specs keep.
+5. The specs fail, each naming what to add: an entry in `PANEL_NEEDS`; the panel in `MUST_HAVE_DATA`, or in `MAY_BE_EMPTY` with a comment saying why the Grafana check cannot fill it; and the counts of panels and queries some specs keep.
 6. `node scripts/what-leaves.mjs` writes [What leaves this machine](what-leaves.md) again.
-
-A test of `grafana-dashboards` holds the overview's order: the stats, the charts, the machine's row, then the tables, with **Groups sent** last, full width.
 
 ### Add a query text two dashboards share
 
@@ -188,7 +186,7 @@ A text goes into `internal/queries` once a second dashboard asks it, or the usag
 2. Ask it from each panel: `data(query("A", lokiInstant(queries.APIErrors)))`.
 3. `go generate ./...`. The move changes no byte of any file.
 
-A change to a shared text changes every file that asks it: `anchored` taken out of `queries.AllTokens` changes `overview.json` and `usage.json`, and `grafana-dashboards` fails `token totals use the exact anchored form`.
+A change to a shared text changes every file that asks it: `anchored` taken out of `queries.AllTokens` changes `overview.json` and `usage.json`, and `go test ./...` fails until `go generate ./...` writes them again.
 
 The usage command, `node scripts/grafana.mjs usage`, reads panels 3, 9 and 21 of `usage.json` by id, so keep their ids. It asks each text as the file holds it, and an `offset` or `@` in one fails `grafana-usage`.
 
@@ -222,7 +220,6 @@ The links are in `links.go`, and each dashboard links to each of the others on t
 
 - `boardLink` keeps the time range and every picker; `pickersLink` every picker but the session; `startLink` opens the start dashboard.
 - A link into the session dashboard from one whose **Session** offers All is a `pickersLink`, and so is the session dashboard's link to the overview. Every other link is a `boardLink`.
-- `DROPS_SESSION` in `grafana-dashboards.spec.mjs` lists each `pickersLink`: a new one goes there too.
 - Every link sits in the bar above the panels: one placed in the controls menu fails `go test`. A field's links are `fieldLink` and `fieldLinks`.
 
 ### Add a fifth dashboard
@@ -260,10 +257,10 @@ Example: **skyggn tools** (`skyggn-tools`), with the other dashboards' pickers a
 
 2. Its line in `boards`, `dashboards.go`: `{name: "tools", uid: "skyggn-tools", build: tools},`. A uid, like the Folder's name, is 40 characters or fewer, Grafana's limit.
 3. `go generate ./...` writes `tools.json`; then `go test ./...` passes once `"tools": {{13, 0, 0, 24, 12}},` is added to `theLayout`, `files_test.go`.
-4. The links: `boardLink("Tools", "skyggn-tools")` in each other dashboard's file, and `'skyggn-tools>skyggn-session'` in `DROPS_SESSION`, since its **Session** offers All.
+4. The links: `boardLink("Tools", "skyggn-tools")` in each other dashboard's file, and a `pickersLink` for its link into the session dashboard, since its **Session** offers All.
 5. A line for it in the start dashboard's **The dashboards** (`theDashboards`, `start.go`), whose (i) then says five.
 6. `PANEL_NEEDS` for its panel and pickers, then `node scripts/what-leaves.mjs`; an entry in `MUST_HAVE_DATA` and `MAY_BE_EMPTY`.
-7. The specs that list the dashboards' files, uids, pickers or counts each fail, naming the list to extend. `grafana-dashboards` also holds a sort default in `SORTS` and what every dashboard that asks the stores shows first. `grafana-cloud` also counts what a push sends, its fake gcx's `5 resources pushed, 0 errors` among them: with a count left at 5, its pushes end `gcx pushed 5 of the 6`.
+7. The specs that list the dashboards' files, uids, pickers or counts each fail, naming the list to extend. `grafana-cloud` also counts what a push sends, its fake gcx's `5 resources pushed, 0 errors` among them: with a count left at 5, its pushes end `gcx pushed 5 of the 6`.
 8. `docs` fails `the four dashboards: there are 5` for each count in the [runbook](runbook.md)'s Cloud step: say five there, and add `five: 5` to `NUMBERS` in `docs.spec.mjs`.
 9. `docs` fails `docs/grafana.md: tools.json said 0 times` and the same of `docs/agents/stack.md`: give `tools.json` a sentence in the form of the others in the import step of [grafana.md](grafana.md#imported-by-hand) and in the line on the export labels in `docs/agents/stack.md`.
 10. The pages quote lines of `cloud push` whose counts no check reads: in the [runbook](runbook.md)'s step 7, in [grafana.md](grafana.md#pushed-with-gcx) and in `docs/agents/stack.md`, with `wrote the 5 files` there. Make `its 4 dashboards` say 5, and each count of the files, `pushed 5 of 5` among them, say 6.
@@ -293,7 +290,7 @@ Most messages name their fix. These do not:
 | `... an instant Prometheus query with range <nil>, not false` | build it with `promInstant` |
 | `the data source picker's current is ..., not empty` | build the picker with `dataSourcePicker` |
 | `<name>.json: a placement at ...` | take the link's or annotation's `Placement(...)` off |
-| a bare count, such as `71 !== 70` | a spec counts panels, pickers, queries or files: change its count when the change was meant |
+| a bare count, such as `71 !== 70` | a spec compares a count read from the files with one a page or another file gives: change that one when the change was meant |
 | `Cannot read properties of undefined` | a test finds a panel by a title that changed: give it the new title |
 | `$<name> left unfilled` | see [Add or change a picker, or a link](#add-or-change-a-picker-or-a-link) |
 

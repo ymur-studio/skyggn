@@ -3,16 +3,23 @@
 // then where the data is, then Docker when it answers, then the native stack; with no way
 // remembered and no native data, a docker command that does not answer stops it, naming --native.
 // Each run here is the command itself, on a clean environment, with a made-up docker and a cache of
-// programs that serve in the stack's place.
+// programs that serve in the stack's place; Docker's verdict and the --docker and --native flags run on
+// the start case of grafana-fakes.mjs.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { release, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { ALLOY, DATA_MARK, DOWNLOAD, VERSIONS, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, mb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
-import { cleanEnv, cli, endAll, fakeCache, freeOffset, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
+import { ALLOY, DATA_MARK, DOWNLOAD, VERSIONS, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
+import { CLI, callerEnv, cleanEnv, cli, endAll, fakeCache, freeOffset, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
+import { COMPOSE, cliAsync, startCase } from './grafana-fakes.mjs'
+
+// The command never reads this machine's Claude Code managed settings: a path no file can be at (under
+// a file), which every command run with the caller's environment inherits.
+process.env.SKYGGN_GRAFANA_MANAGED_SETTINGS = join(CLI, 'managed-settings.json')
 
 const lines = text => text.trim().split('\n')
 const savedOf = env => (existsSync(env.SKYGGN_GRAFANA_CONFIG) ? JSON.parse(readFileSync(env.SKYGGN_GRAFANA_CONFIG, 'utf8')) : {})
@@ -532,26 +539,144 @@ test('up remembers native; a start beside a stack this command did not start rem
   }
 })
 
-test('what a first start downloads comes from the pinned builds: about 768 MB natively, Alloy 181 MB more; under Docker images that take about 3.0 GB on disk, Alloy\'s 1.0 GB more', { timeout: 60_000 }, async () => {
+test('what a first start downloads comes from the pinned builds, and start --docker names the images\' size, Alloy\'s added where Alloy is the collector', { timeout: 60_000 }, async () => {
   assert.equal(DOWNLOAD.native, VERSIONS.reduce((n, v) => n + v.size, 0))
   assert.equal(DOWNLOAD.alloy, ALLOY.size)
-  // the images' sizes as Docker 29.9.3 gave them: prometheus, loki, tempo, the collector, grafana; Alloy's
-  assert.equal(DOWNLOAD.images, 389354260 + 219859336 + 178103877 + 228771710 + 2017257317)
-  assert.equal(DOWNLOAD.alloyImage, 956889160)
-  assert.deepEqual([mb(DOWNLOAD.native), mb(DOWNLOAD.alloy), gb(DOWNLOAD.images), gb(DOWNLOAD.alloyImage)], [768, 181, '3.0', '1.0'])
-  // and start says the images' figure from it, with Alloy's where Alloy is the collector
-  const c = await wayCase('ok')
+  // the images' figure start says, by its key words: the plain collector's images, then with Alloy's
+  for (const [flags, size] of [[['--docker'], DOWNLOAD.images], [['--docker', '--alloy'], DOWNLOAD.images + DOWNLOAD.alloyImage]]) {
+    const c = await wayCase('ok')
+    try {
+      const r = await c.start(...flags)
+      const first = lines(r.out)[0]
+      assert.ok(first.includes('with Docker') && first.includes('pulls its images') && first.includes(`about ${gb(size)} GB`), `${flags.join(' ')}: ${r.out}${r.err}`)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+// --- Docker's verdict and the flags, as start takes them on the start case of grafana-fakes.mjs ---
+
+const nativeFailed = /did not become ready; stopped the stack/
+
+test('start runs the stack with Docker when Docker can be used here, on the ports the command looks for', async () => {
+  const c = await startCase('ok')
   try {
-    const r = await c.start('--docker')
-    assert.equal(lines(r.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+    const r = await cliAsync(['start', '--yes', '--settings', c.file], { ...c.env, COMPOSE_PROJECT_NAME: 'mine' })
+    assert.equal(r.code, 0, r.err + r.out)
+    const out = lines(r.out)
+    assert.equal(out[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+    assert.match(out[1], /^stack ready in \d+ s$/)
+    // compose cannot add an offset: each port goes as its own variable
+    assert.match(c.docker.log(), new RegExp(`^compose -p mine -f ${COMPOSE} up -d grafana=${c.ports.grafana} days=7 hours=168 role=Editor$`, 'm'))
+    assert.equal(out.at(-1), `undo: node scripts/grafana.mjs stop --settings ${c.file}`)
+    assert.ok(out.includes(`Grafana: http://127.0.0.1:${c.ports.grafana}`))
+    assert.ok(out.includes('new Claude Code sessions send to it; a running one starts its export only when started again, but may take other changed settings at once'))
+    assert.ok(out.includes('a sample session: node scripts/grafana.mjs sample'))
+    const options = JSON.parse(readFileSync(c.file, 'utf8')).pluginConfigs.skyggn.options
+    assert.equal(options.otlpEndpoint, `http://127.0.0.1:${c.ports.otlpHttp}`)
+    assert.equal(options.grafanaUrl, `http://127.0.0.1:${c.ports.grafana}`)
+    assert.ok(out.includes(`  + pluginConfigs.skyggn.options.grafanaUrl = "http://127.0.0.1:${c.ports.grafana}"`))
+    // the native stack's folder is never made
+    assert.ok(!existsSync(join(c.dir, 'data')))
   } finally {
     c.done()
   }
-  const a = await wayCase('ok')
+})
+
+test('Docker is judged by dockerVerdict alone: each answer gives its line, and --docker stops with that line', async () => {
+  const no = { error: Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }), status: null, stdout: '', stderr: '' }
+  const ok = { status: 0, stdout: 'Docker Compose version v5.7.0\n', stderr: '' }
+  const failed = { status: 1, stdout: '', stderr: "docker: 'compose' is not a docker command." }
+  const denied = { status: 1, stdout: '', stderr: 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' }
+  const Denied = { ...denied, stderr: 'Permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' }
+  const down = { status: 1, stdout: '', stderr: 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running' }
+  const late = { status: null, error: Object.assign(new Error('spawnSync docker ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' }
+  const lines = {
+    absent: 'no Docker here (no docker command): install Docker, or leave out --docker',
+    nocompose: 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker',
+    refused: 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again',
+    nodaemon: 'Docker\'s daemon does not answer: start Docker, then run this again',
+  }
+  const said = (compose, info) => { const v = dockerVerdict(compose, info); return v.ok ? ['ok', v.compose] : [v.kind, v.line] }
+  assert.deepEqual(said(no), ['absent', lines.absent])
+  assert.deepEqual(said(failed), ['nocompose', lines.nocompose])
+  assert.deepEqual(said(late), ['nocompose', lines.nocompose])
+  assert.deepEqual(said(ok, denied), ['refused', lines.refused])
+  assert.deepEqual(said(ok, Denied), ['refused', lines.refused])
+  assert.deepEqual(said(ok, { ...denied, stderr: '', stdout: denied.stderr }), ['refused', lines.refused])
+  assert.deepEqual(said(ok, down), ['nodaemon', lines.nodaemon])
+  assert.deepEqual(said(ok, late), ['nodaemon', lines.nodaemon])
+  assert.deepEqual(said(ok, { status: 0, stdout: '29.9.3\n', stderr: '' }), ['ok', 'Docker Compose version v5.7.0'])
+  // the answers as child.mjs's run gives them, with `code` for `status`
+  assert.deepEqual(said({ code: 0, stdout: 'Docker Compose version v5.7.0\n' }, { code: 0, stdout: '29.9.3' }), ['ok', 'Docker Compose version v5.7.0'])
+  assert.deepEqual(said({ code: 0, stdout: 'x' }, { code: null, timedOut: true, stdout: '' }), ['nodaemon', lines.nodaemon])
+  // and the command's own lines are dockerVerdict's: --docker stops with each
+  for (const [mode, kind] of [['absent', 'absent'], ['nocompose', 'nocompose'], ['refuse', 'refused'], ['nodaemon', 'nodaemon']]) {
+    const c = await startCase(mode)
+    try {
+      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
+      assert.deepEqual([r.code, r.err.trim()], [1, lines[kind]], mode)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('--docker stops in one line when Docker cannot work here; --native starts natively beside a usable Docker', async () => {
+  for (const [mode, line] of [
+    ['absent', 'no Docker here (no docker command): install Docker, or leave out --docker'],
+    ['nocompose', 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker'],
+    ['refuse', 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again'],
+    ['nodaemon', 'Docker\'s daemon does not answer: start Docker, then run this again'],
+  ]) {
+    const c = await startCase(mode)
+    try {
+      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
+      assert.equal(r.code, 1, mode)
+      assert.equal(r.err.trim(), line)
+      assert.equal(r.out, '', mode)
+      assert.ok(!existsSync(c.file) && !existsSync(join(c.dir, 'data')), mode)
+    } finally {
+      c.done()
+    }
+  }
+  const c = await startCase('ok')
   try {
-    const r = await a.start('--docker', '--alloy')
-    assert.equal(lines(r.out)[0], 'starting the stack with Docker (the first time pulls its images, about 4.0 GB on disk)', r.out + r.err)
+    const n = await cliAsync(['start', '--native', '--yes', '--settings', c.file], c.env)
+    assert.equal(lines(n.out)[0], 'starting the stack natively')
+    assert.match(n.err, nativeFailed)
+    assert.doesNotMatch(c.docker.log(), /\bup -d\b/)
+    const d = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
+    assert.equal(d.code, 0, d.err)
+    assert.equal(lines(d.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+    const both = await cliAsync(['start', '--docker', '--native'], c.env)
+    assert.equal(both.code, 1)
+    assert.equal(both.err.trim(), '--docker and --native: choose one')
+    const elsewhere = await cliAsync(['up', '--docker'], c.env)
+    assert.equal(elsewhere.err.trim(), '--docker and --native are for start')
   } finally {
-    a.done()
+    c.done()
+  }
+})
+
+test('off linux x86_64, --native says the native stack cannot run, and with no Docker so does start', async () => {
+  const c = await startCase('absent')
+  try {
+    const arm = join(c.dir, 'arm.mjs')
+    // Linux arm64, outside WSL
+    writeFileSync(arm, "import os from 'node:os'\nimport { syncBuiltinESMExports } from 'node:module'\nObject.defineProperty(process, 'arch', { value: 'arm64' })\nos.release = () => '6.8.0-made-up-generic'\nsyncBuiltinESMExports()\n")
+    const env = callerEnv({ ...c.env })
+    delete env.WSL_DISTRO_NAME
+    const run = args => spawnSync(process.execPath, ['--import', pathToFileURL(arm).href, CLI, ...args], { encoding: 'utf8', env })
+    const n = run(['start', '--native', '--settings', c.file])
+    assert.equal(n.status, 1)
+    assert.equal(n.stderr.trim(), 'the native stack runs on linux x86_64 only: leave out --native to use Docker')
+    const a = run(['start', '--settings', c.file])
+    assert.equal(a.status, 1)
+    assert.equal(a.stderr.trim(), 'no Docker here, and the native stack runs on linux x86_64 only: install Docker, then run this again')
+    assert.ok(!existsSync(join(c.dir, 'data')) && !existsSync(c.file))
+  } finally {
+    c.done()
   }
 })

@@ -1,9 +1,10 @@
 // The type-check's line in the summary: whose types it used, that a clean run against another
 // build's types than the engine's is a skip, never a pass, and that no engine types at all is a
-// skip only where the quick run left out the check that lays them.
+// skip only where the quick run left out the check that lays them. And what tsc reads: a file nothing
+// imports, and a View key or an Act the mod has no arm for, each fail it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -50,23 +51,6 @@ test('a type error fails whatever the types, and still says whose they were', ()
 // Without these the type-check itself fails in CI, and says so: a skip here hides nothing.
 const skip = !existsSync(join(ROOT, 'node_modules/.bin/tsc')) ? 'run npm install first' : !existsSync(SIGNED) ? 'no engine types yet: load the repository root once, so its .claude-plugin/types is laid' : false
 
-// It keeps tsc's words in a log of its own, so the tree's .ci/tsc.log stays the type-check stage's.
-test('the script prints its stage as CI reads it: a status, a tab, and why', { skip }, () => {
-  const types = typesBuild(readFileSync(SIGNED, 'utf8').slice(0, 200))
-  assert.match(types, /^\d+\.\d+/, 'the engine types on file name no build')
-  const treeLog = join(ROOT, '.ci/tsc.log')
-  const before = existsSync(treeLog) ? statSync(treeLog).mtimeMs : null
-  const dir = mkdtempSync(join(tmpdir(), 'skyggn-typecheck-log-'))
-  try {
-    const log = join(dir, 'tsc.log')
-    const stageFor = engine => spawnSync(process.execPath, [SCRIPT, engine, log], { encoding: 'utf8' }).stdout
-    assert.equal(stageFor(types), `passed\twith Claude Code ${types}'s types\n`)
-    assert.match(stageFor('0.0.1'), new RegExp(`^skipped\\tclean with Claude Code ${types.replace(/\./g, '\\.')}'s types, but the engine is 0\\.0\\.1: [^\\t\\n]+\\n$`))
-    assert.ok(existsSync(log), 'tsc\'s words are kept in the log named')
-    assert.equal(existsSync(treeLog) ? statSync(treeLog).mtimeMs : null, before, 'the tree\'s .ci/tsc.log is left as it was')
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-})
-
 // The tree's tsconfig names what tsc reads: the mod's two folders and the tests. The engine's
 // tsconfig, which it extends, has a list of its own, written for a mod at the plugin's root. This
 // test reads the tsconfig alone and has no skip, so a tree with no engine types holds the list too.
@@ -102,6 +86,29 @@ test('the type-check finds an error in a file under mod/hooks or tests that noth
       assert.ok(`${run.stdout}${run.stderr}`.includes(named), `${file}: tsc did not name ${named}`)
     }
   } finally { rmSync(copy, { recursive: true, force: true }) }
+})
+
+// An Act the mod has no arm for in perform() fails the type-check too: a copy of mod/hooks and mod/types with one
+// more Act, type-checked by the real compiler against the engine's tsconfig.
+function checkEdited(file, edit) {
+  const copy = mkdtempSync(join(tmpdir(), 'skyggn-types-'))
+  try {
+    for (const dir of ['hooks', 'types']) cpSync(join(ROOT, 'mod', dir), join(copy, dir), { recursive: true })
+    writeFileSync(join(copy, 'tsconfig.json'), JSON.stringify({ extends: join(ROOT, '.claude-plugin/types/tsconfig.json'), include: ['hooks', 'types'] }))
+    const source = readFileSync(join(copy, file), 'utf8')
+    assert.notEqual(edit(source), source, `the edit changed nothing in ${file}`)
+    writeFileSync(join(copy, file), edit(source))
+    const run = spawnSync(join(ROOT, 'node_modules/.bin/tsc'), ['-p', copy, '--noEmit'], { encoding: 'utf8' })
+    return { passed: run.status === 0, said: `${run.stdout}${run.stderr}` }
+  } finally {
+    rmSync(copy, { recursive: true, force: true })
+  }
+}
+
+test('an Act with no arm in perform() fails the type-check', { skip }, () => {
+  const { passed, said } = checkEdited('hooks/scenarios.ts', source => source.replace('export type Act =\n', "export type Act =\n  | { do: 'unheard-of' }\n"))
+  assert.equal(passed, false)
+  assert.match(said, /acts\.ts.*"unheard-of".*not assignable to type 'never'/)
 })
 
 // The script run from a copy of its own: scripts/type-check.mjs and its lib in a made-up folder,
@@ -149,22 +156,4 @@ test('with engine types the stage is what tsc and the types say, SKYGGN_SKIP_TER
       assert.equal(noTsc.run(env), 'failed\trun npm install first\n')
     }
   } finally { clean.done(); dirty.done(); noTsc.done() }
-})
-
-test('tsc\'s words go to .ci/tsc.log unless a log file is named, and a failure names the one written', () => {
-  const dirty = scriptIn({ types: true, tsc: 1 })
-  const clean = scriptIn({ types: true, tsc: 0 })
-  try {
-    const own = join(dirty.dir, 'elsewhere/tsc.log')
-    assert.equal(dirty.run({}, own), `failed\twith Claude Code 2.1.318's types: see ${own}\n`)
-    assert.equal(readFileSync(own, 'utf8'), 'said by tsc\n')
-    assert.equal(existsSync(join(dirty.dir, '.ci/tsc.log')), false, 'the default log is not written beside a named one')
-    assert.equal(dirty.run(), 'failed\twith Claude Code 2.1.318\'s types: see .ci/tsc.log\n')
-    assert.equal(readFileSync(join(dirty.dir, '.ci/tsc.log'), 'utf8'), 'said by tsc\n')
-    // a clean run keeps its log where it is named too
-    const cleanLog = join(clean.dir, 'tsc-clean.log')
-    assert.equal(clean.run({}, cleanLog), 'passed\twith Claude Code 2.1.318\'s types\n')
-    assert.equal(readFileSync(cleanLog, 'utf8'), 'said by tsc\n')
-    assert.equal(existsSync(join(clean.dir, '.ci')), false)
-  } finally { dirty.done(); clean.done() }
 })

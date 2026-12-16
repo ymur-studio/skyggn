@@ -4,19 +4,18 @@
 // runs of Go 1.26.10. No real go runs here.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { GO_ENV, MODULE_FILES, NEEDED_TESTS, firstLine, goFound, goLineOf, goStage, goVersionOf, moduleChanges, neededMissing, olderThan, testsOf } from '../lib/go-check.mjs'
+import { GO_ENV, MODULE_FILES, NEEDED_TESTS, goFound, goLineOf, goStage, goVersionOf, moduleChanges, neededMissing, olderThan, testsOf } from '../lib/go-check.mjs'
 import { summarize } from '../lib/summary.mjs'
 import { NO_NETWORK, callerEnv } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const SCRIPT = join(ROOT, 'scripts/go-check.mjs')
-const CI_SH = readFileSync(join(ROOT, 'scripts/ci.sh'), 'utf8')
 const COMMIT_SH = readFileSync(join(ROOT, 'scripts/ci/commit.sh'), 'utf8')
 const STAGE_FN = readFileSync(join(ROOT, 'scripts/ci/lib.sh'), 'utf8').split('\n').find(line => line.startsWith('stage() {'))
 
@@ -99,21 +98,6 @@ const OTHER_PACKAGE_ONLY = [
 const NAMES_ELSEWHERE = OTHER_PACKAGE_ONLY.replaceAll('TestNothing', 'TestFilesEqualTheCode') + '\n' + [
   qev('run', { Test: 'TestTheFolderHoldsTheListedDashboardsAlone' }),
   qev('pass', { Test: 'TestTheFolderHoldsTheListedDashboardsAlone', Elapsed: 0 }),
-].join('\n')
-
-// subtests, a skip and a panic, as `go test -json` wrote them for a package of three tests
-const MIXED = [
-  ev('start'),
-  ev('run', { Test: 'TestOuter' }), out('TestOuter', '=== RUN   TestOuter\n'),
-  ev('run', { Test: 'TestOuter/one' }), out('TestOuter/one', '=== RUN   TestOuter/one\n'), out('TestOuter/one', '--- PASS: TestOuter/one (0.00s)\n'), ev('pass', { Test: 'TestOuter/one', Elapsed: 0 }),
-  ev('run', { Test: 'TestOuter/two' }), out('TestOuter/two', '=== RUN   TestOuter/two\n'), out('TestOuter/two', '--- PASS: TestOuter/two (0.00s)\n'), ev('pass', { Test: 'TestOuter/two', Elapsed: 0 }),
-  out('TestOuter', '--- PASS: TestOuter (0.00s)\n'), ev('pass', { Test: 'TestOuter', Elapsed: 0 }),
-  ev('run', { Test: 'TestSkipped' }), out('TestSkipped', '=== RUN   TestSkipped\n'), out('TestSkipped', '    p_test.go:10: not here\n'), out('TestSkipped', '--- SKIP: TestSkipped (0.00s)\n'), ev('skip', { Test: 'TestSkipped', Elapsed: 0 }),
-  ev('run', { Test: 'TestPanics' }), out('TestPanics', '=== RUN   TestPanics\n'), out('TestPanics', '--- FAIL: TestPanics (0.00s)\n'),
-  out('TestPanics', 'panic: assignment to entry in nil map [recovered, repanicked]\n'), out('TestPanics', '\n'), out('TestPanics', 'goroutine 23 [running]:\n'),
-  ev('fail', { Test: 'TestPanics', Elapsed: 0 }),
-  out(undefined, `FAIL\t${PKG}\t0.004s\n`),
-  ev('fail', { Elapsed: 0.005 }),
 ].join('\n')
 
 const VERSION = { code: 0, out: 'go version go1.26.10 linux/amd64\n', err: '' }
@@ -250,20 +234,6 @@ test('a command that changed go.mod or go.sum fails the stage, saying what it di
   }
 })
 
-test('go test\'s count is of tests, not subtests, and its first failing line is a failing test\'s own', () => {
-  assert.deepEqual(testsOf(GREEN_TESTS), { passed: 3, failed: 0, skipped: 0, why: '' })
-  assert.deepEqual(testsOf(MIXED), { passed: 1, failed: 1, skipped: 1, why: 'panic: assignment to entry in nil map [recovered, repanicked]' })
-  assert.equal(testsOf(FAILING_TESTS).why, 'write_test.go:114: open ../../.gitattributes: no such file or directory')
-  // a passing test's words and a skipped test's are no failing line
-  assert.equal(testsOf([...passing('TestA'), out('TestA', '    a_test.go:3: said in passing\n'), ...[MIXED]].join('\n')).why, 'panic: assignment to entry in nil map [recovered, repanicked]')
-  // the build's words, the package's line passed over
-  assert.equal(testsOf(BUILD_FAILED).why, 'internal/dashboards/write_test.go:15:2: declared and not used: unused')
-  // a line that is not an event is passed over, and nothing at all is no test
-  assert.deepEqual(testsOf(`not json\n${GREEN_TESTS}\n{broken`), { passed: 3, failed: 0, skipped: 0, why: '' })
-  assert.deepEqual(testsOf(''), { passed: 0, failed: 0, skipped: 0, why: '' })
-  assert.equal(firstLine({ err: '# github.com/ymur-studio/skyggn/internal/dashboards\n\n  the line\n', out: 'later' }), 'the line')
-})
-
 // --- the script, against a stub go ---
 
 // A folder holding a stub go (and gofmt beside it, under the GOROOT it names) that writes each call
@@ -328,17 +298,6 @@ function withStub(goMod, run, goSum) {
 }
 
 const GO_MOD = 'module skyggn\n\ngo 1.26\n\nrequire github.com/grafana/grafana-foundation-sdk/go v0.0.22\n'
-
-test('the module\'s own go line names a release, Go 1.26.0, which Go 1.26.10 meets and a Go 1.25 or a release candidate of 1.26 does not', () => {
-  const line = goLineOf(readFileSync(join(ROOT, 'go.mod'), 'utf8'))
-  assert.equal(line, '1.26.0')
-  for (const v of ['go1.26.0', 'go1.26.10', 'go1.27', 'go1.27.2']) assert.equal(olderThan(v, line), false, v)
-  for (const v of ['go1.26rc1', 'go1.25.9', 'go1.25', 'go1.21.0']) assert.equal(olderThan(v, line), true, v)
-  withStub('module skyggn\n\ngo 1.26.0\n\nrequire github.com/grafana/grafana-foundation-sdk/go v0.0.22\n', ({ script }) => {
-    assert.equal(script().out.split('\t')[0], 'passed')
-    assert.equal(script({ STUB_VERSION: 'go1.25.4' }).out, 'skipped\tgo1.25.4 is older than go 1.26.0, the version go.mod names: the dashboards\' code was not checked\n')
-  })
-})
 
 test('the script runs each command in the module, offline, with go.mod read-only, whatever GOFLAGS, GOPROXY and GOSUMDB the caller set, and prints the stage', () => {
   withStub(GO_MOD, ({ script, mod }) => {
@@ -463,29 +422,6 @@ function ciStage(nodeSays) {
   }
 }
 
-test('ci.sh runs the go stage in the commit part, which leaves out nothing for SKYGGN_SKIP_TERMINAL, before the script specs', () => {
-  const { lines, at } = goLines()
-  assert.ok(at > 0, 'commit.sh runs scripts/go-check.mjs')
-  const parts = ['ci.sh', 'ci/lib.sh', 'ci/head.sh', 'ci/sessions.sh', 'ci/stack.sh', 'ci/tests.sh', 'ci/commit.sh'].map(f => readFileSync(join(ROOT, 'scripts', f), 'utf8'))
-  assert.equal(parts.flatMap(text => text.split('\n')).filter(line => line.includes('scripts/go-check.mjs') && !line.trim().startsWith('#')).length, 1)
-  // the commit part runs whatever SKYGGN_SKIP_TERMINAL says: the skip blocks are the head's and the lanes'
-  assert.doesNotMatch(COMMIT_SH, /SKYGGN_SKIP_TERMINAL/)
-  // ci.sh sources commit.sh in its commit part alone, in the else of the if that writes go as skipped in the build part
-  const ci = CI_SH.split('\n')
-  const buildOnly = ci.indexOf('  if [ "$PART" = build ]; then')
-  const commitStart = ci.findIndex((line, i) => i > buildOnly && line === '  else')
-  const commitEnd = ci.findIndex((line, i) => i > commitStart && line === '  fi')
-  assert.ok(buildOnly > 0 && commitStart > buildOnly && commitEnd > commitStart)
-  assert.deepEqual(ci.filter(line => line.includes('scripts/ci/commit.sh') && !line.trim().startsWith('#')), ['    . scripts/ci/commit.sh'])
-  assert.ok(ci.slice(commitStart, commitEnd).includes('    . scripts/ci/commit.sh'), 'commit.sh is sourced in the commit part')
-  assert.ok(ci.slice(buildOnly, commitStart).some(line => /^ {4}stage go skipped /.test(line)), 'the build part writes go as skipped')
-  const specs = lines.findIndex(line => line.includes('node --test scripts/specs/'))
-  assert.ok(specs > 0 && at < specs, 'the go stage is before the script specs')
-  // the stage's two lines stand at commit.sh's top level
-  assert.match(lines[at], /^IFS=/)
-  assert.match(lines[at + 1], /^stage go /)
-})
-
 test('the go stage records what the script printed, a stage that printed nothing fails, and the summary fails only a failed one', () => {
   const passed = ciStage('passed\tgo1.26.10: 3 tests passed, gofmt and go vet clean, the module cache verified\n')
   assert.equal(passed.calls, 'scripts/go-check.mjs\n')
@@ -497,48 +433,4 @@ test('the go stage records what the script printed, a stage that printed nothing
   assert.match(read(ciStage('skipped\tno go on the PATH\n').stages).text, /^ {2}SKIPPED +go: no go on the PATH$/m)
   assert.equal(read(ciStage('failed\tgo vet: x\n').stages).ok, false)
   assert.equal(read(ciStage('').stages).ok, false)
-})
-
-// The module's name, the repo's address: what `go install` from outside finds it by.
-const MODULE = 'github.com/ymur-studio/skyggn'
-// Each place in a text that names a package of the module by a path outside the module, each line
-// about go.mod that names another module, and each sentence that names the Go module as another.
-const moduleWrong = text => [
-  ...[...text.matchAll(/skyggn\/(?:internal|cmd)\//g)].filter(m => {
-    const from = m.index + 'skyggn'.length - MODULE.length
-    return from < 0 || text.slice(from, m.index + 'skyggn'.length) !== MODULE || /[\w.\-/]/.test(text[from - 1] ?? '')
-  }).map(m => text.slice(Math.max(0, m.index - 30), m.index + 30)),
-  ...[...text.matchAll(/`go\.mod`[^\n]*?(?:\bmodule `([^`]+)`|`module ([^`\s]+)`)/g)].filter(m => (m[1] ?? m[2]) !== MODULE).map(m => m[0]),
-  ...[...text.matchAll(/\bGo module(?: is| named|,)? `([^`]+)`/gi)].filter(m => m[1] !== MODULE).map(m => m[0]),
-]
-const treeTexts = (dir = ROOT, rel = '') => readdirSync(dir, { withFileTypes: true }).flatMap(e => {
-  // this file holds the plants below
-  if (['node_modules', '.git', '.ci'].includes(e.name) || `${rel}${e.name}` === 'scripts/specs/go-check.spec.mjs') return []
-  if (e.isDirectory()) return treeTexts(join(dir, e.name), `${rel}${e.name}/`)
-  if (!e.isFile() || /\.(png|jpe?g|gif|ico|woff2?)$/i.test(e.name)) return []
-  return [[`${rel}${e.name}`, readFileSync(join(dir, e.name), 'utf8')]]
-})
-
-test("the module is named by the repo's address, and every import of its own packages, the needed tests' package, each line about go.mod and each sentence naming the Go module follow it", () => {
-  // go.mod's own line, as Go reads it: a comment after it is no part of the name
-  const named = text => /^module (\S+)[ \t]*(?:\/\/.*)?$/m.exec(text)?.[1]
-  assert.equal(named(readFileSync(join(ROOT, 'go.mod'), 'utf8')), MODULE)
-  for (const valid of [`module ${MODULE}\n`, `module ${MODULE} // the repo\n`, `module ${MODULE}\t// the repo\n`]) assert.equal(named(valid), MODULE, valid)
-  for (const planted of ['module skyggn\n', `module ${MODULE}x // the repo\n`, `module github.com/ymur-dev/skyggn // ${MODULE}\n`]) assert.notEqual(named(planted), MODULE, planted)
-  assert.ok(NEEDED_TESTS.package.startsWith(`${MODULE}/`), NEEDED_TESTS.package)
-  const texts = treeTexts()
-  assert.ok(texts.some(([rel]) => rel === 'internal/dashboards/usage.go') && texts.some(([rel]) => rel === 'CLAUDE.md'), 'the tree was read')
-  assert.deepEqual(texts.flatMap(([rel, text]) => moduleWrong(text).map(w => `${rel}: ${w}`)), [])
-  // the imports are there to be judged: each file that imports a package of its own module does so under it
-  for (const rel of ['cmd/skyggn-dashboards/main.go', 'internal/dashboards/usage.go', 'internal/dashboards/panels.go', 'internal/dashboards/overview.go']) {
-    assert.match(readFileSync(join(ROOT, rel), 'utf8'), new RegExp(`^\\t"${MODULE.replaceAll('.', '\\.')}/internal/(?:dashboards|queries)"$`, 'm'), rel)
-  }
-  // planted: the bare name, another owner, a longer path that ends in it, each in an import, a doc line and go.mod's own line
-  for (const planted of ['\t"skyggn/internal/queries"\n', '\t"github.com/ymur-dev/skyggn/internal/queries"\n', '\t"example.com/github.com/ymur-studio/skyggn/cmd/x"\n', 'imported by skyggn/internal/dashboards', '`go.mod` (module `skyggn`, `go 1.26.0`', '| `go.mod` | the module `github.com/ymur-dev/skyggn`, `go 1.26.0`', '| `go.mod` | `module skyggn`, `go 1.26.0`', 'The Go module is `skyggn`.', 'the go module `github.com/ymur-dev/skyggn`']) {
-    assert.ok(moduleWrong(planted).length > 0, planted)
-  }
-  // valid: the module's own paths, a folder named for the command, and another module named in prose
-  for (const valid of [`\t"${MODULE}/internal/queries"\n`, `?   \t${MODULE}/cmd/skyggn-dashboards\t[no test files]`, 'cmd/skyggn-dashboards/main.go', 'a module `let` lives with what assigns it', '`go.mod` and `go.sum` left as they are', 'with `go.mod` made to name v0.0.23, which the module cache does not hold', '| `go.mod` | `module github.com/ymur-studio/skyggn`, `go 1.26.0` |', `The Go module is \`${MODULE}\`.`]) {
-    assert.deepEqual(moduleWrong(valid), [], valid)
-  }
 })

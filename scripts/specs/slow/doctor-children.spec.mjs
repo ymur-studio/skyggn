@@ -1,7 +1,11 @@
-// doctor's children: each one it waits on (claude, gcx, docker and the stack's status --json) failing
-// and never answering, each of the two ways, and a Ctrl-C, a SIGTERM or a SIGHUP while one never
-// answers. doctor runs as a program on a scratch machine (world and program, in fakes.mjs); its
-// children are the fakes of fakes.mjs, and no real claude, gcx or docker is run.
+// doctor's children, in the slower lane: one child it waits on (claude --version) failing and never
+// answering, each of the two ways; a Ctrl-C while docker info never answers, and a SIGTERM or a SIGHUP
+// while gcx --version does, with gcx's temporary folder there; and its lines in their order whatever
+// order the waits end in. doctor runs as a program on a scratch machine (world and program, in
+// fakes.mjs), or in this process with the io of ioOf; its children are the fakes of fakes.mjs, and no
+// real claude, gcx or docker is run. Every child doctor waits on shares one wait and one stop
+// (scripts/lib/child.mjs), so one child of each way stands for them all; doctor.spec.mjs holds a
+// plain run's temporary folder on every change.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -9,10 +13,12 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { SERVICES } from '../lib/grafana.mjs'
-import { CLI, WAIT, bounded, doctorRun, fakeClaude, fakeDocker, fakeGcx, guarded, lineOf, pause, program, resolveIn, world } from './fakes.mjs'
+import { run } from '../../lib/child.mjs'
+import { LINES, doctor } from '../../lib/doctor.mjs'
+import { SERVICES } from '../../lib/grafana.mjs'
+import { CLI, WAIT, bounded, doctorRun, fakeClaude, fakeDocker, fakeGcx, guarded, ioOf, lineOf, ok, pause, program, resolveIn, statusOf, userFile, world } from '../fakes.mjs'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 // Whether a process of the given pids still runs.
 const alive = pid => { try { process.kill(pid, 0); return true } catch (err) { return err.code !== 'ESRCH' } }
@@ -56,15 +62,9 @@ if (process.argv.includes('status') && process.argv.includes('--json')) {
 // each gets WAIT, and status --json is the real one.
 const HANG = 3000
 const S = HANG / 1000
-// Each child doctor waits on, its key in doctor's limits, how to make it fail or never answer, and the line it then prints.
+// The child doctor waits on, its key in doctor's limits, how to make it fail or never answer, and the line it then prints.
 const CHILDREN = [
   { what: 'claude --version', label: 'claude', wait: 'CLAUDE', set: (w, m) => fakeClaude(w.bin, { mode: m }), fail: /^unknown: it ended with exit 1$/, hang: new RegExp(`^unknown: no answer in ${S} s$`) },
-  { what: 'gcx --version', label: 'gcx', wait: 'GCX', set: (w, m) => fakeGcx(w.bin, { modes: { '--version': m } }), fail: /^on the PATH, no version: it ended with exit 1$/, hang: new RegExp(`^on the PATH, no version: no answer in ${S} s$`) },
-  { what: 'gcx config path', label: 'gcx config', wait: 'GCXCONFIG', set: (w, m) => fakeGcx(w.bin, { modes: { 'config path': m } }), fail: /; gcx config path gave nothing: it ended with exit 1 \(Error: something went wrong\)$/, hang: new RegExp(`; gcx config path gave nothing: no answer in ${S} s$`) },
-  { what: 'gcx config view', label: 'gcx config', wait: 'GCXCONFIG', set: (w, m) => fakeGcx(w.bin, { modes: { 'config view': m } }), fail: /; gcx config view gave nothing: it ended with exit 1$/, hang: new RegExp(`; gcx config view gave nothing: no answer in ${S} s$`) },
-  { what: 'docker compose version', label: 'docker', wait: 'COMPOSE', set: (w, m) => fakeDocker(w.bin, { compose: m }), fail: /^docker compose does not answer: install Docker's compose plugin, or start --native to run the stack natively$/, hang: /^docker compose does not answer: install Docker's compose plugin, or start --native to run the stack natively$/, fix: true, wanted: true },
-  { what: 'docker info', label: 'docker', wait: 'INFO', set: (w, m) => fakeDocker(w.bin, { info: m }), fail: /^its daemon does not answer: start Docker, or start --native to run the stack natively$/, hang: /^its daemon does not answer: start Docker, or start --native to run the stack natively$/, fix: true, wanted: true },
-  { what: 'status --json', label: 'stack', wait: 'STATUS', env: (w, m) => ({ NODE_OPTIONS: statusFault(w, m) }), fail: /^status failed: status: made-up failure$/, hang: new RegExp(`^status gave no answer in ${S} s: Docker answers slowly or not at all \\(docker compose and docker info\\)$`), fix: true },
 ]
 for (const c of CHILDREN) {
   for (const mode of ['fail', 'sh', 'trap']) {
@@ -122,14 +122,11 @@ for (const c of CHILDREN) {
 // `hang` waits: doctor ends every child's group, removes gcx's temporary folder, says one line and
 // exits with the signal's code.
 const STOPS = [
-  { what: 'docker info', kind: 'trap', set: w => fakeDocker(w.bin, { info: 'trap' }) },
-  { what: 'claude --version', kind: 'sh', set: w => fakeClaude(w.bin, { mode: 'sh' }) },
-  { what: 'gcx --version', kind: 'trap', set: w => fakeGcx(w.bin, { modes: { '--version': 'trap' } }), tmp: true },
-  { what: 'gcx config view', kind: 'sh', set: w => fakeGcx(w.bin, { modes: { 'config view': 'sh' } }), tmp: true },
-  { what: 'status --json', kind: 'sh', env: w => ({ NODE_OPTIONS: statusFault(w, 'sh') }) },
+  { what: 'docker info', kind: 'trap', set: w => fakeDocker(w.bin, { info: 'trap' }), signals: [['SIGINT', 130]] },
+  { what: 'gcx --version', kind: 'trap', set: w => fakeGcx(w.bin, { modes: { '--version': 'trap' } }), tmp: true, signals: [['SIGTERM', 143], ['SIGHUP', 129]] },
 ]
 for (const c of STOPS) {
-  for (const [signal, code] of [['SIGINT', 130], ...(c.what === 'gcx --version' ? [['SIGTERM', 143], ['SIGHUP', 129]] : [])]) {
+  for (const [signal, code] of c.signals) {
     test(`${signal} while ${c.what} never answers (${c.kind}): doctor ends its whole group, leaves no temporary folder, says one line and exits ${code}`, { timeout: 30_000 }, async () => {
       const w = world()
       let child
@@ -162,3 +159,22 @@ for (const c of STOPS) {
     })
   }
 }
+
+test('the lines print in their order whatever order the waits end in', async () => {
+  const w = world()
+  try {
+    fakeGcx(w.bin)
+    fakeClaude(w.bin)
+    fakeDocker(w.bin)
+    userFile(w)
+    // the earlier a line, the later its wait ends
+    const slow = { claude: 900, docker: 1200, gcx: 100 }
+    const delayed = (cmd, args, opts) => run(cmd, args, opts).then(async r => { await pause(slow[cmd.split('/').pop()] ?? 0); return r })
+    const printed = []
+    const io = ioOf(w, { run: delayed, readStatus: async () => ok(JSON.stringify(statusOf())), print: l => printed.push(l) })
+    await doctor(io)
+    assert.deepEqual(printed.slice(1, -1).map(l => l.slice(0, 13).trim()), LINES)
+  } finally {
+    w.done()
+  }
+})

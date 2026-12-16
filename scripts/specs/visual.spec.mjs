@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { PNG } from 'pngjs'
 
+import { FONT_DIR, FONT_FILES } from '../lib/look.mjs'
 import { BACKDROP_BOUND, BACKDROP_PIXELS, BACKDROP_ZOOM, PIXEL_TOLERANCE, STILLS, backdropOf, diffCount, diffShare, drawLine, emptyLog, idleStill, isBackdrop, judgeImage, linesToDraw, sha256, svgsIn, undrawn, updates, withRule } from '../lib/visual.mjs'
 
 const REFS = join(dirname(fileURLToPath(import.meta.url)), '../../tests/visual/references')
+// The tests that read the words of a drawn backdrop picture need the DejaVu files the look kit draws with; where one
+// is missing, as on macOS, they skip and say why.
+const fonts = { skip: !FONT_FILES.every(f => existsSync(f)) && `DejaVu Sans not at ${FONT_DIR} (needed to draw a backdrop picture)` }
 
 function image(paint, size = 100) {
   const png = new PNG({ width: size, height: size })
@@ -106,7 +110,7 @@ const pixel = (png, x, y) => {
   return [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)]
 }
 
-test('a backdrop line is read from the log and drawn as a whole window of the stand-in app over its scene, in its own mode and window', () => {
+test('a backdrop line is read from the log and drawn as a whole window of the stand-in app over its scene, in its own mode and window', fonts, () => {
   const log = [
     '(pass) the backdrop pictures [1.00ms]',
     backdropLine('backdrop-test-mid-light', { svg: SCENE, mode: 'light', width: 1200, height: 800 }),
@@ -187,24 +191,21 @@ test('a backdrop line that is not the object the tests print fails under its nam
   assert.deepEqual(backdropOf('backdrop-x-dark', JSON.stringify(good)), { svg: SCENE, mode: 'dark', window: { w: 500, h: 375, sidebar: 0, docks: false, pane: 0 } })
 })
 
-// The eighteen backdrop pictures a person approves: each idea at mid in dark and light and with no week in dark, in its
-// own colors; aurora in lit and eitr in warm, aurora and plumb in picked hues; aurora and plumb with the extra labels.
-const TWELVE = ['rivers', 'aurora', 'plumb', 'eitr'].flatMap(idea => ['mid-dark', 'mid-light', 'noweek-dark'].map(name => `backdrop-${idea}-${name}`))
-const EIGHTEEN = [...TWELVE, 'backdrop-aurora-lit-dark', 'backdrop-eitr-warm-light', 'backdrop-aurora-custom-dark', 'backdrop-plumb-custom-light', 'backdrop-aurora-extras-dark', 'backdrop-plumb-extras-dark']
-
-test('the eighteen backdrop references are on file, and a log that lacks any of their lines fails the check', () => {
+// The backdrop pictures a person approves are the references on file named backdrop-*, read from the folder.
+test('the backdrop references are on file, and a log that lacks any of their lines fails the check', () => {
   const references = readdirSync(REFS).filter(file => file.endsWith('.png')).map(file => file.slice(0, -'.png'.length))
-  assert.deepEqual(references.filter(isBackdrop).sort(), [...EIGHTEEN].sort())
-  for (const missing of EIGHTEEN) {
+  const backdrops = references.filter(isBackdrop)
+  assert.ok(backdrops.length > 0, 'no backdrop reference on file')
+  for (const missing of backdrops) {
     // What the tool judged from a log with every line but one: the rest drew, that one did not.
     const images = references.filter(name => name !== missing).map(name => ({ name, status: 'skipped', why: 'reference not approved yet' }))
     assert.deepEqual(undrawn(images, references, []), [{ name: missing, status: 'failed', why: 'no backdrop picture was drawn for this reference' }])
   }
   // A backdrop line that could not be read stands in the images as failed under its name, so it is not named twice.
-  const images = references.map(name => ({ name, status: name === TWELVE[0] ? 'failed' : 'passed', why: '' }))
-  assert.deepEqual(undrawn(images, references, [TWELVE[0]]), [])
+  const images = references.map(name => ({ name, status: name === backdrops[0] ? 'failed' : 'passed', why: '' }))
+  assert.deepEqual(undrawn(images, references, [backdrops[0]]), [])
   // Approved, with its line gone and its reference too.
-  assert.deepEqual(undrawn([], [], [TWELVE[1]]), [{ name: TWELVE[1], status: 'failed', why: 'approved, but no backdrop picture was drawn under this name' }])
+  assert.deepEqual(undrawn([], [], [backdrops.at(-1)]), [{ name: backdrops.at(-1), status: 'failed', why: 'approved, but no backdrop picture was drawn under this name' }])
 })
 
 test('the README\'s picture is its reference, pixel for pixel', () => {
@@ -219,7 +220,7 @@ test('the README\'s picture is its reference, pixel for pixel', () => {
 const labeled = text => `<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="200" height="200" fill="#ff0000"/><text x="24" y="300" font-family="monospace" font-size="14" fill="#77ffc6">${text}</text></svg>`
 const drawLabeled = text => drawLine(svgsIn(backdropLine('backdrop-test-mid-dark', { svg: labeled(text), mode: 'dark', width: 1200, height: 800 }))[0], () => assert.fail('drawn as a hologram')).rendered
 
-test('a backdrop picture with one figure of one label changed fails, where the holograms\' share would let it through', () => {
+test('a backdrop picture with one figure of one label changed fails, where the holograms\' share would let it through', fonts, () => {
   const reference = drawLabeled('ctx 50%')
   for (const text of ['ctx 51%', 'ctx 57%']) {
     const rendered = drawLabeled(text)

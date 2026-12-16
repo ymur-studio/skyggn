@@ -1,6 +1,7 @@
 // The made-up programs and the clean environment the specs of doctor, setup, status --json and the
 // child runner use, and the environment every spec hands a child that runs with the caller's own.
-// Not a spec: CI runs scripts/specs/*.spec.mjs, and this file only serves them.
+// Not a spec: CI runs scripts/specs/*.spec.mjs and scripts/specs/slow/*.spec.mjs, and this file only
+// serves them.
 //
 // Each of `claude`, `gcx` and `docker` is a fake written into a scratch `bin`, and a child's PATH
 // is that folder alone, beside links to exactly `node`, `tar`, `script` and `sh`. The
@@ -17,31 +18,36 @@
 //                                 three ways; every one a spec started, ended
 //   fakeClaude, fakeGcx, fakeDocker    the three programs, each with its modes and a log of its calls
 //   readLogger(dir, watched)      a module for NODE_OPTIONS that writes down every read of a watched path
-//   quietOffset, freeOffset, keepAnswers, fakeCache, pause  ports no one listens on and a free block,
-//                                 what the stores say they keep, a cache of programs, a wait: shared
-//                                 with the Grafana specs
-//   portsAt, heldPorts, meetsHeld, BLOCKS  a stack's ports, those of the stacks a CI run holds
-//                                 (SKYGGN_SPEC_HELD_OFFSETS), whether a block meets them, and the
-//                                 blocks freeOffset looks at
-//   CLAIMS, claimsWrong(dir, st, uid)  the shared folder of port claims; why a folder of claims is
-//                                 not this user's own, or null
+//   quietOffset, freeOffset, giveBack, keepAnswers, fakeCache, pause  one block of ports for each
+//                                 process that no one listens on, a free block of a spec's own and its
+//                                 give-back, what the stores say they keep, a cache of programs, a
+//                                 wait: shared with the Grafana specs
+//   portsAt, heldPorts, meetsHeld, BLOCKS, TEMPORARY_FROM  a stack's ports, those of the stacks a CI run
+//                                 holds (SKYGGN_SPEC_HELD_OFFSETS), whether a block meets them, the
+//                                 blocks both takers give, and where the temporary ports begin
+//   CLAIMS, claimsWrong(dir, st, uid), startOf, OWN_CLAIM  the shared folder of port claims; why a
+//                                 folder of claims is not this user's own, or null; a process's start
+//                                 time; what this process writes in a claim
 //   strangerStack, stubDocker, servedStack, stackPids, endAll  a stack this command did not start, a
 //                                 docker that runs a made-up compose project, the native stack with
 //                                 servers in its programs' place, its pids, and an end to them, as
 //                                 these specs use them (the Grafana specs' own forms, whose docker
 //                                 answers more, are in grafana-fakes.mjs)
 //   WAIT, world, userFile, program, doctorRun, bounded, lineOf  doctor's scratch machine and doctor run
-//                                 as a program, for doctor.spec.mjs and doctor-children.spec.mjs
+//                                 as a program, for doctor.spec.mjs and slow/doctor-children.spec.mjs
+//   ok, statusOf, ioOf            a child that answered, a stack as status --json gives it, and the io of
+//                                 doctor run in the spec's own process, for the same two
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import * as realFs from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { TESTED } from '../lib/doctor.mjs'
-import { ALLOY, ALLOY_PORT, VERSIONS, ports } from '../lib/grafana.mjs'
+import { run } from '../lib/child.mjs'
+import { TESTED, WAITS } from '../lib/doctor.mjs'
+import { ALLOY, ALLOY_PORT, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CLI = join(ROOT, 'scripts', 'grafana.mjs')
@@ -396,75 +402,8 @@ export const cliSync = (args, env) => {
 
 // --- free ports, what the stores keep, a cache of programs and a wait, shared with the Grafana specs ---
 
-// An offset whose ports nobody in these specs listens on; the command only binds them for a moment.
-// Claimed as freeOffset's blocks are, so no spec file beside this one is given a block on them.
-// `claims` is the folder of claims: the shared one unless a spec hands one of its own.
-const QUIET_TRIES = 500
-export function quietOffset(claims = CLAIMS) {
-  for (let i = 0; i < QUIET_TRIES; i++) {
-    const offset = 30000 + Math.floor(Math.random() * 500) * 10
-    if (claim(offset, claims)) return String(offset)
-  }
-  throw new Error(`no quiet ports: ${QUIET_TRIES} tries each met a port claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`)
-}
-
-// Spec files run side by side, and a port bound to be looked at is free again a moment later: two
-// of them could be given blocks that share a port. So each port of a block given out is claimed by a
-// file named for it in CLAIMS, holding the pid, made only where none is. A claim whose process has
-// ended is taken over; this process's claims go when it exits. One folder for each user, who alone
-// may write it: made so, and refused when it is a link, another's, or written by others.
-export const CLAIMS = join('/tmp', `skyggn-spec-ports-${process.getuid?.() ?? 'all'}`)
-const claimed = new Set()
-// Why the folder `dir`, whose lstat is `st`, may not hold the claims of user `uid`, or null.
-// Owner and mode are read only where there are users (`uid` given).
-export function claimsWrong(dir, st, uid) {
-  if (st.isSymbolicLink()) return `${dir} is a link: the port claims are kept only in a folder; remove it, then run the specs again`
-  if (!st.isDirectory()) return `${dir} is no folder: remove it, then run the specs again`
-  if (uid === undefined) return null
-  if (st.uid !== uid) return `${dir} belongs to user ${st.uid}, not ${uid}: remove it, then run the specs again`
-  if (st.mode & 0o022) return `${dir} can be written by others (mode ${(st.mode & 0o777).toString(8)}): remove it, then run the specs again`
-  return null
-}
-const claimsChecked = new Set()
-function claimsFolder(dir) {
-  if (claimsChecked.has(dir)) return
-  try { mkdirSync(dir, { recursive: true, mode: 0o700 }) } catch (e) { if (e.code !== 'EEXIST' && e.code !== 'ENOTDIR') throw e }
-  const wrong = claimsWrong(dir, lstatSync(dir), process.getuid?.())
-  if (wrong) throw new Error(wrong)
-  claimsChecked.add(dir)
-}
-process.on('exit', () => { for (const f of claimed) rmSync(f, { force: true }) })
-const ended = pid => { try { process.kill(pid, 0); return false } catch (e) { return e.code === 'ESRCH' } }
-// Claims every port of a stack at `offset` in the folder `dir`, or none: returns the files, or undefined.
-function claim(offset, dir = CLAIMS) {
-  claimsFolder(dir)
-  const files = []
-  for (const port of portsAt(offset)) {
-    const file = join(dir, String(port))
-    let made = false
-    for (let i = 0; i < 2 && !made; i++) {
-      try {
-        writeFileSync(file, `${process.pid}\n`, { flag: 'wx' })
-        made = true
-      } catch {
-        let pid = 0
-        try { pid = Number(readFileSync(file, 'utf8')) } catch {}
-        if (pid > 0 && pid !== process.pid && ended(pid)) rmSync(file, { force: true })
-        else if (pid !== 0 || existsSync(file)) break
-      }
-    }
-    if (!made) return unclaim(files)
-    files.push(file)
-    claimed.add(file)
-  }
-  return files
-}
-function unclaim(files) {
-  for (const f of files) { rmSync(f, { force: true }); claimed.delete(f) }
-}
-
-// Where the machine's temporary ports begin: the ones an outgoing connection is given.
-const TEMPORARY_FROM = (() => {
+// Where the machine's temporary ports begin: the ones an outgoing connection or a listen on port 0 is given.
+export const TEMPORARY_FROM = (() => {
   try { return Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]) || 32768 } catch { return 32768 }
 })()
 
@@ -485,36 +424,169 @@ export function heldPorts(env = process.env) {
 // Whether a stack at `offset` would take a port of one the run holds.
 export const meetsHeld = (offset, held) => portsAt(offset).some(port => held.has(port))
 
-// A free block of ports for a spec's own `up`, found by binding. Every port of it lies below the
-// temporary ones (the highest a stack takes is Alloy's, 12345 past the offset), so no other
-// process's outgoing connection can be given one between this look and the spec's use of it, as
-// one can among the temporary ones. A block that meets a held stack's ports is passed over, though
-// none of them is bound yet: a stack check in another lane may start that stack while the spec runs.
-// `random` picks where the search begins; `claims` is the folder of claims, as quietOffset's.
-// The blocks it looks at: `count` offsets ten apart from `from`.
-export const BLOCKS = { from: 14000, count: Math.floor((Math.min(TEMPORARY_FROM, 60000) - 12346 - 14000) / 10) }
-export async function freeOffset(env = process.env, random = Math.random, claims = CLAIMS) {
+// The blocks both takers give: `count` offsets ten apart from `from`, every port of each (the highest is
+// Alloy's, 12345 past the offset) below the temporary ports and below 60000, so no port the system
+// picks for another program can be one of them. The walk steps `step` blocks at a time, a step that
+// shares no factor with `count`, so it meets every block, and blocks next to each other (which share
+// ports) are not looked at one after another.
+const gcd = (a, b) => (b ? gcd(b, a % b) : a)
+const blocksBelow = top => {
+  const count = Math.floor((Math.min(top, 60000) - 12346 - 14000) / 10)
+  return { from: 14000, count, step: [13, 11, 7, 1].find(s => gcd(s, count) === 1) }
+}
+export const BLOCKS = blocksBelow(TEMPORARY_FROM)
+
+// Spec files run side by side, and a port bound to be looked at is free again a moment later: two
+// of them could be given blocks that share a port. So each port of a block given out is claimed by a
+// file named for it in CLAIMS, made only where none is, holding `<pid> <start>`: the start is the
+// process's start time, field 22 of /proc/<pid>/stat, or nothing where there is no /proc (macOS). A
+// claim is taken over when its pid has ended or its start time is another's (the pid was given to a
+// new process); this process's claims go when it exits. One folder for each user, who alone may
+// write it: made so, and refused when it is a link, another's, or written by others.
+export const CLAIMS = join('/tmp', `skyggn-spec-ports-${process.getuid?.() ?? 'all'}`)
+const claimed = new Set()
+// Why the folder `dir`, whose lstat is `st`, may not hold the claims of user `uid`, or null.
+// Owner and mode are read only where there are users (`uid` given).
+export function claimsWrong(dir, st, uid) {
+  if (st.isSymbolicLink()) return `${dir} is a link: the port claims are kept only in a folder; remove it, then run the specs again`
+  if (!st.isDirectory()) return `${dir} is no folder: remove it, then run the specs again`
+  if (uid === undefined) return null
+  if (st.uid !== uid) return `${dir} belongs to user ${st.uid}, not ${uid}: remove it, then run the specs again`
+  if (st.mode & 0o022) return `${dir} can be written by others (mode ${(st.mode & 0o777).toString(8)}): remove it, then run the specs again`
+  return null
+}
+const claimsChecked = new Set()
+function claimsFolder(dir) {
+  if (claimsChecked.has(dir)) return
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }) } catch (e) { if (e.code !== 'EEXIST' && e.code !== 'ENOTDIR') throw e }
+  const wrong = claimsWrong(dir, lstatSync(dir), process.getuid?.())
+  if (wrong) throw new Error(wrong)
+  claimsChecked.add(dir)
+}
+// A process's start time, read after the last closing parenthesis (the program's name may hold one),
+// or undefined where there is no /proc or no such process.
+export function startOf(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  } catch { return undefined }
+}
+const PROC = existsSync('/proc/self/stat')
+// What this process writes in its claims.
+export const OWN_CLAIM = `${process.pid} ${startOf(process.pid) ?? ''}`.trim() + '\n'
+const ended = pid => { try { process.kill(pid, 0); return false } catch (e) { return e.code === 'ESRCH' } }
+// Whether the claim `text` may be taken over: its pid has ended, or (with /proc) runs with another start
+// time. One being written (empty) or unread is held.
+function stale(text) {
+  const [pid, start] = text.trim().split(' ')
+  if (!/^[1-9]\d*$/.test(pid ?? '')) return false
+  if (ended(Number(pid))) return true
+  return PROC && start !== undefined && startOf(pid) !== start
+}
+// Claims one port's file: made where none is, or taken over from a stale claim. Two takers may read
+// the same stale claim, so the taker renames the file to a name of its own (one rename alone wins),
+// and goes on only if the renamed file still holds the claim it read; else it was a fresh claim made
+// in between, and is put back.
+function claimPort(file) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      writeFileSync(file, OWN_CLAIM, { flag: 'wx' })
+      return true
+    } catch (e) { if (e.code !== 'EEXIST') return false }
+    let seen
+    try { seen = readFileSync(file, 'utf8') } catch { continue }
+    if (!stale(seen)) return false
+    const mine = `${file}.taken.${process.pid}.${Math.random().toString(36).slice(2)}`
+    try { renameSync(file, mine) } catch { continue }
+    let got
+    try { got = readFileSync(mine, 'utf8') } catch {}
+    if (got !== seen) { try { linkSync(mine, file) } catch {} }
+    rmSync(mine, { force: true })
+    if (got !== seen) return false
+  }
+  return false
+}
+// Takes out a claim of this process's own, and no other.
+function dropClaim(file) {
+  try { if (readFileSync(file, 'utf8') === OWN_CLAIM) rmSync(file, { force: true }) } catch {}
+  claimed.delete(file)
+}
+process.on('exit', () => { for (const f of claimed) dropClaim(f) })
+// Claims every port of a stack at `offset` in the folder `dir`, or none: returns the files, or undefined.
+// A block is taken when any of its ports is claimed: blocks whose offsets differ by 100, 200, 1150 and
+// more share ports.
+function claim(offset, dir) {
+  const files = []
+  for (const port of portsAt(offset)) {
+    const file = join(dir, String(port))
+    if (!claimPort(file)) return unclaim(files)
+    files.push(file)
+    claimed.add(file)
+  }
+  return files
+}
+function unclaim(files) {
+  for (const f of files) dropClaim(f)
+}
+
+// Whether every port of `list` is free now: one short child binds them all on 127.0.0.1 and exits,
+// so the takers stay synchronous (cleanEnv and the specs that take a quiet offset at load are).
+const BIND = "const net=require('node:net');let n=process.argv.length-1;for(const p of process.argv.slice(1)){const s=net.createServer();s.once('error',()=>process.exit(1));s.listen({port:Number(p),host:'127.0.0.1',exclusive:true},()=>{if(--n===0)process.exit(0)})}"
+const bindsFree = list => spawnSync(process.execPath, ['-e', BIND, ...list.map(String)], { env: {}, stdio: 'ignore', timeout: 10_000 }).status === 0
+
+// The one taker. It walks every block from a random start (`random`), passes over a block that meets
+// a held stack's ports (none of them bound yet: a stack check in another lane may start that stack
+// while the spec runs) or one this process gave back, claims every port of the block, binds each
+// once to see it free, and gives the claim back on any port in use. A block stays claimed until the
+// process ends, or until giveBack.
+const given = new Map()
+const spent = new Set()
+function take(what, { claims = CLAIMS, env = process.env, random = Math.random } = {}) {
+  claimsFolder(claims)
   const held = heldPorts(env)
-  const { from, count } = BLOCKS
+  const { from, count, step } = BLOCKS
   if (count < 1) throw new Error('no room for a block of ports below the temporary ones')
   const first = Math.floor(random() * count)
   for (let i = 0; i < count; i++) {
-    const offset = from + ((first + i * 13) % count) * 10
-    if (meetsHeld(offset, held)) continue
+    const offset = from + ((first + i * step) % count) * 10
+    if (meetsHeld(offset, held) || meetsHeld(offset, spent)) continue
     const files = claim(offset, claims)
     if (!files) continue
-    const all = Object.values(ports({ SKYGGN_GRAFANA_OFFSET: String(offset) }))
-    let ok = true
-    for (const port of all) {
-      ok = await new Promise(done => {
-        const s = createServer().once('error', () => done(false)).listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => done(true)))
-      })
-      if (!ok) break
+    if (bindsFree(portsAt(offset))) {
+      given.set(`${claims}\n${offset}`, files)
+      return String(offset)
     }
-    if (ok) return String(offset)
     unclaim(files)
   }
-  throw new Error(`no free ports: every block the specs may take has a port in use, or one claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`)
+  throw new Error(`no ${what} ports: every block the specs may take has a port in use, or one claimed in ${claims} by spec processes that still run, as when the specs run twice at once on one machine`)
+}
+
+// An offset whose ports nobody in these specs listens on; the command only binds them for a moment,
+// and the tests of a file run one at a time. One block for each process (and each folder of claims),
+// claimed at the first call and the same after. `claims` is the folder of claims: the shared one
+// unless a spec hands one of its own; `random` picks where the walk begins.
+const quiet = new Map()
+export function quietOffset(claims = CLAIMS, random = Math.random) {
+  if (!quiet.has(claims)) quiet.set(claims, take('quiet', { claims, random }))
+  return quiet.get(claims)
+}
+
+// A free block of ports for a spec's own `up`: a block of its own, never one given before in this process.
+// `random` picks where the walk begins; `claims` is the folder of claims, as quietOffset's.
+export async function freeOffset(env = process.env, random = Math.random, claims = CLAIMS) {
+  return take('free', { claims, env, random })
+}
+
+// Hands a block freeOffset gave back to the other spec files, once a bind shows every port of it free;
+// this process never takes it again. It stays claimed until the process ends while a port is in use.
+export function giveBack(offset, claims = CLAIMS) {
+  const key = `${claims}\n${offset}`
+  const files = given.get(key)
+  if (!files || quiet.get(claims) === String(offset) || !bindsFree(portsAt(offset))) return false
+  for (const port of portsAt(offset)) spent.add(port)
+  unclaim(files)
+  given.delete(key)
+  return true
 }
 
 // What the three stores answer about what they keep, keyed by path, as Prometheus, Loki and Tempo
@@ -797,4 +869,31 @@ export function program(w, extra = {}) {
   fakeGcx(w.bin)
   userFile(w)
   return { ...w.env, SKYGGN_DOCTOR_WAIT_MS: String(WAIT), ...extra }
+}
+
+// --- doctor run in the spec's own process ---
+
+// A child's run that answered `stdout` and exited 0, as run (scripts/lib/child.mjs) gives it.
+export const ok = stdout => ({ code: 0, signal: null, stdout: `${stdout}\n`, stderr: '', timedOut: false })
+const MANIFEST = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'))
+// What status --json says of a stack: `whose` for each service, or null for down.
+export function statusOf({ whose = null, n = SERVICES.length, forward = null, claude = 'off', skyggn = 'off', last } = {}) {
+  return {
+    shape: 1, skyggn: MANIFEST.version,
+    services: SERVICES.map((s, i) => ({ service: s, shown: s, up: whose !== null && i < n, address: 'http://127.0.0.1:9090', whose: whose !== null && i < n ? whose : null, from: null })),
+    data: whose === 'docker' ? { docker: true, project: 'skyggn-grafana' } : { docker: false, folder: '/home/you/.local/share/skyggn/grafana', bytes: null },
+    keeps: { text: '7 days' }, identity: 'drop', machine: 'on', gpu: { on: false, poller: null }, forward,
+    settings: { file: '/home/you/.claude/settings.json', claude, skyggn, reports: 'off' },
+    last: last ?? (whose === null ? { claude: { unknown: 'Loki is down' }, skyggn: { unknown: 'Loki is down' } } : { claude: { none: true }, skyggn: { none: true } }),
+    unlisted: [],
+  }
+}
+// The io of a run in this process: Linux x86_64 outside WSL unless told, the real fs and run, and
+// status --json as `status` gives it.
+export function ioOf(w, extra = {}) {
+  const printed = []
+  return {
+    env: w.env, platform: 'linux', arch: 'x64', release: '6.8.0-made-up-generic', node: '22.23.4', cwd: w.root, root: w.root, home: w.home, uid: process.getuid(),
+    fs: realFs, run, readStatus: async () => ok(JSON.stringify(statusOf())), waits: { ...WAITS }, print: l => printed.push(l), printed, ...extra,
+  }
 }
