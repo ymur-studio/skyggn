@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { atEnd, cleanGcxEnv, run, stopOnSignals } from './child.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxUserFiles, gcxVariableRefusal, isSet, targetFile } from './grafana-cloud.mjs'
 import {
-  ALONE_KEPT, ALONE_SHOWN, DOWNLOAD, VERSIONS, ALLOY, CLONE_HOW, INSTALLED_ID, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
+  ALONE_KEPT, ALONE_SHOWN, INTEL_NODE, NATIVE_ON, TRANSLATED, asksTranslated, macNative, translatedSays, alloyOf, downloadOf, runsNatively, systemOf, versionsOf, CLONE_HOW, INSTALLED_ID, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
   listWords, managedRead, managedSaid, managedUnreadLine, managedSettingsFile, mb, nativeDataIn, nodeLine, nodeOld, onWindowsSide, othersCan, parseSettings, readSaved, shellPath, startWay, tokenCommand,
   storesOf, tokenFileOf, tokenFileRefusal, valueAt, wayNeedsVolumes,
 } from './grafana.mjs'
@@ -37,7 +37,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = join(ROOT, 'scripts', 'grafana.mjs')
 
 // The builds the mod's calls are run on before a release, and the first whose engine draws a backdrop.
-export const TESTED = ['2.1.318', '2.1.337', '2.1.341', '2.1.346']
+export const TESTED = ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']
 export const BACKDROP_FROM = '2.1.330'
 
 // The lines, in the order they print.
@@ -52,12 +52,12 @@ export const LINES = ['node', 'system', 'native', 'docker', 'claude', 'mod', 'op
 export const VALUES = {
   node: ['ok', 'old'],
   system: ['wsl', 'linux', 'macos', 'other', 'windows-side'],
-  native: ['ready', 'none', 'some', 'notar', 'elsewhere'],
+  native: ['ready', 'none', 'some', 'notar', 'elsewhere', 'intel-node'],
   docker: ['ok', 'both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'],
   claude: ['tested', 'between', 'older', 'newer', 'unknown', 'none-mac', 'none-desktop', 'none-wsl', 'none'],
   mod: ['loads', 'installed', 'both', 'absent', 'other', 'unreadable', 'configdir', 'leftover'],
   options: ['none', 'set', 'wrong'],
-  stack: ['native', 'docker', 'other', 'down', 'partial', 'strange', 'slow', 'failed', 'unwanted'],
+  stack: ['native', 'docker', 'other', 'down', 'partial', 'unknown', 'strange', 'slow', 'failed', 'unwanted'],
   export: ['on', 'part', 'elsewhere', 'off-up', 'off-down', 'unknown', 'managed'],
   records: ['seen', 'none', 'down', 'unknown', 'remote'],
   remote: ['none', 'set', 'nothing', 'refused', 'silent', 'idle', 'down', 'unknown'],
@@ -76,7 +76,7 @@ export const FIXES = {
   claude: ['none-wsl', 'none'],
   mod: ['absent', 'other', 'unreadable', 'configdir', 'leftover'],
   options: ['wrong'],
-  stack: ['partial', 'slow', 'failed'],
+  stack: ['partial', 'unknown', 'slow', 'failed'],
   export: ['managed'],
   records: [],
   remote: ['refused', 'silent', 'idle'],
@@ -99,6 +99,8 @@ const START = 'node scripts/grafana.mjs start'
 const SETUP = 'node scripts/grafana.mjs setup'
 // Run from a copy installed by name, which setup and start refuse: a command is for a clone.
 const inClone = (f, command) => (f.mod?.inside ? `${command} in a clone: ${CLONE_HOW}` : command)
+// start or setup, from an Intel Node on Apple silicon: with the arm64 Node, which runs the stack there
+const withArm = (f, command) => (f.translated ? `${command} with the arm64 Node` : command)
 const PUSH_ONLY = 'needed only to push the dashboards to Grafana Cloud, docs/grafana.md'
 const NOGCX = '–'
 // npm link's own condition, said once on each bin line that names it
@@ -357,8 +359,9 @@ export function gather(io) {
       exportToThis = [s.claude, s.skyggn].some(x => x.startsWith('on, to ') && !x.endsWith('(not this stack)'))
     } catch {}
   }
-  const nativeHere = io.platform === 'linux' && io.arch === 'x64'
-  const have = VERSIONS.filter(v => isFile(fs, join(paths.cache, v.id, v.bin))).length
+  const nativeHere = runsNatively(io)
+  const have = versionsOf(systemOf(io)).filter(v => isFile(fs, join(paths.cache, v.id, v.bin))).length
+  const alloy = alloyOf(systemOf(io))
   const fwd = saved.data.forward
   const tokenFile = fwd?.tokenFile ?? tokenFileOf(paths)
   const st = statOf(fs, tokenFile)
@@ -385,7 +388,9 @@ export function gather(io) {
   const nativeData = nativeDataIn(paths.data, d => fs.readdirSync(d))
   const project = composeProjectOf(env, (() => { try { return fs.readFileSync(join(io.root, 'grafana', 'docker-compose.yml'), 'utf8') } catch { return '' } })())
   const volumes = Promise.all([docker, ours]).then(([verdict, n]) => (
-    wayNeedsVolumes({ ours: n, saved: saved.data.way, nativeHere, verdict, nativeData }) ? volumesFacts(io, project) : undefined))
+    wayNeedsVolumes({ ours: n, saved: saved.data.way, nativeHere, verdict, nativeData, platform: io.platform }) ? volumesFacts(io, project) : undefined))
+  // an Intel Node on a Mac with Apple silicon, asked on darwin-x64 alone
+  const translated = asksTranslated(io) ? io.run(TRANSLATED[0], TRANSLATED[1], { env: io.env, ms: io.waits.claude }).then(r => ended(r) && translatedSays(r.stdout)) : Promise.resolve(false)
   // Claude Code's managed settings (the file and the managed-settings.d folder beside it), read for
   // the names of the OTEL_ keys they set and whether they turn its telemetry off, and nothing else
   const managedFile = io.managedFile !== undefined ? io.managedFile : managedSettingsFile(io.platform, env)
@@ -393,11 +398,12 @@ export function gather(io) {
   return {
     version, root: io.root, rootReal: realOf(fs, io.root), home, node: io.node, platform: io.platform, arch: io.arch,
     wsl: wslOf(io),
-    native: { here: nativeHere, cache: paths.cache, have, alloy: isFile(fs, join(paths.cache, ALLOY.id, ALLOY.bin)), tar: Boolean(onPath(fs, env, 'tar')), data: nativeData, dataDir: paths.data },
+    native: { here: nativeHere, cache: paths.cache, have, alloy: Boolean(alloy) && isFile(fs, join(paths.cache, alloy.id, alloy.bin)), tar: Boolean(onPath(fs, env, 'tar')), data: nativeData, dataDir: paths.data },
     docker,
     project,
     ours,
     volumes,
+    translated,
     claude: claudePath
       ? io.run(claudePath, ['--version'], { env, ms: io.waits.claude }).then(answer => ({ path: claudePath, answer, ms: io.waits.claude }))
       : Promise.resolve({ path: null, desktop: desktopFolders(io.platform, home).some(d => Boolean(statOf(fs, d)?.isDirectory())) }),
@@ -423,7 +429,7 @@ export function gather(io) {
 }
 
 // The facts each line waits for, beyond those known at once.
-const NEEDS = { native: ['docker', 'ours', 'volumes'], docker: ['docker', 'ours', 'volumes'], claude: ['claude'], stack: ['status'], export: ['status'], records: ['status'], remote: ['status'], gcx: ['gcx', 'gcxConfig'], 'gcx config': ['gcx', 'gcxConfig'], 'gcx env': ['gcx'], cloud: ['gcx'] }
+const NEEDS = { system: ['translated'], native: ['docker', 'ours', 'volumes', 'translated'], docker: ['docker', 'ours', 'volumes'], claude: ['claude'], stack: ['status', 'translated'], export: ['status', 'translated'], records: ['status'], remote: ['status'], gcx: ['gcx', 'gcxConfig'], 'gcx config': ['gcx', 'gcxConfig'], 'gcx env': ['gcx'], cloud: ['gcx'] }
 
 // An address's host, which a failing program may name alone ("lookup <host>: no such host"); none
 // for this machine's.
@@ -472,7 +478,7 @@ const archName = a => (a === 'x64' ? 'x86_64' : a)
 const up = s => s.json?.services?.filter(x => x.up) ?? []
 // The way a bare start would take, from the facts (startWay).
 const startOf = f => startWay({
-  ours: f.ours ?? 0, saved: f.way, nativeHere: f.native.here, verdict: f.docker, nativeData: f.native.data, volumes: f.volumes,
+  ours: f.ours ?? 0, saved: f.way, nativeHere: f.native.here, verdict: f.docker, nativeData: f.native.data, volumes: f.volumes, platform: f.platform,
 })
 const allUp = s => Boolean(s.json) && up(s).length === s.json.services.length
 // The stores off, Alloy alone: as the config file keeps it, for the lines before status's answer,
@@ -508,7 +514,7 @@ function exportOf(s, f) {
   const on = inClone(f, 'node scripts/grafana.mjs on')
   // skyggn's half off while the copy installed by name loads, which reads its own options alone
   const own = k === 'off' && !f.mod?.inside && installedLoads(f.mod) ? '; skyggn\'s own records need this folder loaded, as the mod line says' : ''
-  if (c === 'off' && k === 'off') return allUp(s) ? { kind: 'off-up', text: `off: ${on}${own}` } : { kind: 'off-down', text: `off: ${inClone(f, START)} turns it on with ${stack}${own}` }
+  if (c === 'off' && k === 'off') return allUp(s) ? { kind: 'off-up', text: `off: ${on}${own}` } : { kind: 'off-down', text: `off: ${inClone(f, withArm(f, START))} turns it on with ${stack}${own}` }
   const say = (who, x) => `${who} ${x === 'this' ? `to ${here}` : x === 'other' ? 'to another address' : 'off'}`
   const kind = c === 'other' || k === 'other' ? 'elsewhere' : 'part'
   return { kind, text: `${say('Claude Code\'s', c)}, ${say('skyggn\'s', k)}${kind === 'part' ? `: ${on}` : ''}${own}` }
@@ -532,27 +538,32 @@ const JUDGE = {
       const text = `Windows, in the Linux side (WSL): ${here}`
       return onWindowsSide(f.rootReal) ? { kind: 'windows-side', text: `${text}; ${WINDOWS_SIDE}` } : { kind: 'wsl', text }
     }
+    // an Intel Node on Apple silicon says x64: the Mac is named as it is
+    if (f.platform === 'darwin' && f.translated) return { kind: 'macos', text: 'macOS on Apple silicon (this Node is the Intel build)' }
     return { kind: f.platform === 'darwin' ? 'macos' : f.platform === 'linux' ? 'linux' : 'other', text: here }
   },
 
   native(f) {
     const n = f.native
-    const system = `${systemName(f)}${f.platform === 'linux' ? ` ${archName(f.arch)}` : ''}`
+    const system = f.platform === 'darwin' ? 'an Intel Mac' : `${systemName(f)}${f.platform === 'linux' ? ` ${archName(f.arch)}` : ''}`
+    // an Intel Node on Apple silicon runs as on an Intel Mac, and the arm64 one runs the stack natively
+    if (!n.here && f.translated) return { kind: 'intel-node', text: INTEL_NODE }
     // alone, one program, which unpacks without tar
     if (aloneSaved(f)) {
-      if (!n.here) return { kind: 'elsewhere', text: `not on ${system}: --stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker` }
+      if (!n.here) return { kind: 'elsewhere', text: `not on ${system}: --stores off runs natively on ${NATIVE_ON} alone; start --stores on runs the stack under Docker` }
       if (n.alloy) return { kind: 'ready', text: `alloy can run here without Docker: it is in ${tilde(n.cache, f.home)}` }
-      return { kind: 'none', text: `alloy is not in ${tilde(n.cache, f.home)}: the next start downloads it, about ${mb(DOWNLOAD.alloy)} MB` }
+      return { kind: 'none', text: `alloy is not in ${tilde(n.cache, f.home)}: the next start downloads it, about ${mb(downloadOf(systemOf(f)).alloy)} MB` }
     }
     if (!n.here) return { kind: 'elsewhere', text: `not on ${system}: the stack runs under Docker` }
-    const total = VERSIONS.length
+    const total = versionsOf(systemOf(f)).length
     if (n.have === total) return { kind: 'ready', text: `the stack can run here without Docker: its ${total} programs${n.alloy ? ' and Alloy' : ''} are in ${tilde(n.cache, f.home)}` }
     if (!n.tar) {
       // to fix when start would take the native way for a stack that is wanted, and fail at the unpacking
       const fix = f.wanted && startOf(f).way === 'native'
       return { kind: 'notar', fix, text: 'no tar on the PATH: the native start unpacks with it' }
     }
-    const rest = `about ${mb(DOWNLOAD.native)} MB, and Alloy ${mb(DOWNLOAD.alloy)} MB more to forward`
+    const download = downloadOf(systemOf(f))
+    const rest = `about ${mb(download.native)} MB, and Alloy ${mb(download.alloy)} MB more to forward`
     if (n.have === 0) return { kind: 'none', text: `none of its programs yet: the first native start downloads ${rest}` }
     return { kind: 'some', text: `${n.have} of ${total} of its programs are in ${tilde(n.cache, f.home)}: the next native start downloads the rest` }
   },
@@ -578,13 +589,19 @@ const JUDGE = {
     // no native data, a docker command here that does not answer; with nothing of the stack set up
     // (no way remembered, no native data, no config file, the export off), that last is a note
     const start = startOf(f)
+    // on a Mac where the native stack runs, beside the Docker way remembered: the native stack, which needs none
+    const mac = macNative({ platform: f.platform, nativeHere: f.native.here })
     if (start.stop === 'docker') {
-      const then = start.by === 'saved' ? '; the stack last ran under it' : ', or start --native to run the stack natively'
+      const then = start.by === 'saved' ? `; the stack last ran under it${mac ? '; start --native runs the native stack, with its own data' : ''}` : ', or start --native to run the stack natively'
       if (start.by === 'docker down' && !f.wanted) return { kind: v.kind, fix: false, text: `${words[0]}: ${words[1]}${then} (optional: nothing of the stack is set up)` }
       return { kind: v.kind, fix: true, text: `${words[0]}: ${words[1]}${then}` }
     }
+    // a Mac's native start while a docker command does not answer: where a stack kept in Docker still is
+    if (start.by === 'docker down') return { kind: v.kind, fix: false, text: `${words[0]}: the native stack needs none; start --docker runs a stack kept in Docker, once it answers` }
     // and where the native stack cannot run, for a stack that is wanted
     if (start.way !== 'docker') return { kind: v.kind, fix: false, text: `${words[0]}: the native stack needs none` }
+    // an Intel Node on Apple silicon: the arm64 Node runs the stack with no Docker
+    if (f.platform === 'darwin' && f.translated) return { kind: v.kind, fix: false, text: `${words[0]}: the arm64 Node needs none, as it runs the stack natively; for the stack under Docker, ${dockerFix(v.kind, f)}` }
     return { kind: v.kind, fix: f.wanted, text: `${words[0]}: ${words[1]}` }
   },
 
@@ -679,16 +696,20 @@ const JUDGE = {
     if (s.failed) return { kind: 'failed', text: `status failed: ${s.failed}` }
     const svc = s.json.services
     const ups = up(s)
+    // a pid on file that cannot be told to be the stack's: start, stop, down and reset stop on it,
+    // alone too; named as status names it
+    const unknown = svc.filter(x => x.whose === 'unknown').map(x => (aloneNow(s) ? 'alloy' : x.shown ?? x.service))
+    if (unknown.length) return { kind: 'unknown', text: `cannot tell whose ${unknown.length > 1 ? `${unknown.slice(0, -1).join(', ')} and ${unknown.at(-1)} are` : `${unknown[0]} is`}: node scripts/grafana.mjs status says why` }
     // alone, its one row; down after a reboot is no more to fix than a stack that is down
     if (aloneNow(s)) {
-      if (!ups.length) return { kind: 'down', text: `${ALONE_SHOWN}, down: what Claude Code sends now is lost; ${inClone(f, START)}` }
+      if (!ups.length) return { kind: 'down', text: `${ALONE_SHOWN}, down: what Claude Code sends now is lost; ${inClone(f, withArm(f, START))}` }
       if (ups[0].whose === 'other') return { kind: 'other', text: `${ALONE_SHOWN}: its port answers, not started by this command: node scripts/grafana.mjs status says which` }
       return { kind: 'native', text: `${ALONE_SHOWN}, up natively; ${ALONE_KEPT}` }
     }
-    if (!ups.length) return f.wanted ? { kind: 'down', text: `down: ${inClone(f, START)}` } : { kind: 'unwanted', text: `not set up (optional): ${f.mod?.inside ? CLONE_HOW : SETUP}` }
+    if (!ups.length) return f.wanted ? { kind: 'down', text: `down: ${inClone(f, withArm(f, START))}` } : { kind: 'unwanted', text: `not set up (optional): ${f.mod?.inside ? CLONE_HOW : withArm(f, SETUP)}` }
     if (ups.length < svc.length) {
       return f.wanted
-        ? { kind: 'partial', text: `${ups.length} of ${svc.length} up: ${inClone(f, START)}` }
+        ? { kind: 'partial', text: `${ups.length} of ${svc.length} up: ${inClone(f, withArm(f, START))}` }
         : { kind: 'strange', text: `${ups.length} of ${svc.length} of its ports answer, not started by this command: node scripts/grafana.mjs status says which` }
     }
     if (svc.every(x => x.whose === 'docker')) return { kind: 'docker', text: `up under Docker (compose project ${s.json.data?.project})` }

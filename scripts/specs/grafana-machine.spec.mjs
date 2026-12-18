@@ -4,7 +4,7 @@
 // and --gpu as start and up take them, against a stub docker and a served stack (grafana-fakes.mjs).
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -12,12 +12,14 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
-  FORWARD_BASE, MACHINE_CONF, SERVICES, forwardText, alloyEnv, commands, confFiles, confSums, config, gpuOf, joinExtra, machineExtra, machineOf, readContract, readSaved,
-  remoteBranch, render, savedWith, switchFlag, templateVars,
+  FORWARD_BASE, HANDED_ONLY, MACHINE_CONF, MACHINE_MAC_CONF, SERVICES, forwardText, alloyEnv, alloyPort, carried, collectorExtra, commands, confFiles, confSums, config, gpuOf,
+  handedFiles, handedOf, identityOf, joinExtra, machineExtra, machineOf, nativeSumsOf, readContract, readSaved, readerOf, remoteBranch, render, savedWith, switchFlag, templateVars,
 } from '../lib/grafana.mjs'
+import { expected } from '../lib/grafana-model.mjs'
+import { composeYaml } from '../lib/compose-yaml.mjs'
 import { GPU_ARGS, GPU_FIELDS, MACHINE_SERVICE, gpuBody, gpuTrouble, parseGpus } from '../lib/grafana-gpu.mjs'
 import { CLI, callerEnv, endAll as killAll, quietOffset } from './fakes.mjs'
-import { NO_CONFIG, cliAsync, lines, pidOf, procText, running, servedStack, startCase } from './grafana-fakes.mjs'
+import { NO_CONFIG, asMac, cliAsync, lines, pidOf, procText, running, servedStack, startCase } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never runs on the default ports, which are a person's own stack's.
@@ -80,25 +82,55 @@ test('the plain collector reads the machine\'s figures from a second config, han
 test('the plain collector\'s second config: memory, swap, load and CPU use every 30 s, nothing per process, no host name, through the door\'s identity step', () => {
   const text = read(`grafana/conf/${MACHINE_CONF}`)
   const c = code(text)
-  assert.match(c, /^receivers:\n {2}hostmetrics:\n {4}collection_interval: 30s\n {4}scrapers:\n/m)
+  assert.match(c, /^receivers:\n {2}host_metrics:\n {4}collection_interval: 30s\n {4}scrapers:\n/m)
   const scrapers = [...c.slice(c.indexOf('scrapers:'), c.indexOf('\nprocessors:')).matchAll(/^ {6}([a-z]+):/gm)].map(m => m[1])
   assert.deepEqual(scrapers, ['memory', 'paging', 'load', 'cpu'])
-  // memory in all and available, not hostmetrics's own used (it leaves out what can be reclaimed)
+  // memory in all and available, not the receiver's own used (it leaves out what can be reclaimed)
   assert.match(c, /system\.memory\.limit: \{enabled: true\}/)
   assert.match(c, /system\.linux\.memory\.available: \{enabled: true\}/)
   assert.match(c, /system\.memory\.usage: \{enabled: false\}/)
   // nothing per process, nothing that names the machine
   assert.doesNotMatch(c, /\bprocess(es)?\b|resourcedetection|host\.name|host\.id|root_path|filesystem|network/)
-  assert.match(c, /- \{key: service\.name, value: machine, action: upsert\}/)
+  // named machine in the transform's resource context, before anything reads the metrics
+  assert.match(c, /^ {2}transform\/machine:\n {4}error_mode: propagate\n {4}metric_statements:\n {6}- context: resource\n {8}statements:\n {10}- set\(attributes\["service\.name"\], "machine"\)\n {6}- context: metric\n/m)
   assert.match(c, /aggregate_on_attributes\("sum", \["state"\]\) where metric\.name == "system\.cpu\.time"/)
   // its own pipeline, through the door's identity step, to Prometheus alone
-  assert.match(c, /metrics\/machine:\n {6}receivers: \[hostmetrics\]\n {6}processors: \[resource\/machine, transform\/machine, transform\/identity\]\n {6}exporters: \[otlp_http\/prometheus\]/)
+  assert.match(c, /metrics\/machine:\n {6}receivers: \[host_metrics\]\n {6}processors: \[transform\/machine, transform\/identity\]\n {6}exporters: \[otlp_http\/prometheus\]/)
   // what it names from the first config is there
   const base = read('grafana/conf/otelcol.yaml')
   assert.match(base, /^ {2}transform\/identity:/m)
   assert.match(base, /^ {2}otlp_http\/prometheus:/m)
   // it names no variable, so it renders as it is
   assert.doesNotMatch(text, /\$\{/)
+})
+
+// What OpenTelemetry's standard build lost at 0.167.0 (the resource, attributes and span processors; the Jaeger and
+// Zipkin parts), and a name it keeps only as an alias of another, by kind.
+const LOST = ['resource', 'attributes', 'span', 'jaeger', 'zipkin', 'hostmetrics']
+
+test('the plain collector\'s configs use nothing the standard build lost, and the door\'s identity step is the last of every pipeline', () => {
+  const cfg = config({ SKYGGN_GRAFANA_DATA: '/d', SKYGGN_GRAFANA_OFFSET: '10000' }, '/home/x')
+  const bins = Object.fromEntries(SERVICES.map(s => [s, `/c/${s}`]))
+  // every file the collector is handed, with the machine's figures on
+  const handed = commands(cfg, bins, '/d/conf').otelcol.args.map(a => a.replace(/^--config=file:\/d\/conf\//, ''))
+  assert.ok(handed.includes(MACHINE_CONF) && handed.includes('otelcol.yaml'), handed.join(' '))
+  for (const rel of handed) {
+    const doc = composeYaml(read(`grafana/conf/${rel}`))
+    const pipelines = Object.entries(doc.service?.pipelines ?? {})
+    const named = [
+      ...['receivers', 'processors', 'exporters', 'connectors', 'extensions'].flatMap(k => Object.keys(doc[k] ?? {})),
+      ...pipelines.flatMap(([, p]) => [...(p.receivers ?? []), ...(p.processors ?? []), ...(p.exporters ?? [])]),
+    ]
+    assert.ok(named.length, rel)
+    for (const name of named) assert.ok(!LOST.includes(name.split('/')[0]), `${rel}: ${name}`)
+    for (const [name, p] of pipelines) {
+      // the identity step is in it, and nothing after it but what holds identity back too
+      const steps = p.processors ?? []
+      const at = steps.indexOf('transform/identity')
+      assert.ok(at >= 0, `${rel}: ${name} has no identity step`)
+      assert.deepEqual(steps.slice(at).filter(x => !x.endsWith('/identity')), [], `${rel}: ${name}`)
+    }
+  }
 })
 
 test('under Docker the collector reads the same second config, mounted read-only alone, and nothing else is mounted for it', () => {
@@ -133,13 +165,148 @@ test('Alloy reads the machine with its unix exporter, every 30 s unless SKYGGN_G
     assert.match(c, /target_label = "job"\s*replacement\s*= "machine"/, name)
     assert.match(c, /target_label = "instance"\s*replacement\s*= "machine"/, name)
     assert.match(c, /prometheus\.scrape "machine" \{\s*targets\s*= discovery\.relabel\.machine\.output\s*scrape_interval = "30s"/, name)
-    assert.match(c, /regex\s*= "node_memory_\(MemTotal\|MemAvailable\|SwapTotal\|SwapFree\)_bytes\|node_load\(1\|5\|15\)\|node_cpu_seconds_total"\s*action\s*= "keep"/, name)
+    assert.match(c, /regex\s*= "node_memory_\(MemTotal\|MemAvailable\|SwapTotal\|SwapFree\|total\|free\|inactive\|swap_total\|swap_used\)_bytes\|node_load\(1\|5\|15\)\|node_cpu_seconds_total"\s*action\s*= "keep"/, name)
     // into the door's identity step, like every other record
     assert.match(c, /otelcol\.processor\.transform "machine" \{[\s\S]*?metrics = \[otelcol\.processor\.transform\.identity\.input\]/, name)
     assert.doesNotMatch(c, /"process(es)?"|textfile|filesystem|netdev/, name)
     // the scrape's own words for the host (server, net.host, the instance) are not kept: service.name alone
     assert.match(c, /otelcol\.processor\.transform "machine" \{[\s\S]*?context\s*= "resource"\s*statements = \["keep_keys\(attributes, \[\\"service\.name\\"\]\)"\]/, name)
   }
+})
+
+// The memory names Alloy's unix exporter gives on each system: on Linux node_memory_<key>_bytes of each
+// key of /proc/meminfo (a bracket read as an underscore), on a Mac those of the try's exporter page
+// (alloy-exporter.txt).
+const MEMINFO = ['MemTotal', 'MemFree', 'MemAvailable', 'Buffers', 'Cached', 'SwapCached', 'Active', 'Inactive', 'Active(anon)', 'Inactive(anon)', 'Active(file)', 'Inactive(file)',
+  'Unevictable', 'Mlocked', 'SwapTotal', 'SwapFree', 'Dirty', 'Writeback', 'AnonPages', 'Mapped', 'Shmem', 'KReclaimable', 'Slab', 'SReclaimable', 'SUnreclaim', 'KernelStack',
+  'PageTables', 'SecPageTables', 'NFS_Unstable', 'Bounce', 'WritebackTmp', 'CommitLimit', 'Committed_AS', 'VmallocTotal', 'VmallocUsed', 'VmallocChunk', 'Percpu',
+  'HardwareCorrupted', 'AnonHugePages', 'ShmemHugePages', 'ShmemPmdMapped', 'FileHugePages', 'FilePmdMapped', 'Balloon', 'Hugetlb', 'DirectMap4k', 'DirectMap2M', 'DirectMap1G']
+const LINUX_MEMORY = MEMINFO.map(k => `node_memory_${k.replace('(', '_').replace(')', '')}_bytes`)
+const MAC_MEMORY = ['node_memory_active_bytes', 'node_memory_compressed_bytes', 'node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_internal_bytes',
+  'node_memory_purgeable_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes', 'node_memory_swapped_in_bytes_total', 'node_memory_swapped_out_bytes_total',
+  'node_memory_total_bytes', 'node_memory_wired_bytes']
+
+test('Alloy\'s keep rule is one for both systems: on Linux it keeps the four memory names it kept, on a Mac the five the overview reads, and nothing else of either', () => {
+  for (const name of ['local.alloy', FORWARD_BASE]) {
+    const c = code(read(`grafana/alloy/${name}`))
+    const regex = /prometheus\.relabel "machine" \{[\s\S]*?regex\s*= "([^"]+)"\s*action\s*= "keep"/.exec(c)[1]
+    // Prometheus's relabel regexes are anchored at both ends
+    const keeps = n => new RegExp(`^(?:${regex})$`).test(n)
+    assert.deepEqual(LINUX_MEMORY.filter(keeps), ['node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes', 'node_memory_SwapTotal_bytes', 'node_memory_SwapFree_bytes'], name)
+    assert.deepEqual(MAC_MEMORY.filter(keeps), ['node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes', 'node_memory_total_bytes'], name)
+    assert.deepEqual(['node_load1', 'node_load5', 'node_load15', 'node_load10', 'node_cpu_seconds_total', 'node_cpu_guest_seconds_total', 'up', 'scrape_duration_seconds'].filter(keeps), ['node_load1', 'node_load5', 'node_load15', 'node_cpu_seconds_total'], name)
+    // its comment says what each system reads
+    assert.match(read(`grafana/alloy/${name}`), /reads \/proc on Linux and the system's own counters on macOS/, name)
+  }
+})
+
+test('on macOS alone the plain collector is handed a third config after the second while the figures are on: the memory\'s use by state on, swap off, and nothing else', () => {
+  const cfg = config({ SKYGGN_GRAFANA_DATA: '/d', SKYGGN_GRAFANA_OFFSET: '10000' }, '/home/x')
+  const bins = Object.fromEntries(SERVICES.map(s => [s, `/c/${s}`]))
+  const args = (c, platform) => commands(c, bins, '/d/conf', platform).otelcol.args
+  assert.deepEqual(args(cfg, 'darwin'), ['--config=file:/d/conf/otelcol.yaml', `--config=file:/d/conf/${MACHINE_CONF}`, `--config=file:/d/conf/${MACHINE_MAC_CONF}`])
+  assert.deepEqual(args(cfg, 'linux'), ['--config=file:/d/conf/otelcol.yaml', `--config=file:/d/conf/${MACHINE_CONF}`])
+  assert.deepEqual(args({ ...cfg, machine: 'off' }, 'darwin'), ['--config=file:/d/conf/otelcol.yaml'])
+  // the command's own system unless told
+  assert.deepEqual(commands(cfg, bins, '/d/conf').otelcol.args, args(cfg, process.platform))
+  // Alloy is handed no config of grafana/conf on either system
+  const alloy = { ...cfg, collector: 'alloy' }
+  alloy.ports.alloyHttp = alloyPort({}, alloy.ports)
+  assert.deepEqual(args(alloy, 'darwin'), args(alloy, 'linux'))
+  assert.ok(!args(alloy, 'darwin').some(a => a.includes(MACHINE_MAC_CONF)))
+  // every other service is started alike on both systems
+  for (const s of SERVICES.filter(x => x !== 'otelcol')) assert.deepEqual(commands(cfg, bins, '/d/conf', 'darwin')[s], commands(cfg, bins, '/d/conf', 'linux')[s], s)
+  assert.deepEqual(HANDED_ONLY, [MACHINE_MAC_CONF])
+  assert.deepEqual(handedOf(commands(cfg, bins, '/d/conf', 'darwin')), [MACHINE_MAC_CONF])
+  assert.deepEqual(handedOf(commands(cfg, bins, '/d/conf', 'linux')), [])
+  assert.deepEqual(handedOf(commands({ ...cfg, machine: 'off' }, bins, '/d/conf', 'darwin')), [])
+  assert.equal(readerOf(MACHINE_MAC_CONF), 'otelcol')
+  // what it holds: the one metric on, merged into the second config's memory scraper, swap off in its
+  // paging scraper (a Mac's reads 0 whatever its swap holds), and nothing else
+  const text = read(`grafana/conf/${MACHINE_MAC_CONF}`)
+  assert.deepEqual(composeYaml(text), { receivers: { host_metrics: { scrapers: { memory: { metrics: { 'system.memory.usage': { enabled: 'true' } } }, paging: { metrics: { 'system.paging.usage': { enabled: 'false' } } } } } } })
+  assert.doesNotMatch(text, /\$\{/)
+  // the second config turns it off, so Linux's collector never sends it
+  assert.match(code(read(`grafana/conf/${MACHINE_CONF}`)), /system\.memory\.usage: \{enabled: false\}/)
+  // the words a person may read in it
+  assert.match(text, /Available is free plus inactive; used is the rest \(active, wired and\n# compressed\), which is not \w+ Monitor's Memory Used\./)
+})
+
+// Every kind of config a stack is started with, natively and under Docker.
+const KINDS = {
+  plain: {},
+  'machine off': { machine: 'off' },
+  'identity keep': { identity: 'keep' },
+  'machine off, identity keep': { machine: 'off', identity: 'keep' },
+  'gpu on': { gpu: 'on' },
+  'Grafana Admin': { anonymousRole: 'Admin' },
+  'Alloy': { collector: 'alloy' },
+  'Alloy, machine off': { collector: 'alloy', machine: 'off' },
+  'Alloy, identity keep': { collector: 'alloy', identity: 'keep' },
+  'Alloy forwarding machine': { collector: 'alloy', forward: { url: 'https://otlp.example.test/otlp', user: '123456', tokenFile: '/cfg/remote.token', share: ['usage', 'sessions', 'machine'], label: 'desk' } },
+  'Alloy forwarding, machine off': { collector: 'alloy', machine: 'off', forward: { url: 'https://otlp.example.test/otlp', user: '123456', tokenFile: '/cfg/remote.token', share: ['usage', 'sessions', 'machine'] } },
+  'Alloy alone': { collector: 'alloy', stores: 'off', forward: { url: 'https://otlp.example.test/otlp', user: '123456', tokenFile: '/cfg/remote.token', share: ['machine'] } },
+}
+const kindCfg = over => {
+  const env = { SKYGGN_GRAFANA_DATA: '/d', SKYGGN_GRAFANA_OFFSET: '20000', SKYGGN_GRAFANA_CONFIG: '/cfg/grafana.json' }
+  const cfg = Object.assign(config(env, '/home/x'), over)
+  cfg.ports.alloyHttp = alloyPort(env, cfg.ports)
+  return cfg
+}
+
+test('the Mac\'s config counts in a sum only where it is handed: every Linux and Docker sum is the same with and without it on disk, and only the Mac\'s collector sum moves with it and with the figures', () => {
+  const BINS = Object.fromEntries(SERVICES.map(s => [s, `/c/${s}`]))
+  const compose = read('grafana/docker-compose.yml').trim()
+  const composeAlloy = read('grafana/docker-compose.alloy.yml').trim()
+  // the configs as they are on disk, and a copy of the folder without the Mac's file
+  const bare = mkdtempSync(join(tmpdir(), 'skyggn-mac-conf-'))
+  let disk
+  try {
+    cpSync(join(ROOT, 'grafana', 'conf'), bare, { recursive: true })
+    rmSync(join(bare, MACHINE_MAC_CONF))
+    disk = { with: confFiles(join(ROOT, 'grafana', 'conf')), without: confFiles(bare) }
+  } finally {
+    rmSync(bare, { recursive: true, force: true })
+  }
+  assert.ok(disk.with.some(([rel]) => rel === MACHINE_MAC_CONF) && !disk.without.some(([rel]) => rel === MACHINE_MAC_CONF))
+  assert.equal(disk.with.length, disk.without.length + 1)
+  // as nativeSums and dockerSums in scripts/grafana.mjs work them out
+  const native = (files, cfg, platform) => nativeSumsOf(files.map(([rel, text]) => [rel, render(text, templateVars(cfg, '/r'))]), commands(cfg, BINS, '/d/conf', platform),
+    { otelcol: joinExtra(collectorExtra(cfg, ROOT), machineExtra(cfg)) })
+  const docker = (files, cfg) => confSums(files, {
+    '*': compose, grafana: cfg.anonymousRole,
+    otelcol: `${cfg.collector === 'alloy' ? `${composeAlloy}\0${collectorExtra(cfg, ROOT, 'docker')}\0` : ''}identity=${identityOf(cfg)}${machineOf(cfg) === 'off' ? '\0machine=off' : ''}`,
+  })
+  const moved = (a, b) => SERVICES.filter(s => a[s] !== b[s])
+  for (const [kind, over] of Object.entries(KINDS)) {
+    const cfg = kindCfg(over)
+    assert.deepEqual(native(disk.with, cfg, 'linux'), native(disk.without, cfg, 'linux'), `Linux, ${kind}`)
+    if (cfg.stores !== 'off') assert.deepEqual(docker(disk.with, cfg), docker(disk.without, cfg), `Docker, ${kind}`)
+    // on a Mac it counts only with the plain collector and the figures on, and for the collector alone
+    const mac = moved(native(disk.with, cfg, 'darwin'), native(disk.without, cfg, 'darwin'))
+    assert.deepEqual(mac, cfg.collector !== 'alloy' && machineOf(cfg) === 'on' ? ['otelcol'] : [], `macOS, ${kind}`)
+    // and the Mac differs from Linux in the collector's sum alone, and only where it is handed
+    assert.deepEqual(moved(native(disk.with, cfg, 'darwin'), native(disk.with, cfg, 'linux')), mac, `macOS against Linux, ${kind}`)
+  }
+  // on a Mac: the figures on and off move the collector's alone, and so does an edit to the file, only while on
+  const on = kindCfg({})
+  const off = kindCfg({ machine: 'off' })
+  assert.deepEqual(moved(native(disk.with, on, 'darwin'), native(disk.with, off, 'darwin')), ['otelcol'])
+  const edited = disk.with.map(([rel, text]) => [rel, rel === MACHINE_MAC_CONF ? `${text}# changed\n` : text])
+  assert.deepEqual(moved(native(disk.with, on, 'darwin'), native(edited, on, 'darwin')), ['otelcol'])
+  assert.deepEqual(moved(native(disk.with, off, 'darwin'), native(edited, off, 'darwin')), [])
+  assert.deepEqual(moved(native(disk.with, on, 'linux'), native(edited, on, 'linux')), [])
+  assert.deepEqual(moved(docker(disk.with, on), docker(edited, on)), [])
+  // a file no service owns still counts for all five (readerOf's null), so readerOf must know this one
+  assert.deepEqual(moved(confSums(disk.with), confSums([...disk.with, ['new.yaml', 'x']])), SERVICES)
+  assert.deepEqual(moved(confSums(disk.with, {}, [MACHINE_MAC_CONF]), confSums(edited, {}, [MACHINE_MAC_CONF])), ['otelcol'])
+  // up writes it into the data folder only where it is handed
+  const rels = (cfg, platform) => handedFiles(disk.with, handedOf(commands(cfg, BINS, '/d/conf', platform))).map(([rel]) => rel)
+  assert.deepEqual(rels(on, 'linux'), disk.without.map(([rel]) => rel))
+  assert.deepEqual(rels(on, 'darwin'), disk.with.map(([rel]) => rel))
+  assert.deepEqual(rels(off, 'darwin'), disk.without.map(([rel]) => rel))
+  const up = read('scripts/grafana.mjs')
+  assert.match(up, /for \(const \[rel, text\] of alone \? \[\] : handedFiles\(renderAll\(ROOT, templateVars\(cfg, ROOT\)\), handedOf\(commands\(cfg, bins\(cfg\), conf\)\)\)\) \{/)
 })
 
 // --- the contract ---
@@ -165,9 +332,16 @@ test('the contract lists every figure of the machine and the card as class machi
   const plain = ['system.memory.limit', 'system.linux.memory.available', 'system.paging.usage', 'system.cpu.load_average.1m', 'system.cpu.load_average.5m',
     'system.cpu.load_average.15m', 'system.cpu.time', 'system.cpu.logical.count']
   const alloy = ['node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes', 'node_memory_SwapTotal_bytes', 'node_memory_SwapFree_bytes', 'node_load1', 'node_load5', 'node_load15', 'node_cpu_seconds_total']
+  // and a Mac's: the plain collector's memory by state, Alloy's names there
+  const mac = ['system.memory.usage', 'node_memory_total_bytes', 'node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes']
+  assert.deepEqual(recs.filter(r => r.system === 'macos').map(r => r.name), mac)
+  assert.deepEqual(recs.filter(r => r.system === 'linux').map(r => r.name), ['system.linux.memory.available', 'system.paging.usage', 'node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes', 'node_memory_SwapTotal_bytes', 'node_memory_SwapFree_bytes'])
+  assert.deepEqual(recs.filter(r => r.system !== undefined && !['linux', 'macos'].includes(r.system)), [])
+  assert.deepEqual(recs.find(r => r.name === 'system.memory.usage').attributes.map(a => [a.key, a.place]), [['state', 'record']])
+  for (const n of mac) assert.match(recs.find(r => r.name === n).meaning, /on macOS\)$/, n)
   const body = gpuBody([{ index: '0', model: 'X', utilization: 1, memoryUsed: 1, memoryTotal: 1, temperature: 1, power: 1 }])
   const gpu = body.resourceMetrics[0].scopeMetrics[0].metrics.map(m => m.name)
-  for (const n of [...plain, ...alloy, ...gpu]) assert.ok(names.has(n), n)
+  for (const n of [...plain, ...alloy, ...mac, ...gpu]) assert.ok(names.has(n), n)
   for (const m of body.resourceMetrics[0].scopeMetrics[0].metrics) {
     const r = recs.find(x => x.name === m.name)
     assert.deepEqual(r.attributes.map(a => a.key).sort(), m.gauge.dataPoints[0].attributes.map(a => a.key).sort(), m.name)
@@ -189,6 +363,36 @@ test('the contract lists every figure of the machine and the card as class machi
   // nothing that names a host or a card's serial number or UUID
   const keys = [...svc.resource, ...recs.flatMap(r => r.attributes)].map(a => a.key)
   for (const k of keys) assert.doesNotMatch(k, /host\.(name|id)|machine\.id|serial|uuid/i, k)
+})
+
+test('which system sends a figure is the checks\' alone to read: every list, the branch and the model are the same without it, and every list with machine carries the Mac\'s names', () => {
+  const contract = readContract(ROOT)
+  const unmarked = structuredClone(contract)
+  for (const r of unmarked.records) delete r.system
+  assert.ok(contract.records.some(r => r.system !== undefined))
+  const every = contract.groups.map(g => g.name)
+  const lists = [['machine'], ['usage', 'sessions', 'machine'], every, every.filter(g => g !== 'machine'), ['usage', 'sessions']]
+  for (const list of lists) {
+    assert.equal(remoteBranch(contract, list), remoteBranch(unmarked, list), list.join(','))
+    assert.deepEqual(carried(contract, list), carried(unmarked, list), list.join(','))
+    assert.deepEqual(expected(contract, list), expected(unmarked, list), list.join(','))
+  }
+  // the six go in every list that holds machine, as every machine record does, and in none that does not
+  const mac = contract.records.filter(r => r.system === 'macos').map(r => r.name)
+  assert.equal(mac.length, 6)
+  for (const list of lists) {
+    const names = carried(contract, list).records.map(r => r.name)
+    for (const n of mac) assert.equal(names.includes(n), list.includes('machine'), `${list.join(',')} ${n}`)
+  }
+  // the three places that write or model a list read no system: a spec of their text, so a later read is seen
+  const lib = read('scripts/lib/grafana.mjs')
+  const model = read('scripts/lib/grafana-model.mjs')
+  for (const [name, text] of [['remoteBranch', lib], ['carried', lib], ['expected', model]]) {
+    const at = text.indexOf(`export function ${name}(`)
+    assert.ok(at >= 0, name)
+    const body = text.slice(at, text.indexOf('\n}\n', at))
+    assert.doesNotMatch(body, /\.system\b|\['system'\]/, name)
+  }
 })
 
 // --- the card ---
@@ -541,6 +745,39 @@ test('the native stack: a start whose collector fails readiness stops the card\'
   }
 })
 
+test('on a Mac the native stack hands the collector the memory\'s states after its second config while the figures are on, writes that file there, and --machine off takes both away', { timeout: 90_000 }, async () => {
+  const c = await startCase('absent')
+  const mac = asMac(c.dir)
+  const s = servedStack(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const env = { ...c.env, SKYGGN_GRAFANA_CACHE: mac.cache, NODE_OPTIONS: mac.NODE_OPTIONS }
+  const args = () => procText(pidOf(data, 'otelcol'), 'cmdline')
+  const conf = join(data, 'conf')
+  try {
+    const u = await s.run(['up'], env)
+    assert.equal(u.code, 0, u.err + u.out)
+    assert.ok(args().includes(`--config=file:${join(conf, 'otelcol.yaml')} --config=file:${join(conf, MACHINE_CONF)} --config=file:${join(conf, MACHINE_MAC_CONF)}`), args())
+    assert.equal(readFileSync(join(conf, MACHINE_MAC_CONF), 'utf8'), read(`grafana/conf/${MACHINE_MAC_CONF}`))
+    const off = await s.run(['up', '--machine', 'off'], env)
+    assert.equal(off.code, 0, off.err + off.out)
+    assert.equal(lines(off.out)[0], 'its configs or its arguments changed since it started: restarting otelcol')
+    assert.doesNotMatch(args(), /otelcol-machine/)
+    const on = await s.run(['up', '--machine', 'on'], env)
+    assert.equal(lines(on.out)[0], 'its configs or its arguments changed since it started: restarting otelcol')
+    assert.ok(args().includes(`--config=file:${join(conf, MACHINE_CONF)} --config=file:${join(conf, MACHINE_MAC_CONF)}`), args())
+    // nothing changed since: nothing restarts
+    const again = await s.run(['up'], env)
+    assert.equal(again.code, 0, again.err + again.out)
+    assert.doesNotMatch(again.out, /restarting/)
+  } finally {
+    await cliAsync(['down'], env)
+    for (const svc of SERVICES) {
+      try { killAll([Number(readFileSync(join(data, 'run', `${svc}.pid`), 'utf8'))]) } catch {}
+    }
+    c.done()
+  }
+})
+
 test('the native stack: --machine off restarts the collector alone without its second config, on brings it back, and the card\'s poller stops with down', { timeout: 90_000 }, async () => {
   const c = await startCase('absent')
   const s = servedStack(c.dir)
@@ -555,6 +792,10 @@ test('the native stack: --machine off restarts the collector alone without its s
     const first = await s.run(['start', '--native', '--yes', '--settings', c.file], env)
     assert.equal(first.code, 0, first.err + first.out)
     assert.match(args(), /--config=file:\S+\/conf\/otelcol-machine\.yaml/)
+    // on Linux the Mac's third config is neither handed nor written
+    assert.doesNotMatch(args(), /otelcol-machine-macos/)
+    assert.ok(!existsSync(join(data, 'conf', MACHINE_MAC_CONF)))
+    assert.ok(existsSync(join(data, 'conf', MACHINE_CONF)))
     const off = await s.run(['up', '--machine', 'off'], env)
     assert.equal(off.code, 0, off.err + off.out)
     assert.equal(lines(off.out)[0], 'its configs or its arguments changed since it started: restarting otelcol')

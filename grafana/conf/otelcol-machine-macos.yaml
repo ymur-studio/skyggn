@@ -1,0 +1,15 @@
+# The machine's memory by state, on macOS alone: handed to the plain collector after otelcol-machine.yaml,
+# by the native stack on a Mac while the machine's figures are on; never on Linux, never under Docker.
+# There the collector has no available figure, only the memory's use by state: used, free and inactive,
+# which add up to the limit. Available is free plus inactive; used is the rest (active, wired and
+# compressed), which is not Activity Monitor's Memory Used. Its swap figure is off: the collector reads a
+# Mac's swap from counters that stay 0, so it sends no swap figure there.
+receivers:
+  host_metrics:
+    scrapers:
+      memory:
+        metrics:
+          system.memory.usage: {enabled: true}
+      paging:
+        metrics:
+          system.paging.usage: {enabled: false}

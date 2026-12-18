@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { verdict } from '../lib/background.mjs'
 import { boardOf, loadBoard, panelOf, panelsOf, variablesOf } from '../lib/dashboard-files.mjs'
-import { PORTS, labelRefusal } from '../lib/grafana.mjs'
+import { PORTS, labelRefusal, readContract, versionsOf } from '../lib/grafana.mjs'
 import { gpuBody } from '../lib/grafana-gpu.mjs'
-import { ALL_MACHINES, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, movedInto, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, configDirOf, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
+import { ALL_MACHINES, ASKED, FOREIGN, FILE_MANAGER, NOT_HTTP, ORIGIN_PATHS, originAsks, originWrong, readSocket, tailRecords, PROVIDER, SORTS, dashboardPath, firstDifference, provisionedWrong, LOCAL_UIDS, MACHINE_MEMORY, MACHINE_PANELS, machineSystem, sentNames, systemFigures, MACHINE_PICKS, MAY_BE_EMPTY, TWO_MACHINES, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, seriesOf, twoMachinesBody, MOVED_TO, movedInto, MUST_ADD_UP, MUST_HAVE_DATA, NAMES, NO_RUN, TIMELINE, answersAlone, askDashboard, plainWorkerMissing, regexFormat, sessionsRow, costCounterSeen, factsMissing, fill, localSources, machineLabelSeen, newest, offeredBy, onlyLoopback, openVars, pickMissing, pickerOf, pickerRequest, pickerSeries, pointWrong, panelsWrong, requestOf, seriesText, recordsOf, reloadSettings, reloadWrong, reportOf, rowsOf, SAMPLE_HIDDEN, settingsFor, skyggnMissing, stackEnvOf, sumOf, targetsOf, unfilled, workflowScript } from '../lib/grafana-check.mjs'
 import { cleanEnv } from './fakes.mjs'
 
 // A dashboard file as it is written, and as the reader gives it (a board, whose spec is the file's).
@@ -568,9 +569,18 @@ test('the reload rewrites the throwaway settings with one option changed, and le
   assert.notEqual(declared.refreshSeconds.default, 6, 'a change from what the session runs with')
 })
 
-test('the session\'s config folder is read off its environment', () => {
-  assert.equal(configDirOf('HOME=/home/x\0CLAUDE_CONFIG_DIR=/tmp/skyggn-ci-ab12\0TERM=xterm\0'), '/tmp/skyggn-ci-ab12')
-  assert.equal(configDirOf('HOME=/home/x\0'), '')
+test('loopback alone is the one network by its name on each system: lo on Linux, lo0 on a Mac', () => {
+  for (const [names, platform, alone] of [
+    [['lo'], 'linux', true], [['lo', 'eth0'], 'linux', false], [['lo0'], 'linux', false],
+    [['lo0'], 'darwin', true], [['lo0', 'en0'], 'darwin', false], [['lo'], 'darwin', false], [[], 'darwin', true],
+  ]) assert.equal(onlyLoopback(names, platform), alone, `${platform} ${names.join(' ')}`)
+})
+
+test('the reload writes the settings into the folder the session was started with, and reads no other process\'s environment', () => {
+  const check = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
+  const body = check.slice(check.indexOf('async function reload()'), check.indexOf('const run = async'))
+  assert.match(body, /const \{ config \} = s\n/)
+  assert.doesNotMatch(check, /\/proc\/|\benviron\b/)
 })
 
 test('the shell moves to a folder of the repo whose name is not the project\'s', () => {
@@ -853,14 +863,78 @@ test('the machine\'s series must be there with a memory figure, and none may nam
     { __name__: 'system_memory_limit_bytes', job: 'machine' },
     { __name__: 'system_paging_usage_bytes', job: 'machine', device: '/dev/sdc', state: 'used' },
   ]
-  assert.deepEqual(MACHINE_MEMORY, ['system_memory_limit_bytes', 'node_memory_MemTotal_bytes'])
   assert.equal(machineWrong(plain, 'mybox'), '')
-  assert.equal(machineWrong([{ __name__: 'node_memory_MemTotal_bytes', job: 'machine', instance: 'machine' }], 'mybox'), '')
   assert.equal(machineWrong([], 'mybox'), 'Prometheus holds no series with job="machine"')
   assert.equal(machineWrong(undefined, 'mybox'), 'Prometheus holds no series with job="machine"')
-  assert.equal(machineWrong([{ __name__: 'node_load1', job: 'machine' }], 'mybox'), 'no memory figure among the machine\'s series (node_load1)')
+  assert.equal(machineWrong([{ __name__: 'node_load1', job: 'machine' }], 'mybox'), 'no memory figure among the machine\'s series: system_memory_limit_bytes is not among node_load1')
   assert.equal(machineWrong([...plain, { __name__: 'target_info', job: 'machine', host_name: 'x', net_host_name: 'y' }], 'mybox'), 'the machine\'s series carry host_name, net_host_name')
   assert.equal(machineWrong([...plain, { __name__: 'node_load1', job: 'machine', instance: 'MyBox:12345' }], 'mybox'), 'the machine\'s series name the host: instance')
+})
+
+// What each collector put into Prometheus on each system: Linux's as this machine's checks see them,
+// the Mac's as the try's records name them (machine-states.txt, the plain collector with the memory's
+// states on; Alloy's exporter page, alloy-exporter.txt, through the keep rule).
+const SEEN = {
+  linux: {
+    otelcol: ['system_cpu_load_average_15m', 'system_cpu_load_average_1m', 'system_cpu_load_average_5m', 'system_cpu_logical_count', 'system_cpu_time_seconds_total', 'system_linux_memory_available_bytes', 'system_memory_limit_bytes', 'system_paging_usage_bytes'],
+    alloy: ['node_cpu_seconds_total', 'node_load1', 'node_load15', 'node_load5', 'node_memory_MemAvailable_bytes', 'node_memory_MemTotal_bytes', 'node_memory_SwapFree_bytes', 'node_memory_SwapTotal_bytes'],
+  },
+  macos: {
+    // its paging figure off, since a Mac's reads 0 whatever its swap holds
+    otelcol: ['system_cpu_load_average_15m', 'system_cpu_load_average_1m', 'system_cpu_load_average_5m', 'system_cpu_logical_count', 'system_cpu_time_seconds_total', 'system_memory_limit_bytes', 'system_memory_usage_bytes'],
+    alloy: ['node_cpu_seconds_total', 'node_load1', 'node_load15', 'node_load5', 'node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes', 'node_memory_total_bytes'],
+  },
+}
+
+test('the machine\'s memory figure is its system\'s and its collector\'s, and no figure the contract gives another system alone is there', () => {
+  const marked = systemFigures(readContract(join(dirname(fileURLToPath(import.meta.url)), '..', '..')))
+  // the contract's word on which system alone sends what: the Mac's six, Linux's six
+  assert.deepEqual(marked, {
+    linux: ['system.linux.memory.available', 'system.paging.usage', 'node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes', 'node_memory_SwapTotal_bytes', 'node_memory_SwapFree_bytes'],
+    macos: ['system.memory.usage', 'node_memory_total_bytes', 'node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes'],
+  })
+  assert.deepEqual(MACHINE_MEMORY, {
+    linux: { otelcol: 'system_memory_limit_bytes', alloy: 'node_memory_MemTotal_bytes' },
+    macos: { otelcol: 'system_memory_usage_bytes', alloy: 'node_memory_total_bytes' },
+  })
+  assert.equal(machineSystem('darwin'), 'macos')
+  assert.equal(machineSystem('linux'), 'linux')
+  const series = names => names.map(n => ({ __name__: n, job: 'machine' }))
+  // each system and collector as seen: right at home, and every other pair named wrong
+  for (const [system, by] of Object.entries(SEEN)) {
+    for (const [collector, names] of Object.entries(by)) {
+      assert.equal(machineWrong(series(names), 'mybox', { system, collector, marked }), '', `${system} ${collector}`)
+      for (const [s2, by2] of Object.entries(SEEN)) {
+        for (const c2 of Object.keys(by2)) {
+          if (s2 === system && c2 === collector) continue
+          assert.notEqual(machineWrong(series(names), 'mybox', { system: s2, collector: c2, marked }), '', `${system} ${collector} read as ${s2} ${c2}`)
+        }
+      }
+    }
+  }
+  // on a Mac with the plain collector the limit alone is no memory figure: the states are the figure
+  assert.equal(machineWrong(series(['system_memory_limit_bytes', 'system_cpu_load_average_1m']), 'mybox', { system: 'macos', collector: 'otelcol', marked }),
+    'no memory figure among the machine\'s series: system_memory_usage_bytes is not among system_cpu_load_average_1m, system_memory_limit_bytes')
+  // a Linux name beside a Mac's figure, a Mac's beside Linux's: named, with the system that alone sends it
+  assert.equal(machineWrong(series([...SEEN.macos.otelcol, 'system_linux_memory_available_bytes']), 'mybox', { system: 'macos', collector: 'otelcol', marked }),
+    'on macOS the machine\'s series hold system_linux_memory_available_bytes, which Linux alone sends')
+  // the plain collector's swap on a Mac, which its config turns off: a 0 that measures nothing
+  assert.equal(machineWrong(series([...SEEN.macos.otelcol, 'system_paging_usage_bytes']), 'mybox', { system: 'macos', collector: 'otelcol', marked }),
+    'on macOS the machine\'s series hold system_paging_usage_bytes, which Linux alone sends')
+  assert.equal(machineWrong(series([...SEEN.macos.alloy, 'node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes']), 'mybox', { system: 'macos', collector: 'alloy', marked }),
+    'on macOS the machine\'s series hold node_memory_MemAvailable_bytes, node_memory_MemTotal_bytes, which Linux alone sends')
+  assert.equal(machineWrong(series([...SEEN.linux.otelcol, 'system_memory_usage_bytes']), 'mybox', { system: 'linux', collector: 'otelcol', marked }),
+    'on Linux the machine\'s series hold system_memory_usage_bytes, which macOS alone sends')
+  assert.equal(machineWrong(series([...SEEN.linux.alloy, 'node_memory_inactive_bytes']), 'mybox', { system: 'linux', collector: 'alloy', marked }),
+    'on Linux the machine\'s series hold node_memory_inactive_bytes, which macOS alone sends')
+  // a name is read whole: Linux's Inactive is not the Mac's inactive, nor system_memory_utilization its usage
+  assert.equal(machineWrong(series([...SEEN.linux.alloy, 'node_memory_Inactive_bytes', 'system_memory_utilization']), 'mybox', { system: 'linux', collector: 'alloy', marked }), '')
+  // the checks hand the system, the collector and the contract's marks
+  const check = readFileSync(new URL('../grafana-check.mjs', import.meta.url), 'utf8')
+  assert.match(check, /const here = \{ system: machineSystem\(platform\(\)\), collector: 'otelcol', marked: systemFigures\(readContract\(ROOT\)\) \}/)
+  assert.match(check, /wrong: machineWrong\(s, hostname\(\), here\)/)
+  const alloy = readFileSync(new URL('../grafana-alloy-check.mjs', import.meta.url), 'utf8')
+  assert.match(alloy, /return machineWrong\(series, hostname\(\), \{ system: machineSystem\(platform\(\)\), collector: 'alloy', marked: systemFigures\(contract\) \}\)/)
 })
 
 // --- two machines at a remote ---
@@ -869,20 +943,24 @@ const LABELS = Object.keys(TWO_MACHINES)
 // The machine panels' answers, each target's series made by `make(id, figure)`.
 const machineAnswers = make => MACHINE_PANELS.flatMap(([id, , figures]) => Object.entries(figures).map(([refId, figure]) => ({ id, refId, error: '', unfilled: [], series: make(id, figure) })))
 const seriesOfMachine = (label, figure) => ({ labels: { instance: label, job: 'machine' }, values: [figure(TWO_MACHINES[label]), figure(TWO_MACHINES[label])] })
+// The series of each machine that sends the figure.
+const sendersOf = figure => LABELS.filter(l => figure(TWO_MACHINES[l]) !== undefined)
 // What the panels' queries answer, as Prometheus evaluated them over the posted series (promtool, with
 // the check's own machine beside them, no label): at a label its own series alone, at All each one's
-// and the check's own machine's, which has no instance.
-const rightAnswers = pick => machineAnswers((id, figure) => (pick === ALL_MACHINES.machine ? [...LABELS.map(l => seriesOfMachine(l, figure)), ...(id < 21 ? [{ labels: {}, values: [7] }] : [])] : [seriesOfMachine(pick, figure)]))
+// and the check's own machine's, which has no instance. A Mac sends no card's figures.
+const rightAnswers = pick => machineAnswers((id, figure) => (pick === ALL_MACHINES.machine
+  ? [...sendersOf(figure).map(l => seriesOfMachine(l, figure)), ...(id < 21 ? [{ labels: {}, values: [7] }] : [])]
+  : sendersOf(figure).includes(pick) ? [seriesOfMachine(pick, figure)] : []))
 // What the queries of before answer, which read neither the Machine menu nor a machine apart, with no
-// machine of the check's own: Memory adds the two machines, Load takes the higher, GPU draws both.
+// machine of the check's own: Memory adds the machines, Load takes the highest, GPU draws each.
 const beforeAnswers = () => machineAnswers((id, figure) => {
-  const [a, b] = LABELS.map(l => figure(TWO_MACHINES[l]))
-  if (id === 19) return [{ labels: {}, values: [a + b] }]
-  if (id === 20) return [{ labels: {}, values: [Math.max(a, b)] }]
-  return LABELS.map(l => seriesOfMachine(l, figure))
+  const all = sendersOf(figure).map(l => figure(TWO_MACHINES[l]))
+  if (id === 19) return [{ labels: {}, values: [all.reduce((a, b) => a + b, 0)] }]
+  if (id === 20) return [{ labels: {}, values: [Math.max(...all)] }]
+  return sendersOf(figure).map(l => seriesOfMachine(l, figure))
 })
 
-test("two machines: the overview's machine panels are the ones the proof knows, and no figure of one machine reads as the other's or as both", () => {
+test("two machines: the overview's machine panels are the ones the proof knows, and no figure of one machine reads as another's or as two others'", () => {
   const overview = dashboard('overview')
   assert.deepEqual(machinePanelsWrong(overview), [])
   assert.deepEqual(MACHINE_PANELS.map(([id, title, f]) => [id, title, Object.keys(f)]), [[19, 'Memory', ['A', 'B', 'C']], [20, 'Load', ['A', 'B', 'C']], [21, 'GPU', ['A', 'B', 'C']], [22, 'GPU heat and power', ['A', 'B']]])
@@ -896,34 +974,87 @@ test("two machines: the overview's machine panels are the ones the proof knows, 
   assert.deepEqual(plant(els => { els['panel-20'].spec.title = 'CPU load' }), ['the overview\'s panel 20 is titled "CPU load", not "Load"'])
   assert.deepEqual(plant(els => { const d = els['panel-19'].spec.data.spec; d.queries = d.queries.filter(x => x.spec.refId !== 'C') }), ['the overview\'s Memory has the targets A, B, not A, B, C'])
   assert.deepEqual(plant(els => { for (const ref of ['A', 'B']) q(els, 22, ref).expr = q(els, 22, ref).expr.replaceAll('job="machine"', 'job="gpu"') }), ['the overview\'s GPU heat and power reads no job="machine"'])
-  // each figure of one machine is its own: not the other's, not the two added, not 0
-  for (const [, title, figures] of MACHINE_PANELS) {
+  // each figure of one machine is its own: above 0, not another's, not two others' added; the Macs
+  // send every figure but a card's, and the plain collector's no swap; Linux's every one
+  for (const [id, title, figures] of MACHINE_PANELS) {
     for (const [ref, figure] of Object.entries(figures)) {
-      const [a, b] = LABELS.map(l => figure(TWO_MACHINES[l]))
-      assert.ok(a > 0 && b > 0 && a !== b && a + b !== a && a + b !== b, `${title} ${ref}: ${a}, ${b}`)
+      const senders = sendersOf(figure)
+      assert.deepEqual(senders, id === 21 || id === 22 ? ['desk-a', 'desk-b'] : id === 19 && ref === 'C' ? ['desk-a', 'desk-b', 'mac-a'] : LABELS, `${title} ${ref}`)
+      const v = senders.map(l => figure(TWO_MACHINES[l]))
+      for (const [i, a] of v.entries()) {
+        assert.ok(a > 0, `${title} ${ref}: ${senders[i]} ${a}`)
+        const others = v.filter((_, j) => j !== i)
+        assert.ok(!others.includes(a), `${title} ${ref}: ${senders[i]} equals another`)
+        assert.ok(!others.some((b, j) => others.some((c, k) => k > j && b + c === a)), `${title} ${ref}: ${senders[i]} is two others added`)
+      }
     }
+  }
+  // the Mac's Memory: available is free plus inactive, used the rest, swap used as sent (none under the plain collector)
+  assert.equal(TWO_MACHINES['mac-b'].swapUsed, undefined)
+  const memory = MACHINE_PANELS[0][2]
+  for (const l of ['mac-a', 'mac-b']) {
+    const f = TWO_MACHINES[l]
+    assert.deepEqual([memory.A(f), memory.B(f), memory.C(f)], [f.memTotal - f.memFree - f.memInactive, f.memFree + f.memInactive, f.swapUsed], l)
   }
 })
 
-test("two machines' figures are put into Prometheus as a remote is sent them: service.name machine and the label as service.instance.id alone", () => {
-  assert.deepEqual(LABELS, ['desk-a', 'desk-b'])
+// The names each made-up machine sends: its system's, for its collector, and the contract's word for each.
+const SENT = {
+  'desk-a': ['node_memory_MemTotal_bytes', 'node_memory_MemAvailable_bytes', 'node_memory_SwapTotal_bytes', 'node_memory_SwapFree_bytes', 'node_load1', 'node_load5', 'node_load15'],
+  'mac-a': ['node_memory_total_bytes', 'node_memory_free_bytes', 'node_memory_inactive_bytes', 'node_memory_swap_total_bytes', 'node_memory_swap_used_bytes', 'node_load1', 'node_load5', 'node_load15'],
+  'mac-b': ['system.memory.limit', 'system.memory.usage', 'system.cpu.load_average.1m', 'system.cpu.load_average.5m', 'system.cpu.load_average.15m'],
+}
+SENT['desk-b'] = SENT['desk-a']
+
+test("two machines' figures are put into Prometheus as a remote is sent them: service.name machine and the label as service.instance.id alone, each machine its system's names", () => {
+  assert.deepEqual(LABELS, ['desk-a', 'desk-b', 'mac-a', 'mac-b'])
+  assert.deepEqual(LABELS.map(l => [TWO_MACHINES[l].system, TWO_MACHINES[l].collector]), [['linux', 'alloy'], ['linux', 'alloy'], ['macos', 'alloy'], ['macos', 'otelcol']])
   // each a label the stack takes, holding no regex sign, so it fills $machine as Grafana writes it
   for (const l of LABELS) {
     assert.equal(labelRefusal(l), null, l)
     assert.equal(regexFormat(l), l)
   }
   assert.deepEqual(MACHINE_PICKS, [...LABELS, '.*'])
+  const contract = readContract(join(dirname(fileURLToPath(import.meta.url)), '..', '..'))
+  const marked = systemFigures(contract)
   const times = [1700000000000, 1700000030000, 1700000060000]
   const body = twoMachinesBody(times)
-  assert.equal(body.resourceMetrics.length, 2)
+  assert.equal(body.resourceMetrics.length, 4)
   body.resourceMetrics.forEach((r, i) => {
-    const f = TWO_MACHINES[LABELS[i]]
-    assert.deepEqual(r.resource.attributes, [{ key: 'service.name', value: { stringValue: 'machine' } }, { key: 'service.instance.id', value: { stringValue: LABELS[i] } }])
-    const [unix, card] = r.scopeMetrics
-    // the unix exporter's names, each figure at every time
-    const read = Object.fromEntries(unix.metrics.map(m => [m.name, m.gauge.dataPoints.map(p => [p.timeUnixNano, p.asDouble])]))
-    const at = v => times.map(t => [`${t}000000`, v])
-    assert.deepEqual(read, { node_memory_MemTotal_bytes: at(f.memTotal), node_memory_MemAvailable_bytes: at(f.memAvailable), node_memory_SwapTotal_bytes: at(f.swapTotal), node_memory_SwapFree_bytes: at(f.swapFree), node_load1: at(f.load1), node_load5: at(f.load5), node_load15: at(f.load15) })
+    const label = LABELS[i]
+    const f = TWO_MACHINES[label]
+    assert.deepEqual(r.resource.attributes, [{ key: 'service.name', value: { stringValue: 'machine' } }, { key: 'service.instance.id', value: { stringValue: label } }])
+    const [own, card] = r.scopeMetrics
+    // its system's names for its collector, each in the contract's group machine, none another system's alone
+    assert.deepEqual(own.metrics.map(m => m.name), SENT[label], label)
+    assert.deepEqual(sentNames(f), SENT[label], label)
+    for (const n of SENT[label]) {
+      const rec = contract.records.find(x => x.service === 'machine' && x.name === n)
+      assert.ok(rec && rec.group === 'machine', `${label} ${n}`)
+      assert.ok(rec.system === undefined || rec.system === f.system, `${label} ${n} is ${rec.system}'s`)
+    }
+    assert.ok(SENT[label].some(n => marked[f.system].includes(n)), `${label} sends a name its system alone sends`)
+    // each figure at every time
+    const read = Object.fromEntries(own.metrics.map(m => [m.name, m.gauge.dataPoints.map(p => [p.timeUnixNano, p.asDouble, ...(p.attributes ? [Object.fromEntries(p.attributes.map(a => [a.key, a.value.stringValue]))] : [])])]))
+    const at = (v, attrs) => times.map(t => [`${t}000000`, v, ...(attrs ? [attrs] : [])])
+    const want = {
+      'desk-a': () => ({ node_memory_MemTotal_bytes: at(f.memTotal), node_memory_MemAvailable_bytes: at(f.memAvailable), node_memory_SwapTotal_bytes: at(f.swapTotal), node_memory_SwapFree_bytes: at(f.swapFree), node_load1: at(f.load1), node_load5: at(f.load5), node_load15: at(f.load15) }),
+      'mac-a': () => ({ node_memory_total_bytes: at(f.memTotal), node_memory_free_bytes: at(f.memFree), node_memory_inactive_bytes: at(f.memInactive), node_memory_swap_total_bytes: at(f.swapTotal), node_memory_swap_used_bytes: at(f.swapUsed), node_load1: at(f.load1), node_load5: at(f.load5), node_load15: at(f.load15) }),
+      // the states add up to the limit, as the collector's do (machine-states.txt); no swap
+      'mac-b': () => ({
+        'system.memory.limit': at(f.memTotal),
+        'system.memory.usage': times.flatMap(t => [[`${t}000000`, f.memTotal - f.memFree - f.memInactive, { state: 'used' }], [`${t}000000`, f.memFree, { state: 'free' }], [`${t}000000`, f.memInactive, { state: 'inactive' }]]),
+        'system.cpu.load_average.1m': at(f.load1), 'system.cpu.load_average.5m': at(f.load5), 'system.cpu.load_average.15m': at(f.load15),
+      }),
+    }
+    assert.deepEqual(read, (want[label] ?? want['desk-a'])(), label)
+    // the plain collector's names reach Prometheus by their unit: bytes where the collector says By
+    assert.deepEqual(own.metrics.filter(m => m.unit).map(m => [m.name, m.unit]), label === 'mac-b' ? [['system.memory.limit', 'By'], ['system.memory.usage', 'By']] : [], label)
+    if (f.system === 'macos') {
+      // a Mac sends no card's figures
+      assert.equal(card, undefined, label)
+      return
+    }
     // the card's figures as the GPU poller sends them, at every time
     const poller = times.map(t => gpuBody([{ index: '0', model: 'made-up card', ...f.gpu }], t).resourceMetrics[0].scopeMetrics[0])
     assert.deepEqual(card.scope, poller[0].scope)
@@ -950,29 +1081,82 @@ test("two machines: each Machine asks the panels' own targets from the file, the
   }
 })
 
+test("Memory reads each system's names by a branch of its own, by instance, at $machine: Linux's two, then the Mac's plain collector's and Alloy's", () => {
+  const memory = panelOf(dashboard('overview'), 19).queries
+  const expr = ref => memory.find(q => q.refId === ref).spec.expr
+  const branches = ref => expr(ref).split(' or ')
+  const sel = (name, more = '') => `last_over_time(${name}{instance=~"$machine", job="machine"${more}}[1m])`
+  const sum = (name, more) => `sum by (instance) (${sel(name, more)})`
+  const states = ', state=~"free|inactive"'
+  assert.deepEqual(branches('A'), [
+    `(${sum('system_memory_limit_bytes')} - ${sum('system_linux_memory_available_bytes')})`,
+    `(${sum('node_memory_MemTotal_bytes')} - ${sum('node_memory_MemAvailable_bytes')})`,
+    `(${sum('system_memory_limit_bytes')} - ${sum('system_memory_usage_bytes', states)})`,
+    `(${sum('node_memory_total_bytes')} - ${sum('node_memory_free_bytes')} - ${sum('node_memory_inactive_bytes')})`,
+  ])
+  assert.deepEqual(branches('B'), [
+    sum('system_linux_memory_available_bytes'),
+    sum('node_memory_MemAvailable_bytes'),
+    sum('system_memory_usage_bytes', states),
+    `(${sum('node_memory_free_bytes')} + ${sum('node_memory_inactive_bytes')})`,
+  ])
+  assert.deepEqual(branches('C'), [
+    sum('system_paging_usage_bytes', ', state="used"'),
+    `(${sum('node_memory_SwapTotal_bytes')} - ${sum('node_memory_SwapFree_bytes')})`,
+    sum('node_memory_swap_used_bytes'),
+  ])
+  // a branch reads one system's names alone: Linux's none of the Mac's, the Mac's none of Linux's
+  const marked = systemFigures(readContract(join(dirname(fileURLToPath(import.meta.url)), '..', '..')))
+  const flat = n => n.replaceAll('.', '_')
+  const reads = (branch, names) => names.filter(n => new RegExp(`\\b${flat(n)}(_bytes)?\\{`).test(branch))
+  for (const ref of ['A', 'B', 'C']) {
+    for (const b of branches(ref)) assert.ok(!(reads(b, marked.linux).length && reads(b, marked.macos).length), `${ref}: ${b}`)
+  }
+  // the description and the page say what a Mac's native stack counts: under Docker its figures are
+  // Docker Desktop's Linux virtual machine's, by Linux's rules
+  assert.match(panelOf(dashboard('overview'), 19).description, /Natively on a Mac, available is free plus inactive; swap with Alloy\./)
+  const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'grafana.md'), 'utf8')
+  assert.match(page, /^Natively on a Mac the system counts memory its own way:/m)
+  assert.match(page, /^- \*\*No swap:\*\* .*natively on a Mac under the plain collector/m)
+})
+
 test('two machines: at a label each target answers that machine alone with its own figure, at All one series of each', () => {
   for (const pick of MACHINE_PICKS) assert.deepEqual(machinesWrong(pick, rightAnswers(pick)), [], pick)
-  // the queries of before: Memory adds the machines, Load takes the higher, GPU draws both under any pick
+  // the queries of before: Memory adds the machines, Load takes the highest, GPU draws each under any pick
   const before = machinesWrong('desk-a', beforeAnswers())
   assert.equal(before.length, 17)
-  assert.deepEqual(before.slice(0, 2), ['Memory A at Machine desk-a answers a series of no machine reading 19327352832', 'Memory A at Machine desk-a answers 0 series of desk-a, not 1'])
+  assert.deepEqual(before.slice(0, 2), [`Memory A at Machine desk-a answers a series of no machine reading ${LABELS.reduce((n, l) => n + MACHINE_PANELS[0][2].A(TWO_MACHINES[l]), 0)}`, 'Memory A at Machine desk-a answers 0 series of desk-a, not 1'])
   assert.ok(before.includes('Load A at Machine desk-a answers a series of no machine reading 3'))
   assert.ok(before.includes('GPU A at Machine desk-a answers a series of desk-b reading 0.5'))
-  assert.equal(machinesWrong('desk-b', beforeAnswers()).length, 17)
+  // at a Mac the card's targets answer nothing of it: GPU draws the two Linux machines, each a series of another
+  const mac = machinesWrong('mac-a', beforeAnswers())
+  assert.ok(mac.includes('GPU A at Machine mac-a answers a series of desk-a reading 0.25, desk-b reading 0.5'), mac.join('\n'))
+  assert.ok(!mac.some(l => /series of mac-a, not 1/.test(l) && l.startsWith('GPU')), mac.join('\n'))
   const all = machinesWrong('.*', beforeAnswers())
-  assert.deepEqual(all.slice(0, 2), ['Memory A at All answers 0 series of desk-a, not 1', 'Memory A at All answers 0 series of desk-b, not 1'])
-  assert.equal(all.length, 12)
+  assert.deepEqual(all.slice(0, 4), LABELS.map(l => `Memory A at All answers 0 series of ${l}, not 1`))
+  // Memory's and Load's six targets, four machines each, but for the swap of mac-b, which sends none
+  assert.equal(all.length, 23)
   // planted, one at a time
   const plant = (pick, id, ref, series, extra = {}) => machinesWrong(pick, rightAnswers(pick).map(a => (a.id === id && a.refId === ref ? { ...a, series: series(a.series), ...extra } : a)))
-  // the matcher left out, by machine kept: the other machine too
+  // the matcher left out, by machine kept: another machine too
   assert.deepEqual(plant('desk-b', 20, 'A', s => [seriesOfMachine('desk-a', f => f.load1), ...s]), ['Load A at Machine desk-b answers a series of desk-a reading 1.5'])
   // a machine apart, but its figure not its own
   assert.deepEqual(plant('desk-b', 20, 'A', () => [{ labels: { instance: 'desk-b' }, values: [3, 1.5] }]), ['Load A at Machine desk-b reads 1.5 for desk-b, not its own 3'])
+  // a Mac's used read as Linux's would read it, the whole less free, or its available as free alone
+  const macA = TWO_MACHINES['mac-a']
+  assert.deepEqual(plant('mac-a', 19, 'A', () => [{ labels: { instance: 'mac-a' }, values: [macA.memTotal - macA.memFree] }]), [`Memory A at Machine mac-a reads ${macA.memTotal - macA.memFree} for mac-a, not its own ${macA.memTotal - macA.memFree - macA.memInactive}`])
+  assert.deepEqual(plant('.*', 19, 'B', s => s.map(x => (x.labels.instance === 'mac-b' ? { ...x, values: [TWO_MACHINES['mac-b'].memFree] } : x))), [`Memory B at All reads ${TWO_MACHINES['mac-b'].memFree} for mac-b, not its own ${TWO_MACHINES['mac-b'].memFree + TWO_MACHINES['mac-b'].memInactive}`])
+  // a Mac's branch gone: its line missing at its pick and at All
+  assert.deepEqual(plant('mac-a', 19, 'C', () => []), ['Memory C at Machine mac-a answers 0 series of mac-a, not 1'])
+  // a swap line under a Mac's plain collector, which sends none: a 0 that measures nothing
+  assert.deepEqual(plant('mac-b', 19, 'C', () => [{ labels: { instance: 'mac-b' }, values: [0] }]), ['Memory C at Machine mac-b answers 1 series of mac-b, which sends no such figure'])
+  // a card's series under a Mac, which sends none
+  assert.deepEqual(plant('.*', 21, 'A', s => [...s, { labels: { instance: 'mac-a' }, values: [0.25] }]), ['GPU A at All answers 1 series of mac-a, which sends no such figure'])
   // the check's own machine, which has no label, at a pick
   assert.deepEqual(plant('desk-a', 19, 'B', s => [...s, { labels: {}, values: [7] }]), ['Memory B at Machine desk-a answers a series of no machine reading 7'])
   // nothing, a series with no figure, two of one machine, at All
   assert.deepEqual(plant('desk-a', 22, 'B', () => []), ['GPU heat and power B at Machine desk-a answers 0 series of desk-a, not 1'])
-  assert.deepEqual(plant('.*', 19, 'C', s => s.map(x => ({ ...x, values: [] }))), ['Memory C at All: the series of desk-a holds no figure', 'Memory C at All: the series of desk-b holds no figure'])
+  assert.deepEqual(plant('.*', 19, 'C', s => s.filter(x => x.labels.instance).map(x => ({ ...x, values: [] }))), LABELS.filter(l => l !== 'mac-b').map(l => `Memory C at All: the series of ${l} holds no figure`))
   assert.deepEqual(plant('.*', 21, 'B', s => [...s, s[0]]), ['GPU B at All answers 2 series of desk-a, not 1'])
   // an error, a variable left, a target gone
   assert.deepEqual(plant('.*', 21, 'A', s => s, { error: 'bad_data: parse error' }), ['GPU A at All: bad_data: parse error'])
@@ -981,6 +1165,13 @@ test('two machines: at a label each target answers that machine alone with its o
   // Grafana's frames read apart: each frame's labels and its figures
   assert.deepEqual(seriesOf({ frames: [{ schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number', labels: { instance: 'desk-a' } }] }, data: { values: [[1, 2], [6, null]] } }, { schema: { fields: [{ name: 'Time', type: 'time' }] }, data: { values: [[1]] } }] }), [{ labels: { instance: 'desk-a' }, values: [6] }, { labels: {}, values: [] }])
   assert.deepEqual(seriesOf(undefined), [])
+  // an answer with no series, however Grafana frames it, is none: a Mac's card at its pick
+  const none = [{ schema: { refId: 'A', fields: [] }, data: { values: [] } }, { schema: { refId: 'A' }, data: { values: [] } }, { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number' }] }, data: { values: [[], []] } }]
+  for (const frame of none) assert.deepEqual(seriesOf({ frames: [frame] }), [], JSON.stringify(frame))
+  for (const [id, ref] of [[21, 'A'], [21, 'B'], [21, 'C'], [22, 'A'], [22, 'B']]) assert.deepEqual(plant('mac-a', id, ref, () => seriesOf({ frames: [none[0]] })), [], `${id} ${ref}`)
+  // but a series of another machine whose figures are none of them finite is still a crossing
+  const blank = { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number', labels: { instance: 'desk-a' } }] }, data: { values: [[1, 2], [null, NaN]] } }
+  assert.deepEqual(plant('mac-a', 21, 'A', () => seriesOf({ frames: [blank] })), ['GPU A at Machine mac-a answers a series of desk-a reading undefined'])
 })
 
 test("two machines is proved last, its figures posted to the check's own Prometheus once the machine proof has read this machine's alone", () => {
@@ -1249,7 +1440,7 @@ test("a page of another site gets no record from the tail, no Access-Control-All
   // and the two helpers send the headers they are handed, the socket read for the wait it is handed
   assert.match(script, /^ {2}const ask = \(url, \{ method = 'GET', headers = \{\} \} = \{\}\) => new Promise\(done => \{\n {4}const req = request\(url, \{ method, headers, timeout: 15000 \}, /m)
   assert.match(script, /^ {2}const socket = \(url, headers, ms\) => new Promise\(done => \{\n {4}const req = request\(url, \{ headers: \{ Connection: 'Upgrade', [^\n]*, \.\.\.headers \} \}\)\n {4}const timer = setTimeout\(\(\) => req\.destroy\(new Error\(`no answer in \$\{ms\} ms`\)\), ms\)$/m)
-  assert.match(script, /^ {6}setTimeout\(\(\) => \{ sock\.destroy\(\); done\(\{ status: res\.statusCode, frames, closed \}\) \}, ms\)$/m)
+  assert.match(script, /^ {4}req\.on\('upgrade', \(res, sock, head\) => \{\n {6}clearTimeout\(timer\)\n {6}readSocket\(sock, head, ms\)\.then\(read => done\(\{ status: res\.statusCode, \.\.\.read \}\)\)\n {4}\}\)$/m)
   assert.equal(script.match(/\bsocket\(/g)?.length, 3)
   // Grafana Live's two sockets, each read for its own second, started before the tails and read after them
   assert.match(script, /^ {2}const liveAt = Promise\.all\(\[socket\(`\$\{GRAFANA\}\/api\/live\/ws`, \{ Origin: FOREIGN\.origin \}, 1000\), socket\(`\$\{GRAFANA\}\/api\/live\/ws`, \{ Origin: GRAFANA \}, 1000\)\]\)$/m)
@@ -1277,5 +1468,76 @@ test('a skipped Grafana check leaves nothing in the temporary folder', () => {
     assert.deepEqual(readdirSync(env.TMPDIR), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// The check run as on Linux of `arch`, with a tmux and a claude that only answer their version, and a
+// cache of x86_64's programs but Grafana: past the tools, the system decides, then the cache. Loki's name
+// says the system, so arm64's list misses Loki and Grafana, and x86_64's would miss Grafana alone: the
+// check stops at the cache either way, and starts no stack.
+test('the Grafana check runs where the native stack does: on Linux arm64 it asks for arm64\'s programs, not x86_64\'s, elsewhere it is skipped, naming why', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-grafana-check-spec-'))
+  try {
+    const root = join(dir, 'root')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    copyFileSync(fileURLToPath(new URL('../grafana-check.mjs', import.meta.url)), join(root, 'scripts', 'grafana-check.mjs'))
+    symlinkSync(fileURLToPath(new URL('../lib', import.meta.url)), join(root, 'scripts', 'lib'))
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    for (const tool of ['tmux', 'claude']) writeFileSync(join(bin, tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const env = cleanEnv(dir)
+    env.PATH = `${bin}:${env.PATH}`
+    for (const v of versionsOf('linux-x64').filter(v => !v.id.startsWith('grafana-'))) {
+      mkdirSync(dirname(join(env.SKYGGN_GRAFANA_CACHE, v.id, v.bin)), { recursive: true })
+      writeFileSync(join(env.SKYGGN_GRAFANA_CACHE, v.id, v.bin), '')
+    }
+    const as = arch => {
+      const file = join(dir, `${arch}.mjs`)
+      writeFileSync(file, `Object.defineProperty(process, 'arch', { value: '${arch}' })\n`)
+      const r = spawnSync(process.execPath, ['--import', pathToFileURL(file).href, join(root, 'scripts', 'grafana-check.mjs')], { encoding: 'utf8', timeout: 60_000, env })
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(readFileSync(join(root, '.ci', 'grafana.json'), 'utf8'))
+    }
+    const arm = as('arm64')
+    assert.equal(arm.status, 'skipped')
+    const missing = versionsOf('linux-arm64').filter(v => /^(?:loki|grafana)-/.test(v.id)).map(v => v.id)
+    assert.equal(missing.length, 2)
+    assert.ok(arm.why.startsWith(`${missing.join(', ')} not in `), arm.why)
+    const none = as('riscv64')
+    assert.deepEqual([none.status, none.why], ['skipped', 'the stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only, not linux riscv64'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a socket is read from its first byte: a frame and a close in one packet with the 101, or in packets after it, cut anywhere', async () => {
+  const frame = (op, payload) => Buffer.concat([payload.length < 126 ? Buffer.from([0x80 | op, payload.length]) : Buffer.from([0x80 | op, 126, payload.length >> 8, payload.length & 255]), payload])
+  const record = JSON.stringify({ streams: [{ stream: {}, values: [['1', 'x'.repeat(200)]] }] })
+  const limit = 'max concurrent tail requests limit exceeded, count > limit (1 > 0)'
+  const after = Buffer.concat([frame(1, Buffer.from(record)), frame(8, Buffer.concat([Buffer.from([3, 232]), Buffer.from(limit)]))])
+  const reply = Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+  // how many bytes of what follows leave with the 101: all, none, and a cut inside the first frame
+  for (const first of [after.length, 0, 3]) {
+    let came = -1
+    const server = createServer().on('upgrade', (q, sock) => {
+      sock.on('error', () => {})
+      sock.write(Buffer.concat([reply, after.subarray(0, first)]))
+      setTimeout(() => sock.end(after.subarray(first)), 100)
+    })
+    await new Promise(done => server.listen(0, '127.0.0.1', done))
+    try {
+      const read = await new Promise((done, fail) => {
+        const req = request({ host: '127.0.0.1', port: server.address().port, headers: { Connection: 'Upgrade', Upgrade: 'websocket' } })
+        req.on('error', fail)
+        req.on('upgrade', (res, sock, head) => { came = head.length; readSocket(sock, head, 400).then(done) })
+        req.end()
+      })
+      assert.equal(came, first, 'what came with the 101')
+      assert.deepEqual(read, { frames: [record], closed: limit }, `${first} bytes with the 101`)
+      assert.deepEqual([tailRecords(read.frames[0])], [1])
+    } finally {
+      server.closeAllConnections()
+      await new Promise(done => server.close(done))
+    }
   }
 })

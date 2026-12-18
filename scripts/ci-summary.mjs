@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 // Reads what scripts/ci.sh left in .ci/ and prints the summary. Exits 1 on any failure.
 // Given a folder, it reads that one instead: its spec runs it on folders made up for each case.
-// With --part commit or --part slow it reads that part's stages alone, since the other parts did not run.
+// With --part commit or --part slow it reads that part's stages alone, since the other parts did not run;
+// with --part stack, the records of its three checks.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { STEPS, surfacesOf } from '../mod/hooks/scenarios.ts'
-import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, slowSummary, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
+import { agentsStage, classifySteps, commitSummary, parseTestLog, RUN_STAGES, slowSummary, stackSummary, summarize, withRequired, withSpecSkips } from './lib/summary.mjs'
 
 const args = process.argv.slice(2)
 const at = args.indexOf('--part')
 const part = at < 0 ? 'all' : args[at + 1]
 if (at >= 0) args.splice(at, 2)
-if (!['all', 'build', 'commit', 'slow'].includes(part)) {
-  console.error(`--part is all, build, commit or slow, not ${part ?? 'nothing'}`)
+if (!['all', 'build', 'commit', 'slow', 'stack'].includes(part)) {
+  console.error(`--part is all, build, commit, slow or stack, not ${part ?? 'nothing'}`)
   process.exit(2)
 }
 const CI = args[0] || join(dirname(fileURLToPath(import.meta.url)), '../.ci')
@@ -27,6 +28,11 @@ const written = withSpecSkips(readFileSync(join(CI, 'stages.tsv'), 'utf8').split
   const [name, status, why] = line.split('\t')
   return { name, status, why: why ?? '' }
 }), { 'script specs': logOf('specs.log'), 'slow specs': logOf('slow-specs.log') })
+if (part === 'stack') {
+  const { ok, text } = stackSummary(written, { native: json('native.json', undefined), grafana: json('grafana.json', undefined), alloy: json('grafana-alloy.json', undefined) })
+  console.log(text)
+  process.exit(ok ? 0 : 1)
+}
 if (part === 'commit' || part === 'slow') {
   const { ok, text } = (part === 'commit' ? commitSummary : slowSummary)(written)
   console.log(text)

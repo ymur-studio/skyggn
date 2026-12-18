@@ -14,8 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { run } from '../lib/child.mjs'
 import { FIXES, LINES, TESTED, VALUES, doctor, gather, judge, judgeLine, scrub, secretsOf, summary } from '../lib/doctor.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from '../lib/grafana-cloud.mjs'
-import { DOWNLOAD, config, configDirRefusal, managedLine, managedOffLine, mb } from '../lib/grafana.mjs'
-import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeClaude, fakeDocker, fakeGcx, ioOf, lineOf, ok, pause, program, readLogger, statusOf, userFile, world } from './fakes.mjs'
+import { downloadOf, config, configDirRefusal, managedLine, managedOffLine, mb, versionsOf } from '../lib/grafana.mjs'
+// the downloads of the system the facts below fake, Linux x86_64, unless a case names another
+const DOWNLOAD = downloadOf('linux-x64')
+import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeCache, fakeClaude, fakeDocker, fakeGcx, ioOf, lineOf, ok, pause, program, readLogger, statusOf, userFile, world } from './fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MANIFEST = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'))
@@ -54,7 +56,7 @@ function base() {
     native: { here: true, cache: `${HOME}/.cache/skyggn/grafana`, have: 5, alloy: true, tar: true, dataDir: `${HOME}/.local/share/skyggn/grafana` },
     docker: { kind: 'absent', why: 'no Docker here', line: '' },
     project: 'skyggn-grafana',
-    claude: { path: '/usr/local/bin/claude', answer: ok('2.1.337 (Claude Code)'), ms: 10000 },
+    claude: { path: '/usr/local/bin/claude', answer: ok('2.1.341 (Claude Code)'), ms: 10000 },
     mod: { file: `${HOME}/.claude/settings.json`, configDir: false, exists: true, error: null, entries: [{ path: HERE, isThis: true, other: null }], shell: undefined, options: undefined },
     optionTypes: MANIFEST.userConfig,
     wanted: true, way: 'native',
@@ -73,7 +75,9 @@ function base() {
 }
 // Facts whose managed env is `{ name: [value, file] }`.
 const managedIs = vars => f => Object.assign(f, { managed: { file: '/m.json', env: Object.fromEntries(Object.entries(vars).map(([k, [value, file]]) => [k, { value, file }])) } })
-const macOS = f => Object.assign(f, { platform: 'darwin', arch: 'arm64', wsl: false, native: { ...f.native, here: false } })
+// an Intel Mac, where the native stack does not run; `apple` is a Mac with Apple silicon, where it does
+const macOS = f => Object.assign(f, { platform: 'darwin', arch: 'x64', wsl: false, native: { ...f.native, here: false } })
+const apple = f => Object.assign(f, { platform: 'darwin', arch: 'arm64', wsl: false })
 const linux = f => Object.assign(f, { wsl: false })
 const tok = st => f => Object.assign(f, { token: { ...f.token, remote: true, st: { isFile: true, uid: 1000, mode: 0o600, size: 30, ...st } } })
 const claudeSays = text => f => Object.assign(f, { claude: { ...f.claude, answer: ok(text) } })
@@ -83,6 +87,8 @@ const installed = o => f => Object.assign(f, { mod: { ...f.mod, installed: true,
 const CLONE_HOW = 'clone skyggn and run setup there \\(README\\.md, Install\\)'
 const PROJECT = 'an install by name for one project is in that project\'s settings, which doctor does not read'
 const status = s => f => Object.assign(f, { status: s })
+// status --json with one service read as cannot tell whose: down, as status says it then
+const whoseUnknown = (json, service) => ({ ...json, services: json.services.map(x => (x.service === service ? { ...x, up: false, whose: 'unknown' } : x)) })
 const view = v => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok(JSON.stringify(v)) } })
 const layers = (...l) => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, layers: l } })
 const ignored = (...l) => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, ignored: l } })
@@ -107,12 +113,17 @@ const CASES = [
   ['node', 'ok', false, f => Object.assign(f, { node: 'v23.0.0' }), /^23\.0\.0/],
   ['system', 'wsl', false, f => f, /^Windows, in the Linux side \(WSL\).*Linux x86_64/],
   ['system', 'linux', false, f => Object.assign(linux(f), { arch: 'arm64' }), /^Linux arm64/],
-  ['system', 'macos', false, macOS, /^macOS arm64/],
+  ['system', 'macos', false, macOS, /^macOS x86_64/],
+  ['system', 'macos', false, apple, /^macOS arm64/],
+  // an Intel Node on Apple silicon says x64: the Mac is named as it is
+  ['system', 'macos', false, f => Object.assign(macOS(f), { translated: true }), /^macOS on Apple silicon \(this Node is the Intel build\)$/],
   ['system', 'other', false, f => Object.assign(f, { platform: 'freebsd', wsl: false }), /^freebsd x86_64/],
   ['system', 'windows-side', true, f => Object.assign(f, { rootReal: '/mnt/c/Users/you/skyggn' }), /this folder is on the Windows side.*clone it in the Linux home/],
   ['native', 'ready', false, f => f, /^the stack can run here without Docker.*its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana/],
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, alloy: false } }), /its 5 programs are in/],
   ['native', 'none', false, f => Object.assign(f, { native: { ...f.native, have: 0 } }), new RegExp(`^none of its programs yet: the first native start downloads about ${mb(DOWNLOAD.native)} MB, and Alloy ${mb(DOWNLOAD.alloy)} MB more to forward$`)],
+  // on Linux arm64 too, with its own figures
+  ['native', 'none', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 704 MB, and Alloy 163 MB more to forward$/],
   ['native', 'some', false, f => Object.assign(f, { native: { ...f.native, have: 2 } }), /^2 of 5 of its programs are in ~\/\.cache\/skyggn\/grafana.*the next native start downloads the rest/],
   ['native', 'notar', true, f => Object.assign(f, { native: { ...f.native, have: 0, tar: false } }), /^no tar on the PATH.*the native start unpacks with it/],
   // no tar where start takes Docker's way (no way remembered, Docker answers), or the stack is not wanted: nothing to fix
@@ -126,8 +137,15 @@ const CASES = [
   ['native', 'notar', true, f => Object.assign(f, { way: 'docker', ours: 2, native: { ...f.native, have: 0, tar: false }, docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^no tar/],
   // all five here: tar is not needed
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, tar: false } }), /^the stack can run here/],
-  ['native', 'elsewhere', false, macOS, /^not on macOS.*the stack runs under Docker/],
-  ['native', 'elsewhere', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, here: false } }), /^not on Linux arm64.*the stack runs under Docker/],
+  ['native', 'elsewhere', false, macOS, /^not on an Intel Mac: the stack runs under Docker$/],
+  // an Intel Node on Apple silicon says x64: the arm64 one runs the stack natively
+  ['native', 'intel-node', false, f => Object.assign(macOS(f), { translated: true }), /^this Node is built for Intel, and the arm64 one runs the stack natively \(nodejs\.org\)$/],
+  ['native', 'intel-node', false, f => alone()(Object.assign(macOS(f), { translated: true })), /^this Node is built for Intel/],
+  // a Mac with Apple silicon: the native stack, with the Mac's own figures
+  ['native', 'none', false, f => Object.assign(apple(f), { native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more to forward$/],
+  ['native', 'ready', false, apple, /^the stack can run here without Docker: its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana$/],
+  // Linux of an arch with no entry in SYSTEMS
+  ['native', 'elsewhere', false, f => Object.assign(linux(f), { arch: 'riscv64', native: { ...f.native, here: false } }), /^not on Linux riscv64.*the stack runs under Docker/],
   ['docker', 'ok', false, f => Object.assign(f, { docker: { ok: true, kind: 'ok', compose: 'Docker Compose version v5.7.0' } }), /^answers.*Docker Compose version v5\.7\.0/],
   // no way remembered, the native stores' data and this command's volumes both there: start stops, naming both flags
   ['docker', 'both', true, f => Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }),
@@ -148,7 +166,16 @@ const CASES = [
   ['docker', 'absent', false, f => Object.assign(macOS(f), { wanted: false }), /^no docker command.*install Docker/],
   ['docker', 'nodaemon', false, f => Object.assign(macOS(f), { wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*start Docker/],
   // Docker the way remembered: start runs the stack there, so a Docker that does not answer is to fix
-  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the stack last ran under it/],
+  ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the stack last ran under it$/],
+  // a Mac with Apple silicon: no Docker is nothing to fix, with nothing remembered whatever is set up
+  ['docker', 'absent', false, f => Object.assign(apple(f), { way: undefined }), /^no docker command: the native stack needs none$/],
+  ['docker', 'nodaemon', false, f => Object.assign(apple(f), { way: undefined, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: the native stack needs none; start --docker runs a stack kept in Docker, once it answers$/],
+  ['docker', 'stopped', false, f => Object.assign(apple(f), { way: undefined, docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there: the native stack needs none; start --docker/],
+  // ... Docker remembered there is to fix, and the native stack is named beside it
+  ['docker', 'nodaemon', true, f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker; the stack last ran under it; start --native runs the native stack, with its own data$/],
+  // ... and Docker answering: its volumes alone, or both
+  ['docker', 'ok', false, f => Object.assign(apple(f), { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: false } }), /^answers: Docker Compose version v5\.7\.0$/],
+  ['docker', 'both', true, f => Object.assign(apple(f), { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }), /^answers.*start --native or start --docker says which to start$/],
   // the way remembered wins over the native stores' data
   ['docker', 'nodaemon', true, f => Object.assign(f, { way: 'docker', native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the stack last ran under it/],
   // but a native stack of this command's partly up is finished natively: Docker is not needed
@@ -174,7 +201,7 @@ const CASES = [
   ['docker', 'absent', false, f => Object.assign(f, { way: undefined }), /^no docker command.*the native stack needs none/],
   // ... nor with the native stores' data
   ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, native: { ...f.native, data: true }, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*the native stack needs none/],
-  ['claude', 'tested', false, f => f, /^2\.1\.337 on the PATH, a tested build/],
+  ['claude', 'tested', false, f => f, /^2\.1\.341 on the PATH, a tested build/],
   ['claude', 'tested', false, claudeSays('2.1.318 (Claude Code)'), /^2\.1\.318 on the PATH, a tested build.*the backdrop needs 2\.1\.330 or later/],
   ['claude', 'between', false, claudeSays('2.1.329 (Claude Code)'), /^2\.1\.329.*the backdrop needs 2\.1\.330 or later/],
   ['claude', 'between', false, claudeSays('2.1.330 (Claude Code)'), /^2\.1\.330.*between the tested builds/],
@@ -189,7 +216,7 @@ const CASES = [
   ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: hang } }), /^unknown.*no answer in 10 s/],
   ['claude', 'unknown', false, f => Object.assign(f, { claude: { ...f.claude, answer: { code: 1, stdout: '', stderr: 'x', timedOut: false } } }), /^unknown.*it ended with exit 1/],
   // on macOS, the Desktop app in /Applications or ~/Applications brings its own; with neither, none is here
-  ['claude', 'none-mac', false, f => Object.assign(macOS(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app brings its own \(not run on macOS\), and the pane's foot says skyggn's version there/],
+  ['claude', 'none-mac', false, f => Object.assign(macOS(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app brings its own, and the pane's foot says skyggn's version there/],
   ['claude', 'none', true, f => Object.assign(macOS(f), { claude: { path: null, desktop: false } }), /^none on the PATH.*install Claude Code, or the Desktop app/],
   ['claude', 'none-desktop', false, f => Object.assign(f, { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app runs its own Claude Code here/],
   ['claude', 'none-wsl', true, f => Object.assign(f, { claude: { path: null, desktop: false } }), /^none in the Linux side.*install Claude Code here as on Ubuntu and run node scripts\/grafana\.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own \(docs\/runbook\.md, 1\)/],
@@ -269,9 +296,20 @@ const CASES = [
   ['stack', 'down', false, status({ json: statusOf() }), /^down.*node scripts\/grafana\.mjs start/],
   ['stack', 'partial', true, status({ json: statusOf({ whose: 'this', n: 3 }) }), /^3 of 5 up.*node scripts\/grafana\.mjs start/],
   ['stack', 'strange', false, f => Object.assign(f, { wanted: false, status: { json: statusOf({ whose: 'other', n: 1 }) } }), /^1 of 5 of its ports answer, not started by this command/],
+  // a pid on file that cannot be told to be the stack's: start, stop, down and reset stop on it, so it is to fix
+  ['stack', 'unknown', true, status({ json: whoseUnknown(statusOf(), 'loki') }), /^cannot tell whose loki is: node scripts\/grafana\.mjs status says why$/],
+  ['stack', 'unknown', true, status({ json: whoseUnknown(whoseUnknown(statusOf({ whose: 'this' }), 'loki'), 'tempo') }), /^cannot tell whose loki and tempo are: node scripts\/grafana\.mjs status says why$/],
+  // alone, and Alloy as the collector: named as status names them
+  ['stack', 'unknown', true, alone({ whose: 'unknown' }), /^cannot tell whose alloy is: node scripts\/grafana\.mjs status says why$/],
+  ['stack', 'unknown', true, f => alone({ whose: 'unknown' })(f) && Object.assign(f.status.json.services[0], { up: false }) && f, /^cannot tell whose alloy is: /],
+  ['stack', 'unknown', true, status({ json: (j => ({ ...j, services: j.services.map(x => (x.service === 'otelcol' ? { ...x, shown: 'alloy', whose: 'unknown' } : x)) }))(statusOf({ whose: 'this' })) }), /^cannot tell whose alloy is: /],
   ['stack', 'slow', true, status({ slow: 200000 }), /^status gave no answer in 200 s.*Docker answers slowly or not at all \(docker compose and docker info\)/],
   ['stack', 'failed', true, status({ failed: 'grafana.json is not valid JSON: fix it or delete it' }), /^status failed.*fix it or delete it/],
   ['stack', 'unwanted', false, f => Object.assign(f, { wanted: false, status: { json: statusOf() } }), /^not set up \(optional\).*node scripts\/grafana\.mjs setup/],
+  // from an Intel Node on Apple silicon, start and setup are run with the arm64 Node
+  ['stack', 'unwanted', false, f => Object.assign(macOS(f), { translated: true, wanted: false, status: { json: statusOf() } }), /^not set up \(optional\): node scripts\/grafana\.mjs setup with the arm64 Node$/],
+  ['stack', 'down', false, f => Object.assign(macOS(f), { translated: true, status: { json: statusOf() } }), /^down: node scripts\/grafana\.mjs start with the arm64 Node$/],
+  ['stack', 'partial', true, f => Object.assign(macOS(f), { translated: true, status: { json: statusOf({ whose: 'this', n: 3 }) } }), /^3 of 5 up: node scripts\/grafana\.mjs start with the arm64 Node$/],
   // run from the installed copy, where setup and start refuse: a clone
   ['stack', 'unwanted', false, f => installed({ inside: true, entries: [] })(Object.assign(f, { wanted: false, status: { json: statusOf() } })), new RegExp(`^not set up \\(optional\\): ${CLONE_HOW}$`)],
   ['stack', 'down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^down: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW}$`)],
@@ -303,6 +341,7 @@ const CASES = [
   ['export', 'elsewhere', false, status({ json: statusOf({ whose: 'this', claude: 'on, to https://made-up.example (not this stack)', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to another address, skyggn's to this stack/],
   ['export', 'off-up', false, status({ json: statusOf({ whose: 'this' }) }), /^off.*node scripts\/grafana\.mjs on/],
   ['export', 'off-down', false, status({ json: statusOf() }), /^off.*node scripts\/grafana\.mjs start turns it on with the stack/],
+  ['export', 'off-down', false, f => Object.assign(macOS(f), { translated: true, status: { json: statusOf() } }), /^off: node scripts\/grafana\.mjs start with the arm64 Node turns it on with the stack$/],
   // run from the installed copy: a clone
   ['export', 'off-down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^off: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW} turns it on with the stack$`)],
   ['export', 'off-up', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this' }) })(f)), new RegExp(`^off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}$`)],
@@ -426,7 +465,7 @@ const CASES = [
   // the stores off: alloy alone, natively, one program in the cache and no tar needed
   ['native', 'ready', false, alone(), /^alloy can run here without Docker.*it is in ~\/\.cache\/skyggn\/grafana/],
   ['native', 'none', false, f => alone()(Object.assign(f, { native: { ...f.native, have: 5, alloy: false, tar: false } })), new RegExp(`^alloy is not in ~/\\.cache/skyggn/grafana: the next start downloads it, about ${mb(DOWNLOAD.alloy)} MB$`)],
-  ['native', 'elsewhere', false, f => alone()(macOS(f)), /^not on macOS.*start --stores on runs the stack under Docker/],
+  ['native', 'elsewhere', false, f => alone()(macOS(f)), /^not on an Intel Mac: --stores off runs natively on Linux \(x86_64 or arm64\) and macOS \(Apple silicon\) alone; start --stores on runs the stack under Docker$/],
   // Docker is not needed by alloy alone, even where it was the way kept
   ['docker', 'nodaemon', false, f => alone()(Object.assign(f, { way: 'docker', docker: { ok: false, kind: 'nodaemon' } })), /^its daemon does not answer.*alloy alone needs none/],
   ['docker', 'ok', false, f => alone()(Object.assign(f, { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } })), /^answers.*Docker Compose version v5\.7\.0/],
@@ -446,7 +485,7 @@ const CASES = [
 // The kinds that are to fix, as the table of doctor's lines says: FIXES must be this.
 const TO_FIX = {
   node: ['old'], system: ['windows-side'], native: ['notar'], docker: ['both', 'absent', 'stopped', 'nocompose', 'refused', 'nodaemon'], claude: ['none-wsl', 'none'],
-  mod: ['absent', 'other', 'unreadable', 'configdir', 'leftover'], options: ['wrong'], stack: ['partial', 'slow', 'failed'], export: ['managed'], records: [],
+  mod: ['absent', 'other', 'unreadable', 'configdir', 'leftover'], options: ['wrong'], stack: ['partial', 'unknown', 'slow', 'failed'], export: ['managed'], records: [],
   remote: ['refused', 'silent', 'idle'], 'token file': ['refused'], bin: [], gcx: [], 'gcx config': ['telemetry', 'mode', 'local'],
   'gcx env': ['config', 'context', 'server', 'token', 'override'], cloud: ['mode'],
 }
@@ -485,7 +524,7 @@ test('every value of every line, against whether it is to fix', () => {
   }
 })
 
-test('a person on macOS who wants only the pane in the Desktop app, with no Docker, no config file and no export keys, has nothing to fix', () => {
+test('a person on an Intel Mac who wants only the pane in the Desktop app, with no Docker, no config file and no export keys, has nothing to fix', () => {
   const f = Object.assign(macOS(base()), {
     wanted: false, way: undefined, docker: { kind: 'absent' }, claude: { path: null, desktop: true }, status: { json: statusOf() },
     bin: { path: null, real: null, kind: 'none' }, gcx: { path: null }, gcxConfig: null, cloud: { dir: '/x', files: [] },
@@ -496,6 +535,11 @@ test('a person on macOS who wants only the pane in the Desktop app, with no Dock
   assert.equal(lines.find(l => l.label === 'stack').text, 'not set up (optional): node scripts/grafana.mjs setup')
   // and the same person who has started the stack once is told Docker is to fix
   assert.equal(judgeLine('docker', { ...f, wanted: true }).fix, true)
+  // on Apple silicon from an Intel Node: the arm64 Node needs no Docker, which is then nothing to fix
+  for (const wanted of [false, true]) {
+    const intelNode = judgeLine('docker', { ...f, translated: true, wanted })
+    assert.deepEqual([intelNode.text, intelNode.fix], ['no docker command: the arm64 Node needs none, as it runs the stack natively; for the stack under Docker, install Docker Desktop', false], String(wanted))
+  }
   // and one with no Desktop app and no claude on the PATH is told to install one
   assert.deepEqual([judgeLine('claude', { ...f, claude: { path: null, desktop: false } }).fix, judgeLine('claude', { ...f, claude: { path: null, desktop: false } }).text], [true, 'none on the PATH: install Claude Code, or the Desktop app'])
 })
@@ -509,6 +553,53 @@ test('the stores off, alloy alone up with nothing to fix, and down after a reboo
   assert.equal(summary(down), 'nothing to fix')
   // the stores on: nothing of the lines changes with a config file that says nothing of them
   assert.deepEqual(judge(Object.assign(base(), { stores: 'on' })), judge(base()))
+})
+
+test('doctor on a Mac, each person: no Docker is nothing to fix where the native stack runs, the Mac\'s figures, a Docker way remembered with the native stack beside it, an Intel Mac and an Intel Node', t => {
+  const DOWN_STATUS = { json: statusOf({ whose: null, claude: 'off', skyggn: 'off' }) }
+  const fresh = f => Object.assign(apple(f), { wanted: false, way: undefined, native: { ...f.native, have: 0, alloy: false, data: false }, status: DOWN_STATUS })
+  const people = [
+    ['new, no Docker', f => Object.assign(fresh(f), { docker: { kind: 'absent' } }), { native: 'none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more to forward', docker: 'no docker command: the native stack needs none' }],
+    ['new, Docker closed', f => Object.assign(fresh(f), { docker: { kind: 'nodaemon' } }), { docker: 'its daemon does not answer: the native stack needs none; start --docker runs a stack kept in Docker, once it answers' }],
+    ['new, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: false }), { docker: 'answers: Docker Compose version v5.7.0' }],
+    ['started by compose by hand, nothing remembered, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: true }), { docker: 'answers: Docker Compose version v5.7.0' }],
+    ['under Docker since an earlier version, Docker open', f => Object.assign(apple(f), { way: 'docker', docker: DOCKER_OK, status: DOWN_STATUS }), { docker: 'answers: Docker Compose version v5.7.0' }],
+    ['under Docker since an earlier version, Docker closed', f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' }, status: DOWN_STATUS }), { docker: 'its daemon does not answer: start Docker; the stack last ran under it; start --native runs the native stack, with its own data' }, ['docker']],
+    ['the native stack up, forwarding', f => tok({})(Object.assign(apple(f), { saved: { forward: forwardOf(null), error: null }, docker: { kind: 'absent' } })), { native: 'the stack can run here without Docker: its 5 programs and Alloy are in ~/.cache/skyggn/grafana', docker: 'no docker command: the native stack needs none' }],
+    ['alloy alone', f => alone()(apple(f)), { native: 'alloy can run here without Docker: it is in ~/.cache/skyggn/grafana', docker: 'no docker command: alloy alone needs none' }],
+    ['an Intel Mac, Docker open', f => Object.assign(macOS(f), { docker: DOCKER_OK, way: 'docker' }), { native: 'not on an Intel Mac: the stack runs under Docker', docker: 'answers: Docker Compose version v5.7.0' }],
+    ['an Intel Node on Apple silicon, Docker open', f => Object.assign(macOS(f), { translated: true, docker: DOCKER_OK, way: 'docker' }), { system: 'macOS on Apple silicon (this Node is the Intel build)', native: 'this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)' }],
+  ]
+  for (const [who, make, want, fixes = []] of people) {
+    const lines = judge(make(base()))
+    t.diagnostic(`${who}:\n${lines.map(l => `${l.label.padEnd(12)} ${l.text}`).join('\n')}\n${summary(lines)}`)
+    const text = Object.fromEntries(lines.map(l => [l.label, l.text]))
+    for (const [label, words] of Object.entries(want)) assert.equal(text[label], words, `${who}: ${label}`)
+    // nothing of the stack is to fix, but what the person must do for the way remembered
+    assert.deepEqual(lines.filter(l => ['system', 'native', 'docker', 'stack'].includes(l.label) && l.fix).map(l => l.label), fixes, who)
+    if (who.startsWith('an Intel')) continue
+    // a Mac with Apple silicon names no Docker-only stack, /proc or a namespace
+    assert.doesNotMatch(lines.map(l => l.text).join('\n'), /not on macOS|runs under Docker alone|\/proc|namespace/, who)
+  }
+})
+
+test('doctor asks sysctl whether this Node runs translated on darwin-x64 alone, and reads 1 as an Intel Node on Apple silicon', async () => {
+  const w = world()
+  try {
+    const asked = []
+    const io = extra => ioOf(w, { ...extra, run: async (cmd, args, o) => {
+      if (cmd === '/usr/sbin/sysctl') { asked.push(args.join(' ')); return ok(extra.says) }
+      return run(cmd, args, o)
+    } })
+    for (const [platform, arch, says, kind] of [['darwin', 'x64', '1\n', 'intel-node'], ['darwin', 'x64', '0\n', 'elsewhere'], ['darwin', 'x64', '', 'elsewhere'], ['darwin', 'arm64', '1\n', 'none'], ['linux', 'x64', '1\n', 'none']]) {
+      asked.length = 0
+      const l = await lineIn(io({ platform, arch, says }), 'native')
+      assert.equal(l.kind, kind, `${platform} ${arch} ${JSON.stringify(says)}: ${l.text}`)
+      assert.deepEqual(asked, platform === 'darwin' && arch === 'x64' ? ['-in sysctl.proc_translated'] : [], `${platform} ${arch}`)
+    }
+  } finally {
+    w.done()
+  }
 })
 
 test('the summary names each line to fix, in order', () => {
@@ -535,7 +626,7 @@ test('the scrub hides each secret whole and every address not on this machine', 
 // gather's facts with every wait settled.
 async function settled(io) {
   const f = gather(io)
-  for (const k of ['docker', 'ours', 'volumes', 'claude', 'status', 'gcx', 'gcxConfig']) f[k] = await f[k]
+  for (const k of ['docker', 'ours', 'volumes', 'translated', 'claude', 'status', 'gcx', 'gcxConfig']) f[k] = await f[k]
   f.now = Date.now()
   return f
 }
@@ -1029,6 +1120,25 @@ test('no gcx: gcx config and cloud print –, and gcx env still names a GRAFANA_
     assert.ok(!JSON.stringify(lines).includes('planted-env-token'))
     const none = judge(await settled(ioOf(w)))
     assert.equal(none.find(l => l.label === 'gcx env').text, '–')
+  } finally {
+    w.done()
+  }
+})
+
+test('the native line counts the programs of the system doctor runs on: arm64\'s cache is ready on Linux arm64, and on x86_64 the same cache counts as some of its programs, Loki not among them, as its name says the system', async () => {
+  const w = world()
+  try {
+    fakeCache(w.dir, { system: 'linux-arm64' })
+    const arm = await lineIn(ioOf(w, { arch: 'arm64' }), 'native')
+    assert.equal(arm.kind, 'ready')
+    assert.match(arm.text, /^the stack can run here without Docker: its \d+ programs and Alloy are in /)
+    // on x86_64 the same cache lacks the programs whose names say the system (Loki's), and Alloy
+    const x64 = await lineIn(ioOf(w), 'native')
+    assert.equal(x64.kind, 'some')
+    const x = versionsOf('linux-x64')
+    const shared = x.filter(v => versionsOf('linux-arm64').some(a => a.id === v.id && a.bin === v.bin))
+    assert.deepEqual(x.filter(v => !shared.includes(v)).map(v => v.service), ['loki'])
+    assert.match(x64.text, new RegExp(`^${shared.length} of ${x.length} of its programs are in .*: the next native start downloads the rest$`))
   } finally {
     w.done()
   }

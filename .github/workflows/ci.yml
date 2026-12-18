@@ -1,7 +1,9 @@
-# CI on GitHub's hosted Ubuntu runner. Each job installs what a run needs, then runs scripts/ci.sh with
-# the same part and settings scripts/ci-builds.sh hands it on a person's machine: the commit part once,
-# the build part on each tested Claude Code build, and the slow part once. The commit job also sets
-# SKYGGN_CI_SPEC_FILES for its runner. No job runs a test of its own.
+# CI on GitHub's hosted runners. Each job installs what a run needs, then runs scripts/ci.sh with the same
+# part and settings scripts/ci-builds.sh hands it on a person's machine: the commit part once, the build
+# part on each tested Claude Code build, and the slow part once. The commit job also sets
+# SKYGGN_CI_SPEC_FILES for its runner. The stack job runs the stack part, which the driver never runs, on
+# an Ubuntu arm64 runner, and the stack-macos job runs it on a Mac with Apple silicon. No job runs a test
+# of its own.
 # Each action is pinned by its commit, with its tag beside it. A new push stops the run of the commit it
 # replaces on the same branch or tag; a run started by hand and a push's run never stop each other.
 # scripts/specs/ci-workflow.spec.mjs holds this file to the driver, and every workflow file to its rules.
@@ -48,6 +50,10 @@ jobs:
           git diff --exit-code -- go.mod go.sum
           go version
           GOPROXY=off GOSUMDB=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local GOWORK=off go mod download
+      # Ubuntu 24.04 refuses an unprivileged user namespace unless told: the specs that make one (no network, an
+      # empty /proc, another pid namespace) would skip.
+      - name: unprivileged user namespaces, for the specs that make one
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The runner has few processors, and a spec mostly waits on a child or a clock: four spec files run
       # side by side.
       - name: scripts/ci.sh, the commit part
@@ -68,7 +74,7 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  # Started by hand alone, since each run installs the four tested builds from npm. The stack checks
+  # Started by hand alone, since each run installs every tested build from npm. The stack checks
   # show as skipped here by their own rule: no shipped command fills the stack's cache without starting
   # a stack (node scripts/grafana.mjs up fetches the programs and then starts them), and a check never
   # downloads.
@@ -80,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude: ['2.1.318', '2.1.337', '2.1.341', '2.1.346']
+        claude: ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -118,9 +124,8 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  # Started by hand alone, as the build job is: a run by hand starts every job, the commit job, the four
-  # builds and this one. The slower specs wait on clocks and signals; the slow part runs them one file at
-  # a time by its own setting, so the job sets none.
+  # Started by hand alone, as the build job is: a run by hand starts every job. The slower specs wait on
+  # clocks and signals; the slow part runs them one file at a time by its own setting, so the job sets none.
   slow:
     name: the slower specs
     if: github.event_name == 'workflow_dispatch'
@@ -142,6 +147,8 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core
           if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi
           ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+      - name: unprivileged user namespaces, for the specs that make one
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: scripts/ci.sh, the slow part
         env:
           SKYGGN_CI_PART: slow
@@ -153,6 +160,92 @@ jobs:
         if: always()
         with:
           name: ci-slow
+          path: .ci
+          include-hidden-files: true
+          retention-days: 14
+
+  # The stack natively on Linux arm64, on every push and by hand: the stack part, the one part that
+  # downloads the stack's programs (the native check's start fetches them), then the two stack checks on
+  # that cache, on the newest tested Claude Code build. Ubuntu 24.04 refuses an unprivileged user
+  # namespace unless told, and the native check makes two (an empty /proc, another pid namespace): the
+  # step before scripts/ci.sh allows them on the runner, which the job throws away.
+  stack:
+    name: the stack natively on Linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        claude: ['2.1.351']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # No npm cache, as in the build job: the build installed below would be saved into it.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+      - name: tmux and the DejaVu fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core
+          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi
+          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+      - name: Claude Code ${{ matrix.claude }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${{ matrix.claude }}"
+          test "$(claude --version | awk '{print $1}')" = '${{ matrix.claude }}'
+      - name: unprivileged user namespaces, for the native check
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: scripts/ci.sh, the stack part
+        env:
+          SKYGGN_CLAUDE: claude
+          SKYGGN_CI_PART: stack
+        run: scripts/ci.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ci-stack
+          path: .ci
+          include-hidden-files: true
+          retention-days: 14
+
+  # The stack natively on Apple silicon, as the stack job runs it on Linux arm64: the native check fetches
+  # the programs, then the two stack checks run on that cache, on the newest tested Claude Code build.
+  # tmux from Homebrew, for the checks' claude; no fonts, which only the images need, and no user
+  # namespaces, which a Mac has none of. A Mac's minute costs about ten of Linux's: the job runs by hand,
+  # and on a push only where the repository is public. The whole test is inside ${{ }}: a bare ! at the
+  # start of a value is a YAML tag.
+  stack-macos:
+    name: the stack natively on Apple silicon
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        claude: ['2.1.351']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # No npm cache, as in the build job: the build installed below would be saved into it.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+      - name: tmux
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
+      - name: Claude Code ${{ matrix.claude }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${{ matrix.claude }}"
+          test "$(claude --version | awk '{print $1}')" = '${{ matrix.claude }}'
+      - name: scripts/ci.sh, the stack part
+        env:
+          SKYGGN_CLAUDE: claude
+          SKYGGN_CI_PART: stack
+        run: scripts/ci.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ci-stack-macos
           path: .ci
           include-hidden-files: true
           retention-days: 14

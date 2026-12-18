@@ -16,9 +16,11 @@ otelcol.receiver.otlp "door" {
 }
 
 // The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off (node scripts/grafana.mjs
-// start --machine off): memory in all and available, swap in all and free, the load averages and the time the
-// CPUs spent in each mode, summed over the CPUs. Alloy has no hostmetrics receiver; its unix exporter (generally
-// available in 1.22.0, as is every component here) reads /proc, and its figures keep the node exporter's names.
+// start --machine off): memory in all and available, swap in all and free (on macOS memory in all, free and
+// inactive, swap in all and used), the load averages and the time the CPUs spent in each mode, summed over the
+// CPUs. Alloy has no host_metrics receiver; its unix exporter (generally available in 1.22.0, as is every
+// component here) reads /proc on Linux and the system's own counters on macOS, and its figures keep the node
+// exporter's names, which differ between the two.
 // Nothing per process, and no host name: job and instance both say machine, so service.name is machine and
 // nothing names the host. They then pass the door's identity step like every other record.
 prometheus.exporter.unix "machine" {
@@ -55,13 +57,15 @@ prometheus.scrape "machine" {
   forward_to      = [prometheus.relabel.machine.receiver]
 }
 
-// the figures the overview reads, nothing else (not the scrape's own up and scrape_* series)
+// the figures the overview reads, nothing else (not the scrape's own up and scrape_* series): one rule for
+// both systems, Linux's memory names first, then the Mac's, which no Linux name matches (a name holds its
+// case)
 prometheus.relabel "machine" {
   forward_to = [otelcol.receiver.prometheus.machine.receiver]
 
   rule {
     source_labels = ["__name__"]
-    regex         = "node_memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|node_load(1|5|15)|node_cpu_seconds_total"
+    regex         = "node_memory_(MemTotal|MemAvailable|SwapTotal|SwapFree|total|free|inactive|swap_total|swap_used)_bytes|node_load(1|5|15)|node_cpu_seconds_total"
     action        = "keep"
   }
 }

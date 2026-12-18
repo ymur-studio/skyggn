@@ -360,3 +360,33 @@ test('a name that only a spec or a test quotes is not found: a path, a file, a c
   // valid: a name a spec defines, a file that is there, and a name in a string of the code outside the specs and tests
   assert.deepEqual(namesWrong({ 'docs/agents/a.md': '`madeUpHelper` `MADE_UP_KEPT` `fakes.mjs` `scripts/specs/fakes.mjs` `madeUpInLib`' }, tree, {}), [])
 })
+
+// Each pointer '`name` in `file`' of the pages whose name the file does not define (a function, a const,
+// let, var or class, Go's func or type, or a key or method at the start of a line). The file is named
+// from the root, or by its name where the tree holds one file of that name (`textOf` gives its text, or
+// undefined for none).
+function codePointersWrong(docs, textOf) {
+  const out = []
+  for (const [f, text] of Object.entries(docs)) {
+    for (const [, name, file] of text.matchAll(/`([A-Za-z_]\w*)` in `([^`\s]+\.(?:mjs|ts|tsx|go|sh))`/g)) {
+      const code = textOf(file)
+      if (code === undefined) out.push(`${f}: ${file} is no file of the tree`)
+      else if (!new RegExp(`\\b(?:function\\*?|const|let|var|class|func|type)\\s+${name}\\b|^\\s*(?:async\\s+)?${name}\\s*[(:=]`, 'm').test(code)) out.push(`${f}: ${name} is not defined in ${file}`)
+    }
+  }
+  return out
+}
+const treeText = file => {
+  if (existsSync(join(ROOT, file))) return read(file)
+  const named = ['scripts', 'internal', 'cmd', HOOKS].flatMap(filesIn).filter(f => f.endsWith(`/${file}`))
+  return named.length === 1 ? read(named[0]) : undefined
+}
+
+test('each pointer to code, a name in a file, names what that file defines; one moved or gone fails', () => {
+  const docs = Object.fromEntries([CORE, ...topics()].map(f => [f, read(f)]))
+  assert.deepEqual(codePointersWrong(docs, treeText), [])
+  const at = text => codePointersWrong({ 'docs/agents/a.md': text }, f => ({ 'scripts/lib/p.mjs': 'export async function free(port) {}\nconst o = {\n  kill: pid => pid,\n}\n', 'v.go': 'func machinePicker() {}\n' })[f])
+  assert.deepEqual(at('`free` in `scripts/lib/p.mjs`, `kill` in `scripts/lib/p.mjs` and `machinePicker` in `v.go`'), [])
+  // planted: a name the file does not define, though it calls it, and a file that is not there
+  assert.deepEqual(at('`pid` in `scripts/lib/p.mjs`, `free` in `scripts/p.mjs`'), ['docs/agents/a.md: pid is not defined in scripts/lib/p.mjs', 'docs/agents/a.md: scripts/p.mjs is no file of the tree'])
+})

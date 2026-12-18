@@ -113,6 +113,31 @@ export function slowSummary(stages) {
   return partSummary(stages, { part: 'slow', required: SLOW_STAGES, elsewhere: `The build and commit parts did not run here: ${BUILD_ELSEWHERE} Go and the script specs are in SKYGGN_CI_PART=commit or all.` })
 }
 
+// The stack part's own stages (SKYGGN_CI_PART=stack), each read from its check's record: the native check
+// and the two stack checks on the cache it filled.
+export const STACK_STAGES = ['the stack natively', 'grafana on the real engine', 'grafana through alloy']
+
+// The why native.sh writes for the two checks that start a real claude when SKYGGN_SKIP_TERMINAL=1 leaves
+// them out: the one skip the stack part takes.
+export const LEFT_OUT = 'left out with SKYGGN_SKIP_TERMINAL=1'
+
+// The stack part's summary, from the records each check wrote (`native`, `grafana`, `alloy`; undefined for
+// none, which did not run: failed), each case of the native check that did not pass named on a line of
+// its own, and the stages the part wrote. The part is there to make these proofs, so a skip fails it: a
+// skipped record or native case is failed, its why kept. Only the two checks' records left out with
+// SKYGGN_SKIP_TERMINAL=1 stay skipped.
+export function stackSummary(stages, { native, grafana, alloy }) {
+  const records = [[STACK_STAGES[0], native], [STACK_STAGES[1], grafana], [STACK_STAGES[2], alloy]]
+  const all = [...stages]
+  const judged = (status, why, kept = false) => (status === 'skipped' && !kept ? { status: 'failed', why: `skipped in the stack part: ${why}` } : { status, why })
+  for (const [name, r] of records) {
+    if (!r) continue
+    all.push({ name, ...judged(r.status, r.why ?? '', name !== STACK_STAGES[0] && r.why === LEFT_OUT) })
+    if (name === STACK_STAGES[0]) for (const c of (r.cases ?? []).filter(c => c.status !== 'passed')) all.push({ name: 'native case', ...judged(c.status, `${c.name}: ${c.why}`) })
+  }
+  return partSummary(all, { part: 'stack', required: STACK_STAGES, elsewhere: `The build, commit and slow parts did not run here: ${BUILD_ELSEWHERE} Go and the script specs are in SKYGGN_CI_PART=commit or all, the slower specs in slow.` })
+}
+
 // The spec tests node skipped, read from the TAP a run of `node --test` writes (.ci/specs.log): each by
 // its title, with the reason it gave, and node's count of the tests that passed. A title or reason node
 // escaped (\# and \\) is read back unescaped.

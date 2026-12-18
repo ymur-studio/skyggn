@@ -9,8 +9,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { ALLOY, DATA_MARK, PORTS, SERVICES, alloyPort, forwardLines, helpCommands, ports, size } from '../lib/grafana.mjs'
+import { alloyOf, DATA_MARK, PORTS, SERVICES, alloyPort, forwardLines, helpCommands, ports, size } from '../lib/grafana.mjs'
 import { cleanEnv, cli, freeOffset, readLogger, strangerStack, stubDocker } from './fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
 
 const MANIFEST = JSON.parse(readFileSync(new URL('../../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
 
@@ -50,7 +53,8 @@ export function shapeWrong(f) {
     out.push(...keysAre(`services[${i}]`, s, ['service', 'shown', 'up', 'address', 'whose', 'from']))
     out.push(...is(`services[${i}].service`, s.service === services[i]), ...is(`services[${i}].shown`, alone ? s.shown === 'alloy alone' : STR(s.shown)), ...is(`services[${i}].up`, typeof s.up === 'boolean'))
     out.push(...is(`services[${i}].address`, /^http:\/\/127\.0\.0\.1:\d+/.test(s.address)))
-    out.push(...is(`services[${i}].whose`, s.up ? (alone ? ['this', 'other', 'elsewhere'] : ['this', 'docker', 'other', 'elsewhere']).includes(s.whose) : s.whose === null))
+    // one that cannot be told is up as its port says
+    out.push(...is(`services[${i}].whose`, s.whose === 'unknown' || (s.up ? (alone ? ['this', 'other', 'elsewhere'] : ['this', 'docker', 'other', 'elsewhere']).includes(s.whose) : s.whose === null)))
     out.push(...is(`services[${i}].from`, s.whose === 'elsewhere' ? STR(s.from) : s.from === null))
   })
   out.push(...(f.data?.docker ? keysAre('data', f.data, ['docker', 'project']) : keysAre('data', f.data, ['docker', 'folder', 'bytes', ...(alone ? ['storesKept'] : [])])))
@@ -101,7 +105,9 @@ export function render(f, { cache } = {}) {
     const away = { elsewhere: `  (from ${s.from}, not ${cache})`, docker: '  (Docker)', other: '  (not started by this command)' }[s.whose] ?? ''
     // alone: up, nothing is kept here; down, what is sent meanwhile is lost; another's, whose alone
     const means = !alone ? '' : !s.up ? ': what Claude Code sends now is lost; start brings it back' : s.whose === 'other' ? '' : '; nothing is kept here'
-    out.push(`${pad(s.shown)}${s.up ? 'up  ' : 'down'}  ${s.address}${means}${away}`)
+    const row = `${pad(s.shown)}${s.up ? 'up  ' : 'down'}  ${s.address}${means}`
+    // why it cannot be told is said on the row alone
+    out.push(s.whose === 'unknown' ? new RegExp(`^${row.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}  \\(cannot tell whose: .+\\)$`) : `${row}${away}`)
   }
   const held = !alone || f.data.bytes === null ? '' : `: alloy's queue, logs and state${f.data.storesKept ? ', and the stores\' data kept for start --stores on' : ''}`
   out.push(`${pad('data')}${f.data.docker ? `Docker's volumes (compose project ${f.data.project})` : `${f.data.folder} (${f.data.bytes === null ? 'none yet' : size(f.data.bytes)}${held})`}`)

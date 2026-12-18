@@ -12,12 +12,15 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { ALLOY, SERVICES, queueName } from '../lib/grafana.mjs'
+import { alloyOf, SERVICES, archiveName, build, queueName, size } from '../lib/grafana.mjs'
 import { CLI, callerEnv, fakeCache, endAll as killAll, pause } from './fakes.mjs'
 import {
   NO_CONFIG, zipOf, cliAsync, COMPOSE, lines, servedStack, COMPOSE_ALLOY, alloyCase, procText, pidOf, exeOf, stopServed,
   REFUSED_METRICS, envOf, fileOfAnother, NO_FILE_OF_ANOTHER,
 } from './grafana-fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never reads a person's config file: cli and cliAsync hand it NO_CONFIG,
@@ -181,6 +184,8 @@ test('Alloy is fetched only when first asked for, its size said first, checked a
   // the plain builds are there, Alloy is not
   mkdirSync(join(c.dir, 'two'))
   const cache = fakeCache(join(c.dir, 'two'), { alloy: false })
+  // this system's sizes: 181 MB and 47.7 MB on x86_64
+  const fetchingAlloy = `fetching ${ALLOY.id} (${size(ALLOY.size)}; the plain collector is ${size(build('otelcol').size)})`
   const zip = zipOf([{ name: ALLOY.bin, data: readFileSync('/bin/bash'), deflate: true }])
   writeFileSync(join(c.dir, 'alloy.zip'), zip)
   const fetched = join(c.dir, 'fetched.log')
@@ -188,9 +193,9 @@ test('Alloy is fetched only when first asked for, its size said first, checked a
   const stub = (pin) => {
     const file = join(c.dir, `fetch-${pin}.mjs`)
     writeFileSync(file, `import { appendFileSync, readFileSync } from 'node:fs'
-import { ALLOY } from ${JSON.stringify(pathToFileURL(join(ROOT, 'scripts', 'lib', 'grafana.mjs')).href)}
+import { alloyOf } from ${JSON.stringify(pathToFileURL(join(ROOT, 'scripts', 'lib', 'grafana.mjs')).href)}
 const real = globalThis.fetch
-${pin ? `ALLOY.sha256 = ${JSON.stringify(createHash('sha256').update(zip).digest('hex'))}` : ''}
+${pin ? `alloyOf().sha256 = ${JSON.stringify(createHash('sha256').update(zip).digest('hex'))}` : ''}
 globalThis.fetch = async (url, opts) => {
   if (!String(url).startsWith('https://')) return real(url, opts)
   appendFileSync(${JSON.stringify(fetched)}, url + '\\n')
@@ -217,19 +222,19 @@ globalThis.fetch = async (url, opts) => {
     // a zip that is not the pinned one is refused, nothing unpacked
     const bad = await run(['up', '--alloy'], false)
     assert.equal(bad.code, 1)
-    assert.deepEqual(lines(bad.out), ['fetching alloy-1.22.0 (181 MB; the plain collector is 47.7 MB)'])
+    assert.deepEqual(lines(bad.out), [fetchingAlloy])
     assert.equal(bad.err.trim(), `${ALLOY.url} does not match its pinned sha256: nothing unpacked`)
     // the plain collector still runs: nothing was stopped for a download that failed
     assert.ok(exeOf(pidOf(env.SKYGGN_GRAFANA_DATA, 'otelcol')).endsWith('/otelcol'))
     assert.ok(!existsSync(join(cache, ALLOY.id)))
-    assert.ok(!existsSync(join(cache, 'dl', 'alloy-linux-amd64.zip')))
+    assert.ok(!existsSync(join(cache, 'dl', archiveName(ALLOY))))
     // the pinned one is fetched once, unpacked and started
     const good = await run(['up', '--alloy'], true)
     assert.equal(good.code, 0, good.err + good.out)
-    assert.deepEqual(lines(good.out).slice(0, 3), ['fetching alloy-1.22.0 (181 MB; the plain collector is 47.7 MB)', 'unpacking alloy-1.22.0', 'the collector becomes alloy: restarting it, the stores stay up'])
+    assert.deepEqual(lines(good.out).slice(0, 3), [fetchingAlloy, 'unpacking alloy-1.22.0', 'the collector becomes alloy: restarting it, the stores stay up'])
     assert.deepEqual(readFileSync(fetched, 'utf8').trim().split('\n'), [ALLOY.url, ALLOY.url])
     assert.equal(statSync(join(cache, ALLOY.id, ALLOY.bin)).mode & 0o777, 0o755)
-    assert.ok(existsSync(join(cache, 'dl', 'alloy-linux-amd64.zip')))
+    assert.ok(existsSync(join(cache, 'dl', archiveName(ALLOY))))
     assert.ok(exeOf(pidOf(env.SKYGGN_GRAFANA_DATA, 'otelcol')).endsWith(`/${ALLOY.id}/${ALLOY.bin}`))
     // never again
     assert.equal((await run(['down'], true)).code, 0)

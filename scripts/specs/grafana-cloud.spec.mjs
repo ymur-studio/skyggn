@@ -287,7 +287,7 @@ test('at a terminal, one source of each type and a yes: the uids alone are kept,
     for (const c of calls) {
       assert.equal(dirname(c.cwd), p.tmp)
       assert.match(c.cwd.slice(p.tmp.length + 1), /^skyggn-gcx-\w{6}$/)
-      assert.ok(!c.cwd.startsWith(ROOT) && c.cwd !== p.repo)
+      assert.ok(!`${c.cwd}/`.startsWith(`${ROOT}/`) && c.cwd !== p.repo)
       assert.equal(c.local, false)
       assert.deepEqual(c.env, { PATH: p.env.PATH, HOME: p.env.HOME, XDG_CONFIG_HOME: p.env.XDG_CONFIG_HOME, GCX_TELEMETRY: 'disabled', GCX_NO_UPDATE_NOTIFIER: '1', GCX_AGENT_MODE: 'false' })
     }

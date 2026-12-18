@@ -13,6 +13,7 @@ export const notSaid = [
   { re: /\b(?:otherwise|each time)\b[^.;]*\bprints the three (?:gcx )?lines\b/i, why: "cloud push's lines by hand said wider than where gcx has no stack: a context with a stack is pushed, with no lines by hand (pushFlow)" },
   { re: /\bstays? loaded\b/i, why: "setup's no as keeping the other copy loaded, which it does not see" },
   { re: /\b(?:loaded|loads?) (?:in (?:its|this folder's) place|another (?:copy of )?skyggn)\b|\b(?:another (?:copy|skyggn)|the other copy)\b[^.;:]*\b(?:is|are|still|remains?|left) loaded\b|\b(?:another (?:copy(?: of skyggn)?|skyggn)|the other copy) (?:still )?loaded\b|\b(?:is|are|still|remains?|left) loaded\b[^.;:]*\b(?:another (?:copy|skyggn)|the other copy)\b/i, why: "another copy as loaded, where setup and doctor say the settings name it" },
+  { re: /\bwith neither\b[^.]*\bruns the stack under Docker\b/, why: "an Intel Node on Apple silicon taking Docker wherever no native stack runs and there is no native data, though a native way remembered stops it too (intelRefusal)" },
 ]
 export const notSaidBack = [
   [RUNBOOK, '`/status` in Claude Code names the one in force on its `Setting sources` line'],
@@ -24,6 +25,7 @@ export const notSaidBack = [
   [RUNBOOK, "It exits 1 where the settings have another skyggn loaded."],
   ["README.md", "A no at setup leaves the other copy still loaded."],
   [RUNBOOK, "Setup's last line says the mod is still loaded from another copy."],
+  [RUNBOOK, 'beside one, or its data, it stops and asks for the arm64 Node; with neither it runs the stack under Docker, as on an Intel Mac.'],
 ]
 
 // The quotes of the cloud texts that are no line of the code, each with what it is.
@@ -41,7 +43,7 @@ export const TAKE_DOWN = {
   keys: ['`node scripts/grafana.mjs stop` takes its keys out of the settings', 'take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file', '`pluginConfigs.skyggn`', '`pluginConfigs."skyggn@inline"`'],
 }
 // The figures of a download, as the runbook gives them once, in section 4's first step.
-export const DOWNLOADS = ['downloads about 768 MB', 'about 3.0 GB on disk', 'about 1.0 GB more on disk', 'about 181 MB to download']
+export const DOWNLOADS = ['downloads about 768 MB', 'about 3.0 GB on disk', 'about 1.0 GB more on disk', 'about 181 MB to download', 'On Linux arm64 the native way downloads about 704 MB, and Alloy downloads about 163 MB.', 'On a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB']
 // The Cloud section, and its step that answers send which?
 export const CLOUD = { heading: /^## \d+\. A remote: Grafana Cloud$/, step: 'send which?' }
 // Step 7, the dashboards in Grafana Cloud: the line it begins with.

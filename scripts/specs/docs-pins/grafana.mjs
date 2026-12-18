@@ -76,7 +76,7 @@ export const notIts = {
 // The sections and words the other checks read.
 export const LINKS = { changing: /^### Changing a dashboard$/, dashboards: '](dashboards.md)' }
 // The figures of a download, as the stack's page gives them.
-export const DOWNLOADS = ['about 768 MB to download', 'a 181 MB download', 'which take about 3.0 GB on disk']
+export const DOWNLOADS = ['about 768 MB to download', 'a 181 MB download', 'which take about 3.0 GB on disk', '(704 MB on Linux arm64)', '(163 MB on Linux arm64)', 'On a Mac, Alloy is a 98 MB download', 'on a Mac about 741 MB to download']
 // The Cloud section, and two of the lines it quotes.
 export const CLOUD_SECTION = /^### The dashboards in Grafana Cloud$/
 export const CLOUD_QUOTES = ['keep these for context <context> in <file>? [y/N]', 'GCX_NO_UPDATE_NOTIFIER=1 gcx --context=<context> resources push -p ~/.cache/skyggn/push/<context> --omit-manager-fields']

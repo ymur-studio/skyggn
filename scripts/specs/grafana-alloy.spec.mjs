@@ -6,15 +6,19 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
-  ALLOY, ALLOY_PORT, PORTS, QUEUE_BYTES, SERVICES, VERSIONS, alloyArgs, alloyEnv, alloyPort, alloyTemplate, asksFirst, build, collectorExtra,
+  alloyOf, ALLOY_PORT, PORTS, QUEUE_BYTES, SERVICES, versionsOf, alloyArgs, alloyEnv, alloyPort, alloyTemplate, asksFirst, build, collectorExtra,
   commands, confFiles, confSums, config, flagRefusal, nativeSumsOf, forwardLines, forwardQuestion, forwardState, hideSecrets, normalUrl, ports, queueDir,
   queueFileHolds, queueName, readContract, readSaved, render, savedText, savedWith, shownName, switchLine, templateVars, toRefusal, tokenFileId, tokenFileOf, tokenFileRefusal, othersCan, sends, alloyText, changeLines,
   userRefusal, wanted, LABEL_RULE, TOKEN_COMMAND, WINDOWS_LINE, holdsOneToken, labelChangeLine, labelRefusal, ownFlagRefusal, removeRefusal, staleTemps, tempFor,
   tokenCommand, tokenFrom, windowsRefusal, writeRefusal, writeSecret, shellArg, shellPath,
   ALONE_ARGS, DASHBOARDS_ALONE, LINK_ALONE, aloneLines, aloneSending, gpuRuns, joinExtra, machineExtra, machineRuns, restartLine, servicesOf, storesOf,
   storesOffLine, storesOnLine,
-  ALONE_TEMPLATE, FORWARD_BASE, NOTHING_TO_SEND, NO_REMOTE_ALONE, aloneRuns, aloneText, forwardText, storesOff, storesRefusal, storesWanted,
+  ALLOY_ID, ALONE_TEMPLATE, FORWARD_BASE, NOTHING_TO_SEND, NO_REMOTE_ALONE, SYSTEMS, aloneText, archiveName, runsNatively, forwardText, storesOff, storesRefusal, storesWanted,
 } from '../lib/grafana.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
@@ -37,10 +41,12 @@ const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
 // five under Docker, and natively Prometheus's alone. Each native sum takes its service's argument list
 // as well as its configs (nativeSumsOf), which changed all five natively and none under Docker.
 // Grafana's snapshots kept on this machine and no migration to Grafana Cloud (grafana.ini) change
-// Grafana's alone, both ways, and so do grafana.ini's comments.
+// Grafana's alone, both ways, and so do grafana.ini's comments. The second config's comment made true
+// for macOS (otelcol-machine.yaml) changes the collector's alone, both ways; the Mac's third config
+// (otelcol-machine-macos.yaml, HANDED_ONLY) changes none, natively or under Docker, on Linux.
 // One test, near ALLOY_NATIVE below, holds every pinned sum.
-const NATIVE = { prometheus: 'b5d63feca1611256', loki: '51333dad9c5500fa', tempo: '44196f2f2cbc919b', otelcol: '8695f67cd31b91f1', grafana: '48635e910ceb401b' }
-const DOCKER = { prometheus: '2cc8f5ea4d76d9e0', loki: '1908478d8355f99f', tempo: 'e5b3bb939bc3c5d1', otelcol: 'b531289a5fe01e6d', grafana: 'd7657672e55f0692' }
+const NATIVE = { prometheus: 'b5d63feca1611256', loki: '51333dad9c5500fa', tempo: '44196f2f2cbc919b', otelcol: '66dec2b939ab1abd', grafana: '48635e910ceb401b' }
+const DOCKER = { prometheus: '2cc8f5ea4d76d9e0', loki: '1908478d8355f99f', tempo: 'e5b3bb939bc3c5d1', otelcol: '73320f77492a5a0d', grafana: 'd7657672e55f0692' }
 const DOCKER_ADMIN = { ...DOCKER, grafana: 'c952d67e47c1b965' }
 
 // The native sums as the command works them out, on fixed folders and ports: the configs and each
@@ -99,16 +105,28 @@ test('no plain sum, port or command gains anything from Alloy being there', () =
   assert.ok(!confFiles(join(ROOT, 'grafana', 'conf')).some(([rel, text]) => rel.endsWith('.alloy') || /alloy/i.test(text)))
 })
 
-test('Alloy is pinned: the v1.22.0 zip, its size and sum', () => {
-  assert.equal(ALLOY.service, 'otelcol')
-  assert.equal(ALLOY.url, 'https://github.com/grafana/alloy/releases/download/v1.22.0/alloy-linux-amd64.zip')
-  assert.equal(ALLOY.sha256, '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9')
-  assert.equal(ALLOY.size, 180541925)
-  assert.equal(ALLOY.id, 'alloy-1.22.0')
-  assert.equal(ALLOY.bin, 'alloy-linux-amd64')
-  // its archive's name is no other build's, so both can wait in the same dl folder
-  const name = v => v.url.slice(v.url.lastIndexOf('/') + 1)
-  assert.ok(!VERSIONS.some(v => name(v) === name(ALLOY)))
+// Alloy's size and sum on each system, as its release publishes them
+const ALLOY_PINS = {
+  'linux-x64': [180541925, '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9'],
+  'linux-arm64': [163380657, 'cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3'],
+  'darwin-arm64': [97559304, 'f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071'],
+}
+
+test('Alloy is pinned on each system: the v1.22.0 zip of that system, its size and sum, in one folder everywhere', () => {
+  assert.deepEqual(Object.keys(ALLOY_PINS), Object.keys(SYSTEMS))
+  for (const [system, [size, sum]] of Object.entries(ALLOY_PINS)) {
+    const a = alloyOf(system)
+    const [os, arch] = system.split('-')
+    const cpu = arch === 'x64' ? 'amd64' : arch
+    assert.equal(a.service, 'otelcol')
+    assert.equal(a.url, `https://github.com/grafana/alloy/releases/download/v1.22.0/alloy-${os}-${cpu}.zip`)
+    assert.deepEqual([a.size, a.sha256], [size, sum], system)
+    assert.equal(a.id, ALLOY_ID)
+    assert.equal(a.bin, `alloy-${os}-${cpu}`)
+    assert.equal(build('otelcol', 'alloy', system), a)
+    // its archive's name is no other build's, so both can wait in the same dl folder
+    assert.ok(!versionsOf(system).some(v => archiveName(v) === archiveName(a)))
+  }
 })
 
 test('Alloy\'s own port: 12345 plus the offset, or its own variable, and refused past 65535 or on a clash', () => {
@@ -135,7 +153,7 @@ const FWD = { url: 'https://otlp.example.test/otlp', user: '123456', tokenFile: 
 test('Alloy starts with its usage report off, public preview for the queue, a bounded stop, its port on loopback and its storage in the data folder', () => {
   const bins = Object.fromEntries(SERVICES.map(s => [s, `/c/${s}`]))
   const local = commands(alloyCfg(), bins, '/d/conf').otelcol
-  assert.equal(local.bin, '/c/otelcol/alloy-linux-amd64')
+  assert.equal(local.bin, `/c/otelcol/${ALLOY.bin}`)
   assert.deepEqual(local.args, [
     'run', '/d/conf-alloy/local.alloy', '--server.http.listen-addr=127.0.0.1:32345', '--storage.path=/d/alloy',
     '--disable-reporting', '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s',
@@ -953,7 +971,7 @@ test('where the token cannot be written, and what token --remove will not delete
 // Alloy was started with, so a person who updates sees it restart only when this changes. The stores
 // off add to it; with them on they add nothing. Like NATIVE above,
 // a change to the forward template or to Alloy's start changes these, and restarts every Alloy once.
-const ALLOY_NATIVE = { local: 'c9ef0e3dd204fc51', forward: '50608f61e7b6dacb', label: '51fa40c1482e56be', machine: '1f96bdeee23bf40b' }
+const ALLOY_NATIVE = { local: 'cbb1c373a3828392', forward: '50b086d13d93d1f5', label: 'c5c53307dcc7028b', machine: '4e3def9746bf9805' }
 const alloySum = cfg => {
   const files = confFiles(join(ROOT, 'grafana', 'conf')).map(([rel, text]) => [rel, render(text, templateVars(cfg, '/r'))])
   return nativeSumsOf(files, commands(cfg, BINS, '/d/conf'), { otelcol: joinExtra(collectorExtra(cfg, ROOT), machineExtra(cfg)) }).otelcol
@@ -1104,15 +1122,21 @@ test('--stores as given, else as the file says; what cannot go with the stores o
   assert.equal(storesWanted({}, off), 'off')
   assert.equal(storesWanted({ stores: 'on' }, off), 'on')
   assert.equal(storesWanted({ stores: ' OFF ' }, on), 'off')
-  // where it runs: natively on Linux x86_64 alone
-  assert.equal(aloneRuns(HERE), true)
-  for (const [platform, arch] of [['linux', 'arm64'], ['darwin', 'arm64'], ['darwin', 'x64'], ['win32', 'x64'], ['freebsd', 'x64']]) assert.equal(aloneRuns({ platform, arch }), false, `${platform} ${arch}`)
+  // where it runs: natively where the stack does, on Linux x86_64 and arm64, and on a Mac with Apple silicon
+  for (const here of [{ ...HERE, arch: 'x64' }, { ...HERE, arch: 'arm64' }, { platform: 'darwin', arch: 'arm64' }]) {
+    assert.equal(runsNatively(here), true, `${here.platform} ${here.arch}`)
+    assert.equal(storesRefusal({ stores: 'off' }, {}, here), null, `${here.platform} ${here.arch}`)
+  }
+  for (const [platform, arch] of [['linux', 'riscv64'], ['darwin', 'x64'], ['win32', 'x64'], ['freebsd', 'x64']]) assert.equal(runsNatively({ platform, arch }), false, `${platform} ${arch}`)
   // each names the way the stack runs there: under Docker, with the stores on
-  assert.equal(storesRefusal({ stores: 'off' }, {}, { ...HERE, arch: 'arm64' }), '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker')
-  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'win32', arch: 'x64' }), '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker')
-  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'darwin', arch: 'arm64' }), '--stores off runs natively on Linux x86_64 alone; on macOS, start --stores on runs the stack under Docker')
+  const ON = 'Linux (x86_64 or arm64) and macOS (Apple silicon)'
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { ...HERE, arch: 'riscv64' }), `--stores off runs natively on ${ON} alone; start --stores on runs the stack under Docker`)
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'win32', arch: 'x64' }), `--stores off runs natively on ${ON} alone; start --stores on runs the stack under Docker`)
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'darwin', arch: 'x64' }), `--stores off runs natively on ${ON} alone; on an Intel Mac, start --stores on runs the stack under Docker`)
+  // an Intel Node on Apple silicon: the arm64 one runs it
+  assert.equal(storesRefusal({ stores: 'off' }, {}, { platform: 'darwin', arch: 'x64', translated: true }), `--stores off runs natively on ${ON} alone: this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)`)
   // what is saved off is refused there too, and every other refusal waits behind the system's
-  assert.equal(storesRefusal({ plain: true }, off, { platform: 'darwin', arch: 'x64' }), '--stores off runs natively on Linux x86_64 alone; on macOS, start --stores on runs the stack under Docker')
+  assert.equal(storesRefusal({ plain: true }, off, { platform: 'darwin', arch: 'x64' }), `--stores off runs natively on ${ON} alone; on an Intel Mac, start --stores on runs the stack under Docker`)
   // with the stores on, given or saved, nothing is refused here, whatever else is asked
   const every = { plain: true, local: true, keep: '14', identity: 'keep', docker: true }
   assert.equal(storesRefusal(every, on, HERE), null)
@@ -1122,7 +1146,7 @@ test('--stores as given, else as the file says; what cannot go with the stores o
   // off (naming only what cannot go with it), for start and for up
   const keepLine = '--keep is how long the stores keep data, and they are off'
   const identityLine = '--identity keep gives the stores identity, and they are off; a remote never gets it'
-  const dockerLine = '--stores off runs natively, on Linux x86_64 (and Windows in the Linux side)'
+  const dockerLine = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side'
   for (const [flags, start, up, given] of [
     [{ plain: true }, '--plain runs the stores\' own collector, and they are off: start --stores on --plain', '--plain runs the stores\' own collector, and they are off: up --stores on --plain', '--stores off runs alloy alone: not with --plain'],
     [{ local: true }, '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: down, or up --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local'],
@@ -1177,7 +1201,7 @@ test('what a run asks for with the stores off: the remote and its list as with t
   assert.deepEqual(wanted({ stores: 'on', local: true }, off, cfg, HERE), { collector: 'alloy', forward: undefined })
   // storesRefusal's lines first
   assert.throws(() => wanted({ plain: true }, off, cfg, HERE), { message: '--plain runs the stores\' own collector, and they are off: start --stores on --plain' })
-  assert.throws(() => wanted({ stores: 'off' }, on, cfg, { ...HERE, arch: 'arm64' }), { message: '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker' })
+  assert.throws(() => wanted({ stores: 'off' }, on, cfg, { ...HERE, arch: 'riscv64' }), { message: '--stores off runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon) alone; start --stores on runs the stack under Docker' })
   // no remote: start names --to, up names the start that sets one
   assert.throws(() => wanted({ stores: 'off' }, {}, cfg, HERE), { message: NO_REMOTE_ALONE })
   assert.equal(NO_REMOTE_ALONE, '--stores off sends to a remote alone: --to <address> --user <id>')

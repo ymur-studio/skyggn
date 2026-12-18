@@ -284,7 +284,7 @@ test('start run from skyggn installed by name refuses before anything, with --ye
     const copy = join(plugins, 'cache', 'skyggn', 'skyggn', '0.0.1-spec')
     mkdirSync(join(copy, 'scripts', 'lib'), { recursive: true })
     copyFileSync(CLI, join(copy, 'scripts', 'grafana.mjs'))
-    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
+    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
     mkdirSync(join(copy, 'grafana', 'contract'), { recursive: true })
     copyFileSync(join(ROOT, 'grafana', 'contract', 'records.v1.json'), join(copy, 'grafana', 'contract', 'records.v1.json'))
     const there = join(copy, 'scripts', 'grafana.mjs')
@@ -802,13 +802,13 @@ test('--stores is for start and up and takes on or off; what cannot go with the 
       [['start', '--stores', 'off', '--identity', 'keep', '--yes', ...set], remote, '--identity keep gives the stores identity, and they are off; a remote never gets it'],
       // identity kept, as the file remembers it, goes to the stores alone
       [['start', '--stores', 'off', '--yes', ...set], { ...remote, identity: 'keep' }, 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off'],
-      [['start', '--stores', 'off', '--docker', '--yes', ...set], remote, '--stores off runs natively, on Linux x86_64 (and Windows in the Linux side): leave out --docker'],
-      [['start', '--docker', '--yes', ...set], off, '--stores off runs natively, on Linux x86_64 (and Windows in the Linux side): start --stores on --docker'],
+      [['start', '--stores', 'off', '--docker', '--yes', ...set], remote, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: leave out --docker'],
+      [['start', '--docker', '--yes', ...set], off, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'],
       [['start', '--stores', 'off', '--yes', ...set], { ...remote, way: 'docker' }, '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'],
       [['start', '--yes', ...set], { ...off, way: 'docker' }, '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'],
-      // another system: natively on Linux x86_64 alone, and the stack under Docker there
-      [['start', '--stores', 'off', '--yes', ...set], remote, '--stores off runs natively on Linux x86_64 alone; start --stores on runs the stack under Docker', as('linux', 'arm64')],
-      [['up'], off, '--stores off runs natively on Linux x86_64 alone; on macOS, start --stores on runs the stack under Docker', as('darwin', 'arm64')],
+      // a system with no native stack (Linux of an arch SYSTEMS has no entry for, an Intel Mac): the stack under Docker there
+      [['start', '--stores', 'off', '--yes', ...set], remote, '--stores off runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon) alone; start --stores on runs the stack under Docker', as('linux', 'riscv64')],
+      [['up'], off, '--stores off runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon) alone; on an Intel Mac, start --stores on runs the stack under Docker', as('darwin', 'x64')],
       // a file written by hand that cannot be: named, as every bad file is
       [['start', '--yes', ...set], { stores: 'off' }, `${config}: "stores": "off" sends to a remote alone, and no forward is saved: take "stores" out, or fix it`],
       [['status', ...set], { ...kept, stores: 'off' }, `${config}: "stores": "off" needs something to send, and forward.share is empty: share <groups> picks it, or take "stores" out`],

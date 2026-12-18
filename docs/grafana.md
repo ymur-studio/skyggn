@@ -1,6 +1,6 @@
 # Grafana
 
-skyggn shows what is happening now; Grafana keeps the history. A small stack runs on your machine: Claude Code's export and skyggn's records come in over OTLP on ports 4317 and 4318, to the OpenTelemetry Collector or to Grafana Alloy, which hand them to Prometheus, Loki and Tempo, and Grafana 13 draws four dashboards written as code. Or, on Linux x86_64, [Alloy alone](#alloy-alone) sends them to a remote such as Grafana Cloud, and nothing else runs here.
+skyggn shows what is happening now; Grafana keeps the history. A small stack runs on your machine: Claude Code's export and skyggn's records come in over OTLP on ports 4317 and 4318, to the OpenTelemetry Collector or to Grafana Alloy, which hand them to Prometheus, Loki and Tempo, and Grafana 13 draws four dashboards written as code. Or, on Linux (x86_64 or arm64) and macOS (Apple silicon), [Alloy alone](#alloy-alone) sends them to a remote such as Grafana Cloud, and nothing else runs here.
 
 Here *export* is Claude Code's own telemetry, and *sending* is skyggn's. A *record* is what skyggn sends of a session, an agent, a workflow run or a task. A *remote* is a second place that gets a copy, and a *group* is a named part of the data a remote can be sent.
 
@@ -16,7 +16,7 @@ From a clone of skyggn:
 node scripts/grafana.mjs start
 ```
 
-`start` runs the stack natively on Linux x86_64, or under Docker, with the same configs, ports and dashboards either way. It takes the way you name, `--native` or `--docker`; without one, the way it last ran, else the way that already holds the stack's data, else Docker where Docker answers, else the native stack where there is no `docker` command. Where it cannot choose, or Docker does not answer, it stops and says what to run.
+`start` runs the stack natively on Linux (x86_64 or arm64) and macOS (Apple silicon), or under Docker, with the same configs, ports and dashboards either way. It takes the way you name, `--native` or `--docker`; without one, the way it last ran, else the way that already holds the stack's data, else Docker where Docker answers, else the native stack where there is no `docker` command. On a Mac with Apple silicon, with no way remembered, the native stack comes first: Docker only where it answers and its volumes hold this stack; while Docker does not answer, the native stack runs and is not remembered. Where it cannot choose, or Docker does not answer, it stops and says what to run.
 
 When the stack is ready, it lists each key it would add to `~/.claude/settings.json` and asks `write these? [y/N]` (`--yes` writes without asking), and prints Grafana's address, `http://127.0.0.1:3000`. A stack already up is used as it is, and one it did not start is left alone. `node scripts/grafana.mjs stop` takes out of the settings what `start` put in, keeping a value you changed, and stops the stack, keeping the data.
 
@@ -24,7 +24,7 @@ Sessions already running keep their export until they end, and skyggn's sending 
 
 The stack keeps 7 days of data. `start --keep 30` keeps 30, and is remembered; a smaller number lets the stores drop what is older within hours.
 
-The native stack needs no Docker, and keeps about 3 GB of programs and their archives in `~/.cache/skyggn/grafana`. `node scripts/grafana.mjs setup` runs `start` as its second step ([the runbook](runbook.md#2-install-the-mod)), and in a terminal on Linux x86_64 also offers [Alloy alone](#alloy-alone).
+The native stack needs no Docker, and keeps about 3 GB of programs and their archives in `~/.cache/skyggn/grafana`. `node scripts/grafana.mjs setup` runs `start` as its second step ([the runbook](runbook.md#2-install-the-mod)), and in a terminal, where the stack runs natively, also offers [Alloy alone](#alloy-alone).
 
 ### By hand, native
 
@@ -102,7 +102,9 @@ An empty panel says why in a word of its own:
 
 ### The machine's own figures
 
-Every 30 seconds the collector also reads the machine's memory, swap, load and CPU use: the whole machine, with no host name or machine id (on Windows, the Linux side's; on macOS, where the stack runs under Docker, the figures of Docker Desktop's Linux virtual machine). They stay here; a remote gets them only with the group `machine`. `start --machine off` stops it, and `--machine on` brings it back.
+Every 30 seconds the collector also reads the machine's memory, swap, load and CPU use: the whole machine, with no host name or machine id (on Windows, WSL's; under Docker on a Mac, the figures of Docker Desktop's Linux virtual machine). They stay here; a remote gets them only with the group `machine`. `start --machine off` stops it, and `--machine on` brings it back.
+
+Natively on a Mac the system counts memory its own way: **Memory**'s available is free plus inactive memory, and used is the rest (active, wired and compressed), which is not Activity Monitor's Memory Used. Under the plain collector the native stack there sends no swap figure, so **Memory** has no swap line; with Alloy it has one.
 
 The graphics card's use, memory, temperature and power come only with `start --gpu on`: a small poller reads `nvidia-smi` every 30 seconds. On Windows its figures are all apps together.
 
@@ -142,7 +144,7 @@ node scripts/grafana.mjs token
 node scripts/grafana.mjs start --to https://otlp-gateway-<region>.grafana.net/otlp --user <id>
 ```
 
-The plain collector stays the default. Alloy is Grafana's own collector: a 181 MB download, and about twice the plain collector's memory. Both hold identity back, and the stores get the same through either; only Alloy forwards. `--alloy` checks Alloy against its release's published sum, and `--plain` goes back.
+The plain collector stays the default. Alloy is Grafana's own collector: a 181 MB download (163 MB on Linux arm64), and about twice the plain collector's memory. On a Mac, Alloy is a 98 MB download. Both hold identity back, and the stores get the same through either; only Alloy forwards. `--alloy` checks Alloy against its release's published sum, and `--plain` goes back.
 
 Alloy's usage report to Grafana Labs is off (`--disable-reporting`), and it takes OTLP on `127.0.0.1` only. Its own UI is on `127.0.0.1:12345` (`SKYGGN_GRAFANA_ALLOY_PORT` moves it), with no login, for anyone on this machine. Under Docker it is the image `grafana/alloy:v1.22.0`.
 
@@ -158,7 +160,7 @@ Each remote has a queue of its own on disk. While the remote is away, its copy w
 
 **The token.** `node scripts/grafana.mjs token` asks for it with nothing shown and writes the token file, readable by you alone; it never prints it. Paste the token alone at its prompt. What comes with it in a moment (200 ms) after the Enter is refused, with nothing written; a line that comes later goes to the shell. `token --stdin` takes it from a pipe, and `token --remove` deletes it.
 
-**On Windows**, clone skyggn and run every command of the stack in the Linux side ([the runbook](runbook.md#1-before-you-start)), and keep the clone and the token file in your home there, not on a Windows drive.
+**On Windows**, clone skyggn and run every command of the stack in WSL ([the runbook](runbook.md#1-before-you-start)), and keep the clone and the token file in your home there, not on a Windows drive.
 
 **This machine's label.** `node scripts/grafana.mjs label <name>` (or `--label <name>` on `start`) names this machine at the remote; `label --none` takes it off. Everyone who reads the remote sees it: pick a name that says nothing about you, one for each machine. It is never guessed. It goes as `service.instance.id` to the remote alone, never to the local stores: `instance="desk"` in a metrics query, `service_instance_id="desk"` in Loki and `resource.service.instance.id = "desk"` in Tempo.
 
@@ -168,7 +170,7 @@ For Grafana Cloud, the address, the id and the token come from [the runbook's st
 
 ### Alloy alone
 
-On Linux x86_64 (Ubuntu, and Windows in its Linux side), `start --stores off` runs Grafana Alloy alone: it sends what you share to the remote, which keeps the history, and no Prometheus, Loki, Tempo or Grafana runs here; only what waits to go is kept. It is one program, Alloy, about 181 MB downloaded once, remembered until `start --stores on`. On macOS the stack runs under Docker and forwards a copy instead.
+On Linux, x86_64 or arm64 (Ubuntu, and WSL on Windows), and on macOS with Apple silicon, `start --stores off` runs Grafana Alloy alone: it sends what you share to the remote, which keeps the history, and no Prometheus, Loki, Tempo or Grafana runs here; only what waits to go is kept. It is one program, Alloy, about 181 MB downloaded once (163 MB on Linux arm64), remembered until `start --stores on`; on a Mac, Alloy downloads about 98 MB. On an Intel Mac the stack runs under Docker and forwards a copy instead.
 
 ```bash
 node scripts/grafana.mjs token
@@ -183,7 +185,7 @@ No `grafanaUrl` is written, and the local one `start` wrote is taken out: for a 
 
 ### The dashboards in Grafana Cloud
 
-The four dashboards work in a Grafana Cloud stack too, from the same files, and need Grafana 13 or newer ([Grafana 12.x or older](#grafana-12x-or-older)). Push them with `cloud push` and gcx, Grafana's command line tool, or import them by hand. `cloud push` runs in a terminal on Ubuntu, or on Windows in the Linux side; on macOS it is still to try ([Tested builds](../README.md#tested-builds)), and an import by hand needs only a browser.
+The four dashboards work in a Grafana Cloud stack too, from the same files, and need Grafana 13 or newer ([Grafana 12.x or older](#grafana-12x-or-older)). Push them with `cloud push` and gcx, Grafana's command line tool, or import them by hand. `cloud push` runs in a terminal on Ubuntu, or on Windows in WSL; on macOS it is still to try ([Tested builds](../README.md#tested-builds)), and an import by hand needs only a browser.
 
 They go to each Cloud stack once, from any one machine with a clone, and again after each update of skyggn: a machine that only sends needs no gcx.
 
@@ -279,7 +281,7 @@ The files are Grafana 13's dashboard form, which Grafana 12 and older do not tak
 #### What a stack in the cloud shows
 
 - **One label for each machine.** Each machine that sends needs its own label (`label <name>`, or `start --label <name>`): **Machine** lists them, and a pick shows that machine alone. Two machines with one label read as one, and so do two with none.
-- **The machine's own figures** at All draw a line for each label, and machines with no label share one. A machine that sends none shows `No machine figures` and `No GPU figures`.
+- **The machine's own figures** at All draw a line for each label, and machines with no label share one (in **Memory**, a Linux machine's figures then hide a Mac's). A machine that sends none shows `No machine figures` and `No GPU figures`.
 - **Names stay here.** No group carries what was written, so at a remote an agent, a workflow run and a task show by the first eight characters of their id, the session's **Project** reads `No project`, the **Session** menu lists each session by the start of its id, and no failure reason or report (`on --reports`) arrives.
 - **Token figures** can come out short for a session that started inside the range, since Grafana Cloud may not write the zero a local Prometheus writes for a new series; the cost counts every request.
 - **The Changes marks** stay in the Grafana they were added in.
@@ -326,7 +328,7 @@ The panels read the newest record of each id, so a sender sends the whole state 
 
 ### What it costs
 
-The native stack: about 768 MB to download once, kept with what it unpacks in `~/.cache/skyggn/grafana` (about 3 GB in all; nothing removes the cache, not even `reset`); about 0.85 GB of memory while the stack is up; data in `~/.local/share/skyggn/grafana`, about 10 MB for a busy hour.
+The native stack: about 768 MB to download once (704 MB on Linux arm64), and on a Mac about 741 MB to download, kept with what it unpacks in `~/.cache/skyggn/grafana` (about 3 GB in all; nothing removes the cache, not even `reset`); about 0.85 GB of memory while the stack is up; data in `~/.local/share/skyggn/grafana`, about 10 MB for a busy hour.
 
 With the stack down, sessions are not slower; leaving one takes about two seconds longer only where a stopped stack's port hangs instead of refusing.
 
@@ -336,7 +338,7 @@ With the stack down, sessions are not slower; leaving one takes about two second
 
 ### reset, ports and logs
 
-`node scripts/grafana.mjs reset` says what it would delete; `reset --yes` stops the stack and deletes only what the stack made. `up` and `reset` refuse a folder that holds other things and was never the stack's. `down`, `status` and `reset` know each service by the program it runs, so a process that only took over an old pid is left alone.
+`node scripts/grafana.mjs reset` says what it would delete, or first what keeps `reset --yes` from deleting anything (a service it cannot tell is the stack's, one started in another pid namespace or on the other system, or one that runs from another cache); `reset --yes` stops the stack and deletes only what the stack made. `up` and `reset` refuse a folder that holds other things and was never the stack's. `up` and a native `start` also refuse while a service on file was started on the other system (a data folder macOS and Linux share), since nothing here can tell whether it still runs there. `down`, `status` and `reset` know each service by the program it runs, so a process that only took over an old pid is left alone.
 
 Ports start at 3000 for Grafana and 4318 for OTLP; `SKYGGN_GRAFANA_OFFSET` moves them all, and each has its own variable. Each service's log is in `run/` in the data folder. Tempo's log shows a warning and an error reading `no jobs found` about every 30 seconds while it has no work: they are not a fault.
 
@@ -360,7 +362,7 @@ What the stack cannot tell or do. The mod's own are in [the guide](guide.md#know
 - **The stores have no login.** Prometheus, Loki, Tempo, the collector's doors and Alloy's page listen on `127.0.0.1` with none, so any program on this machine, and anyone with an account on it, can read and write them. A web page open in a browser here is such a program, and none of them checks the host name it is asked under, so a page can reach them by DNS rebinding. `stop` closes all of it ([SECURITY.md](../SECURITY.md) lists each port).
 - **Live views.** Loki refuses every live tail (`max_concurrent_tail_requests: 0`, `grafana/conf/loki.yaml`), on its port and through Grafana's data source proxy. Explore's **Live** button does not stream on this stack: its road, through Grafana Live, answers `streaming is not supported`. Prometheus gives a web page no `Access-Control-Allow-Origin`; Grafana sends a host name other than its own to its own address.
 - **The images are pinned by tag:** under Docker each of the six images is named by its tag, and a tag can be moved to other bytes; the native archives are pinned by their sha256.
-- **After a reboot** the Docker stack comes back, except on Windows when Docker starts before the Linux side does: its containers then stay stopped. The native stack and Alloy alone do not come back, and neither do they once Windows stops its Linux side. `node scripts/grafana.mjs start` brings each back. While Alloy alone is down what Claude Code sends is lost. Grafana's alerting is off, so only skyggn's own toast says that sending stopped.
+- **After a reboot** the Docker stack comes back, except on Windows when Docker starts before the WSL distribution that holds the clone does: its containers then stay stopped. The native stack and Alloy alone do not come back, and neither do they once Windows stops WSL. `node scripts/grafana.mjs start` brings each back. While Alloy alone is down what Claude Code sends is lost. Grafana's alerting is off, so only skyggn's own toast says that sending stopped.
 - **Proxy and certificate settings:** `cloud push` and `cloud learn` run gcx with only `PATH`, `HOME` and `XDG_CONFIG_HOME` from your shell (the sign-in also gets `TERM`), so a proxy or certificate setting of your shell, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, does not reach gcx through the cloud commands. The gcx lines you run yourself have your shell's whole environment.
 - **Sent twice, rarely:** a reload while a send is under way loses the answer, so that batch goes again.
 - **Counters added together:** the stack adds up counters that only identity kept apart within one resource and scope alone. Two processes of one session whose resources differ only by identity would hand a store or a remote points alike, and it keeps one.
@@ -368,5 +370,5 @@ What the stack cannot tell or do. The mod's own are in [the guide](guide.md#know
 - **Who you are:** the door reads each attribute's own key, not keys inside a value that is itself a list. A remote such as Grafana Cloud learns the Grafana Cloud account and the network address of whoever forwards to it, whatever the groups.
 - **A crowded session:** past about 20 agents the names beside **Agents over time** overlap, and the tables read at most the newest 5,000 records in range.
 - **Late traces:** a span that arrives late can take minutes to be found by search, though by its id at once.
-- **No swap:** on a machine with no swap, **Memory**'s swap line is empty.
+- **No swap:** on a machine with no swap, and natively on a Mac under the plain collector, **Memory**'s swap line is empty.
 - **Configs changed** since the stack started are applied by `up` and `start` alone.

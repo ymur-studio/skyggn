@@ -15,7 +15,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
-  PORTS, SERVICES, VERSIONS, ago, archiveName, checkArchive, commands, config, exportKeys, exportState, layoutOf, portClash, ports, readiness, render,
+  HERE, NATIVE_ON, PORTS, SERVICES, SYSTEMS, alloyOf, build, runsNatively, versionsOf, ago, archiveName, checkArchive, commands, config, exportKeys, exportState, layoutOf, portClash, ports, readiness, render,
   renderAll, settingsOff, settingsOn, size, templateVars, unzip, readContract, managedEnv, managedLine, managedRead, managedOffLine, managedOtel,
   managedSaid, managedSettingsFile, NOT_SENDING, NOT_SENDING_APART, readApart, INSTALLED_ALONE, INSTALLED_INSIDE, installedAlone, copiesOf, holdsInline,
   pluginsRoots, cloneOffLine,
@@ -25,6 +25,9 @@ import { bindsOf, oneBind, publishedOf } from '../lib/doc-tables/reach-levels.mj
 import { endpointOf, givenAs, grafanaSays, isGiven, readApart as modReadApart } from '../../mod/hooks/export.ts'
 import { CLI, callerEnv, fakeCache, freeOffset, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import { scratch, NO_CONFIG, LAYOUTS, cli, zipOf, startAs, binOf, running, cliAsync, strangerStack, lines, stubDocker } from './grafana-fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never runs on the default ports, which are a person's own stack's.
@@ -477,7 +480,7 @@ test('on run from skyggn installed by name, the copy that loads, points at a clo
     const copy = join(plugins, 'cache', 'skyggn', 'skyggn', '0.0.1-spec')
     mkdirSync(join(copy, 'scripts', 'lib'), { recursive: true })
     copyFileSync(join(ROOT, 'scripts', 'grafana.mjs'), join(copy, 'scripts', 'grafana.mjs'))
-    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
+    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
     mkdirSync(join(copy, 'grafana', 'contract'), { recursive: true })
     copyFileSync(join(ROOT, 'grafana', 'contract', 'records.v1.json'), join(copy, 'grafana', 'contract', 'records.v1.json'))
     const file = join(dir, 's.json')
@@ -773,16 +776,47 @@ test('the folders and retention come from the environment, with defaults under h
 
 // --- versions and archives ---
 
-test('every pinned build has a URL, a 64-hex sum, a size and a program', () => {
-  assert.deepEqual(VERSIONS.map(v => v.service), SERVICES)
-  for (const v of VERSIONS) {
-    assert.match(v.url, /^https:\/\/(github\.com|dl\.grafana\.com)\/.+\.(tar\.gz|zip)$/, v.id)
-    assert.match(v.sha256, /^[0-9a-f]{64}$/, v.id)
-    assert.ok(v.size > 1e6, v.id)
-    assert.ok(v.bin && v.id, v.id)
-    assert.ok(v.url.includes(v.id.replace(/^otelcol-otlp-/, '').replace(/^\w+-/, '')), `${v.id} names its version in the URL`)
+test('every system\'s pinned builds have a URL of that system, a 64-hex sum, a size and a program, each in the same folder on every system', () => {
+  const ids = system => [...versionsOf(system), alloyOf(system)].map(v => v.id)
+  const sums = []
+  for (const system of Object.keys(SYSTEMS)) {
+    const [os, arch] = system.split('-')
+    // the archive names the system as each release does: amd64 for Node's x64
+    const cpu = arch === 'x64' ? 'amd64' : arch
+    assert.deepEqual(versionsOf(system).map(v => v.service), SERVICES, system)
+    for (const v of [...versionsOf(system), alloyOf(system)]) {
+      assert.match(v.url, /^https:\/\/(github\.com|dl\.grafana\.com)\/.+\.(tar\.gz|zip)$/, v.id)
+      assert.match(archiveName(v), new RegExp(`${os}[-_]${cpu}\\.`), `${system} ${v.id}`)
+      assert.match(v.sha256, /^[0-9a-f]{64}$/, v.id)
+      assert.ok(v.size > 1e6, v.id)
+      assert.ok(v.bin && v.id, v.id)
+      assert.ok(!/amd64|arm64/.test(v.bin) || v.bin.endsWith(`-${os}-${cpu}`), `${system} ${v.bin}`)
+      assert.ok(v.url.includes(v.id.replace(/^otelcol-otlp-/, '').replace(/^\w+-/, '')), `${v.id} names its version in the URL`)
+      assert.equal(build(v === alloyOf(system) ? 'otelcol' : v.service, v === alloyOf(system) ? 'alloy' : undefined, system), v)
+      sums.push(v.sha256)
+    }
+    assert.equal(new Set(versionsOf(system).map(archiveName)).size, versionsOf(system).length)
+    assert.deepEqual(ids(system), ids('linux-x64'), system)
   }
-  assert.equal(new Set(VERSIONS.map(archiveName)).size, VERSIONS.length)
+  // no sum is another system's
+  assert.equal(new Set(sums).size, sums.length)
+  // this machine's builds are its system's
+  assert.equal(versionsOf(), versionsOf(HERE))
+})
+
+test('runsNatively holds exactly the systems SYSTEMS has, and NATIVE_ON names each of them', () => {
+  for (const system of Object.keys(SYSTEMS)) {
+    const [platform, arch] = system.split('-')
+    assert.equal(runsNatively({ platform, arch }), true, system)
+    // a Mac by its name and its processor's: arm64 is Apple silicon
+    if (platform === 'darwin') assert.ok(NATIVE_ON.includes(`macOS (${{ arm64: 'Apple silicon' }[arch]})`), system)
+    else assert.ok(NATIVE_ON.includes(platform === 'linux' ? 'Linux' : platform) && NATIVE_ON.includes(arch === 'x64' ? 'x86_64' : arch), system)
+  }
+  // an Intel Mac among the systems where it does not run
+  for (const [platform, arch] of [['linux', 'riscv64'], ['linux', 'ia32'], ['darwin', 'x64'], ['win32', 'x64']]) {
+    assert.equal(runsNatively({ platform, arch }), false, `${platform} ${arch}`)
+    assert.deepEqual([versionsOf(`${platform}-${arch}`), alloyOf(`${platform}-${arch}`), build('loki', undefined, `${platform}-${arch}`)], [[], undefined, undefined])
+  }
 })
 
 test('an archive whose sum does not match is refused, naming the file', async () => {
@@ -830,7 +864,7 @@ test('the rendered configs name the offset ports, the data folder and the retent
   const cfg = config({ SKYGGN_GRAFANA_OFFSET: '10000', SKYGGN_GRAFANA_DATA: '/data/here', SKYGGN_GRAFANA_RETENTION_DAYS: '7' }, '/home/x')
   const files = Object.fromEntries(renderAll(ROOT, templateVars(cfg, ROOT)))
   assert.deepEqual(Object.keys(files).sort(), [
-    'grafana.ini', 'loki.yaml', 'otelcol-machine.yaml', 'otelcol.yaml', 'prometheus.yml',
+    'grafana.ini', 'loki.yaml', 'otelcol-machine-macos.yaml', 'otelcol-machine.yaml', 'otelcol.yaml', 'prometheus.yml',
     'provisioning/alerting/.keep', 'provisioning/dashboards/dashboards.yaml', 'provisioning/datasources/datasources.yaml',
     'provisioning/plugins/.keep', 'tempo.yaml',
   ])
@@ -1118,6 +1152,10 @@ test('up writes down each program it starts, so a down told of another cache, or
     assert.ok(!existsSync(join(data, 'run', 'grafana.pid')) && !existsSync(join(data, 'run', 'grafana.program')))
     for (const s of ['prometheus', 'loki', 'tempo', 'otelcol']) assert.ok(existsSync(join(data, 'run', `${s}.pid`)), `${s}.pid kept`)
     assert.ok(existsSync(join(data, 'run', 'ports.json')))
+    const dry = await cliAsync(['reset'], { ...env, SKYGGN_GRAFANA_CACHE: '' })
+    assert.equal(dry.code, 1)
+    assert.match(dry.out, /still run from .*\nreset --yes deletes nothing while this stands\n$/)
+    assert.doesNotMatch(dry.out, /add --yes/)
     const z = await cliAsync(['reset', '--yes'], { ...env, SKYGGN_GRAFANA_CACHE: '' })
     assert.equal(z.code, 1)
     assert.match(z.err.trim(), /still run from .*: nothing deleted$/)

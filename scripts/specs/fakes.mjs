@@ -47,7 +47,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { run } from '../lib/child.mjs'
 import { TESTED, WAITS } from '../lib/doctor.mjs'
-import { ALLOY, ALLOY_PORT, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
+import { alloyOf, ALLOY_PORT, SERVICES, versionsOf, ports } from '../lib/grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const CLI = join(ROOT, 'scripts', 'grafana.mjs')
@@ -602,10 +602,11 @@ export function keepAnswers(days, hours) {
 }
 
 // A cache whose every service program is a copy of bash, so a process started from it is, by its
-// /proc/<pid>/exe, that service's own program.
-export function fakeCache(dir, { alloy = true } = {}) {
+// /proc/<pid>/exe, that service's own program: the builds of `system` (this machine's unless named;
+// none where the native stack does not run).
+export function fakeCache(dir, { alloy = true, system } = {}) {
   const cache = join(dir, 'cache')
-  for (const v of alloy ? [...VERSIONS, ALLOY] : VERSIONS) {
+  for (const v of [...versionsOf(system), ...(alloy ? [alloyOf(system)] : [])].filter(Boolean)) {
     const bin = join(cache, v.id, v.bin)
     mkdirSync(dirname(bin), { recursive: true })
     copyFileSync('/bin/bash', bin)

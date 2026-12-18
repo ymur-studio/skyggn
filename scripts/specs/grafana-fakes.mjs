@@ -15,8 +15,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 
-import { ALLOY, ALLOY_DATA, ALLOY_PORT, SERVICES, VERSIONS, ports } from '../lib/grafana.mjs'
+import { alloyOf, ALLOY_DATA, ALLOY_PORT, SERVICES, versionsOf, ports } from '../lib/grafana.mjs'
 import { CLI, callerEnv, fakeCache, freeOffset, giveBack, keepAnswers, endAll as killAll } from './fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const scratch = () => mkdtempSync(join(tmpdir(), 'skyggn-grafana-spec-'))
@@ -337,6 +341,7 @@ const service = ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana', 'alloy'].f
 const arg = p => args.find(a => a.startsWith(p))?.slice(p.length)
 // a service the spec wants to fail its start exits at once
 if (process.env.SKYGGN_SPEC_FAIL === service) process.exit(3)
+if (process.env.SKYGGN_SPEC_GROUP_FIRST) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
 const conf = p => readFileSync(arg(p), 'utf8')
 const port = {
   prometheus: () => arg('--web.listen-address=').split(':').pop(),
@@ -365,13 +370,27 @@ createServer((q, r) => { q.resume(); r.end(answer[q.url]?.() ?? names(q) ?? (q.u
   .listen(Number(port), '127.0.0.1', () => appendFileSync(${JSON.stringify(starts)}, service + '\\n'))
 `)
   const loader = join(dir, 'served.mjs')
+  // With SKYGGN_SPEC_GROUP_FIRST naming a file, the spawn gives each program back only once /proc shows the
+  // wrapper's child in its group, the group written down in that file, and that child serves a second later: so
+  // a stop of the leader alone leaves the child behind, and it goes on to listen.
   writeFileSync(loader, `import cp from 'node:child_process'
+import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 const real = cp.spawn
 const cache = process.env.SKYGGN_GRAFANA_CACHE + '/'
-cp.spawn = (bin, args, opts) => (String(bin).startsWith(cache)
-  ? real(bin, ['-c', '"$1" "$2" "$0" "\${@:3}" & wait', bin, ${JSON.stringify(process.execPath)}, ${JSON.stringify(serve)}, ...args], opts)
-  : real(bin, args, opts))
+const first = process.env.SKYGGN_SPEC_GROUP_FIRST
+const inGroup = g => fs.readdirSync('/proc').some(n => {
+  try { const t = fs.readFileSync('/proc/' + n + '/stat', 'utf8'); return Number(n) !== g && Number(t.slice(t.lastIndexOf(')') + 2).split(' ')[2]) === g } catch { return false }
+})
+cp.spawn = (bin, args, opts) => {
+  if (!String(bin).startsWith(cache)) return real(bin, args, opts)
+  const child = real(bin, ['-c', '"$1" "$2" "$0" "\${@:3}" & wait', bin, ${JSON.stringify(process.execPath)}, ${JSON.stringify(serve)}, ...args], opts)
+  if (first && child.pid) {
+    fs.appendFileSync(first, child.pid + ' ' + bin + '\\n')
+    for (let i = 0; i < 100 && !inGroup(child.pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+  }
+  return child
+}
 syncBuiltinESMExports()
 `)
   const run = (args, env, cli = CLI) => new Promise(done => {
@@ -398,6 +417,92 @@ export async function alloyCase(mode) {
   writeFileSync(c.tokenFile, `${c.token}\n`, { mode: 0o600 })
   c.saved = () => (existsSync(c.env.SKYGGN_GRAFANA_CONFIG) ? JSON.parse(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')) : undefined)
   return c
+}
+
+// Faults the command meets, set by variable, for the command alone (not the programs it starts):
+//   SKYGGN_SPEC_NO_SIGNAL: every signal but 0 refused (EPERM), as a sandbox refuses one to what it did
+//     not start; `SIGKILL` refuses that one alone.
+//   SKYGGN_SPEC_PS_AT `<n>:SIGINT`: the n-th /bin/ps is cut by a Ctrl-C, which reaches the command too;
+//     `<n>-<m>:ETIMEDOUT`: those do not answer within their limit.
+//   SKYGGN_SPEC_NO_BIND `EPERM` or `EACCES`: a listen on 127.0.0.1 fails so.
+//   SKYGGN_SPEC_AGAIN `<service>:<record>`: once a stop takes that service's record away, the record is
+//     written again, as a start that came meanwhile; every ps from then on does not answer.
+const FAULTS = `import cp from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import { syncBuiltinESMExports } from 'node:module'
+const env = process.env
+if (/grafana\\.mjs$/.test(process.argv[1] ?? '')) {
+  const kill = process.kill.bind(process)
+  const refused = sig => sig !== 0 && (env.SKYGGN_SPEC_NO_SIGNAL === 'SIGKILL' ? sig === 'SIGKILL' : Boolean(env.SKYGGN_SPEC_NO_SIGNAL))
+  process.kill = (pid, sig = 'SIGTERM') => { if (refused(sig)) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }); return kill(pid, sig) }
+  const [at, what] = (env.SKYGGN_SPEC_PS_AT ?? '').split(':')
+  const [from, to = from] = at.split('-').map(Number)
+  const realSync = cp.spawnSync
+  const timedOut = () => ({ pid: 0, output: null, stdout: '', stderr: '', status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync /bin/ps ETIMEDOUT'), { code: 'ETIMEDOUT' }) })
+  let asked = 0
+  let again = false
+  cp.spawnSync = (file, ...rest) => {
+    if (file !== '/bin/ps') return realSync(file, ...rest)
+    asked++
+    if (again) return timedOut()
+    if (asked >= from && asked <= to && what === 'ETIMEDOUT') return timedOut()
+    if (asked === from && what === 'SIGINT') { kill(process.pid, 'SIGINT'); return { pid: 0, output: null, stdout: '', stderr: '', status: null, signal: 'SIGINT' } }
+    return realSync(file, ...rest)
+  }
+  if (env.SKYGGN_SPEC_AGAIN) {
+    const [s, rec] = [env.SKYGGN_SPEC_AGAIN.slice(0, env.SKYGGN_SPEC_AGAIN.indexOf(':')), env.SKYGGN_SPEC_AGAIN.slice(env.SKYGGN_SPEC_AGAIN.indexOf(':') + 1)]
+    const rm = fs.rmSync
+    fs.rmSync = (path, ...rest) => { rm(path, ...rest); if (!again && String(path).endsWith('/run/' + s + '.process')) { fs.writeFileSync(path, rec + '\\n'); again = true } }
+  }
+  if (env.SKYGGN_SPEC_NO_BIND) {
+    const listen = net.Server.prototype.listen
+    net.Server.prototype.listen = function (...a) {
+      if (a[0]?.host !== '127.0.0.1') return listen.apply(this, a)
+      process.nextTick(() => this.emit('error', Object.assign(new Error('listen ' + env.SKYGGN_SPEC_NO_BIND), { code: env.SKYGGN_SPEC_NO_BIND, syscall: 'listen' })))
+      return this
+    }
+  }
+  syncBuiltinESMExports()
+}
+`
+// The loader of those faults, for NODE_OPTIONS (asMac's has them too).
+export function faults(dir) {
+  const loader = join(dir, 'faults.mjs')
+  writeFileSync(loader, FAULTS)
+  return `--import=${pathToFileURL(loader).href}`
+}
+
+// The command as on a Mac with Apple silicon, for a spec on Linux: a loader, handed in NODE_OPTIONS
+// beside what the caller has there, makes process.platform 'darwin' and process.arch 'arm64' before the
+// command reads them, so it reads processes by ps and judges ports as there. Linux's /bin/ps takes the
+// same columns, so the real reader runs on live programs; no such run is proof of macOS. `cache` holds
+// the Mac's programs by their names there (MAC_BUILDS, SYSTEMS' entry for the Mac), each a stand-in.
+// With SKYGGN_SPEC_NO_PS set, the loader fails each spawn of /bin/ps, as a sandbox that may not run it
+// does; the faults above come with it.
+export const MAC = 'darwin-arm64'
+export const MAC_BUILDS = MAC
+export function asMac(dir) {
+  const loader = join(dir, 'as-mac.mjs')
+  writeFileSync(loader, `import cp from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+Object.defineProperty(process, 'platform', { value: 'darwin' })
+Object.defineProperty(process, 'arch', { value: 'arm64' })
+if (process.env.SKYGGN_SPEC_NO_PS) {
+  const real = cp.spawnSync
+  const refused = file => Object.assign(new Error('spawnSync ' + file + ' EPERM'), { code: 'EPERM', syscall: 'spawnSync ' + file, path: file })
+  cp.spawnSync = (file, ...rest) => (file === '/bin/ps' ? { pid: 0, output: null, stdout: null, stderr: null, status: null, signal: null, error: refused(file) } : real(file, ...rest))
+  syncBuiltinESMExports()
+}
+`)
+  const cache = fakeCache(join(dir, 'mac'), { system: MAC_BUILDS })
+  return {
+    cache,
+    // the guard against the network too, whatever the caller has: a planted fault may not fetch
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(join(ROOT, 'scripts', 'specs', 'no-network.mjs')).href}`, `--import=${pathToFileURL(loader).href}`, faults(dir)].filter(Boolean).join(' '),
+    // a service's program in a cache, as the command hands it to spawn there
+    bin: (s, from = cache) => { const v = versionsOf(MAC_BUILDS).find(x => x.service === s); return join(from, v.id, v.bin) },
+  }
 }
 
 export const procText = (pid, what) => { try { return readFileSync(`/proc/${pid}/${what}`, 'utf8').replace(/\0/g, ' ') } catch { return '' } }

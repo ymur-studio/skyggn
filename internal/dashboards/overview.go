@@ -225,16 +225,23 @@ func onRightAxis(unitName string) []dashboardv2.DynamicConfigValue {
 // remote their points land on one line.
 func memory() *dashboardv2.PanelBuilder {
 	return panel("Memory",
-		"The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
+		"The machine's own figures, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Natively on a Mac, available is free plus inactive; swap with Alloy. Off with start --machine off. Needs: machine.",
 		every30s(
+			// Linux's plain collector, Linux's Alloy, then a Mac's: the plain collector's memory by state, and Alloy's
 			query("A", promRange(`(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m])))`+
-				` or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m])))`).
+				` or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m])))`+
+				` or (sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(system_memory_usage_bytes{instance=~"$machine", job="machine", state=~"free|inactive"}[1m])))`+
+				` or (sum by (instance) (last_over_time(node_memory_total_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_free_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_inactive_bytes{instance=~"$machine", job="machine"}[1m])))`).
 				LegendFormat("used {{instance}}")),
 			query("B", promRange(`sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~"$machine", job="machine"}[1m]))`+
-				` or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m]))`).
+				` or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~"$machine", job="machine"}[1m]))`+
+				` or sum by (instance) (last_over_time(system_memory_usage_bytes{instance=~"$machine", job="machine", state=~"free|inactive"}[1m]))`+
+				` or (sum by (instance) (last_over_time(node_memory_free_bytes{instance=~"$machine", job="machine"}[1m])) + sum by (instance) (last_over_time(node_memory_inactive_bytes{instance=~"$machine", job="machine"}[1m])))`).
 				LegendFormat("available {{instance}}")),
+			// a Mac's plain collector sends no swap figure: a Mac's swap line is Alloy's alone
 			query("C", promRange(`sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~"$machine", job="machine", state="used"}[1m]))`+
-				` or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~"$machine", job="machine"}[1m])))`).
+				` or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~"$machine", job="machine"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~"$machine", job="machine"}[1m])))`+
+				` or sum by (instance) (last_over_time(node_memory_swap_used_bytes{instance=~"$machine", job="machine"}[1m]))`).
 				LegendFormat("swap used {{instance}}")),
 		),
 		machineLines("No machine figures").

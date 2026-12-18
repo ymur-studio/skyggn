@@ -11,12 +11,15 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { ALLOY, PORTS, SERVICES, ports, queueName, forwardQuestion, readContract, shareList, carried, alloyText, aloneLines } from '../lib/grafana.mjs'
+import { alloyOf, PORTS, SERVICES, ports, size, queueName, forwardQuestion, readContract, shareList, carried, alloyText, aloneLines } from '../lib/grafana.mjs'
 import { CLI, callerEnv } from './fakes.mjs'
 import {
   NO_CONFIG, cliAsync, COMPOSE, startCase, lines, SCRIPT, servedStack, COMPOSE_ALLOY, alloyCase, procText, pidOf, exeOf, stopServed, REFUSED_METRICS,
   waitingMetrics, envOf,
 } from './grafana-fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never reads a person's config file: cli and cliAsync hand it NO_CONFIG,
@@ -1328,7 +1331,7 @@ globalThis.fetch = async (url, opts) => {
       child.on('close', code => done({ code, out, err }))
     })
     assert.equal(r.code, 1, r.out)
-    assert.deepEqual(lines(r.out), ['starting alloy alone natively', 'fetching alloy-1.22.0 (181 MB)'])
+    assert.deepEqual(lines(r.out), ['starting alloy alone natively', `fetching ${ALLOY.id} (${size(ALLOY.size)})`])
     assert.equal(r.err.trim(), `${ALLOY.url} does not match its pinned sha256: nothing unpacked`)
     assert.deepEqual(readFileSync(fetched, 'utf8').trim().split('\n'), [ALLOY.url])
   } finally {

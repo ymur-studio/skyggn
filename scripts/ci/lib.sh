@@ -6,7 +6,7 @@
 # A stage's line: in .ci/stages.tsv, or in the file CI_STAGES names (a lane's own), and on the screen.
 stage() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "${CI_STAGES:-.ci/stages.tsv}"; echo "[$2] $1${3:+: $3}"; }
 
-# What a stop must not leave behind: the tests' copy of the mod (CI_WORK), a lock this shell holds
+# What a stop must not leave behind: the tests' copy of the mod or the stack part's cache (CI_WORK), a lock this shell holds
 # (CI_HELD) and the mark of a drop it is making (CI_MARK). A stop by INT, TERM or HUP removes them and ends
 # the shell with 130, 143 or 129; an exit removes them too. A lane keeps the traps all along (CI_LANE), so
 # a stop ends it once its step has ended, before it starts another.

@@ -82,6 +82,21 @@ const PLACES = ['SKYGGN_CI_LOCK', 'SKYGGN_CI_GRAFANA_OFFSET', 'SKYGGN_CI_ALLOY_O
 // and a spec mostly waits, so the commit job runs four spec files side by side. The slow part runs its
 // files one at a time by its own setting, so the slow job sets none.
 const RUNNER = { commit: { SKYGGN_CI_SPEC_FILES: '4' }, build: {}, slow: {} }
+// The stack job runs the stack part, which the driver never runs (it downloads the stack's programs): on
+// an arm64 runner, every push and by hand, on the newest tested build, with these settings alone, after a
+// step of its own that lets the native check make its user namespaces there.
+const STACK = { runsOn: 'ubuntu-24.04-arm', env: { SKYGGN_CI_PART: 'stack', SKYGGN_CLAUDE: 'claude' } }
+// The stack-macos job runs the same part with the same settings on a Mac with Apple silicon, within an hour:
+// by hand, and on a push only where the repository is public (a Mac's minute costs about ten of Linux's).
+// Its whole test is inside ${{ }}: a value that begins with a bare ! is a YAML tag, not a test.
+const MAC = { runsOn: 'macos-latest', minutes: '60', if: "${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}" }
+// tmux as each runner installs it: apt on Ubuntu, Homebrew on the Mac, which is not to update itself first
+const TMUX = { apt: 'sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core', brew: 'HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux' }
+// The jobs that run the stack part, each on its own system.
+const STACK_JOBS = { stack: STACK.runsOn, 'stack-macos': MAC.runsOn }
+const USERNS = 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0'
+// The jobs whose tests make a user namespace, which Ubuntu 24.04 refuses unless told: they would skip.
+const MAKES_USERNS = ['commit', 'slow', 'stack']
 // The actions a job may use, each pinned by a commit, with the tag that names it in a comment beside it: a
 // tag can move, a commit cannot. And the inputs each may be given: any other, such as checkout's ref,
 // repository or path, could change what a run runs.
@@ -110,7 +125,8 @@ const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const COMMANDS = [
   /^npm ci$/,
   /^sudo apt-get update -q$/,
-  /^sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core$/,
+  new RegExp(`^${escape(TMUX.apt)}$`),
+  new RegExp(`^${escape(TMUX.brew)}$`),
   /^if apt-cache show fonts-dejavu-mono > \/dev\/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi$/,
   /^ls -l(?: \/usr\/share\/fonts\/truetype\/dejavu\/DejaVuSans(?:Mono)?(?:-Bold)?\.ttf)+$/,
   ...GO_STEP.map(line => new RegExp(`^${escape(line)}$`)),
@@ -119,6 +135,7 @@ const COMMANDS = [
   /^grep -n -A25 '\^not ok' \.ci\/(?:slow-)?specs\.log \| head -400 \|\| true$/,
   /^tail -40 \.ci\/go\.log \|\| true$/,
   /^scripts\/ci\.sh$/,
+  new RegExp(`^${escape(USERNS)}$`),
 ]
 // The keys the workflow, a job and a step may hold. Any other, such as defaults, container, shell,
 // working-directory or continue-on-error, could change what a run runs or hide how it ended.
@@ -149,15 +166,17 @@ function workflowWrong(text, { builds: driverBuilds, commit: driverCommit, slow:
     else if (at !== commit) out.push(`${name}@${at} is not pinned by the commit of ${tag}`)
     else if (rest !== ` # ${tag}`) out.push(`${name}@${at} does not name its tag, ${tag}, beside it`)
   }
-  // ci.yml runs on ubuntu-latest alone: a job for another system goes in a workflow file of its own, which
-  // the three rules below read
-  if (JSON.stringify(Object.keys(wf.jobs ?? {})) !== JSON.stringify(['commit', 'build', 'slow'])) out.push(`its jobs are ${Object.keys(wf.jobs ?? {})}, not commit, build and slow`)
+  // ci.yml runs on ubuntu-latest but for the two stack jobs; a job for another system goes in a workflow file
+  // of its own, which the three rules below read
+  if (JSON.stringify(Object.keys(wf.jobs ?? {})) !== JSON.stringify(['commit', 'build', 'slow', 'stack', 'stack-macos'])) out.push(`its jobs are ${Object.keys(wf.jobs ?? {})}, not commit, build, slow, stack and stack-macos`)
   const want = { commit: driverCommit, build: driverBuilds[0], slow: driverSlow }
   const handed = run => Object.fromEntries(Object.entries(run).filter(([k]) => k.startsWith('SKYGGN_') && !PLACES.includes(k)).map(([k, v]) => [k, k === 'SKYGGN_CLAUDE' ? 'set' : v]))
   if (driverBuilds.some(b => JSON.stringify(handed(b)) !== JSON.stringify(handed(driverBuilds[0])))) out.push('the driver hands its builds different settings')
   for (const [name, job] of Object.entries(wf.jobs ?? {})) {
     for (const k of others(job, KEYS.job)) out.push(`${name}: the job holds ${k}, which no rule here allows`)
-    if (job['runs-on'] !== 'ubuntu-latest') out.push(`${name}: runs on ${job['runs-on']}, not ubuntu-latest`)
+    const runsOn = STACK_JOBS[name] ?? 'ubuntu-latest'
+    if (job['runs-on'] !== runsOn) out.push(`${name}: runs on ${job['runs-on']}, not ${runsOn}`)
+    if (!job['timeout-minutes']) out.push(`${name}: no time limit`)
     const steps = job.steps ?? []
     const at = steps.findIndex(s => /scripts\/ci\.sh/.test(s.run ?? ''))
     steps.forEach((s, i) => {
@@ -179,16 +198,29 @@ function workflowWrong(text, { builds: driverBuilds, commit: driverCommit, slow:
       if (s.uses.startsWith('actions/setup-node@') && s.with?.['node-version'] !== '22') out.push(`${name}: Node ${s.with?.['node-version']}, not 22`)
       // npm's packages cached by the commit job alone: the build job's install of Claude Code would be saved
       // under the same key
-      if (s.uses.startsWith('actions/setup-node@') && name !== 'build' && s.with?.cache !== 'npm') out.push(`${name}: setup-node caches ${s.with?.cache ?? 'nothing'}, not npm's packages`)
-      if (s.uses.startsWith('actions/setup-node@') && name === 'build' && s.with?.cache !== undefined) out.push(`build: setup-node caches ${s.with.cache}, and the build it installs would be saved with the commit job's packages`)
+      const installs = ['build', ...Object.keys(STACK_JOBS)].includes(name)
+      if (s.uses.startsWith('actions/setup-node@') && !installs && s.with?.cache !== 'npm') out.push(`${name}: setup-node caches ${s.with?.cache ?? 'nothing'}, not npm's packages`)
+      if (s.uses.startsWith('actions/setup-node@') && installs && s.with?.cache !== undefined) out.push(`${name}: setup-node caches ${s.with.cache}, and the build it installs would be saved with the commit job's packages`)
       if (s.uses.startsWith('actions/setup-go@') && s.with?.['go-version'] !== `${goLine.split('.').slice(0, 2).join('.')}.x`) out.push(`${name}: Go ${s.with?.['go-version']}, not go.mod's ${goLine}`)
     }
     const lines = steps.filter(s => s.run).map(s => s.run.split('\n').map(l => l.trim()).filter(Boolean))
     for (const line of lines.flat()) {
       if (!COMMANDS.some(c => c.test(line))) out.push(`${name}: runs ${line}, which installs nothing and is not scripts/ci.sh`)
     }
-    if (!lines.flat().includes('sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core')) out.push(`${name}: installs no tmux, so the tests that need it skip`)
+    const tmux = name === 'stack-macos' ? TMUX.brew : TMUX.apt
+    if (!lines.flat().includes(tmux)) out.push(`${name}: installs no tmux, so the tests that need it skip`)
+    if (name === 'stack-macos' && lines.flat().some(l => l.startsWith('sudo apt-get'))) out.push('stack-macos: runs apt-get, which a Mac has not')
     if (at < 0 || steps.filter(s => /scripts\/ci\.sh/.test(s.run ?? '')).length !== 1) { out.push(`${name}: ${steps.filter(s => /scripts\/ci\.sh/.test(s.run ?? '')).length} steps run scripts/ci.sh, not one`); continue }
+    // the namespaces' switch: in each job that makes one, a step of its own before scripts/ci.sh, never the script
+    const userns = steps.findIndex(s => (s.run ?? '').includes(USERNS))
+    if (!MAKES_USERNS.includes(name) && userns >= 0) out.push(`${name}: sets ${USERNS}, and no test of it makes a user namespace`)
+    if (MAKES_USERNS.includes(name) && (userns < 0 || userns > at || steps[userns].run.trim() !== USERNS)) out.push(`${name}: no step of its own runs ${USERNS} before scripts/ci.sh`)
+    if (name in STACK_JOBS) {
+      const env = { ...wf.env, ...job.env, ...steps[at].env }
+      if (steps[at].run !== 'scripts/ci.sh') out.push(`${name}: runs ${steps[at].run}, not scripts/ci.sh`)
+      if (JSON.stringify(env, Object.keys(env).sort()) !== JSON.stringify(STACK.env, Object.keys(STACK.env).sort())) out.push(`${name}: its settings are ${JSON.stringify(env)}, not ${JSON.stringify(STACK.env)}`)
+      continue
+    }
     if (name === 'commit') {
       const go = steps.findIndex(s => (s.run ?? '').includes('go mod download'))
       if (go < 0 || go > at || JSON.stringify(lines[steps.slice(0, go).filter(s => s.run).length]) !== JSON.stringify(GO_STEP)) out.push(`commit: the Go step before scripts/ci.sh is not ${GO_STEP.join('; ')}`)
@@ -215,7 +247,15 @@ function workflowWrong(text, { builds: driverBuilds, commit: driverCommit, slow:
   for (const k of others(strategy.matrix, ['claude'])) out.push(`build: the matrix holds ${k}, beside the builds`)
   if (JSON.stringify(strategy.matrix?.claude) !== JSON.stringify(tested)) out.push(`the build job's builds are ${JSON.stringify(strategy.matrix?.claude)}, not TESTED's ${JSON.stringify(tested)}`)
   for (const name of ['build', 'slow']) if (wf.jobs?.[name]?.if !== "github.event_name == 'workflow_dispatch'") out.push(`the ${name} job runs on its own, not by hand alone`)
-  if (wf.jobs?.commit?.if !== undefined) out.push('the commit job does not run on every push')
+  for (const name of ['commit', 'stack']) if (wf.jobs?.[name]?.if !== undefined) out.push(`the ${name} job does not run on every push`)
+  for (const name of Object.keys(STACK_JOBS)) {
+    const stack = wf.jobs?.[name]?.strategy ?? {}
+    if (others(stack, ['matrix']).length || others(stack.matrix, ['claude']).length || JSON.stringify(stack.matrix?.claude) !== JSON.stringify(tested.slice(-1))) out.push(`${name}: its strategy is ${JSON.stringify(stack)}, not the newest tested build, ${tested.at(-1)}, alone`)
+  }
+  const mac = wf.jobs?.['stack-macos'] ?? {}
+  if (/^!/.test(mac.if ?? '')) out.push(`stack-macos: its if begins with a bare !, which YAML reads as a tag: the whole test goes inside \${{ }}`)
+  else if (mac.if !== MAC.if) out.push(`stack-macos: runs if ${mac.if ?? 'nothing stops it'}, not ${MAC.if}: by hand, and on a push only where the repository is public`)
+  if (mac['timeout-minutes'] !== MAC.minutes) out.push(`stack-macos: its time limit is ${mac['timeout-minutes'] ?? 'none'} minutes, not ${MAC.minutes}`)
   return out
 }
 
@@ -235,6 +275,7 @@ test('the hosted workflow runs scripts/ci.sh with the parts and settings the dri
   const wf = yamlOf(text)
   assert.deepEqual(wf.jobs.commit.steps.find(s => s.run === 'scripts/ci.sh').env, { SKYGGN_CI_PART: 'commit', SKYGGN_CI_SPEC_FILES: '4' })
   assert.equal(wf.jobs.build.steps.find(s => s.run === 'scripts/ci.sh').env.SKYGGN_CI_PART, 'build')
+  assert.deepEqual(wf.jobs.stack.steps.find(s => s.run === 'scripts/ci.sh').env, STACK.env)
   assert.deepEqual(wf.jobs.slow.steps.find(s => s.run === 'scripts/ci.sh').env, { SKYGGN_CI_PART: 'slow' })
   // the driver's commit and slow runs hold no setting but their part and their places
   assert.deepEqual(Object.keys(runs.commit).filter(k => k.startsWith('SKYGGN_') && !PLACES.includes(k)), ['SKYGGN_CI_PART'])
@@ -261,7 +302,7 @@ test('the hosted workflow runs scripts/ci.sh with the parts and settings the dri
   assert.deepEqual(plant(buildEnv, `${buildEnv}          SKYGGN_CI_SPEC_FILES: '4'\n`), ["build: SKYGGN_CI_SPEC_FILES is 4, the driver's unset"])
   assert.deepEqual(plant('          SKYGGN_CI_PART: commit\n', '          SKYGGN_CI_PART: commit\n          SKYGGN_CI_LOCK: /tmp/lock\n'), ['commit: sets SKYGGN_CI_LOCK, a place the driver names for runs that share a machine'])
   assert.deepEqual(plant('          SKYGGN_CI_PART: commit\n', '          SKYGGN_CI_PART: commit\n          NODE_OPTIONS: --max-old-space-size=64\n'), ['commit: sets NODE_OPTIONS, which the driver does not hand a run'])
-  assert.deepEqual(plant('jobs:\n', "env:\n  SKYGGN_SKIP_TERMINAL: '1'\njobs:\n"), ["commit: SKYGGN_SKIP_TERMINAL is 1, the driver's unset", "build: SKYGGN_SKIP_TERMINAL is 1, the driver's unset", "slow: SKYGGN_SKIP_TERMINAL is 1, the driver's unset"])
+  assert.deepEqual(plant('jobs:\n', "env:\n  SKYGGN_SKIP_TERMINAL: '1'\njobs:\n"), ["commit: SKYGGN_SKIP_TERMINAL is 1, the driver's unset", "build: SKYGGN_SKIP_TERMINAL is 1, the driver's unset", "slow: SKYGGN_SKIP_TERMINAL is 1, the driver's unset", ...['stack', 'stack-macos'].map(j => `${j}: its settings are {"SKYGGN_SKIP_TERMINAL":"1","SKYGGN_CLAUDE":"claude","SKYGGN_CI_PART":"stack"}, not {"SKYGGN_CI_PART":"stack","SKYGGN_CLAUDE":"claude"}`)])
   assert.deepEqual(plant('    timeout-minutes: 60\n', "    timeout-minutes: 60\n    env:\n      SKYGGN_GRAFANA_CACHE: /tmp/cache\n"), ["build: SKYGGN_GRAFANA_CACHE is /tmp/cache, the driver's unset"])
   assert.deepEqual(plant(`        run: scripts/ci.sh\n      - uses: ${pinned('actions/upload-artifact')}\n        if: always()\n        with:\n          name: ci-$`, `        run: bash scripts/ci.sh\n      - uses: ${pinned('actions/upload-artifact')}\n        if: always()\n        with:\n          name: ci-$`), ['build: runs bash scripts/ci.sh, which installs nothing and is not scripts/ci.sh', 'build: runs bash scripts/ci.sh, the driver scripts/ci.sh'])
   // planted: what could hide the scripts/ci.sh step's exit, or skip it
@@ -282,8 +323,8 @@ test('the hosted workflow runs scripts/ci.sh with the parts and settings the dri
   assert.deepEqual(plant('          go version\n', ''), [`commit: the Go step before scripts/ci.sh is not ${GO_STEP.join('; ')}`])
   // planted: a tested build left out of the matrix, or by an exclude, the builds stopped by one that fails,
   // the build job on every push, a push held to some branches or paths
-  assert.deepEqual(plant("['2.1.318', '2.1.337', '2.1.341', '2.1.346']", "['2.1.318', '2.1.337', '2.1.341']"), [`the build job's builds are ["2.1.318","2.1.337","2.1.341"], not TESTED's ${JSON.stringify(TESTED)}`])
-  assert.deepEqual(plant("        claude: ['2.1.318', '2.1.337', '2.1.341', '2.1.346']\n", "        claude: ['2.1.318', '2.1.337', '2.1.341', '2.1.346']\n        exclude:\n          - claude: '2.1.337'\n"), ['build: the matrix holds exclude, beside the builds'])
+  assert.deepEqual(plant("['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']", "['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347']"), [`the build job's builds are ["2.1.318","2.1.341","2.1.345","2.1.346","2.1.347"], not TESTED's ${JSON.stringify(TESTED)}`])
+  assert.deepEqual(plant("        claude: ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']\n", "        claude: ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']\n        exclude:\n          - claude: '2.1.341'\n"), ['build: the matrix holds exclude, beside the builds'])
   assert.deepEqual(plant('      fail-fast: false\n', ''), ['build: one build that fails stops the others: fail-fast is not false'])
   assert.deepEqual(plant("    if: github.event_name == 'workflow_dispatch'\n", ''), ['the build job runs on its own, not by hand alone'])
   // planted: the slow job on every push, another part there, spec files set for it, a fourth job
@@ -291,7 +332,40 @@ test('the hosted workflow runs scripts/ci.sh with the parts and settings the dri
   assert.deepEqual(plant(slowJob, '    name: the slower specs\n'), ['the slow job runs on its own, not by hand alone'])
   assert.deepEqual(plant('          SKYGGN_CI_PART: slow\n', '          SKYGGN_CI_PART: commit\n'), ["slow: SKYGGN_CI_PART is commit, the driver's slow"])
   assert.deepEqual(plant('          SKYGGN_CI_PART: slow\n', "          SKYGGN_CI_PART: slow\n          SKYGGN_CI_SPEC_FILES: '1'\n"), ["slow: SKYGGN_CI_SPEC_FILES is 1, the driver's unset"])
-  assert.deepEqual(workflowWrong(`${text}\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci\n`, runs), ['its jobs are commit,build,slow,other, not commit, build and slow', 'other: installs no tmux, so the tests that need it skip', 'other: 0 steps run scripts/ci.sh, not one'])
+  assert.deepEqual(workflowWrong(`${text}\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci\n`, runs), ['its jobs are commit,build,slow,stack,stack-macos,other, not commit, build, slow, stack and stack-macos', 'other: no time limit', 'other: installs no tmux, so the tests that need it skip', 'other: 0 steps run scripts/ci.sh, not one'])
+  // planted: the stack job on another runner, by hand alone, on another build, with another setting, without
+  // the namespaces' step or with it in the script's step, caching npm's packages; the switch in another job
+  const stackJob = '    name: the stack natively on Linux arm64\n'
+  assert.deepEqual(plant('    runs-on: ubuntu-24.04-arm\n', '    runs-on: ubuntu-latest\n'), ['stack: runs on ubuntu-latest, not ubuntu-24.04-arm'])
+  assert.deepEqual(plant(stackJob, `${stackJob}    if: github.event_name == 'workflow_dispatch'\n`), ['the stack job does not run on every push'])
+  assert.deepEqual(plant("        claude: ['2.1.351']\n", "        claude: ['2.1.318']\n"), [`stack: its strategy is {"matrix":{"claude":["2.1.318"]}}, not the newest tested build, ${TESTED.at(-1)}, alone`])
+  assert.deepEqual(plant('          SKYGGN_CI_PART: stack\n', "          SKYGGN_CI_PART: stack\n          SKYGGN_CI_LANES: '1'\n"), ['stack: its settings are {"SKYGGN_CLAUDE":"claude","SKYGGN_CI_PART":"stack","SKYGGN_CI_LANES":"1"}, not {"SKYGGN_CI_PART":"stack","SKYGGN_CLAUDE":"claude"}'])
+  assert.deepEqual(plant('          SKYGGN_CI_PART: stack\n', '          SKYGGN_CI_PART: build\n'), ['stack: its settings are {"SKYGGN_CLAUDE":"claude","SKYGGN_CI_PART":"build"}, not {"SKYGGN_CI_PART":"stack","SKYGGN_CLAUDE":"claude"}'])
+  const usernsStep = `      - name: unprivileged user namespaces, for the native check\n        run: ${USERNS}\n`
+  assert.deepEqual(plant(usernsStep, ''), [`stack: no step of its own runs ${USERNS} before scripts/ci.sh`])
+  assert.deepEqual(plant(`${usernsStep}      - name: scripts/ci.sh, the stack part\n        env:\n          SKYGGN_CLAUDE: claude\n          SKYGGN_CI_PART: stack\n        run: scripts/ci.sh\n`, `      - name: scripts/ci.sh, the stack part\n        env:\n          SKYGGN_CLAUDE: claude\n          SKYGGN_CI_PART: stack\n        run: scripts/ci.sh\n${usernsStep}`), [`stack: no step of its own runs ${USERNS} before scripts/ci.sh`])
+  assert.deepEqual(plant("          node-version: '22'\n      - name: tmux and the DejaVu fonts\n        run: |\n          sudo apt-get update -q\n          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core\n          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi\n          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf\n      - name: Claude Code ${{ matrix.claude }}\n        run: |\n          npm install -g \"@anthropic-ai/claude-code@${{ matrix.claude }}\"\n          test \"$(claude --version | awk '{print $1}')\" = '${{ matrix.claude }}'\n      - name: unprivileged", "          node-version: '22'\n          cache: npm\n      - name: tmux and the DejaVu fonts\n        run: |\n          sudo apt-get update -q\n          sudo apt-get install -y -q --no-install-recommends tmux fonts-dejavu-core\n          if apt-cache show fonts-dejavu-mono > /dev/null 2>&1; then sudo apt-get install -y -q --no-install-recommends fonts-dejavu-mono; fi\n          ls -l /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf\n      - name: Claude Code ${{ matrix.claude }}\n        run: |\n          npm install -g \"@anthropic-ai/claude-code@${{ matrix.claude }}\"\n          test \"$(claude --version | awk '{print $1}')\" = '${{ matrix.claude }}'\n      - name: unprivileged"), ["stack: setup-node caches npm, and the build it installs would be saved with the commit job's packages"])
+  // planted: the Mac's job on a bare !, which YAML reads as a tag, on its own, on every push of a private
+  // repository, on another runner or build, with other settings, past an hour, without tmux or with apt,
+  // with npm's cache, with the namespaces' step
+  const macIf = `    if: ${MAC.if}\n`
+  assert.deepEqual(plant(macIf, "    if: !github.event.repository.private || github.event_name == 'workflow_dispatch'\n"), ['stack-macos: its if begins with a bare !, which YAML reads as a tag: the whole test goes inside ${{ }}'])
+  assert.deepEqual(plant(macIf, "    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private\n"), [`stack-macos: runs if github.event_name == 'workflow_dispatch' || !github.event.repository.private, not ${MAC.if}: by hand, and on a push only where the repository is public`])
+  assert.deepEqual(plant(macIf, ''), [`stack-macos: runs if nothing stops it, not ${MAC.if}: by hand, and on a push only where the repository is public`])
+  assert.deepEqual(plant(macIf, "    if: github.event_name == 'workflow_dispatch'\n"), [`stack-macos: runs if github.event_name == 'workflow_dispatch', not ${MAC.if}: by hand, and on a push only where the repository is public`])
+  assert.deepEqual(plant('    runs-on: macos-latest\n', '    runs-on: macos-13\n'), ['stack-macos: runs on macos-13, not macos-latest'])
+  assert.deepEqual(plant("    timeout-minutes: 60\n    strategy:\n      matrix:\n        claude: ['2.1.351']\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n        with:\n          persist-credentials: false\n      # No npm cache, as in the build job: the build installed below would be saved into it.\n      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0\n        with:\n          node-version: '22'\n      - name: tmux\n", "    timeout-minutes: 90\n    strategy:\n      matrix:\n        claude: ['2.1.351']\n    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n        with:\n          persist-credentials: false\n      # No npm cache, as in the build job: the build installed below would be saved into it.\n      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0\n        with:\n          node-version: '22'\n      - name: tmux\n"), ['stack-macos: its time limit is 90 minutes, not 60'])
+  assert.deepEqual(plant(`        run: ${TMUX.brew}\n`, '        run: brew install tmux\n'), ['stack-macos: runs brew install tmux, which installs nothing and is not scripts/ci.sh', 'stack-macos: installs no tmux, so the tests that need it skip'])
+  assert.deepEqual(plant(`        run: ${TMUX.brew}\n`, `        run: |\n          ${TMUX.brew}\n          sudo apt-get update -q\n`), ['stack-macos: runs apt-get, which a Mac has not'])
+  assert.deepEqual(plant("          node-version: '22'\n      - name: tmux\n", "          node-version: '22'\n          cache: npm\n      - name: tmux\n"), ["stack-macos: setup-node caches npm, and the build it installs would be saved with the commit job's packages"])
+  assert.deepEqual(plant('          SKYGGN_CI_PART: stack\n        run: scripts/ci.sh\n      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0\n        if: always()\n        with:\n          name: ci-stack-macos', "          SKYGGN_CI_PART: stack\n          SKYGGN_SKIP_TERMINAL: '1'\n        run: scripts/ci.sh\n      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0\n        if: always()\n        with:\n          name: ci-stack-macos"), ['stack-macos: its settings are {"SKYGGN_CLAUDE":"claude","SKYGGN_CI_PART":"stack","SKYGGN_SKIP_TERMINAL":"1"}, not {"SKYGGN_CI_PART":"stack","SKYGGN_CLAUDE":"claude"}'])
+  assert.deepEqual(plant(`      - name: tmux\n        run: ${TMUX.brew}\n`, `      - name: tmux\n        run: ${TMUX.brew}\n      - name: namespaces\n        run: ${USERNS}\n`), [`stack-macos: sets ${USERNS}, and no test of it makes a user namespace`])
+  assert.deepEqual(plant('          name: ci-stack-macos\n', '          name: ci-stack\n'), ['stack-macos: the upload is {"name":"ci-stack","path":".ci","include-hidden-files":"true","retention-days":"14"}, not .ci whole as ci-stack-macos'])
+  const forSpecs = `      - name: unprivileged user namespaces, for the specs that make one\n        run: ${USERNS}\n`
+  for (const [job, next] of [['commit', '      # The runner has few processors'], ['slow', '      - name: scripts/ci.sh, the slow part\n']]) {
+    assert.deepEqual(plant(`${forSpecs}${job === 'commit' ? '' : next}`, job === 'commit' ? '' : next), [`${job}: no step of its own runs ${USERNS} before scripts/ci.sh`])
+  }
+  assert.deepEqual(plant('      - name: scripts/ci.sh, the build part\n', `${forSpecs}      - name: scripts/ci.sh, the build part\n`), [`build: sets ${USERNS}, and no test of it makes a user namespace`])
   assert.deepEqual(plant('  push:\n', "  push:\n    branches-ignore: ['**']\n"), ['it runs on {"push":{"branches-ignore":["**"]},"workflow_dispatch":null}, not every push and workflow_dispatch'])
   assert.deepEqual(plant('  push:\n', "  push:\n    paths: ['hooks/**']\n"), ['it runs on {"push":{"paths":["hooks/**"]},"workflow_dispatch":null}, not every push and workflow_dispatch'])
   // planted: checkout's credentials kept, an unpinned action, another runner, a CR
@@ -348,6 +422,67 @@ test('the hosted workflow runs scripts/ci.sh with the parts and settings the dri
   assert.deepEqual(drift(slowCall, '-u SKYGGN_CI_HELD_OFFSETS SKYGGN_WANT_GO=1 SKYGGN_CI_PART=slow'), ["slow: SKYGGN_WANT_GO is unset, the driver's 1"])
   // planted: the driver's builds run another part, so it hands no build run to compare the job with
   assert.deepEqual(drift(handed, 'SKYGGN_ALT_CLAUDE=none SKYGGN_CI_PART=all SKYGGN_CI_LANES=1 SKYGGN_CI_LOCK'), ['build: the driver hands no build run'])
+})
+
+// What a Mac's bash 3.2 and its BSD tools lack, each with the form that would use it. The stack part runs
+// there (the stack-macos job): scripts/ci.sh, its part files and what they source hold none of it.
+const NOT_ON_A_MAC = [
+  ['mapfile or readarray (bash 4)', /\b(?:mapfile|readarray)\b/],
+  ['declare -A (bash 4)', /\bdeclare\s+-[a-zA-Z]*A/],
+  ['${x,,} or ${x^^} (bash 4)', /\$\{[A-Za-z_][A-Za-z0-9_]*(?:,,?|\^\^?)\}/],
+  [';;& (bash 4)', /;;&/],
+  ['|& (bash 4)', /\|&/],
+  ['wait -n (bash 4.3)', /\bwait\s+-n\b/],
+  ['readlink -f (GNU)', /\breadlink\s+-[a-zA-Z]*f/],
+  ['sed -i without a suffix joined to it (GNU and BSD read it apart)', /\bsed\s+-i(?:\s|$)/],
+  ['date -d (GNU)', /\bdate\s+-d\b/],
+  ['stat -c (GNU)', /\bstat\s+-c\b/],
+  ['timeout, flock, setsid or nproc (not on a Mac)', /(?:^|[;&|(`\s])(?:timeout|flock|setsid|nproc)(?=[\s);&|`]|$)/],
+  ['grep -P (GNU)', /\bgrep\s+-[a-zA-Z]*P/],
+]
+// Each form of NOT_ON_A_MAC in shell texts (`texts`: [[name, text]]), as `<name> line <n>: <form>`, comments
+// left out; and each "${a[@]}" of an array the texts never fill, which bash 3.2 under set -u calls unbound
+// when it is empty.
+function macFormsIn(texts) {
+  const out = []
+  const code = texts.map(([name, text]) => [name, text.split('\n').map(l => (/^\s*#/.test(l) ? '' : l))])
+  const filled = new Set(code.flatMap(([, lines]) => lines.flatMap(l => [...l.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)=\(\s*[^)\s]/g)].map(m => m[1]))))
+  for (const [name, lines] of code) {
+    lines.forEach((l, i) => {
+      for (const [what, form] of NOT_ON_A_MAC) if (form.test(l)) out.push(`${name} line ${i + 1}: ${what}`)
+      for (const m of l.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}/g)) if (!filled.has(m[1])) out.push(`${name} line ${i + 1}: \${${m[1]}[@]} of an array the files never fill (bash 3.2 under set -u)`)
+    })
+  }
+  return out
+}
+
+test('the stack part runs on a Mac\'s bash 3.2 and BSD tools: ci.sh, its part files and what they source use none of what those lack', () => {
+  const files = ['scripts/ci.sh', ...readdirSync(join(ROOT, 'scripts/ci')).filter(f => f.endsWith('.sh')).map(f => `scripts/ci/${f}`), 'scripts/lib/builds.sh']
+  assert.ok(files.includes('scripts/ci/native.sh') && files.includes('scripts/ci/lib.sh'), files.join(' '))
+  assert.deepEqual(macFormsIn(files.map(f => [f, read(f)])), [])
+  // each form planted is found on its line
+  const planted = form => macFormsIn([['planted', form]])
+  for (const [form, what] of [
+    ['mapfile -t lines < file', 'mapfile or readarray (bash 4)'],
+    ['declare -A seen', 'declare -A (bash 4)'],
+    ['x=${PART,,}', '${x,,} or ${x^^} (bash 4)'],
+    ['case "$a" in x) : ;;& esac', ';;& (bash 4)'],
+    ['node a.mjs |& tee log', '|& (bash 4)'],
+    ['wait -n', 'wait -n (bash 4.3)'],
+    ['here="$(readlink -f "$0")"', 'readlink -f (GNU)'],
+    ["sed -i 's/a/b/' file", 'sed -i without a suffix joined to it (GNU and BSD read it apart)'],
+    ["sed -i '' 's/a/b/' file", 'sed -i without a suffix joined to it (GNU and BSD read it apart)'],
+    ['date -d yesterday', 'date -d (GNU)'],
+    ['stat -c %s file', 'stat -c (GNU)'],
+    ['timeout 60 node scripts/native-check.mjs', 'timeout, flock, setsid or nproc (not on a Mac)'],
+    ['n=$(nproc)', 'timeout, flock, setsid or nproc (not on a Mac)'],
+    ['grep -oP x file', 'grep -P (GNU)'],
+  ]) assert.deepEqual(planted(form), [`planted line 1: ${what}`], form)
+  assert.deepEqual(planted('printf "%s" "${LEFT[@]}"'), ['planted line 1: ${LEFT[@]} of an array the files never fill (bash 3.2 under set -u)'])
+  assert.deepEqual(planted('LEFT=(a b); printf "%s" "${LEFT[@]}"'), [])
+  // a comment may name them: it runs nothing; a suffix joined to -i, which both seds take, is no fault
+  assert.deepEqual(planted('# never with wait -n, which bash 3.2 lacks'), [])
+  assert.deepEqual(planted("sed -i.old 's/a/b/' file"), [])
 })
 
 test('the workflow reader reads each form it meets, and throws on a line it cannot place', () => {

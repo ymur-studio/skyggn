@@ -1175,12 +1175,12 @@ const REWORDED = {
   2: '// (grafana/conf/otelcol.yaml) and what goes to a remote OTLP/HTTP endpoint (such as Grafana Cloud\'s OTLP',
   6: '//   its 200 once the batch has the data, and what the remote\'s queue refuses is counted in',
   28: '// The machine\'s own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off, as it does with the stores off',
-  29: '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free, the load averages and the time the',
-  105: '// The door\'s cleaning step, before the remote\'s branch sees a record: identity, every attribute whose key starts',
-  110: '// after this step passes no span with a link while identity is held back. An exemplar\'s are not cleaned',
-  111: '// either: a point with an exemplar does not go to the remote. Claude Code sends neither.',
-  128: '  // Counters that only an identity key kept apart are one counter once it is gone, and the remote\'s store keeps',
-  176: '// Passes no span with a link while identity is held back (its attributes cannot be cleaned).',
+  29: '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free (on macOS memory in all, free and',
+  109: '// The door\'s cleaning step, before the remote\'s branch sees a record: identity, every attribute whose key starts',
+  114: '// after this step passes no span with a link while identity is held back. An exemplar\'s are not cleaned',
+  115: '// either: a point with an exemplar does not go to the remote. Claude Code sends neither.',
+  132: '  // Counters that only an identity key kept apart are one counter once it is gone, and the remote\'s store keeps',
+  180: '// Passes no span with a link while identity is held back (its attributes cannot be cleaned).',
 }
 // What names a store outside a comment: its exporter, a reference to one, or a variable of its address.
 const STORE_NAMED = /^\s*otelcol\.exporter\.\S+ "(prometheus|loki|tempo)"|otelcol\.exporter\.otlphttp\.(prometheus|loki)\.|otelcol\.exporter\.otlp\.tempo\.|SKYGGN_GRAFANA_(PROMETHEUS|LOKI|TEMPO)_/
@@ -1251,7 +1251,7 @@ test('alone, the text for usage,sessions is the one Alloy 1.22.0 loads and deliv
   // stores: a change of this sum is a change to that text
   const full = forwardText(BASE, contract, ['usage', 'sessions']).split('\n')
   const alone = aloneText(full.join('\n')).split('\n').map((l, i) => (REWORDED[i + 1] ? full[i] : l)).join('\n')
-  assert.equal(createHash('sha256').update(alone).digest('hex').slice(0, 16), 'ec3bec99acb5d7d7')
+  assert.equal(createHash('sha256').update(alone).digest('hex').slice(0, 16), '045b6a7b3bd91837')
 })
 
 test('aloneText refuses in one line a text it cannot cut as it expects: no branch, an empty one, a store missing or out of place, something else beside them, a fan-out line or a comment moved, a store still named', () => {

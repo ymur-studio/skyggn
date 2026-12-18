@@ -10,9 +10,12 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { ALLOY, DATA_MARK, SERVICES, queueName, restartLine, storesOffLine, storesOnLine } from '../../lib/grafana.mjs'
+import { alloyOf, DATA_MARK, SERVICES, queueName, restartLine, storesOffLine, storesOnLine } from '../../lib/grafana.mjs'
 import { CLI, callerEnv } from '../fakes.mjs'
 import { NO_CONFIG, cliAsync, COMPOSE, COMPOSE_ALLOY, lines, servedStack, alloyCase, procText, pidOf, exeOf, stopServed, envOf } from '../grafana-fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
 
 // The command in these specs never reads a person's config file: cli and cliAsync hand it NO_CONFIG,
 // which a start that saves its way writes. The file goes when the spec ends.

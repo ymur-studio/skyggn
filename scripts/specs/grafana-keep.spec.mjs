@@ -595,7 +595,7 @@ test('under Docker, start hands compose the role: Editor unless the variable say
 // config as an update of skyggn would.
 function rootCopy(dir) {
   const root = join(dir, 'root')
-  for (const rel of ['scripts/grafana.mjs', 'scripts/lib/grafana.mjs', 'scripts/lib/grafana-drift.mjs', 'scripts/grafana-gpu.mjs', 'scripts/lib/grafana-gpu.mjs', 'grafana/docker-compose.yml', 'grafana/contract/records.v1.json']) {
+  for (const rel of ['scripts/grafana.mjs', 'scripts/lib/grafana.mjs', 'scripts/lib/grafana-drift.mjs', 'scripts/grafana-gpu.mjs', 'scripts/lib/grafana-gpu.mjs', 'scripts/lib/process.mjs', 'grafana/docker-compose.yml', 'grafana/contract/records.v1.json']) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     copyFileSync(join(ROOT, rel), join(root, rel))
   }
@@ -610,6 +610,7 @@ test('each service\'s sum covers the configs it reads, and no dashboard', () => 
   assert.equal(readerOf('otelcol.yaml'), 'otelcol')
   // the machine's figures: the collector's second config, read by it alone
   assert.equal(readerOf('otelcol-machine.yaml'), 'otelcol')
+  assert.equal(readerOf('otelcol-machine-macos.yaml'), 'otelcol')
   assert.equal(readerOf('new.yaml'), null)
   const files = confFiles(join(ROOT, 'grafana', 'conf'))
   const base = confSums(files)

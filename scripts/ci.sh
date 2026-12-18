@@ -14,7 +14,9 @@
 # slow specs as skipped. commit runs go and the script specs alone and calls no claude itself (one spec
 # runs claude plugin validate when a claude is on the PATH), and writes the slow specs as skipped. slow
 # runs the specs under scripts/specs/slow/ alone, one file at a time: run it before a release. The
-# summary of commit or slow reads only that part's stages, each skipped spec test named.
+# summary of commit or slow reads only that part's stages, each skipped spec test named. stack runs alone
+# the native check, which downloads the stack's programs, then the two stack checks on the cache it filled
+# (scripts/ci/native.sh); no other part runs it, and its summary reads those three records alone.
 # SKYGGN_CI_LANES=1 runs the build part's lanes side by side after its head (scripts/ci/), each
 # heavy step under one lock at a time, the two stack checks at offsets of their own
 # (SKYGGN_CI_GRAFANA_OFFSET and SKYGGN_CI_ALLOY_OFFSET, 12000 and 13000 by default). Its stages and
@@ -33,8 +35,8 @@ cd "$(dirname "$0")/.."
 export NODE_NO_WARNINGS=1
 PART="${SKYGGN_CI_PART:-all}"
 case "$PART" in
-  all | build | commit | slow) ;;
-  *) echo "SKYGGN_CI_PART is all, build, commit or slow, not $PART"; exit 2 ;;
+  all | build | commit | slow | stack) ;;
+  *) echo "SKYGGN_CI_PART is all, build, commit, slow or stack, not $PART"; exit 2 ;;
 esac
 # Both stack checks read SKYGGN_GRAFANA_OFFSET: in lanes they would start their stacks on one block.
 # The commit and slow parts start no stack check, so they run with the variable set.
@@ -76,6 +78,15 @@ slow_part() {
 locks_done() {
   if [ -z "${SKYGGN_CI_LOCK:-}" ]; then rm -rf -- "$CI_LOCKS"; fi
 }
+
+# The stack part: the native check, then the two stack checks, one after another.
+if [ "$PART" = stack ]; then
+  # shellcheck source=ci/native.sh
+  . scripts/ci/native.sh
+  locks_done
+  node scripts/ci-summary.mjs --part stack | tee .ci/summary.txt
+  exit "${PIPESTATUS[0]}"
+fi
 
 # The commit part and the slow part run no build, so the summary reads their own stages alone.
 if [ "$PART" = commit ] || [ "$PART" = slow ]; then

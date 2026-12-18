@@ -226,7 +226,7 @@ function composeConfigs(doc, file, files) {
 }
 
 // The receivers of a collector's config that open no port, by kind.
-const NO_PORT = ['hostmetrics']
+const NO_PORT = ['host_metrics']
 // The collector's extensions that listen, by kind, each on its endpoint; any other extension throws.
 const LISTENING_EXTENSIONS = ['health_check', 'pprof', 'zpages']
 // The collector's exporters that open no port (each sends to an address it is given), by kind; any other throws,

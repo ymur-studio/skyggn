@@ -32,7 +32,7 @@ export const pidsOf = dir => { try { return readFileSync(join(dir, 'hang.pids'),
 export const COMPOSE_OK = { status: 0, stdout: 'Docker Compose version v5.7.0\n' }
 export const DOCKER_OK = dockerVerdict(COMPOSE_OK, { status: 0, stdout: '29.9.3\n' })
 export const DOCKER_ABSENT = dockerVerdict({ error: { code: 'ENOENT' } })
-// Linux x86_64, outside Windows' Linux side: where every step may be offered.
+// Linux x86_64 (where the native stack runs), outside Windows' Linux side: where every step may be offered.
 export const linux = { platform: 'linux', arch: 'x64', wsl: false }
 // An answer of runCase that is a Ctrl-C, and one that is the end of input.
 export const CTRL_C = Symbol('Ctrl-C')
@@ -55,10 +55,11 @@ export function statusFacts({ up, way = 'native', exportOn = up, remote = false,
 
 // A run of setup on scratch files, everything else made up: `answers` to its questions in order
 // (CTRL_C, EOF), `status` the answers of each status read in order (the last one stays), `children`
-// what a step's child gives (`{ code }`, `{ interrupted }`...) by its words, `docker` the verdict.
+// what a step's child gives (`{ code }`, `{ interrupted }`...) by its words, `docker` the verdict,
+// `translated` whether sysctl says this Node runs translated (asked on darwin-x64 alone).
 export function runCase({ answers = [], status = [statusFacts({ up: false })], children = () => ({ code: 0, signal: null, error: null }), flags = {}, docker = DOCKER_ABSENT, volumes = { found: false },
   system = linux, settingsFile, settingsText, env = {}, tokenThere = false, nodeVersion = 'v22.23.4', here = {}, claude = { path: '/usr/local/bin/claude', desktop: false },
-  alloyCached = false, windowsSide = false, root = ROOT, saved } = {}) {
+  alloyCached = false, windowsSide = false, root = ROOT, saved, translated = false } = {}) {
   const dir = scratch()
   const file = settingsFile ?? join(dir, 'settings.json')
   if (settingsText !== undefined) writeFileSync(file, settingsText)
@@ -104,6 +105,7 @@ export function runCase({ answers = [], status = [statusFacts({ up: false })], c
     exists: f => (f === join(dir, 'remote.token') ? tokenThere : existsSync(f)),
     claude: () => claude,
     alloyCached: () => alloyCached,
+    translated: async () => translated,
   })
   // this folder as if on a Windows drive, seen from the Linux side
   if (windowsSide) {

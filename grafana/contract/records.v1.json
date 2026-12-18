@@ -798,7 +798,7 @@
       }
     },
     "machine": {
-      "meaning": "the machine's own figures: memory, swap, load and CPU use (the plain collector's hostmetrics receiver, or Alloy's unix exporter), and the graphics card's when asked for (skyggn's poller of nvidia-smi); class machine, sent to a remote with the group machine alone, nothing per process, no host name or machine id",
+      "meaning": "the machine's own figures: memory, swap, load and CPU use (the plain collector's host_metrics receiver, or Alloy's unix exporter), and the graphics card's when asked for (skyggn's poller of nvidia-smi); class machine, sent to a remote with the group machine alone, nothing per process, no host name or machine id; a figure that one system alone sends names it (system: linux or macos), and goes with the group machine like every other",
       "resource": [
         {
           "key": "service.name",
@@ -3303,8 +3303,27 @@
       "name": "system.linux.memory.available",
       "class": "machine",
       "group": "machine",
-      "meaning": "memory available for starting new work without swapping, bytes, as free(1)'s available (the plain collector)",
+      "system": "linux",
+      "meaning": "memory available for starting new work without swapping, bytes, as free(1)'s available (the plain collector on Linux)",
       "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "system.memory.usage",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "the machine's memory by state, bytes: used, free and inactive, which add up to its memory in all; available is free plus inactive, and used the rest (active, wired and compressed), which is not what macOS's own monitor shows as Memory Used (the plain collector on macOS)",
+      "attributes": [
+        {
+          "key": "state",
+          "type": "string",
+          "class": "machine",
+          "place": "record",
+          "meaning": "used, free or inactive"
+        }
+      ]
     },
     {
       "signal": "metrics",
@@ -3312,7 +3331,8 @@
       "name": "system.paging.usage",
       "class": "machine",
       "group": "machine",
-      "meaning": "swap used and free, bytes, by swap device (the plain collector)",
+      "system": "linux",
+      "meaning": "swap used and free, bytes, by swap device (the plain collector on Linux)",
       "attributes": [
         {
           "key": "device",
@@ -3391,7 +3411,8 @@
       "name": "node_memory_MemTotal_bytes",
       "class": "machine",
       "group": "machine",
-      "meaning": "the machine's memory in all, bytes (Alloy's unix exporter)",
+      "system": "linux",
+      "meaning": "the machine's memory in all, bytes (Alloy's unix exporter on Linux)",
       "attributes": []
     },
     {
@@ -3400,7 +3421,8 @@
       "name": "node_memory_MemAvailable_bytes",
       "class": "machine",
       "group": "machine",
-      "meaning": "memory available for starting new work without swapping, bytes (Alloy's unix exporter)",
+      "system": "linux",
+      "meaning": "memory available for starting new work without swapping, bytes (Alloy's unix exporter on Linux)",
       "attributes": []
     },
     {
@@ -3409,7 +3431,8 @@
       "name": "node_memory_SwapTotal_bytes",
       "class": "machine",
       "group": "machine",
-      "meaning": "swap in all, bytes (Alloy's unix exporter)",
+      "system": "linux",
+      "meaning": "swap in all, bytes (Alloy's unix exporter on Linux)",
       "attributes": []
     },
     {
@@ -3418,7 +3441,58 @@
       "name": "node_memory_SwapFree_bytes",
       "class": "machine",
       "group": "machine",
-      "meaning": "swap free, bytes (Alloy's unix exporter)",
+      "system": "linux",
+      "meaning": "swap free, bytes (Alloy's unix exporter on Linux)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_total_bytes",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "the machine's memory in all, bytes (Alloy's unix exporter on macOS)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_free_bytes",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "memory free, bytes: with inactive, what is available (Alloy's unix exporter on macOS)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_inactive_bytes",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "memory not in use lately, which the system hands to new work, bytes: with free, what is available (Alloy's unix exporter on macOS)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_swap_total_bytes",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "swap in all, bytes (Alloy's unix exporter on macOS)",
+      "attributes": []
+    },
+    {
+      "signal": "metrics",
+      "service": "machine",
+      "name": "node_memory_swap_used_bytes",
+      "class": "machine",
+      "group": "machine",
+      "system": "macos",
+      "meaning": "swap used, bytes (Alloy's unix exporter on macOS)",
       "attributes": []
     },
     {

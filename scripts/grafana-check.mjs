@@ -47,9 +47,9 @@ import { verdict } from './lib/background.mjs'
 import { WORKER, asked } from './lib/agents.mjs'
 import { bashInBackground, sse } from './lib/fake-model.mjs'
 import { loadBoard, loadBoards } from './lib/dashboard-files.mjs'
-import { ASKED, ASKS_AT_ONCE, FOREIGN, LOCAL_UIDS, MACHINE_PANELS, MACHINE_PICKS, MOVED_TO, MUST_HAVE_DATA, NAMES, POLL_MS, TIMELINE, TWO_MACHINES, askDashboard, configDirOf, dashboardPath, costCounterSeen, factsMissing, identityWrong, inOrder, lokiNames, machineLabelSeen, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, movedInto, newest, offeredBy, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, proofClock, promNames, provisionedWrong, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, seriesOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, timed, tookSaid, twoMachinesBody, unfilled, workflowScript } from './lib/grafana-check.mjs'
+import { ASKED, ASKS_AT_ONCE, FOREIGN, LOCAL_UIDS, MACHINE_PANELS, MACHINE_PICKS, MOVED_TO, machineSystem, systemFigures, MUST_HAVE_DATA, NAMES, POLL_MS, TIMELINE, TWO_MACHINES, askDashboard, dashboardPath, costCounterSeen, factsMissing, identityWrong, inOrder, lokiNames, machineLabelSeen, machinePanelsWrong, machineTargets, machineWrong, machinesWrong, movedInto, newest, offeredBy, onlyLoopback, originAsks, originWrong, pickMissing, pickerOf, pickerRequest, plainWorkerMissing, pointWrong, proofClock, promNames, provisionedWrong, readSocket, reloadSettings, reloadWrong, reportOf, recordsOf, rowsOf, seriesOf, sessionsRow, settingsFor, skyggnMissing, stackEnvOf, tempoNames, timed, tookSaid, twoMachinesBody, unfilled, workflowScript } from './lib/grafana-check.mjs'
 import { identityTick, pairWrong } from './lib/grafana-alloy-check.mjs'
-import { PORTS, VERSIONS, config, familyMatcher, identityIn, readContract } from './lib/grafana.mjs'
+import { NATIVE_ON, PORTS, config, runsNatively, versionsOf, familyMatcher, identityIn, readContract } from './lib/grafana.mjs'
 import { startSession, toolsMissing, wait } from './lib/session.mjs'
 
 const began = Date.now()
@@ -113,10 +113,10 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => f
 
 const missing = toolsMissing()
 if (missing) finish({ status: 'skipped', why: missing })
-if (platform() !== 'linux' || arch() !== 'x64') finish({ status: 'skipped', why: `the stack runs on linux x64 only, not ${platform()} ${arch()}` })
-const absent = VERSIONS.filter(v => !existsSync(join(cfg.cache, v.id, v.bin)))
+if (!runsNatively(process)) finish({ status: 'skipped', why: `the stack runs on ${NATIVE_ON} only, not ${platform()} ${arch()}` })
+const absent = versionsOf().filter(v => !existsSync(join(cfg.cache, v.id, v.bin)))
 if (absent.length) finish({ status: 'skipped', why: `${absent.map(v => v.id).join(', ')} not in ${cfg.cache}: node scripts/grafana.mjs up fetches them` })
-if (ACCOUNT && Object.keys(networkInterfaces()).some(n => n !== 'lo')) finish({ status: 'failed', why: 'SKYGGN_GRAFANA_CHECK_ACCOUNT signs claude in with a made-up account: run it where loopback is the only network (unshare -rn), never beside one that leaves the machine' })
+if (ACCOUNT && !onlyLoopback(Object.keys(networkInterfaces()), platform())) finish({ status: 'failed', why: 'SKYGGN_GRAFANA_CHECK_ACCOUNT signs claude in with a made-up account: run it where loopback is the only network (unshare -rn), never beside one that leaves the machine' })
 
 // --- the fake model ---
 
@@ -245,9 +245,8 @@ const s = live = await startSession(ROOT, answer, FLAGS, settings, account)
 // the engine raises session.start for it a second time.
 let reloadedAt = 0
 async function reload() {
-  const pid = Number(spawnSync('tmux', ['-L', `skyggn-ci-${process.pid}`, 'display-message', '-p', '-t', 'ci', '#{pane_pid}'], { encoding: 'utf8' }).stdout)
-  const config = configDirOf(readFileSync(`/proc/${pid}/environ`, 'utf8'))
-  if (!config) throw new Error('the session\'s config folder could not be found')
+  // the folder the session was started with, as startSession made it: no other process's environment is read
+  const { config } = s
   const raised = () => (readFileSync(join(OUT, 'grafana.debug.log'), 'utf8').match(/session\.start: raised for skyggn/g) ?? []).length
   const before = raised()
   writeFileSync(join(config, 'settings.json'), JSON.stringify(reloadSettings(settings)))
@@ -525,26 +524,9 @@ else {
     const timer = setTimeout(() => req.destroy(new Error(`no answer in ${ms} ms`)), ms)
     req.on('error', err => { clearTimeout(timer); done({ error: String(err.message ?? err) }) })
     req.on('response', res => { clearTimeout(timer); res.resume(); done({ status: res.statusCode, frames: [] }) })
-    req.on('upgrade', (res, sock) => {
+    req.on('upgrade', (res, sock, head) => {
       clearTimeout(timer)
-      const frames = []
-      let closed = ''
-      let buf = Buffer.alloc(0)
-      sock.on('error', () => {})
-      sock.on('data', d => {
-        buf = Buffer.concat([buf, d])
-        while (buf.length >= 2) {
-          let len = buf[1] & 127
-          let at = 2
-          if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4 } else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); at = 10 }
-          if (buf.length < at + len) return
-          const [op, payload] = [buf[0] & 15, buf.subarray(at, at + len)]
-          buf = buf.subarray(at + len)
-          if (op === 1 || op === 2) frames.push(payload.toString())
-          if (op === 8) closed = payload.subarray(2).toString()
-        }
-      })
-      setTimeout(() => { sock.destroy(); done({ status: res.statusCode, frames, closed }) }, ms)
+      readSocket(sock, head, ms).then(read => done({ status: res.statusCode, ...read }))
     })
     req.end()
   })
@@ -569,7 +551,9 @@ else {
     const res = await fetch(`http://127.0.0.1:${cfg.ports.prometheus}/api/v1/series?${new URLSearchParams({ 'match[]': '{job="machine"}', start: String(Math.floor(started / 1000) - 120) })}`, { signal: AbortSignal.timeout(15000) })
     return (await res.json()).data ?? []
   }
-  const got = await asking(async () => { const s = await series(); return { s, error: '', wrong: machineWrong(s, hostname()) } }, g => !g.wrong, 60000)
+  // the plain collector's memory figure of this system, and no figure the contract says another system alone sends
+  const here = { system: machineSystem(platform()), collector: 'otelcol', marked: systemFigures(readContract(ROOT)) }
+  const got = await asking(async () => { const s = await series(); return { s, error: '', wrong: machineWrong(s, hostname(), here) } }, g => !g.wrong, 60000)
   if (got.error) prove('machine', 'failed', got.error)
   else if (got.wrong) prove('machine', 'failed', got.wrong)
   else prove('machine', 'passed', `Prometheus holds ${got.s.length} series of the machine's own figures (${[...new Set(got.s.map(x => x.__name__))].sort().join(', ')}), none naming the host by a label or by its name`)
@@ -604,7 +588,7 @@ else {
   if (shape.length) prove('two machines', 'failed', shape.join('; '))
   else if (!taken) prove('two machines', 'failed', `Prometheus did not take the two machines' figures: ${posted.status ? `HTTP ${posted.status}` : 'no answer'}${posted.text ? `: ${posted.text}` : ''}`)
   else if (got.error || got.wrong.length) prove('two machines', 'failed', got.error || got.wrong.join('; '))
-  else prove('two machines', 'passed', `with ${labels.join(' and ')} in Prometheus under their labels, as a remote holds two machines, the overview's ${MACHINE_PANELS.map(([, title]) => title).join(', ')} (${MACHINE_PANELS.reduce((n, [, , f]) => n + Object.keys(f).length, 0)} targets) answer at Machine ${labels.join(' and at ')} that machine's own figures alone, and at All one series of each`)
+  else prove('two machines', 'passed', `with ${labels.join(', ')} in Prometheus under their labels, each sending its system's names (${labels.map(l => `${l} ${TWO_MACHINES[l].system === 'macos' ? 'macOS' : 'Linux'}, ${TWO_MACHINES[l].collector === 'alloy' ? 'Alloy' : 'the plain collector, which no remote holds: only Alloy forwards, so it tests the queries alone'}`).join('; ')}), the overview's ${MACHINE_PANELS.map(([, title]) => title).join(', ')} (${MACHINE_PANELS.reduce((n, [, , f]) => n + Object.keys(f).length, 0)} targets) answer at Machine ${labels.join(', at ')} that machine's own figures alone, and at All one series of each figure it sends`)
 }
 
 finish(verdict(proofs))

@@ -160,6 +160,7 @@ The tables hold every record and key a remote can be sent. To read them:
 |---|---|---|
 | `system.memory.limit`, a metric of `machine` | `machine` | none |
 | `system.linux.memory.available`, a metric of `machine` | `machine` | none |
+| `system.memory.usage`, a metric of `machine` | `machine` | `state` |
 | `system.paging.usage`, a metric of `machine` | `machine` | `device`, `state` |
 | `system.cpu.load_average.1m`, a metric of `machine` | `machine` | none |
 | `system.cpu.load_average.5m`, a metric of `machine` | `machine` | none |
@@ -170,6 +171,11 @@ The tables hold every record and key a remote can be sent. To read them:
 | `node_memory_MemAvailable_bytes`, a metric of `machine` | `machine` | none |
 | `node_memory_SwapTotal_bytes`, a metric of `machine` | `machine` | none |
 | `node_memory_SwapFree_bytes`, a metric of `machine` | `machine` | none |
+| `node_memory_total_bytes`, a metric of `machine` | `machine` | none |
+| `node_memory_free_bytes`, a metric of `machine` | `machine` | none |
+| `node_memory_inactive_bytes`, a metric of `machine` | `machine` | none |
+| `node_memory_swap_total_bytes`, a metric of `machine` | `machine` | none |
+| `node_memory_swap_used_bytes`, a metric of `machine` | `machine` | none |
 | `node_load1`, a metric of `machine` | `machine` | none |
 | `node_load5`, a metric of `machine` | `machine` | none |
 | `node_load15`, a metric of `machine` | `machine` | none |

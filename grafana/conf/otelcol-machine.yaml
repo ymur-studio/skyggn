@@ -1,14 +1,16 @@
 # The machine's own figures, merged into otelcol.yaml as a second config while they are on (the
 # default; node scripts/grafana.mjs start --machine off leaves this file out). Every 30 s: memory
-# in all and available, swap used and free, the load averages and the time the CPUs spent in each
-# state, summed over the CPUs. Nothing per process, and no host name or machine id: there is no
-# resource detection. They are given service.name machine, then pass the door's identity step on
-# their way to Prometheus like every other record.
-# Read from /proc. In a container, as under Docker, /proc/meminfo, /proc/swaps, /proc/loadavg and
-# /proc/stat are the kernel's own, so the figures are the machine's (in WSL every distro shares one
-# machine); a container's /proc lists only its own processes, and none are asked for.
+# in all and available (on macOS, where there is no available figure, its use by state:
+# otelcol-machine-macos.yaml, handed after this file), swap used and free, the load averages and the
+# time the CPUs spent in each state, summed over the CPUs. Nothing per process, and no host name or
+# machine id: there is no resource detection. They are given service.name machine, then pass the
+# door's identity step on their way to Prometheus like every other record.
+# On Linux read from /proc. In a container, as under Docker, /proc/meminfo, /proc/swaps, /proc/loadavg
+# and /proc/stat are the kernel's own, so the figures are the machine's (in WSL every distro shares
+# one machine); a container's /proc lists only its own processes, and none are asked for. On macOS
+# read from the system's own counters.
 receivers:
-  hostmetrics:
+  host_metrics:
     collection_interval: 30s
     scrapers:
       memory:
@@ -25,12 +27,13 @@ receivers:
       cpu:
 
 processors:
-  resource/machine:
-    attributes:
-      - {key: service.name, value: machine, action: upsert}
   transform/machine:
     error_mode: propagate
     metric_statements:
+      # the standard build has no resource processor from 0.167.0: the transform names them
+      - context: resource
+        statements:
+          - set(attributes["service.name"], "machine")
       - context: metric
         statements:
           # the whole machine, not each logical CPU
@@ -39,6 +42,6 @@ processors:
 service:
   pipelines:
     metrics/machine:
-      receivers: [hostmetrics]
-      processors: [resource/machine, transform/machine, transform/identity]
+      receivers: [host_metrics]
+      processors: [transform/machine, transform/identity]
       exporters: [otlp_http/prometheus]

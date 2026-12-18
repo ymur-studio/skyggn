@@ -10,11 +10,10 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   accessSync, chmodSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
-  readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
+  readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
-import { homedir, release } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { constants as osConstants, homedir, release } from 'node:os'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -22,8 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import {
-  ALLOY, ALLOY_CONF, ALLOY_DATA, FORMER, PORTS, READY_PORT, SERVICES, accountKey, address, agreed, ago, alloyPort, alloyTemplate, alloyText, archiveName,
-  asksFirst, build, bytes, changeLines, checkArchive, collectorExtra, commands, confFiles, confSums, config, daysText, exportKeys, exportState, flagRefusal, nativeSumsOf,
+  ALLOY_CONF, ALLOY_DATA, FORMER, NATIVE_ON, PORTS, READY_PORT, SERVICES, accountKey, address, agreed, ago, alloyPort, alloyTemplate, alloyText, archiveName,
+  asksFirst, build, bytes, changeLines, checkArchive, collectorExtra, commands, confFiles, confSums, config, daysText, exportKeys, exportState, flagRefusal, handedFiles, handedOf, nativeSumsOf,
   forwardLines, forwardQuestion, forwardState, groupLines, hideSecrets, holdsOurs, holdsSecret, identityFlag, identityOf, keepDays, keepFlag, keptBy, listChange, listText, listWords,
   parseGroups, portClash, queueDir, queueFileHolds, queueName, QUEUE_RECORD, readContract, readiness, readSaved, renderAll, savedWith, sends, settingsOff, settingsOn, shareList,
   shownName, size, switchLine, templateVars, unreadShare, emptyAlone,
@@ -31,11 +30,12 @@ import {
   gpuOf, joinExtra, machineExtra, machineOf, switchFlag, NOTHING_TO_SEND, storesOff,
   aloneLines, aloneSending, gpuRuns, restartLine, servicesOf, storesOffLine, storesOnLine, ALONE_KEPT, ALONE_LOST, ALONE_SHOWN, GPU_UNSHARED,
   labelChangeLine, labelRefusal, ownFlagRefusal, removeRefusal, staleTemps, tokenCommand, tokenFrom, windowsRefusal, writeRefusal, writeSecret,
-  HELP_WORDS, helpCommands, DOWNLOAD, dockerVerdict, gb,
-  DATA_MARK, CLONE_ID, keyName, INSIDE_INSTALLED, INSTALLED_ALONE, INSTALLED_INSIDE, bothLine, cloneOffLine, configDirRefusal, copiesOf, holdsInline, insideInstalled, installedAlone, parseSettings, dockerFix, dockerLink, holdsVolumes, managedRead, managedSaid, managedSettingsFile, nativeDataIn, startWay, wayNeedsVolumes,
+  HELP_WORDS, helpCommands, alloyOf, downloadOf, dockerVerdict, gb, runsNatively,
+  DATA_MARK, CLONE_ID, INTEL_NODE, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, isAlloy, translatedSays, volumesUnseen, keyName, INSIDE_INSTALLED, INSTALLED_ALONE, INSTALLED_INSIDE, bothLine, cloneOffLine, configDirRefusal, copiesOf, holdsInline, insideInstalled, installedAlone, parseSettings, dockerFix, dockerLink, holdsVolumes, managedRead, managedSaid, managedSettingsFile, nativeDataIn, startWay, wayNeedsVolumes,
 } from './lib/grafana.mjs'
 import { answering, driftAsks, driftDetails, driftLines, gather, heldNames, lastClaudeSelector } from './lib/grafana-drift.mjs'
 import { GPU_ARGS, GPU_TIMEOUT_MS, gpuTrouble } from './lib/grafana-gpu.mjs'
+import { cannotTellLine, free, judge, judgeBare, MACOS, noSuchPid, parseRecord, printable, recordFrom, seenOf, zombie } from './lib/process.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const MARK = DATA_MARK
@@ -45,12 +45,17 @@ const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
 // handed to compose as a second file only when Alloy is the collector
 const COMPOSE_ALLOY = join(ROOT, 'grafana', 'docker-compose.alloy.yml')
 const dockerDown = `docker compose -f ${COMPOSE} down`
+// Whether a line may name compose for what answers on the stack's ports: not on a Mac with no docker
+// command on the PATH, where Docker runs nothing.
+const composeSaid = () => process.platform !== 'darwin' || String(process.env.PATH ?? '').split(delimiter).some(d => {
+  try { return statSync(join(d, 'docker')).isFile() } catch { return false }
+})
 // With the stores off: another's program on the collector's port, which alloy alone would need.
-const strangerAlone = cfg => `the collector's port ${cfg.ports.otlpHttp} already answers, not started by this command: stop it first (if Docker runs it: ${dockerDown})`
+const strangerAlone = cfg => `the collector's port ${cfg.ports.otlpHttp} already answers, not started by this command: stop it first${composeSaid() ? ` (if Docker runs it: ${dockerDown})` : ''}`
 const wait = ms => new Promise(done => setTimeout(done, ms))
 
 const HELP = `node scripts/grafana.mjs <what>, or skyggn <what> after npm link in this folder, which needs npm's global folder writable by you (never sudo)
-  setup         the first steps, asking before each: load skyggn in Claude Code, start the stack, forward a copy to a remote, or on Linux x86_64 alloy alone
+  setup         the first steps, asking before each: load skyggn in Claude Code, start the stack, forward a copy to a remote, or on ${NATIVE_ON} alloy alone
                   --yes  loads the mod, starts the stack and turns the export on, asking nothing; never a new remote or alloy alone; starts a saved alloy alone again
                   --native  --docker  how the stack runs, as for start
   start         the first run: start the stack, then turn the export and sending on, asking first
@@ -61,7 +66,7 @@ const HELP = `node scripts/grafana.mjs <what>, or skyggn <what> after npm link i
                   --identity keep|drop  the stores get Claude Code's account and email, or not (drop unless set)
                   --machine on|off  the machine's memory, swap, load and CPU use (on unless set)
                   --gpu on|off  the graphics card's use, memory, temperature and power (off unless set)
-                  --stores on|off  off runs alloy alone on Linux x86_64, sending to the remote: no Prometheus, Loki, Tempo or Grafana here (on unless set, then remembered)
+                  --stores on|off  off runs alloy alone on ${NATIVE_ON}, sending to the remote: no Prometheus, Loki, Tempo or Grafana here (on unless set, then remembered)
   stop          undo start: turn the export and sending off, then stop the stack; the data stays
                   --settings <file>
   up            fetch what is missing, start the stack or apply changed configs, wait until ready
@@ -127,44 +132,98 @@ const kindFile = cfg => join(runDir(cfg), 'otelcol.kind')
 // across stops: a stack with no such file is read as one that held nothing back
 const identityFile = cfg => join(runDir(cfg), 'identity')
 const binDir = (cfg, v) => join(cfg.cache, v.id)
-const bins = cfg => Object.fromEntries(SERVICES.map(s => [s, binDir(cfg, build(s, cfg.collector))]))
+// The build a service of the native stack runs here; where this Node has none (another system, or an
+// Intel Node on Apple silicon), up's line, never a TypeError.
+function buildHere(s, collector) {
+  const v = build(s, collector)
+  if (!v) stop(notNativeLine('this command'))
+  return v
+}
+const bins = cfg => Object.fromEntries(SERVICES.map(s => [s, binDir(cfg, buildHere(s, cfg.collector))]))
 
 const readText = file => { try { return readFileSync(file, 'utf8').trim() } catch { return '' } }
 
-// What the pid file of a service names: `{ pid, ours }` when that process still runs the program
-// `up` started it from (whatever cache the environment names now), `{ pid, elsewhere }` when a
-// stack started without that record runs the service's build from another cache, else null. A
-// pid taken over by anything else after a reboot (an editor on tempo.yaml, say) never counts
-// and is never signaled.
-function probe(cfg, s) {
-  const pid = Number(readText(pidFile(cfg, s)))
-  if (!(pid > 0)) return null
-  let exe
-  try {
-    exe = readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '')
-  } catch {
-    return null
-  }
-  const recorded = readText(programFile(cfg, s))
-  if (recorded) return exe === recorded ? { pid, ours: true, exe } : null
-  // no record: only the cache's own path can say, for each build the service can run
-  for (const v of s === 'otelcol' ? [build(s), ALLOY, ...FORMER.otelcol] : [build(s), ...(FORMER[s] ?? [])]) {
+// What `up` writes down of each process it starts, in one write right after the spawn: the pid, the
+// program, its start, the boot and the pid namespace (scripts/lib/process.mjs). `.pid` and `.program`
+// are still written beside it, for an older clone on the same data folder.
+const processFile = (cfg, s) => join(runDir(cfg), `${s}.process`)
+
+// The service's build in a cache, for a pid with no `.program` beside it: true for this environment's
+// cache, `{ elsewhere }` for another, false for any other program.
+function fromCache(cfg, s, exe) {
+  for (const v of [build(s), ...(s === 'otelcol' ? [alloyOf(), ...FORMER.otelcol] : FORMER[s] ?? [])].filter(Boolean)) {
     const own = join(binDir(cfg, v), v.bin)
     let real = own
     try { real = realpathSync(own) } catch {}
-    if (exe === own || exe === real) return { pid, ours: true, exe }
+    if (exe === own || exe === real) return true
     const tail = `/${v.id}/${v.bin}`
-    if (exe.endsWith(tail)) return { pid, elsewhere: exe.slice(0, -tail.length), exe }
+    if (exe.endsWith(tail)) return { elsewhere: exe.slice(0, -tail.length) }
   }
-  return null
+  return false
+}
+
+// Whose the process of a service is, read fresh: `{ answer, why, pid, exe }`, the answer 'ours',
+// 'gone', 'unknown' (it cannot be told: never signaled, its files never cleared) or 'elsewhere' (a
+// stack with no record runs the service's build from another cache), and `away` beside a gone whose
+// record was written in another pid namespace (its files are not cleared from here). The record
+// decides when its pid is the one in `.pid`, or when there is no `.pid`; else `.pid` and `.program`
+// answer, as before there was a record. A pid taken over after a reboot (an editor on tempo.yaml, say)
+// is never ours, and is never signaled.
+function look(cfg, s) {
+  const filed = Number(readText(pidFile(cfg, s)))
+  const pid = filed > 0 ? filed : 0
+  let text
+  try { text = readFileSync(processFile(cfg, s), 'utf8') } catch {}
+  if (text !== undefined) {
+    const rec = parseRecord(text)
+    if (!rec) {
+      // a record cut short: only a pid that is no more, or has ended, says anything
+      const seen = pid ? seenOf(pid) : {}
+      if (seen.signal === 'ESRCH') return { ...noSuchPid(seen), pid }
+      if (zombie(seen.state)) return { answer: 'gone', why: 'it has ended', pid }
+      return { answer: 'unknown', why: `${s}.process is not a whole record`, pid }
+    }
+    if (!pid || rec.pid === pid) {
+      const seen = seenOf(rec.pid)
+      const said = judge(rec, seen)
+      // ps names no program apart from its arguments: one that is ours runs the program on record
+      return { ...said, pid: rec.pid, exe: seen.program ?? (said.answer === 'ours' ? rec.program : undefined) }
+    }
+  }
+  if (!pid) return { answer: 'gone', why: 'nothing on file' }
+  const seen = seenOf(pid)
+  const recorded = readText(programFile(cfg, s))
+  return { ...judgeBare(seen, exe => (recorded ? exe === recorded : fromCache(cfg, s, exe))), pid, exe: seen.program }
+}
+
+// Whether something of this command's may hold the service: ours, or one it cannot tell, or its build
+// from another cache. Such a service is never started a second time.
+const held = (cfg, s) => look(cfg, s).answer !== 'gone'
+
+// The line for a service that cannot be told, naming the files that point at it.
+const unknownLine = (cfg, s, p) => cannotTellLine(nameOf(cfg, s), p.pid, p.why, runDir(cfg), [`${s}.pid`, `${s}.process`].filter(f => existsSync(join(runDir(cfg), f))), { sandbox: p.sandbox })
+
+// One line for each service of these that cannot be told.
+const unknownLines = (cfg, services = SERVICES) => services.map(s => [s, look(cfg, s)]).filter(([, p]) => p.answer === 'unknown').map(([s, p]) => unknownLine(cfg, s, p))
+
+// Refuses in those lines, before anything is fetched, stopped or started: a second program on the
+// same data, or one stopped under a store that still writes, is what it keeps from happening. So does
+// a service started on the other system (a data folder macOS and Linux share), which no read here can
+// tell still runs there; another pid namespace of this boot does not refuse (stack.md says why).
+// `native()`, asked only beside such a service: whether this run may use the native data folder (a
+// stack under Docker keeps its data in its volumes, and goes on).
+function refuseUnknown(cfg, native = () => true) {
+  const sys = SERVICES.filter(s => look(cfg, s).away === 'system')
+  const lines = [...unknownLines(cfg), ...(sys.length && native() ? [awayNsLine(cfg, sys)] : [])]
+  if (lines.length) stop(`${lines.join('; ')}; nothing started`)
 }
 
 // What the collector of this command's stack runs as: `{ collector, forward }`, with `stores: 'off'`
 // beside them when Alloy runs alone, or null when it is not running.
 function runningCollector(cfg) {
-  const p = probe(cfg, 'otelcol')
-  if (!p?.ours) return null
-  if (!p.exe.endsWith(`/${ALLOY.bin}`)) return { collector: undefined }
+  const p = look(cfg, 'otelcol')
+  if (p.answer !== 'ours') return null
+  if (!isAlloy(p.exe)) return { collector: undefined }
   let kind = {}
   try { kind = JSON.parse(readFileSync(kindFile(cfg), 'utf8')) ?? {} } catch {}
   let forward = kind.forward ?? undefined
@@ -173,19 +232,19 @@ function runningCollector(cfg) {
   return { collector: 'alloy', forward, ...(kind.stores === 'off' ? { stores: 'off' } : {}) }
 }
 
-// The collector's name as printed: alloy where Alloy runs, or is to run.
-const nameOf = (cfg, s) => (s === 'otelcol' ? shownName(s, runningCollector(cfg)?.collector ?? cfg.collector) : s)
+// The collector's name as printed: what runs (the plain one too), else alloy where Alloy is to run.
+const nameOf = (cfg, s) => (s === 'otelcol' ? shownName(s, (r => (r ? r.collector : cfg.collector))(runningCollector(cfg))) : s)
 
 // The pid of a running service of this stack, or 0.
 // one look, not two: a service that ends between two looks would leave the second with nothing to read
-const alive = (cfg, s) => { const p = probe(cfg, s); return p?.ours ? p.pid : 0 }
+const alive = (cfg, s) => { const p = look(cfg, s); return p.answer === 'ours' ? p.pid : 0 }
 
 // A service that runs from a cache this environment does not name: no command here may signal
 // it, nor start it a second time.
 function elsewhere(cfg) {
   const by = new Map()
   for (const s of SERVICES) {
-    const dir = probe(cfg, s)?.elsewhere
+    const dir = look(cfg, s).elsewhere
     if (dir) by.set(dir, [...(by.get(dir) ?? []), s])
   }
   return [...by].map(([dir, ss]) =>
@@ -213,33 +272,30 @@ function samePorts(cfg) {
   if (line) stop(line)
 }
 
-// Whether the port can be bound now. Connecting is no test here: on some machines a connection
-// to a closed port hangs instead of being refused.
-function free(port) {
-  return new Promise(done => {
-    const server = createServer()
-    server.once('error', () => done(false))
-    server.listen({ port, host: '127.0.0.1', exclusive: true }, () => server.close(() => done(true)))
-  })
-}
-
-// Each port of these services that is taken, with its service and the line that says so.
-async function busyPorts(cfg, services) {
+// Each of these ports, `{ service, port, env }`, that is taken, with the line that says so. A bind the
+// system refuses is neither free nor taken: the command stops in one line in place of every port's. A
+// port below 1024 refuses so on Linux too, so its line names it and asks about the sandbox.
+async function busyOf(ports) {
   const busy = []
-  for (const p of PORTS.filter(q => services.includes(q.service))) {
-    const port = cfg.ports[p.key]
-    if (!(await free(port))) busy.push({ service: p.service, line: `port ${port} for ${p.service} is in use (${p.env} moves it, SKYGGN_GRAFANA_OFFSET moves all)` })
+  for (const p of ports) {
+    const answer = await free(p.port)
+    if (answer === 'refused') {
+      stop(p.port < 1024
+        ? `this command may not listen on 127.0.0.1:${p.port} for ${p.service} here (a port below 1024, or a sandbox?): ${p.env} moves it, or run it outside a sandbox`
+        : 'this command may not listen on 127.0.0.1 here (a sandbox?): run it outside the sandbox')
+    }
+    if (!answer) busy.push({ ...p, line: `port ${p.port} for ${p.service} is in use (${p.env} moves it, SKYGGN_GRAFANA_OFFSET moves all)` })
   }
   return busy
 }
+
+// Each port of these services that is taken.
+const busyPorts = (cfg, services) => busyOf(PORTS.filter(q => services.includes(q.service)).map(p => ({ service: p.service, port: cfg.ports[p.key], env: p.env })))
 
 // busyPorts, and Alloy's own port when Alloy is to start
 async function busyAll(cfg, services) {
-  const busy = await busyPorts(cfg, services)
-  if (cfg.collector === 'alloy' && services.includes('otelcol') && !(await free(cfg.ports.alloyHttp))) {
-    busy.push({ service: 'alloy', line: `port ${cfg.ports.alloyHttp} for alloy is in use (SKYGGN_GRAFANA_ALLOY_PORT moves it, SKYGGN_GRAFANA_OFFSET moves all)` })
-  }
-  return busy
+  const alloy = cfg.collector === 'alloy' && services.includes('otelcol') ? [{ service: 'alloy', port: cfg.ports.alloyHttp, env: 'SKYGGN_GRAFANA_ALLOY_PORT' }] : []
+  return [...await busyPorts(cfg, services), ...await busyOf(alloy)]
 }
 
 const statOr = file => { try { return statSync(file) } catch { return undefined } }
@@ -274,7 +330,7 @@ async function forwardsNow(cfg, fwd) {
   const r = runningCollector(cfg)
   if (r) return oneRemote(r.forward, fwd) && r.forward.share.length > 0
   const port = cfg.ports.alloyHttp ?? alloyPortOr(cfg)
-  if (!port || await free(port)) return false
+  if (!port || (await free(port)) === true) return false
   try {
     const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
     return res.ok && forwardState(await res.text()) !== null
@@ -290,16 +346,18 @@ async function ready(cfg, s, deadline) {
       const res = await fetch(r.url, { method: r.method ?? 'GET', body: r.body, headers: r.headers, signal: AbortSignal.timeout(2000) })
       if (res.ok) return true
     } catch {}
-    if (!alive(cfg, s)) return false
+    // gone is the end; one that cannot be told for a moment (a ps that did not answer) is waited on
+    if (look(cfg, s).answer === 'gone') return false
     await wait(250)
   }
   return false
 }
 
 // Whether a service answers its readiness address within 2 s, whoever started it. A port that
-// can still be bound has nothing on it, and is not asked: asking would hang until the limit.
+// can still be bound has nothing on it, and is not asked: asking would hang until the limit. One this
+// command may not bind is asked.
 async function answers(cfg, s) {
-  if (await free(cfg.ports[READY_PORT[s]])) return false
+  if ((await free(cfg.ports[READY_PORT[s]])) === true) return false
   const r = readiness(s, cfg.ports)
   try {
     const res = await fetch(r.url, { method: r.method ?? 'GET', body: r.body, headers: r.headers, signal: AbortSignal.timeout(2000) })
@@ -310,67 +368,107 @@ async function answers(cfg, s) {
 }
 
 // The services that answer on their ports with no process of this command's behind them: a
-// stack run by Docker, most likely.
+// stack run by Docker, most likely. One that cannot be told is none of them: it has its own line.
 async function strangers(cfg, services = SERVICES) {
-  const asked = await Promise.all(services.map(async s => [s, !probe(cfg, s) && (await answers(cfg, s))]))
+  const asked = await Promise.all(services.map(async s => [s, !held(cfg, s) && (await answers(cfg, s))]))
   return asked.filter(([, yes]) => yes).map(([s]) => s)
 }
 const listed = ss => (ss.length > 1 ? `${ss.slice(0, -1).join(', ')} and ${ss[ss.length - 1]}` : ss[0])
 
-const signal = (pid, sig) => {
+// The one door to a signal for a service: a fresh read, and nothing sent unless it is ours. It goes
+// to the service's process group, which its start made (never to -1, every process of this user's).
+// Returns whether it was sent: true, false, or 'refused' where the system refused it to the group and
+// to the pid alike (EPERM: a sandbox that lets kill 0 and ps through, most likely).
+function signalService(cfg, s, sig) {
+  const p = look(cfg, s)
+  if (p.answer !== 'ours' || !(p.pid > 1)) return false
   try {
-    process.kill(-pid, sig)
-  } catch {
-    try { process.kill(pid, sig) } catch {}
+    process.kill(-p.pid, sig)
+  } catch (group) {
+    try { process.kill(p.pid, sig) } catch (one) { if (group.code === 'EPERM' && one.code === 'EPERM') return 'refused' }
   }
+  return true
 }
-const gone = pid => { try { process.kill(pid, 0); return false } catch { return true } }
+const stillOurs = (cfg, services) => services.filter(s => look(cfg, s).answer === 'ours')
 
-// TERM to each process group, KILL after 15 s. Returns the pids it had to kill.
-async function stopGroup(pids) {
-  for (const pid of pids) signal(pid, 'SIGTERM')
+// TERM to each service, then read again until each is gone (a zombie is; one on its way out, its
+// program no longer readable, cannot be told for a moment), KILL after 15 s to what is still ours
+// then. One the system refuses a signal is not waited for. Returns the services it killed, and those
+// refused.
+async function stopServices(cfg, services) {
+  const refused = services.filter(s => signalService(cfg, s, 'SIGTERM') === 'refused')
+  const rest = services.filter(s => !refused.includes(s))
   const deadline = Date.now() + 15000
-  while (Date.now() < deadline && !pids.every(gone)) await wait(200)
-  const killed = pids.filter(pid => !gone(pid))
-  for (const pid of killed) signal(pid, 'SIGKILL')
-  return killed
+  while (Date.now() < deadline && rest.some(s => look(cfg, s).answer !== 'gone')) await wait(200)
+  const kill = stillOurs(cfg, rest).map(s => [s, signalService(cfg, s, 'SIGKILL')])
+  const as = sent => kill.filter(([, was]) => was === sent).map(([s]) => s)
+  return { killed: as(true), refused: [...refused, ...as('refused')] }
 }
 
 // The collector goes first, and alone: on TERM it hands what it still holds to the stores,
-// which must still be up to take it. `services` stops only those. Returns the services it stopped, and a line for each one
-// that still runs. The pid file of a service that still runs is kept, so a later command can
-// still find and stop it.
+// which must still be up to take it. `services` stops only those. Returns the services it stopped, a
+// line for each one that still runs, that the system refused a signal, or that cannot be told, and
+// `away`, those whose record was written in another pid namespace. The files of a service that still
+// runs, that cannot be told, or that was started in another pid namespace are kept, so a later command
+// can still find it.
 async function stopAll(cfg, services = SERVICES) {
-  const running = services.map(s => [s, alive(cfg, s)]).filter(([, pid]) => pid)
-  const first = running.filter(([s]) => s === 'otelcol').map(([, pid]) => pid)
+  const running = stillOurs(cfg, services)
   const wasAlloy = runningCollector(cfg)?.collector === 'alloy'
   // Alloy's own HTTP port, as up wrote it down
   let alloyHttp
   try { alloyHttp = JSON.parse(readFileSync(portsFile(cfg), 'utf8')).alloyHttp } catch {}
-  // Alloy stops in about 5 s whatever its remote does; a kill is said
-  if ((await stopGroup(first)).length && wasAlloy) console.log('alloy did not stop within 15 s: killed it')
-  await stopGroup(running.filter(([s]) => s !== 'otelcol').map(([, pid]) => pid))
+  // Alloy stops in about 5 s whatever its remote does; a kill delivered is said
+  const first = await stopServices(cfg, running.filter(s => s === 'otelcol'))
+  if (first.killed.length && wasAlloy) console.log('alloy did not stop within 15 s: killed it')
+  const refused = [...first.refused, ...(await stopServices(cfg, running.filter(s => s !== 'otelcol'))).refused]
   const left = services === SERVICES ? elsewhere(cfg) : []
-  const still = services.filter(s => probe(cfg, s))
-  for (const s of services.filter(x => !still.includes(x))) {
+  const seen = Object.fromEntries(services.map(s => [s, look(cfg, s)]))
+  const still = services.filter(s => seen[s].answer !== 'gone')
+  const away = services.filter(s => seen[s].away)
+  for (const s of services.filter(x => !still.includes(x) && !away.includes(x))) {
     rmSync(pidFile(cfg, s), { force: true })
+    rmSync(processFile(cfg, s), { force: true })
     rmSync(programFile(cfg, s), { force: true })
     rmSync(sumFile(cfg, s), { force: true })
     if (s === 'otelcol') rmSync(kindFile(cfg), { force: true })
   }
-  for (const s of still.filter(x => alive(cfg, x))) left.push(`${nameOf(cfg, s)} (pid ${alive(cfg, s)}) did not stop`)
+  for (const s of still.filter(x => seen[x].answer === 'ours')) {
+    left.push(refused.includes(s)
+      ? `cannot stop ${nameOf(cfg, s)} (pid ${seen[s].pid}): the system refused the signal (a sandbox?): run this command outside the sandbox`
+      : `${nameOf(cfg, s)} (pid ${seen[s].pid}) did not stop`)
+  }
+  for (const s of still.filter(x => seen[x].answer === 'unknown')) left.push(unknownLine(cfg, s, seen[s]))
   // a process of the group can let go of its port a moment after the leader is gone: an `up`
   // right after would take it for someone else's
   const deadline = Date.now() + 5000
-  for (const p of PORTS.filter(q => running.some(([s]) => s === q.service) && !still.includes(q.service))) {
+  for (const p of PORTS.filter(q => running.includes(q.service) && !still.includes(q.service))) {
     while (Date.now() < deadline && !(await free(cfg.ports[p.key]))) await wait(100)
   }
-  if (wasAlloy && alloyHttp && first.length && !still.includes('otelcol')) {
+  if (wasAlloy && alloyHttp && running.includes('otelcol') && !still.includes('otelcol')) {
     while (Date.now() < deadline && !(await free(alloyHttp))) await wait(100)
   }
-  if (!SERVICES.some(s => probe(cfg, s))) rmSync(portsFile(cfg), { force: true })
-  const stopped = running.map(([s]) => s).filter(s => !still.includes(s))
-  return { stopped, left, names: stopped.map(s => (s === 'otelcol' && wasAlloy ? 'alloy' : s)) }
+  if (!SERVICES.some(s => { const p = look(cfg, s); return p.answer !== 'gone' || p.away })) rmSync(portsFile(cfg), { force: true })
+  const stopped = running.filter(s => !still.includes(s))
+  return { stopped, left, away, names: stopped.map(s => (s === 'otelcol' && wasAlloy ? 'alloy' : s)) }
+}
+
+// The line for services whose record was written in another pid namespace, or on the other system
+// (a data folder macOS and Linux share): from here they look gone, and their files stay where they
+// were written. The way out names the files that point at them, never a start: where they still run,
+// a start here would put a second stack on the data. Read again for the words alone.
+function awayNsLine(cfg, away) {
+  const kind = Object.fromEntries(away.map(s => [s, look(cfg, s).away]))
+  // macOS has no pid namespace: there, every such record is the other system's
+  const other = s => kind[s] === 'system' || (kind[s] !== 'namespace' && process.platform === 'darwin')
+  return [true, false].map(sys => away.filter(s => other(s) === sys)).filter(ss => ss.length).map(ss => {
+    const files = ss.flatMap(s => [`${s}.pid`, `${s}.process`]).filter(f => existsSync(join(runDir(cfg), f)))
+    const many = ss.length > 1
+    const sys = other(ss[0])
+    const where = sys ? `on ${process.platform === 'darwin' ? 'Linux' : 'macOS'}` : 'in another pid namespace'
+    const again = sys ? '' : ` (${many ? 'their' : 'its'} container, or Windows' Linux side, was started again)`
+    return `${listed(ss)} ${many ? 'were' : 'was'} started ${where}, where ${many ? 'they' : 'it'} may still run: nothing sent, ${runDir(cfg)} kept; ` +
+      `if ${many ? 'they run' : 'it runs'} nowhere now${again}, delete ${listed(files)} in ${runDir(cfg)}`
+  }).join('; ')
 }
 
 // --- the graphics card's poller ---
@@ -384,13 +482,21 @@ const POLLER = join(ROOT, 'scripts', 'grafana-gpu.mjs')
 const gpuPidFile = cfg => join(runDir(cfg), 'gpu.pid')
 const gpuLog = cfg => join(runDir(cfg), 'gpu.log')
 
-// The poller's pid while the pid file names a process running this poller for this data folder, else 0.
-function gpuAlive(cfg) {
-  const pid = Number(readText(gpuPidFile(cfg)))
-  if (!(pid > 0)) return 0
+// Whether the pid runs this poller for this data folder, by its command line. The poller keeps this
+// check, not the services' record: its pid file is its leash, and it leaves once the file no longer
+// names it, so a check that cannot read it costs at most one more reading.
+function isPoller(cfg, pid) {
   let args
-  try { args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') } catch { return 0 }
-  return args.includes(POLLER) && args.includes(gpuPidFile(cfg)) ? pid : 0
+  try { args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') } catch { return false }
+  return args.includes(POLLER) && args.includes(gpuPidFile(cfg))
+}
+
+// The poller's pid while the pid file names a process running this poller for this data folder, else 0.
+// It reads /proc: on macOS it answers 0, and no poller runs there, as no nvidia-smi does.
+function gpuAlive(cfg) {
+  if (process.platform === 'darwin') return 0
+  const pid = Number(readText(gpuPidFile(cfg)))
+  return pid > 0 && isPoller(cfg, pid) ? pid : 0
 }
 
 // What nvidia-smi says when asked once: null when it answers, else one plain line.
@@ -432,8 +538,9 @@ async function stopGpu(cfg) {
   if (!pid) return false
   try { process.kill(pid, 'SIGTERM') } catch {}
   const deadline = Date.now() + 5000
-  while (Date.now() < deadline && !gone(pid)) await wait(100)
-  if (!gone(pid)) try { process.kill(pid, 'SIGKILL') } catch {}
+  while (Date.now() < deadline && isPoller(cfg, pid)) await wait(100)
+  // read fresh: the pid may be another program's by now
+  if (isPoller(cfg, pid)) try { process.kill(pid, 'SIGKILL') } catch {}
   return true
 }
 
@@ -455,7 +562,7 @@ const STORES = ['prometheus', 'loki', 'tempo']
 // true whoever started it: `{ prometheus, loki, tempo }`, null for one that is down or will not say.
 async function keptNow(cfg) {
   const ask = async (s, path, json) => {
-    if (await free(cfg.ports[READY_PORT[s]])) return undefined
+    if ((await free(cfg.ports[READY_PORT[s]])) === true) return undefined
     try {
       const res = await fetch(`http://127.0.0.1:${cfg.ports[READY_PORT[s]]}${path}`, { signal: AbortSignal.timeout(2000) })
       if (!res.ok) return undefined
@@ -561,7 +668,7 @@ async function applyConfigs(cfg) {
 
 // What waits for the remote, in bytes, as Alloy on this port says; null when it cannot be asked.
 async function waitingNow(port) {
-  if (!port || (await free(port))) return null
+  if (!port || (await free(port)) === true) return null
   try {
     const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
     if (!res.ok) return null
@@ -700,7 +807,7 @@ let ranAs = 'node scripts/grafana.mjs'
 async function download(v, file, alone = false) {
   const part = `${file}.part`
   // Alloy is much the larger: say by how much, before the wait
-  console.log(v === ALLOY && !alone ? `fetching ${v.id} (${size(v.size)}; the plain collector is ${size(build('otelcol').size)})` : `fetching ${v.id} (${size(v.size)})`)
+  console.log(v === alloyOf() && !alone ? `fetching ${v.id} (${size(v.size)}; the plain collector is ${size(build('otelcol').size)})` : `fetching ${v.id} (${size(v.size)})`)
   const again = `check the network and run ${ranAs} again`
   let res
   try {
@@ -729,7 +836,7 @@ async function download(v, file, alone = false) {
 async function ensureBinaries(cfg, services) {
   const dl = join(cfg.cache, 'dl')
   mkdirSync(dl, { recursive: true })
-  for (const v of SERVICES.filter(s => services.includes(s)).map(s => build(s, cfg.collector))) {
+  for (const v of SERVICES.filter(s => services.includes(s)).map(s => buildHere(s, cfg.collector))) {
     if (existsSync(join(binDir(cfg, v), v.bin))) continue
     const file = join(dl, archiveName(v))
     if (existsSync(file)) {
@@ -757,14 +864,35 @@ async function ensureBinaries(cfg, services) {
 
 // --- commands ---
 
-const nativeHere = () => process.platform === 'linux' && process.arch === 'x64'
+const nativeHere = () => runsNatively(process)
+// Where this Node cannot run the native stack: what `what` (up, or this) cannot do, said for an Intel
+// Node on Apple silicon in its own words.
+const notNativeLine = what => (translatedHere()
+  ? intelNeeds(what)
+  : `the stack runs on ${NATIVE_ON} only; grafana/docker-compose.yml is the other way`)
+
+// An Intel Node on Apple silicon beside the native stack (intelRefusal): asked once near the top of
+// each command that would start or restart a service. `starts`: the command may start the stack from
+// nothing (start, up); share and label only restart what runs.
+function intelBeside(cfg, { starts = true, docker = false, saved = cfg.savedWay } = {}) {
+  if (!translatedHere()) return
+  const line = intelRefusal({
+    translated: true, starts, docker, saved,
+    onFile: SERVICES.some(s => look(cfg, s).answer !== 'gone'),
+    nativeData: nativeDataIn(cfg.data),
+  })
+  if (line) stop(line)
+}
 
 // `brief` leaves the per-service lines and the next step to `start`, which says its own.
 async function up(cfg, { brief = false } = {}) {
-  if (!nativeHere()) stop('the stack runs on linux x86_64 only; grafana/docker-compose.yml is the other way')
+  if (!nativeHere()) stop(notNativeLine('up'))
+  // ps prints a program's path in a form of its own past printable ASCII: it would never be known again
+  if (process.platform === 'darwin' && !printable(cfg.cache)) stop(`the cache folder ${JSON.stringify(cfg.cache)} holds a backslash or a character beyond plain ASCII, which ps does not print as it is: set SKYGGN_GRAFANA_CACHE to a folder whose path holds neither`)
   if (foreign(cfg)) stop(notOurs(cfg, 'written'))
   const away = elsewhere(cfg)
   if (away.length) stop(away.join('; '))
+  refuseUnknown(cfg)
   samePorts(cfg)
   if (sends(cfg)) tokenFileOk(cfg.forward.tokenFile, await forwardsNow(cfg, cfg.had?.forward))
   // the stores switched off or back on first: with them off, applyKeep finds none to restart
@@ -790,7 +918,7 @@ async function up(cfg, { brief = false } = {}) {
       stop([
         `${listed(others)} already ${others.length > 1 ? 'answer on their ports' : 'answers on its port'}, not started by this command: ` +
         `use ${others.length > 1 ? 'them' : 'it'} as ${others.length > 1 ? 'they are' : 'it is'} (status, sample, on and off work beside ${others.length > 1 ? 'them' : 'it'}), ` +
-        `or stop ${others.length > 1 ? 'them' : 'it'} first (if Docker runs ${others.length > 1 ? 'them' : 'it'}: ${dockerDown})`,
+        `or stop ${others.length > 1 ? 'them' : 'it'} first${composeSaid() ? ` (if Docker runs ${others.length > 1 ? 'them' : 'it'}: ${dockerDown})` : ''}`,
         ...rest,
       ].join('; '))
     }
@@ -812,7 +940,8 @@ async function up(cfg, { brief = false } = {}) {
     mkdirSync(join(cfg.data, d), { recursive: true })
   }
   const conf = join(cfg.data, 'conf')
-  for (const [rel, text] of alone ? [] : renderAll(ROOT, templateVars(cfg, ROOT))) {
+  // a config only one system is handed is written only where it is
+  for (const [rel, text] of alone ? [] : handedFiles(renderAll(ROOT, templateVars(cfg, ROOT)), handedOf(commands(cfg, bins(cfg), conf)))) {
     mkdirSync(dirname(join(conf, rel)), { recursive: true })
     writeFileSync(join(conf, rel), text)
   }
@@ -833,6 +962,19 @@ async function up(cfg, { brief = false } = {}) {
   const cmds = commands(cfg, bins(cfg), conf)
   const sums = nativeSums(cfg)
   const t0 = Date.now()
+  // A Ctrl-C, a TERM or a HUP between a spawn and its record would leave a service running with
+  // nothing on file, which no command could stop. Around the spawns it is only noted: the run stops
+  // once what started is on file, as a stop at a signal ends elsewhere.
+  let caught
+  const note = sig => { caught ??= sig }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  for (const sig of signals) process.on(sig, note)
+  const heard = async () => {
+    // a signal's handler runs in the loop's poll for events: two turns hold one whole poll, whatever
+    // phase this runs in
+    for (const turn of [1, 2]) await new Promise(done => setImmediate(done, turn))
+    if (caught) stop(`stopped by ${caught}: what started is on file; down stops it`, 128 + osConstants.signals[caught])
+  }
   for (const s of servicesOf(cfg)) {
     if (!missing.includes(s)) {
       if (!brief) console.log(`${nameOf(cfg, s).padEnd(10)} already running`)
@@ -843,15 +985,41 @@ async function up(cfg, { brief = false } = {}) {
     writeSync(log, `\n--- started ${new Date().toISOString()} ---\n`)
     // detached: its own session and process group, so it outlives this command and `down`
     // stops it with its children (Grafana's plugin processes).
+    // as /proc/<pid>/exe will name it, so a later command knows the process whatever cache it
+    // is told of; on macOS as handed to spawn, which is what ps prints
+    let program = cmds[s].bin
+    if (process.platform !== 'darwin') try { program = realpathSync(program) } catch {}
     const child = spawn(cmds[s].bin, cmds[s].args, {
       cwd: cfg.data, detached: true, stdio: ['ignore', log, log], env: { ...process.env, ...cmds[s].env },
     })
+    // no process was made: its error comes on the next tick, and there is nothing to write down
+    if (child.pid === undefined) {
+      const err = await new Promise(done => child.once('error', done))
+      closeSync(log)
+      stop(`${nameOf(cfg, s)} could not be started: ${err.code ?? err.message} (${cmds[s].bin})`)
+    }
+    // its record, with nothing awaited since the spawn: no pid is ever on file without its start
+    const seen = seenOf(child.pid)
+    const rec = recordFrom(child.pid, program, seen)
+    if (!rec) {
+      // its group, which its start made: our own child, and unreaped, so the pid is still its
+      try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') }
+      closeSync(log)
+      await heard()
+      stop(`the start of ${nameOf(cfg, s)} cannot be read ${seen.ns === MACOS ? `(${seen.unread ?? 'ps says nothing of it'})` : 'in /proc'}: stopped it, nothing written of it`)
+    }
+    try {
+      writeFileSync(processFile(cfg, s), `${JSON.stringify(rec)}\n`)
+      writeFileSync(pidFile(cfg, s), `${child.pid}\n`)
+    } catch (err) {
+      // not on file, no later command could find it: stopped through its own handle, as above
+      try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') }
+      closeSync(log)
+      for (const f of [processFile(cfg, s), pidFile(cfg, s)]) try { rmSync(f, { force: true }) } catch {}
+      await heard()
+      stop(`${nameOf(cfg, s)} could not be written down in ${runDir(cfg)} (${err.code ?? err.message}): stopped it`)
+    }
     closeSync(log)
-    writeFileSync(pidFile(cfg, s), `${child.pid}\n`)
-    // as /proc/<pid>/exe will name it, so a later command knows the process whatever cache it
-    // is told of
-    let program = cmds[s].bin
-    try { program = realpathSync(program) } catch {}
     writeFileSync(programFile(cfg, s), `${program}\n`)
     writeFileSync(sumFile(cfg, s), `${sums[s]}\n`)
     // alone it says so too, for the switch back and for status; with the stores on it has no stores key
@@ -859,7 +1027,10 @@ async function up(cfg, { brief = false } = {}) {
     // what the stores were last given of identity: alone they are given nothing, and the file is left as it is
     if (s === 'otelcol' && !alone) writeFileSync(identityFile(cfg), `${identityOf(cfg)}\n`)
     child.unref()
+    await heard()
   }
+  // a stop at a signal while the services come up ends at once, as before: what started is on file
+  for (const sig of signals) process.off(sig, note)
   writeFileSync(portsFile(cfg), `${JSON.stringify(cfg.ports)}\n`)
   const deadline = Date.now() + 120000
   const results = await Promise.all(missing.map(async s => [s, await ready(cfg, s, deadline), Date.now() - t0]))
@@ -1001,18 +1172,19 @@ function folderHolds(dir) {
 }
 
 async function down(cfg) {
-  const { stopped, left, names } = await stopAll(cfg)
+  const { stopped, left, away, names } = await stopAll(cfg)
   // the card's poller stops with the stack
   if (await stopGpu(cfg)) names.push('the GPU poller')
   if (stopped.length) console.log(`stopped ${names.join(', ')}; data kept in ${cfg.data}`)
+  if (away.length) console.log(awayNsLine(cfg, away))
   if (left.length) stop(left.join('; '))
   if (stopped.length) return
   if (names.length) return console.log('stopped the GPU poller')
   const others = await strangers(cfg)
-  if (!others.length) return console.log('nothing was running')
+  if (!others.length) return away.length ? undefined : console.log('nothing was running')
   const many = others.length > 1
-  console.log(`nothing of this command's was running; ${listed(others)} ${many ? 'answer on their ports' : 'answers on its port'}, not started by it: ` +
-    `if Docker runs ${many ? 'them' : 'it'}, ${dockerDown} stops ${many ? 'them' : 'it'}`)
+  console.log(`nothing of this command's was running; ${listed(others)} ${many ? 'answer on their ports' : 'answers on its port'}, not started by it` +
+    (composeSaid() ? `: if Docker runs ${many ? 'them' : 'it'}, ${dockerDown} stops ${many ? 'them' : 'it'}` : ''))
 }
 
 function folderSize(path) {
@@ -1070,29 +1242,37 @@ async function status(cfg, settingsPath, { json = false } = {}) {
   const alone = storesOff(cfg)
   const facts = { shape: 1, skyggn: ownVersion(), ...(alone ? { stores: 'off' } : {}), services: [] }
   const others = await strangers(cfg, servicesOf(cfg))
+  // what answers that is not this command's own: another's, and one that cannot be told
+  const seen = [...others]
   // its own stack under Docker is not a stranger's; a Docker that cannot be asked cannot say
   const isDockers = !alone && others.length > 0 && ownCompose(cfg)
   // nor is one of this compose project that another folder made, which start refuses to make again
   const dockers = isDockers && !otherFolder()
   for (const s of servicesOf(cfg)) {
-    const p = probe(cfg, s)
-    const away = p?.elsewhere ? `  (from ${p.elsewhere}, not ${cfg.cache})` : others.includes(s) ? (dockers ? '  (Docker)' : '  (not started by this command)') : ''
+    const p = look(cfg, s)
+    // one that cannot be told is up as its port says
+    const unknown = p.answer === 'unknown'
+    const away = p.elsewhere ? `  (from ${p.elsewhere}, not ${cfg.cache})` : unknown ? `  (cannot tell whose: ${p.why})` : others.includes(s) ? (dockers ? '  (Docker)' : '  (not started by this command)') : ''
     // the collector that runs natively, else the one remembered
     const shown = alone ? ALONE_SHOWN : isDockers ? shownName(s, cfg.collector) : nameOf(cfg, s)
-    const up = Boolean(p || others.includes(s))
-    const whose = !up ? null : p?.elsewhere ? 'elsewhere' : p ? 'this' : dockers ? 'docker' : 'other'
+    const up = unknown ? await answers(cfg, s) : p.answer !== 'gone' || others.includes(s)
+    if (unknown && up) seen.push(s)
+    const whose = unknown ? 'unknown' : !up ? null : p.elsewhere ? 'elsewhere' : p.answer === 'ours' ? 'this' : dockers ? 'docker' : 'other'
     facts.services.push({ service: s, shown, up, address: address(s, cfg.ports), whose, from: p?.elsewhere ?? null })
     // alone, what its being up or down means: one of another's on its port says only whose it is
     const means = !alone ? '' : !up ? `: ${ALONE_LOST}` : whose === 'other' ? '' : `; ${ALONE_KEPT}`
     say(`${pad(shown)}${up ? 'up  ' : 'down'}  ${address(s, cfg.ports)}${means}${away}`)
   }
+  // a service on file that the other system started, which start and up refuse beside: why, once
+  const sys = servicesOf(cfg).filter(s => look(cfg, s).away === 'system')
+  if (sys.length) say(awayNsLine(cfg, sys))
   // under Docker the stores write to its volumes, not to the native stack's folder; alone, the
   // folder holds what waits for the remote, and the stores' data while it is kept for their return
   facts.data = isDockers ? { docker: true, project: composeProject() } : { docker: false, folder: cfg.data, bytes: existsSync(cfg.data) ? folderSize(cfg.data) : null }
   if (alone) facts.data.storesKept = nativeDataIn(cfg.data)
   const held = !alone || facts.data.bytes === null ? '' : `: alloy's queue, logs and state${facts.data.storesKept ? ', and the stores\' data kept for start --stores on' : ''}`
   say(`${pad('data')}${facts.data.docker ? `Docker's volumes (compose project ${facts.data.project})` : `${cfg.data} (${facts.data.bytes === null ? 'none yet' : size(facts.data.bytes)}${held})`}`)
-  facts.keeps = alone ? null : { text: await keepsLine(cfg, others) }
+  facts.keeps = alone ? null : { text: await keepsLine(cfg, seen) }
   if (!alone) say(`${pad('keeps')}${facts.keeps.text}`)
   // said only when the stores get it: holding it back is the rule
   facts.identity = identityOf(cfg)
@@ -1126,7 +1306,7 @@ async function status(cfg, settingsPath, { json = false } = {}) {
       const port = cfg.ports.alloyHttp
       let state = null
       let answered = false
-      if (!(await free(port))) {
+      if ((await free(port)) !== true) {
         try {
           const res = await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(2000) })
           if (res.ok) {
@@ -1171,7 +1351,7 @@ async function status(cfg, settingsPath, { json = false } = {}) {
   facts.last = {}
   for (const [name, selector] of [['claude', claude], ['skyggn', () => `{service_name="skyggn"} ${real}`]]) {
     let last
-    if (!alive(cfg, 'loki') && !others.includes('loki')) last = { unknown: 'Loki is down' }
+    if (!alive(cfg, 'loki') && !seen.includes('loki')) last = { unknown: 'Loki is down' }
     else {
       try {
         const at = await lastRecord(cfg, selector())
@@ -1187,7 +1367,7 @@ async function status(cfg, settingsPath, { json = false } = {}) {
   // it costs a line and never the exit code
   facts.unlisted = []
   try {
-    facts.unlisted = await driftOf(cfg, others, readContract(ROOT))
+    facts.unlisted = await driftOf(cfg, seen, readContract(ROOT))
   } catch (err) {
     facts.unlisted = [`${pad('unlisted')}unknown: ${err.message}`]
   }
@@ -1808,9 +1988,18 @@ async function startStack(cfg, flags, before) {
     if (!others.length) {
       console.log(`${alone ? 'alloy alone' : 'stack'} already up (native)`)
       const t0 = Date.now()
-      const kept = await applyKeep(cfg)
-      const turned = await applyCollector(cfg)
-      if (await applyConfigs(cfg) || kept || turned) {
+      // a restart that stops on what it could not stop goes no further: the config file says what runs
+      const back = async apply => {
+        try {
+          return await apply(cfg)
+        } catch (err) {
+          if (before !== undefined) putBack(cfg, before)
+          throw err
+        }
+      }
+      const kept = await back(applyKeep)
+      const turned = await back(applyCollector)
+      if (await back(applyConfigs) || kept || turned) {
         await up(cfg, { brief: true })
         console.log(readyLine(t0))
         // `changed`: what the stores keep changed, which start then says
@@ -1866,17 +2055,26 @@ async function startStack(cfg, flags, before) {
   // data is, a docker command that does not answer, then Docker when it answers), each stop in
   // start's words
   const j = wayHere(cfg, alone ? { ...flags, native: true } : flags, ours.length)
-  const d = j.stop || j.by === 'no docker' ? j.verdict() : {}
-  if (j.stop === 'native-only') stop('the native stack runs on linux x86_64 only: leave out --native to use Docker')
+  const d = j.stop || j.by === 'no docker' || j.by === 'docker down' ? j.verdict() : {}
+  // an Intel Node on Apple silicon: said once, then on as on an Intel Mac
+  if (j.stop === 'native-only' && translatedHere()) stop(intelNeeds('--native'))
+  if (j.stop === 'native-only') stop(`the native stack runs on ${NATIVE_ON} only: leave out --native to use Docker`)
+  // and with no Docker to run it either: the arm64 Node first, then Docker, in one line
+  if (j.stop === 'none' && translatedHere()) stop(intelNoDocker(d.why, dockerFix(d.kind, systemHere())))
+  if (j.by !== 'flag' && translatedHere()) console.log(INTEL_NODE)
   if (j.stop === 'docker' && j.by === 'flag') stop(d.line)
   if (j.stop === 'docker' && j.by === 'docker down') stop(`${d.why}: ${dockerFix(d.kind, systemHere())} and run this again, or start --native to run the stack natively (which is then remembered)`)
   if (j.stop === 'docker') stop(ranUnderDocker(d.why))
   if (j.stop === 'both') stop(bothLine(cfg.data, composeProject()))
-  if (j.stop === 'none') stop(`${d.why}, and the native stack runs on linux x86_64 only: ${dockerFix(d.kind, systemHere())}, then run this again`)
+  if (j.stop === 'none') stop(`${d.why}, and the native stack runs on ${NATIVE_ON} only: ${dockerFix(d.kind, systemHere())}, then run this again`)
   const way = j.way
-  const why = j.by === 'no docker' ? d.why : j.by === 'data' ? `its data is in ${cfg.data}` : ''
+  // a Mac's way by `docker down`: native, not remembered, and with no native data yet, where a stack
+  // kept in Docker still is
+  const unseen = j.by === 'docker down'
+  const nativeData = unseen && nativeDataIn(cfg.data)
+  const why = j.by === 'no docker' ? d.why : j.by === 'data' || nativeData ? `its data is in ${cfg.data}` : ''
   if (way === 'docker') {
-    console.log(`starting the stack with Docker${imagesHere() ? '' : ` (the first time pulls its images, about ${gb(DOWNLOAD.images + (cfg.collector === 'alloy' ? DOWNLOAD.alloyImage : 0))} GB on disk)`}`)
+    console.log(`starting the stack with Docker${imagesHere() ? '' : ` (the first time pulls its images, about ${gb(downloadOf().images + (cfg.collector === 'alloy' ? downloadOf().alloyImage : 0))} GB on disk)`}`)
     if (cfg.collector === 'alloy') writeAlloyConf(cfg)
     const ms = await dockerUp(cfg)
     console.log(`stack ready in ${Math.round(ms / 1000)} s`)
@@ -1884,13 +2082,20 @@ async function startStack(cfg, flags, before) {
   }
   if (others.length) {
     const rest = SERVICES.filter(s => !ours.includes(s) && !others.includes(s))
-    stop(`${listed(others)} already answer${others.length > 1 ? '' : 's'}, not started by this command, and ${listed(rest)} do${rest.length > 1 ? '' : 'es'} not: start the rest where they run (if Docker runs them: docker compose ${composeArgs().join(' ')} up -d), or stop them first (${composeDown()})`)
+    const them = others.length > 1 ? 'them' : 'it'
+    // with no compose to name, no rest runs anywhere: what helps is to stop them, or to move the
+    // stack's ports off theirs, each taken port by its variable
+    const moves = composeSaid() ? [] : (await busyPorts(cfg, others)).map(b => b.env)
+    stop(`${listed(others)} already answer${others.length > 1 ? '' : 's'}, not started by this command, and ${listed(rest)} do${rest.length > 1 ? '' : 'es'} not: ${composeSaid()
+      ? `start the rest where they run (if Docker runs them: docker compose ${composeArgs().join(' ')} up -d), or stop them first (${composeDown()})`
+      : `stop ${them} first, or move the stack's ports (${moves.length ? `${listed(moves)} ${moves.length > 1 ? 'move them' : 'moves it'}, ` : ''}SKYGGN_GRAFANA_OFFSET moves all)`}`)
   }
+  if (unseen && !nativeData) console.log(volumesUnseen(d.why, d.kind))
   console.log(alone ? 'starting alloy alone natively' : `starting the stack natively${why ? ` (${why})` : ''}`)
   const t0 = Date.now()
   await up(cfg, { brief: true })
   console.log(readyLine(t0))
-  return { way: 'native' }
+  return { way: 'native', ...(unseen ? { unsaved: true } : {}) }
 }
 
 // What startWay judges, read on this machine: the flags, the native services of this command's
@@ -1900,13 +2105,18 @@ let dockerSeen
 const dockerOnce = () => (dockerSeen ??= dockerHere())
 function wayHere(cfg, flags, ours = SERVICES.filter(s => alive(cfg, s)).length) {
   const f = {
-    native: Boolean(flags.native), docker: Boolean(flags.docker), ours, saved: cfg.savedWay, nativeHere: nativeHere(),
+    native: Boolean(flags.native), docker: Boolean(flags.docker), ours, saved: cfg.savedWay, nativeHere: nativeHere(), platform: process.platform,
     nativeData: nativeDataIn(cfg.data),
     get verdict() { return dockerOnce() },
   }
   if (wayNeedsVolumes(f)) f.volumes = volumesHere()
   return { ...startWay(f), verdict: dockerOnce }
 }
+
+// Whether this Node is an Intel build on a Mac with Apple silicon: sysctl asked once, on darwin-x64 alone.
+let translatedSeen
+const translatedHere = () => (translatedSeen ??= asksTranslated(process) &&
+  translatedSays(spawnSync(TRANSLATED[0], TRANSLATED[1], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout))
 
 // Whether this command's Docker volumes are there: false when Docker cannot say.
 function volumesHere() {
@@ -2112,7 +2322,7 @@ const localLine = (flags, want) => { if (flags.local && want.collector !== 'allo
 // Whether start runs the stack under Docker: not beside a native stack that runs; else as startWay
 // judges, a way it stops at counting as none (asked only for an http address, which needs to know).
 function willBeDocker(cfg, flags) {
-  if (SERVICES.some(s => probe(cfg, s))) return false
+  if (SERVICES.some(s => held(cfg, s))) return false
   const j = wayHere(cfg, flags, 0)
   return j.way === 'docker' && !j.stop
 }
@@ -2135,6 +2345,8 @@ function alloyPortOr(cfg) {
 
 async function start(cfg, flags, settingsPath, keep) {
   if (flags.docker && flags.native) stop('--docker and --native: choose one')
+  // the other system's records stop a native start alone: not --docker, nor the Docker way remembered
+  refuseUnknown(cfg, () => storesOff(keep.want) || SERVICES.some(s => held(cfg, s)) || (j => j.way !== 'docker' && j.stop !== 'docker')(wayHere(cfg, flags, 0)))
   // refused before anything starts: a clash or a bad file is no reason to fetch about 768 MB
   planOn({ ...cfg, stores: keep.want.stores }, flags, settingsPath)
   // an http loopback remote is this machine natively, and Alloy's own container under Docker:
@@ -2184,7 +2396,13 @@ async function start(cfg, flags, settingsPath, keep) {
   text = saveConfig(cfg, text, figuresPatch(cfg))
   saveConfig(cfg, text, identityPatch(cfg))
   const stack = await startStack(cfg, flags, keep.text)
-  if (stack.way !== 'other') saveWay(cfg, stack.way)
+  // a Mac's native start while Docker does not answer remembers nothing: Docker may keep a stack.
+  // A native stack found up (or partly up, or its stores switched back on) with no way remembered is
+  // remembered only where a start from nothing would remember it: the one rule asked again, on a Mac
+  // with nothing saved alone, so not while Docker does not answer, nor while it holds the volumes
+  const blind = () => stack.way === 'native' && cfg.savedWay === undefined && !flags.native && !storesOff(cfg) &&
+    process.platform === 'darwin' && nativeHere() && (j => !(j.way === 'native' && j.by !== 'docker down'))(wayHere(cfg, flags, 0))
+  if (stack.way !== 'other' && !stack.unsaved && !blind()) saveWay(cfg, stack.way)
   // the card's poller starts and stops with a stack that is this command's, natively or under Docker
   if (stack.way !== 'other') await applyGpu(cfg)
   queueLeft(cfg, keep.saved, stack.way === 'other' ? null : stack.way === 'docker')
@@ -2292,7 +2510,7 @@ async function stopCmd(cfg, flags, settingsPath) {
 
   let left = false
   const ran = []
-  if (SERVICES.some(s => probe(cfg, s))) {
+  if (SERVICES.some(s => { const p = look(cfg, s); return p.answer !== 'gone' || p.away })) {
     // alone, what waits for the remote is all the data there is: asked of Alloy before it stops
     const running = storesOff(cfg) ? runningCollector(cfg)?.forward : undefined
     const waiting = queued(running) ? await waitingNow(savedPort(cfg)) : null
@@ -2302,7 +2520,11 @@ async function stopCmd(cfg, flags, settingsPath) {
       ran.push('native')
     }
     if (waiting && !native.left.length) console.log(`${bytes(waiting)} for ${hideSecrets(running.url)} as ${running.user} (${listWords(running.share)}) stays in ${queueDir(cfg, running)}: start --stores off sends it, reset --yes deletes it with all the stack's data`)
-    for (const line of native.left) console.log(`still running: ${line}`)
+    if (native.away.length) {
+      console.log(awayNsLine(cfg, native.away))
+      ran.push('away')
+    }
+    for (const line of native.left) console.log(line.startsWith('cannot ') ? line : `still running: ${line}`)
     left = native.left.length > 0
   }
   const docker = dockerHere()
@@ -2411,16 +2633,39 @@ async function reset(cfg, yes) {
     return [verb ? `the queue for ${q.who} goes too: ${q.dir} (${size(folderSize(q.dir))} on disk)` : `the queue for ${q.who} is in ${q.dir} (${size(folderSize(q.dir))} on disk): reset --yes deletes it`]
   })
   if (!yes) {
+    // what reset --yes would stop at, said first, in place of a promise it would not keep
+    const away = SERVICES.filter(s => look(cfg, s).away)
+    const blocked = [...unknownLines(cfg), ...(away.length ? [awayNsLine(cfg, away)] : []), ...elsewhere(cfg)]
+    if (blocked.length) {
+      for (const line of blocked) console.log(line)
+      console.log(`reset --yes deletes nothing while ${blocked.length > 1 ? 'these stand' : 'this stands'}`)
+      process.exitCode = 1
+      return
+    }
     const bytes = ours.reduce((n, e) => n + folderSize(join(cfg.data, e)), 0)
     for (const line of queueLines(false)) console.log(line)
     console.log(`would stop ${storesOff(cfg) ? 'alloy' : 'the stack'} and delete in ${cfg.data}: ${ours.join(', ')} (${size(bytes)})${kept}; add --yes`)
     return
   }
-  const { stopped, left, names } = await stopAll(cfg)
+  const { left, away, names } = await stopAll(cfg)
   if (await stopGpu(cfg)) names.push('the GPU poller')
   if (names.length) console.log(`stopped ${names.join(', ')}`)
-  // a store still running would go on writing into what is deleted under it
+  // a store still running, or one that cannot be told, would go on writing into what is deleted
+  // under it; so may one of another pid namespace, where it may still run
+  if (away.length) left.push(awayNsLine(cfg, away))
   if (left.length) stop(`${left.join('; ')}: nothing deleted`)
+  // read again, with nothing awaited between it and the deletion: those reads came before the waits;
+  // said by the answer
+  const again = SERVICES.map(s => [s, look(cfg, s)]).filter(([, p]) => p.answer !== 'gone' || p.away)
+  if (again.length) {
+    const ran = again.filter(([, p]) => p.answer === 'ours' || p.answer === 'elsewhere').map(([s]) => nameOf(cfg, s))
+    const away = again.filter(([, p]) => p.away).map(([s]) => s)
+    stop(`${[
+      ...(ran.length ? [`${listed(ran)} started again while this ran`] : []),
+      ...again.filter(([, p]) => p.answer === 'unknown').map(([s, p]) => `cannot tell whether ${nameOf(cfg, s)} still runs (${p.why})`),
+      ...(away.length ? [awayNsLine(cfg, away)] : []),
+    ].join('; ')}: nothing deleted`)
+  }
   for (const line of queueLines(true)) console.log(line)
   for (const e of ours) rmSync(join(cfg.data, e), { recursive: true, force: true })
   let removed = false
@@ -2513,6 +2758,7 @@ async function shareCmd(words, flags) {
   cfg.had = { collector: saved.collector, forward: had, ...(storesOff(saved) ? { stores: 'off' } : {}) }
   try { useCollector(cfg, { ...cfg.had, forward }) } catch (err) { stop(err.message) }
   samePorts(cfg)
+  intelBeside(cfg, { starts: false })
   // the stack this command runs: Alloy alone with the stores off, which never runs under Docker
   const native = servicesOf(cfg).every(s => alive(cfg, s)) && oneRemote(runningCollector(cfg)?.forward, had)
   const others = native ? [] : await strangers(cfg)
@@ -2529,7 +2775,7 @@ async function shareCmd(words, flags) {
   } else if (docker) await startStack(cfg, {}, before)
   else {
     // nothing changes at the remote until that start
-    const running = others.length || SERVICES.some(s => alive(cfg, s))
+    const running = others.length || SERVICES.some(s => held(cfg, s))
     return console.log(`remembered: the next start sends ${listWords(want)}${running ? '; until then the running collector sends what it did' : ''}${awayLine(away)}`)
   }
   console.log(forwardingLine(forward, storesOff(cfg)))
@@ -2727,6 +2973,7 @@ async function labelCmd(words, flags) {
   cfg.had = { collector: saved.collector, forward: had, ...(storesOff(saved) ? { stores: 'off' } : {}) }
   try { useCollector(cfg, { ...cfg.had, forward }) } catch (err) { stop(err.message) }
   samePorts(cfg)
+  intelBeside(cfg, { starts: false })
   // the label goes only with something sent: with nothing sent the collector has nothing to restart for
   // the stack this command runs: Alloy alone with the stores off, which never runs under Docker
   const native = sends(cfg) && servicesOf(cfg).every(s => alive(cfg, s)) && oneRemote(runningCollector(cfg)?.forward, had)
@@ -3008,7 +3255,9 @@ async function main() {
     if (keep) {
       cfg.had = { collector: keep.saved.collector, forward: keep.saved.forward, ...(storesOff(keep.saved) ? { stores: 'off' } : {}) }
       cfg.savedWay = keep.saved.way
-      keep.want = what === 'start' || what === 'up' ? wanted(flags, keep.saved, cfg, { platform: process.platform, arch: process.arch, what }) : cfg.had
+      // before what is wanted is judged: a service on file gives its line whatever the flags
+      if (what === 'start' || what === 'up') intelBeside(cfg, { docker: flags.docker })
+      keep.want = what === 'start' || what === 'up' ? wanted(flags, keep.saved, cfg, { platform: process.platform, arch: process.arch, what, translated: translatedHere() }) : cfg.had
       if (what !== 'start') {
         useCollector(cfg, keep.want)
       }

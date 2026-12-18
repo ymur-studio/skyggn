@@ -23,7 +23,7 @@ import { BACKDROP_FROM, LINES, TESTED, WAITS, scrub, secretsOf } from '../lib/do
 import { COPY_SUFFIX } from '../lib/setup.mjs'
 import { GCX_SET, GCX_VARIABLES, GRAFANA_OVERRIDES, cloudCommand, contextRefusal, gcxArgs, gcxLine, gcxSecondsOf, gcxVariableRefusal, manifestsFor } from '../lib/grafana-cloud.mjs'
 import {
-  ALLOY, ALLOY_PORT, DOWNLOAD, KEEP_DAYS, alloyArgs, HELP_WORDS, NODE_LEAST, PORTS, VERSIONS, config, gb, groupsOf, helpCommands, mb, readContract,
+  ALLOY_ID, SYSTEMS, alloyOf, ALLOY_PORT, downloadOf, KEEP_DAYS, alloyArgs, HELP_WORDS, NODE_LEAST, PORTS, versionsOf, config, gb, groupsOf, helpCommands, mb, readContract,
 } from '../lib/grafana.mjs'
 import { loadBoards, panelsOf as panelsOfBoard } from '../lib/dashboard-files.mjs'
 import { callerEnv } from './fakes.mjs'
@@ -39,6 +39,10 @@ import * as runbookPins from './docs-pins/runbook.mjs'
 import * as securityPins from './docs-pins/security.mjs'
 import * as stillToDoPins from './docs-pins/still-to-do.mjs'
 import * as whatLeavesPins from './docs-pins/what-leaves.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
@@ -768,14 +772,19 @@ test('the take-down names every folder and file the command writes, and reset --
 
 // --- the downloads ---
 
-// Every figure of a first download in a person's docs, held to DOWNLOAD, read sentence by sentence
+// Every figure of a first download in a person's docs, held to the system its clause names (downloadOf): x86_64's
+// in a clause that names x86_64, arm64's in one that names arm64 or follows one that does (a bracket after a
+// clause follows it), x86_64's in every other; a first download in a clause that names both, or follows one
+// that does, is a line. A bare figure in a clause that names a system, after a clause with a word of a download
+// (`(704 MB on arm64)`), is that system's figure of the kind the clause before names: Alloy's where it names
+// Alloy, else the first download; and `N MB more with Alloy` is Alloy's. Read sentence by sentence
 // and clause by clause (a clause ends at `;`, a bracket, or a `:` or `,` that no figure follows, at
 // once or after `about` or `a`), MiB and GiB read as MB and GB. The native stack's first download,
-// 768 MB today, and Docker's images without Alloy's, only in a clause that does not name Alloy;
-// Alloy's download and its program, 181 MB, only in a clause that names Alloy or follows one that
+// 768 MB on x86_64 and 704 MB on arm64 today, and Docker's images without Alloy's, only in a clause that does not name Alloy;
+// Alloy's download and its program, 181 MB and 163 MB, only in a clause that names Alloy or follows one that
 // does (a clause in brackets is not the one it follows); Docker's images with Alloy's, and Alloy's
 // image alone, only in a clause that names Alloy. The first download as `downloads about N MB`, `about N MB to download` or `about N
-// MB downloaded`, one program's as `a N MB download` (one of VERSIONS, or ALLOY), and every other
+// MB downloaded`, one program's as `a N MB download` (one of any system's programs, or its Alloy), and every other
 // figure in MB or GB with a word of a download, a fetch, an image, a pull or the disk among the three
 // words before it or after it in its clause: one of those figures where it may stand, or a figure
 // NOT_DOWNLOADS names, in its file, with why it is no download.
@@ -797,11 +806,25 @@ function clausesOf(sentence) {
   out.push({ text: sentence.slice(from), aside: depth > 0 })
   return out
 }
-function downloadsWrong(docs, download = DOWNLOAD, programs = [...VERSIONS, ALLOY], notDownloads = NOT_DOWNLOADS) {
+// Each system's download and programs, by its key in SYSTEMS.
+const bySystem = of => Object.fromEntries(Object.keys(SYSTEMS).map(sys => [sys, of(sys)]))
+const ALL_DOWNLOADS = bySystem(downloadOf)
+const ALL_PROGRAMS = bySystem(sys => [...versionsOf(sys), alloyOf(sys)])
+const ARM = 'linux-arm64'
+const X64 = 'linux-x64'
+const MAC = 'darwin-arm64'
+const BOTH = 'both'
+// The system a text names: a Mac's (macOS, a Mac or Apple silicon, whatever arm64 it also says), one of Linux's
+// two, both of those, or none. A bare arm64 is Linux's.
+const systemIn = t => {
+  if (/\bmacOS\b|\bMacs?\b|\bApple silicon\b/.test(t)) return MAC
+  const [arm, x64] = [/\barm64\b/i.test(t), /\bx86[_-]64\b/i.test(t)]
+  return arm && x64 ? BOTH : arm ? ARM : x64 ? X64 : undefined
+}
+// Not read, so not to be written: a figure that only a sentence before gives its meaning ('these are about
+// 704 MB and 163 MB'), 'with Alloy, 163 MB more', and both systems' figures in one clause (a true one is refused).
+function downloadsWrong(docs, downloads = ALL_DOWNLOADS, programs = ALL_PROGRAMS, notDownloads = NOT_DOWNLOADS) {
   const out = []
-  const [stack, alloy] = [mb(download.native), mb(download.alloy)]
-  const ofAlloy = mb(programs.find(v => v.id === ALLOY.id)?.size ?? NaN)
-  const others = programs.filter(v => v.id !== ALLOY.id).map(v => mb(v.size))
   const num = t => Number(t.replace(/,/g, ''))
   const alloyIn = t => /\balloy\b/i.test(t)
   // a figure judged by its own form is not read again: its words are blanked
@@ -814,23 +837,41 @@ function downloadsWrong(docs, download = DOWNLOAD, programs = [...VERSIONS, ALLO
         const inClause = alloyIn(clause)
         // the clause this one follows: the last before it with words, not in brackets unless this is
         const before = clauses.slice(0, i).reverse().find(b => b.text.trim() && (c.aside || !b.aside))
-        const ofAlloyHere = inClause || alloyIn(before?.text ?? '')
+        const prior = before?.text ?? ''
+        const ofAlloyHere = inClause || alloyIn(prior)
+        const named = systemIn(clause)
+        const sys = named ?? systemIn(prior) ?? X64
+        // where both are named one figure stands for neither: a first download or Alloy's there is a line
+        const download = downloads[sys === BOTH ? X64 : sys]
+        const [stack, alloy] = [mb(download.native), mb(download.alloy)]
+        const stacks = sys === BOTH ? [] : [stack]
+        const alloys = sys === BOTH ? [] : [alloy]
+        const ofAlloy = sys === BOTH ? [] : programs[sys].filter(v => v.id === ALLOY_ID).map(v => mb(v.size))
+        const others = programs[sys === BOTH ? X64 : sys].filter(v => v.id !== ALLOY_ID).map(v => mb(v.size))
+        const where = sys === ARM ? 'on arm64 ' : sys === MAC ? 'on a Mac ' : sys === BOTH ? 'x86_64 and arm64 differ: on x86_64 ' : ''
         // the figures in MB that may stand here: the stack's first download, Alloy's, and its program
-        const firsts = [...(inClause ? [] : [stack]), ...(ofAlloyHere ? [alloy] : [])]
-        const one = [...others, ...(ofAlloyHere ? [ofAlloy] : [])]
+        const firsts = [...(inClause ? [] : stacks), ...(ofAlloyHere ? alloys : [])]
+        const one = [...others, ...(ofAlloyHere ? ofAlloy : [])]
         clause = judged(clause, /\bdownloads? about ([\d.,]+) ?Mi?B\b|\babout ([\d.,]+) ?Mi?B (?:to download|downloaded)\b/gi, m => {
-          if (!firsts.includes(num(m[1] ?? m[2]))) out.push(`${f}: ${m[0]}: a first download is ${stack} MB, and Alloy's ${alloy} MB`)
+          if (!firsts.includes(num(m[1] ?? m[2]))) out.push(`${f}: ${m[0]}: ${where}a first download is ${stack} MB, and Alloy's ${alloy} MB`)
+        })
+        clause = judged(clause, /\b([\d.,]+) ?Mi?B more with Alloy\b/gi, m => {
+          if (!alloys.includes(num(m[1]))) out.push(`${f}: ${m[0]}: ${where}Alloy's download is ${alloy} MB`)
         })
         clause = judged(clause, /\ba ([\d.,]+) ?Mi?B download\b/gi, m => { if (!one.includes(num(m[1]))) out.push(`${f}: ${m[0]}: no program is that`) })
         const images = inClause ? [gb(download.images + download.alloyImage), gb(download.alloyImage)] : [gb(download.images)]
         for (const m of clause.matchAll(/(?<![\w.])(\d[\d.,]*) ?(MB|GB|MiB|GiB)\b/g)) {
           const before = clause.slice(0, m.index).trim().split(/\s+/).slice(-3)
           const after = clause.slice(m.index + m[0].length).trim().split(/\s+/).slice(0, 3)
-          if (!NEAR_DOWNLOAD.test([...before, ...after].join(' '))) continue
+          // with no word of a download near, a figure lent its kind by the clause before: Alloy's, or the first download
+          const near = NEAR_DOWNLOAD.test([...before, ...after].join(' '))
+          const lent = !near && named && NEAR_DOWNLOAD.test(prior)
+          if (!near && !lent) continue
           const unit = m[2].replace('i', '')
           const said = `${m[1]} ${unit}`
           if (notDownloads.some(x => x.file === f && x.figure === said)) continue
-          const ok = unit === 'MB' ? [...firsts, ...one].includes(num(m[1])) : images.includes(m[1])
+          const mbs = lent ? (alloyIn(prior) ? [...alloys, ...ofAlloy] : stacks) : [...firsts, ...one]
+          const ok = unit === 'MB' ? mbs.includes(num(m[1])) : images.includes(m[1])
           if (!ok) out.push(`${f}: ${said} (${[...before, m[0].trim(), ...after].join(' ')}): no download, image or program of the stack is that`)
         }
       }
@@ -841,13 +882,17 @@ function downloadsWrong(docs, download = DOWNLOAD, programs = [...VERSIONS, ALLO
 
 test('every figure of a download, an image or a program in the docs is the one the command computes and prints', () => {
   const docs = userDocs()
-  assert.deepEqual([mb(DOWNLOAD.native), mb(DOWNLOAD.alloy), gb(DOWNLOAD.images), gb(DOWNLOAD.alloyImage), gb(DOWNLOAD.images + DOWNLOAD.alloyImage)], [768, 181, '3.0', '1.0', '4.0'])
+  const [x64, arm64] = ['linux-x64', 'linux-arm64'].map(downloadOf)
+  assert.deepEqual([mb(x64.native), mb(x64.alloy), gb(x64.images), gb(x64.alloyImage), gb(x64.images + x64.alloyImage)], [768, 181, '3.0', '1.0', '4.0'])
+  assert.deepEqual([mb(arm64.native), mb(arm64.alloy)], [704, 163])
+  assert.deepEqual([mb(downloadOf(MAC).native), mb(downloadOf(MAC).alloy)], [741, 98])
   // presence: the runbook and the stack's page give each figure
   assert.ok(runbookPins.DOWNLOADS.every(p => docs[RUNBOOK].includes(p)))
   assert.ok(readmePins.DOWNLOADS.every(p => docs['README.md'].includes(p)))
   assert.ok(grafanaPins.DOWNLOADS.every(p => docs['docs/grafana.md'].includes(p)))
   assert.deepEqual(downloadsWrong(docs), [])
   const plant = (file, from, to) => downloadsWrong(with1(docs, file, t => swap(t, from, to)))
+  const cut = lines => lines.map(x => x.replace(/ \(.*$/, ''))
   // planted: the figure before it was computed, in each spelling, and one program's
   assert.deepEqual(plant(RUNBOOK, 'downloads about 768 MB', 'downloads about 765 MB'), [`${RUNBOOK}: downloads about 765 MB: a first download is 768 MB, and Alloy's 181 MB`])
   assert.deepEqual(plant('docs/grafana.md', 'about 768 MB to download', 'about 765 MB to download'), ['docs/grafana.md: about 765 MB to download: a first download is 768 MB, and Alloy\'s 181 MB'])
@@ -865,9 +910,49 @@ test('every figure of a download, an image or a program in the docs is the one t
   assert.deepEqual(added('It takes about 3 GB of Docker images.'), [`${RUNBOOK}: 3 GB`])
   assert.deepEqual(added('Grafana takes 1.0 GB on disk.'), [`${RUNBOOK}: 1.0 GB`])
   // the figures follow the command: another native sum, another size of Alloy, other images, are looked for
-  assert.deepEqual(downloadsWrong(docs, { ...DOWNLOAD, native: 7e8 }).map(x => x.replace(/: .*/, '')).sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
-  assert.deepEqual(downloadsWrong(docs, DOWNLOAD, [...VERSIONS, { ...ALLOY, size: 2e8 }]), ['docs/grafana.md: a 181 MB download: no program is that'])
-  assert.deepEqual([...new Set(downloadsWrong(docs, { ...DOWNLOAD, images: 2.9e9 }).map(x => x.replace(/: .*/, '')))].sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
+  // each page's three figures, x86_64's, arm64's and the Mac's, each read
+  const eachDownload = change => Object.fromEntries(Object.entries(ALL_DOWNLOADS).map(([sys, d]) => [sys, { ...d, ...change }]))
+  assert.deepEqual(downloadsWrong(docs, eachDownload({ native: 7e8 })).map(x => x.replace(/: .*/, '')).sort(), ['README.md', 'README.md', 'README.md', 'docs/grafana.md', 'docs/grafana.md', 'docs/grafana.md', RUNBOOK, RUNBOOK, RUNBOOK])
+  assert.deepEqual(downloadsWrong(docs, ALL_DOWNLOADS, { ...ALL_PROGRAMS, [X64]: ALL_PROGRAMS[X64].map(v => (v.id === ALLOY_ID ? { ...v, size: 2e8 } : v)) }), ['docs/grafana.md: a 181 MB download: no program is that'])
+  assert.deepEqual([...new Set(downloadsWrong(docs, eachDownload({ images: 2.9e9 })).map(x => x.replace(/: .*/, '')))].sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
+  // only arm64's first download moved: each arm64 clause alone
+  assert.deepEqual(cut(downloadsWrong(docs, { ...ALL_DOWNLOADS, [ARM]: { ...ALL_DOWNLOADS[ARM], native: 7e8 } })), ['README.md: downloads about 704 MB: on arm64 a first download is 700 MB, and Alloy\'s 163 MB', 'docs/grafana.md: 704 MB', `${RUNBOOK}: downloads about 704 MB: on arm64 a first download is 700 MB, and Alloy's 163 MB`])
+  // planted: each system's figure where the other's stands. Alloy's two swapped on the stack's page (the r2-3 plant), the
+  // README's arm64 clause given x86_64's, and arm64's figure said of x86_64
+  assert.deepEqual(cut(plant('docs/grafana.md', 'about 181 MB downloaded once (163 MB on Linux arm64)', 'about 163 MB downloaded once (181 MB on Linux arm64)')), ['docs/grafana.md: about 163 MB downloaded: a first download is 768 MB, and Alloy\'s 181 MB', 'docs/grafana.md: 181 MB'])
+  assert.deepEqual(plant('README.md', 'on Linux arm64 it downloads about 704 MB', 'on Linux arm64 it downloads about 768 MB'), ['README.md: downloads about 768 MB: on arm64 a first download is 704 MB, and Alloy\'s 163 MB'])
+  assert.deepEqual(added('On x86_64 the native stack downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('Alloy is a 163 MB download.'), [`${RUNBOOK}: a 163 MB download: no program is that`])
+  // valid: arm64's figures where the clause names arm64, or goes on from one that does
+  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB.'), [])
+  assert.deepEqual(added('On arm64, Alloy is a 163 MB download.'), [])
+  assert.deepEqual(added('On arm64 it downloads about 704 MB, and Alloy downloads about 163 MB.'), [])
+  // planted (r6): an arm64 figure in a bracket or a short form given another, and x86_64's given arm64's
+  assert.deepEqual(cut(plant('docs/grafana.md', '(704 MB on Linux arm64)', '(768 MB on Linux arm64)')), ['docs/grafana.md: 768 MB'])
+  assert.deepEqual(cut(plant('docs/grafana.md', 'downloaded once (163 MB on Linux arm64)', 'downloaded once (181 MB on Linux arm64)')), ['docs/grafana.md: 181 MB'])
+  assert.deepEqual(cut(plant('docs/grafana.md', 'a 181 MB download (163 MB on Linux arm64)', 'a 181 MB download (181 MB on Linux arm64)')), ['docs/grafana.md: 181 MB'])
+  assert.deepEqual(plant('README.md', 'and 163 MB more with Alloy;', 'and 181 MB more with Alloy;'), ['README.md: 181 MB more with Alloy: on arm64 Alloy\'s download is 163 MB'])
+  assert.deepEqual(plant('README.md', 'and 181 MB more with Alloy,', 'and 163 MB more with Alloy,'), ['README.md: 163 MB more with Alloy: Alloy\'s download is 181 MB'])
+  assert.deepEqual(plant(RUNBOOK, 'downloads about 704 MB, and Alloy downloads about 163 MB.', 'downloads about 768 MB, and Alloy downloads about 181 MB.'), [`${RUNBOOK}: downloads about 768 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`, `${RUNBOOK}: downloads about 181 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`])
+  // a clause that names x86_64 takes x86_64's figures whatever comes before it; one that names both, or follows
+  // one that does, takes no first download
+  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB, and on x86_64 it downloads about 768 MB.'), [])
+  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB; on x86_64 it downloads about 768 MB.'), [])
+  assert.deepEqual(added('Unlike arm64, x86_64 downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: x86_64 and arm64 differ: on x86_64 a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 768 MB.'), [`${RUNBOOK}: downloads about 768 MB: x86_64 and arm64 differ: on x86_64 a first download is 768 MB, and Alloy's 181 MB`])
+  // a Mac's figures: a clause naming macOS, a Mac or Apple silicon is the Mac's, whatever arm64 it also says
+  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 741 MB, and Alloy downloads about 98 MB.'), [])
+  assert.deepEqual(added('On macOS (arm64), Alloy is a 98 MB download.'), [])
+  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
+  assert.deepEqual(added('On macOS on arm64 the native way downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
+  assert.deepEqual(added('On arm64 the native way downloads about 741 MB.'), [`${RUNBOOK}: downloads about 741 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`])
+  assert.deepEqual(cut(plant(RUNBOOK, 'a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB.', 'a Mac the native way downloads about 704 MB, and Alloy downloads about 163 MB.')),
+    [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`, `${RUNBOOK}: downloads about 163 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
+  assert.deepEqual(plant('README.md', 'on a Mac it downloads about 741 MB', 'on a Mac it downloads about 704 MB'), ['README.md: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy\'s 98 MB'])
+  assert.deepEqual(plant('docs/grafana.md', 'On a Mac, Alloy is a 98 MB download', 'On a Mac, Alloy is a 163 MB download'), ['docs/grafana.md: a 163 MB download: no program is that'])
+  // only the Mac's first download moved: each Mac clause alone
+  assert.deepEqual(cut(downloadsWrong(docs, { ...ALL_DOWNLOADS, [MAC]: { ...ALL_DOWNLOADS[MAC], native: 7e8 } })).map(x => x.replace(/: .*/, '')).sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
   // valid: a figure that is not a download (memory, a program unpacked, the cache), with these words
   // further than three words off or in another clause; Docker's images with Alloy's; Alloy's alone
   // where the clause names it; a figure NOT_DOWNLOADS names in its file, and in that file alone
@@ -917,8 +1002,8 @@ test('every figure of a download, an image or a program in the docs is the one t
   assert.deepEqual(added('Grafana is a 485 MB download.'), [])
   assert.deepEqual(added('Memory: about 0.85 GB while up.'), [])
   const listed = [{ file: RUNBOOK, figure: '765 MB', why: 'a planted figure' }]
-  assert.deepEqual(downloadsWrong(with1(docs, RUNBOOK, t => swap(t, 'downloads about 768 MB once.', 'downloads about 768 MB once. It is a download of about 765 MB.')), DOWNLOAD, undefined, listed), [])
-  assert.deepEqual(downloadsWrong(with1(docs, 'docs/grafana.md', t => swap(t, 'about 768 MB to download', 'about 768 MB to download, and a download of about 765 MB')), DOWNLOAD, undefined, listed).map(x => x.replace(/ \(.*$/, '')), ['docs/grafana.md: 765 MB'])
+  assert.deepEqual(downloadsWrong(with1(docs, RUNBOOK, t => swap(t, 'downloads about 768 MB once.', 'downloads about 768 MB once. It is a download of about 765 MB.')), undefined, undefined, listed), [])
+  assert.deepEqual(downloadsWrong(with1(docs, 'docs/grafana.md', t => swap(t, 'about 768 MB to download', 'about 768 MB to download, and a download of about 765 MB')), undefined, undefined, listed).map(x => x.replace(/ \(.*$/, '')), ['docs/grafana.md: 765 MB'])
 })
 
 // --- the Node it runs on ---
@@ -2182,13 +2267,38 @@ const CALLS = [
   { file: 'scripts/grafana-alloy-check.mjs', has: 'spawn(o.bin, o.args', to: [ROAD_STORES, ROAD_FORWARD] },
   { file: 'scripts/grafana-check.mjs', has: "spawnSync('node', [join(ROOT, 'scripts/grafana.mjs')", n: 2, to: [HERE] },
   { file: 'scripts/grafana-check.mjs', has: 'fetch(`${GRAFANA}', n: 4, to: [HERE] },
-  { file: 'scripts/grafana-check.mjs', has: "spawnSync('tmux'", to: [HERE] },
+  // the native check: the stack's own command (whose start fetches the programs, listed under it), unshare asked
+  // whether it can make a namespace, and the stack's ports on 127.0.0.1
+  { file: 'scripts/native-check.mjs', has: "spawnSync(process.execPath, [CLI, 'reset', '--yes']", to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'spawn(cmd, [...pre, CLI, ...args]', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'spawnSync(UNSHARE,', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'fetch(r.url,', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'fetch(url, { signal', to: [HERE] },
+  // on a Mac: Prometheus asked for the memory figures, lsof, vm_stat, ls -l /bin/ps, a Node that ends at
+  // once (an ended pid), a sleep of its own (a TERM refused to it), and sandbox-exec around ps, a shell and
+  // a Node (its probes of a signal and a bind)
+  { file: 'scripts/native-check.mjs', has: 'fetch(`http://127.0.0.1:${PORTS_AT.prometheus}${path}', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'spawnSync(LSOF, lsofArgs(', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'spawnSync(VM_STAT, [],', to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: "spawnSync('/bin/ls', ['-l', '/bin/ps']", to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: "spawnSync(process.execPath, ['-e', ''])", to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: "spawn('/bin/sleep', ['60']", to: [HERE] },
+  { file: 'scripts/native-check.mjs', has: 'spawnSync(SANDBOX, [', n: 5, to: [HERE] },
   // get, each address it is given on 127.0.0.1
   { file: 'scripts/grafana-check.mjs', has: 'fetch(url, { signal', to: [HERE] },
   { file: 'scripts/grafana-check.mjs', has: 'fetch(`http://127.0.0.1:', n: 3, to: [HERE] },
   { file: 'scripts/grafana-gpu.mjs', has: "execFile('nvidia-smi'", to: [HERE] },
   { file: 'scripts/grafana-gpu.mjs', has: 'fetch(`http://127.0.0.1:', to: [HERE] },
   { file: 'scripts/grafana.mjs', has: 'fetch(`http://127.0.0.1:', n: 7, to: [HERE] },
+  { file: 'scripts/lib/process.mjs', has: 'spawnSync(PS, psArgs(pid)', to: [HERE] },
+  // the dev checks' readers: ps and lsof of this machine's own processes (on Linux with a Mac's readers, the
+  // stand-ins SKYGGN_CHECK_PS and SKYGGN_CHECK_LSOF name)
+  { file: 'scripts/lib/proc-read.mjs', has: 'spawnSync(path, args,', to: [HERE] },
+  { file: 'scripts/lib/process.mjs', has: "connect({ port: p, host: '127.0.0.1' })", to: [HERE] },
+  // sysctl asked, on darwin-x64 alone, whether this Node runs translated: by start, doctor and setup
+  { file: 'scripts/grafana.mjs', has: 'spawnSync(TRANSLATED[0], TRANSLATED[1]', to: [HERE] },
+  { file: 'scripts/lib/doctor.mjs', has: 'io.run(TRANSLATED[0], TRANSLATED[1]', to: [HERE] },
+  { file: 'scripts/lib/setup.mjs', has: 'run(TRANSLATED[0], TRANSLATED[1]', to: [HERE] },
   // readiness: each address on 127.0.0.1
   { file: 'scripts/grafana.mjs', has: 'fetch(r.url', n: 2, to: [HERE] },
   { file: 'scripts/grafana.mjs', has: "spawnSync('nvidia-smi'", to: [HERE] },
@@ -2403,6 +2513,8 @@ function summaryNames(summary = read('scripts/ci-summary.mjs'), lib = read('scri
   const agents = (summary.match(/\bstages\.push\(agentsStage\(/g) ?? []).length
   if (names.length + agents !== (summary.match(/\bstages\.push\(/g) ?? []).length) throw new Error('a stage the summary pushes that this spec does not read')
   if (agents) names.push(lib.match(/^export function agentsStage\b[^\n]*\n\s*const name = '([^']+)'/m)?.[1] ?? 'the agents stage, not read')
+  // the stack part's, which its summary reads from the checks' records
+  names.push(...[...(lib.match(/^export const STACK_STAGES = \[([^\]]*)\]/m)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(m => m[1]))
   return names
 }
 // The rows of the table whose head is `| Check | What it checks |`: the lines that begin with | around it, head and rule out.
@@ -2832,6 +2944,23 @@ test('every Claude Code build a shipped page names is a tested build, the backdr
   assert.deepEqual(buildsWrong(docs, { ...PAGE_PINS, 'SECURITY.md': { ...securityPins, otherBuilds: { '2.1.300': 'a made-up reason long enough to read' } } }), ['SECURITY.md: otherBuilds holds 2.1.300, which the page does not name'])
   assert.deepEqual(buildsWrong(docs, { ...PAGE_PINS, 'README.md': { ...readmePins, otherBuilds: { ...readmePins.otherBuilds, [TESTED[0]]: 'a made-up reason long enough to read' } } }), [`README.md: otherBuilds holds ${TESTED[0]}, which is a tested build`])
   assert.ok(buildsWrong(docs, PAGE_PINS, TESTED.slice(0, -1)).some(m => m.includes(`${TESTED.at(-1)} is no tested build`)))
+})
+
+// The build the README names in its Linux arm64 sentence: the newest tested build, the one the stack job on arm64
+// runs (ci-workflow holds the job to TESTED.at(-1)), so a new tested build cannot leave the page naming one no run proves.
+function armBuildWrong(readme, tested = TESTED) {
+  const sentence = readme.replace(/\s+/g, ' ').split(SENTENCE).find(t => /\bLinux arm64\b/.test(t) && /\b2\.1\.\d+\b/.test(t))
+  if (!sentence) return ['README.md: no sentence names the build the stack is checked on for Linux arm64']
+  return [...sentence.matchAll(/\b2\.1\.\d+\b/g)].map(m => m[0]).filter(b => b !== tested.at(-1)).map(b => `README.md: the Linux arm64 sentence names ${b}, not ${tested.at(-1)}, the newest tested build, which the stack job runs`)
+}
+
+test('the README\'s Linux arm64 sentence names the newest tested build, the one the stack job runs', () => {
+  const readme = allDocs()['README.md']
+  assert.deepEqual(armBuildWrong(readme), [])
+  // planted: a newer tested build, which the job would then run; an older build named; the sentence gone
+  assert.deepEqual(armBuildWrong(readme, [...TESTED, '2.1.999']), [`README.md: the Linux arm64 sentence names ${TESTED.at(-1)}, not 2.1.999, the newest tested build, which the stack job runs`])
+  assert.deepEqual(armBuildWrong(readme.replace(`on Claude Code ${TESTED.at(-1)} against`, `on Claude Code ${TESTED[0]} against`)), [`README.md: the Linux arm64 sentence names ${TESTED[0]}, not ${TESTED.at(-1)}, the newest tested build, which the stack job runs`])
+  assert.deepEqual(armBuildWrong(readme.replace(/On Linux arm64 and on macOS with Apple silicon the stack runs natively[^.]*\./, '')), ['README.md: no sentence names the build the stack is checked on for Linux arm64'])
 })
 
 test('each page\'s flags are ones this spec reads, and each block a page holds is one its module names in flags.blocks', () => {

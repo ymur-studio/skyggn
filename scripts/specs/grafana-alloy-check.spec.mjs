@@ -12,12 +12,13 @@ import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
-import { BRANCH_ENTRY, COUNTER_GRID, FORWARD_BASE, IDENTITY_KEYS, VERSIONS, groupsOf, labelOf, listText, parseGroups, queueName, readContract, remoteBranch, serviceOf } from '../lib/grafana.mjs'
-import { API_IDS, ARN, AGENT_IDS, ENTITY_REFS, REBUILT_AWAY, EVERY_LITERAL, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, MESSAGE_IDS, PAIR, PAIRS, PLANTED, SERVICE, SHAPED, STORES_PRESENCE, alikeIn, arnSent, arnWrong, captureLacks, familyNamesWrong, fieldsKeptWrong, gridCut, gridJudged, gridPoints, gridRequest, gridSums, keysAt, literalsWrong, notJudgedLine, onGrid, spellingsWrong, stackState, startPlan, storesPresenceTick, sumTolerance, basic, branchesText, branchesWrong, capturedBodies, deliveryWrong, delivered, entryNameSaid, entryNamesIn, extras, familyJudged, familyWrong, fieldsWrong, guardExtras, identityAt, identityTick, interrupted, isPair, keySetsWrong, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listenOn, listJudged, marksOf, markWrong, noneWrong, outsideAsked, outsideList, outsideSockets, pairSums, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairSent, shapedPairWrong, shapedSignals, shapedTick, storesMarkWrong, strays, sumsOf, sumsWrong, taskTick, teeRecord, tick, unprovenOf, wordAt, sampleVars } from '../lib/grafana-alloy-check.mjs'
-import { ALONE_FILE, ALONE_FLAGS, IDENTITY_ATTRS, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, aloneStatusWrong, heldIn, identityValuesAt, loopbackWrong, pageOpen, supportOpen } from '../lib/grafana-alloy-check.mjs'
+import { BRANCH_ENTRY, COUNTER_GRID, FORWARD_BASE, IDENTITY_KEYS, alloyOf, versionsOf, groupsOf, labelOf, listText, parseGroups, queueName, readContract, remoteBranch, serviceOf } from '../lib/grafana.mjs'
+import { API_IDS, ARN, AGENT_IDS, ENTITY_REFS, REBUILT_AWAY, EVERY_LITERAL, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, MESSAGE_IDS, PAIR, PAIRS, PLANTED, SERVICE, SHAPED, STORES_PRESENCE, alikeIn, arnSent, arnWrong, captureLacks, familyNamesWrong, fieldsKeptWrong, gridCut, gridJudged, gridPoints, gridRequest, gridSums, keysAt, literalsWrong, notJudgedLine, onGrid, spellingsWrong, stackState, startPlan, storesPresenceTick, sumTolerance, basic, branchesText, branchesWrong, capturedBodies, deliveryWrong, delivered, entryNameSaid, entryNamesIn, extras, familyJudged, familyWrong, fieldsWrong, guardExtras, identityAt, identityTick, interrupted, isPair, keySetsWrong, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listenOn, listJudged, marksOf, markWrong, noneWrong, outsideAsked, outsideList, outsideSockets, pairSums, pairWrong, partsWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairSent, shapedPairWrong, shapedSignals, shapedTick, storesMarkWrong, strays, sumsOf, sumsWrong, taskTick, teeRecord, tick, unprovenOf, wordAt, sampleVars, aloneStopsJudged } from '../lib/grafana-alloy-check.mjs'
+import { ALONE_FILE, ALONE_FLAGS, IDENTITY_ATTRS, KNOWN_VARIABLE, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, aloneStatusWrong, doorWrong, heldIn, identityValuesAt, loopbackWrong, pageOpen, readsWrong, supportOpen } from '../lib/grafana-alloy-check.mjs'
+import { lsofFiles, lsofSocket, procSockets } from '../lib/proc-read.mjs'
 import { alloyText, forwardText } from '../lib/grafana.mjs'
 import { expected } from '../lib/grafana-model.mjs'
 import { decode } from '../lib/otlp.mjs'
@@ -25,6 +26,9 @@ import { loadBoards, panelsOf } from '../lib/dashboard-files.mjs'
 import { ASKS_AT_ONCE, POLL_MS, fill, inOrder, requestOf, targetsOf, unfilled } from '../lib/grafana-check.mjs'
 import { composeYaml } from '../lib/compose-yaml.mjs'
 import { callerEnv } from './fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const BASE = join(ROOT, 'grafana', 'docker-compose.yml')
@@ -222,13 +226,47 @@ test('a connection that leaves the machine is told from loopback and from a list
     row('0000000000000000FFFF00000100007F:1F90', '0000000000000000FFFF00000100007F:9C40', 15), // ::ffff:127.0.0.1
     row('0000000000000000FFFF00000A00000A:1F90', '0000000000000000FFFF000022D8B85D:01BB', 16), // ::ffff:93.184.216.34
   ].join('\n')
-  assert.deepEqual(outsideSockets([tcp, tcp6], [11, 12, 13, 14, 15, 16]), ['93.184.216.34:443', '93.184.216.34:443'])
-  assert.deepEqual(outsideSockets([tcp, tcp6], [11, 12, 14, 15]), [])
+  // /proc's tables as the Linux reader hands them
+  const linux = inodes => outsideSockets(procSockets({ tcp, tcp6 }, inodes))
+  assert.deepEqual(linux([11, 12, 13, 14, 15, 16]), ['93.184.216.34:443', '93.184.216.34:443'])
+  assert.deepEqual(linux([11, 12, 14, 15]), [])
+  // lsof's field form as the Mac reader hands it: the same sockets, an IPv6 address in brackets
+  const mac = text => outsideSockets(lsofFiles(text).map(lsofSocket))
+  assert.deepEqual(mac('p7\nf9\ntIPv4\nPTCP\nn127.0.0.1:25321\nTST=LISTEN\nTQR=0\nTQS=0\nf10\ntIPv4\nPTCP\nn127.0.0.1:40000->127.0.0.1:25321\nTST=ESTABLISHED\nf11\ntIPv4\nPTCP\nn10.0.0.10:40001->93.184.216.34:443\nTST=ESTABLISHED\nf12\ntIPv6\nPTCP\nn[::1]:8080->[::1]:40000\nTST=ESTABLISHED\nf13\ntIPv6\nPTCP\nn[::ffff:10.0.0.10]:8080->[::ffff:93.184.216.34]:443\nTST=ESTABLISHED\nf14\ntIPv6\nPTCP\nn[2001:db8::1]:8080->[2001:db8::2]:443\nTST=ESTABLISHED\n'),
+    ['93.184.216.34:443', '93.184.216.34:443', '2001:db8::2:443'])
+  // a connected UDP socket is no connection: as before, TCP alone is judged
+  assert.deepEqual(mac('p7\nf9\ntIPv4\nPUDP\nn10.0.0.10:5353->93.184.216.34:53\n'), [])
+})
+
+test('what a read does not hold counts only once it showed what is surely there: the door listening, Alloy\'s run argument and a variable the command sets', () => {
+  const listener = { proto: 'tcp', near: { host: '127.0.0.1', port: 13318 }, listening: true }
+  assert.equal(doorWrong([listener], 13318), '')
+  assert.match(doorWrong([{ ...listener, listening: false }], 13318), /^the sockets as read hold no listener on the door's port 13318, so what they do not hold proves nothing$/)
+  assert.match(doorWrong([], 13318), /no listener on the door's port 13318/)
+  const [name, value] = KNOWN_VARIABLE
+  assert.deepEqual(KNOWN_VARIABLE, ['SKYGGN_GRAFANA_BIND', '127.0.0.1'])
+  const command = '/c/alloy-1.22.0/alloy run /w/data/conf-alloy/local.alloy --disable-reporting'
+  const environment = { text: `${name}=${value} OTHER=1`, vars: { [name]: value, OTHER: '1' }, why: '' }
+  assert.equal(readsWrong(command, environment), '')
+  assert.match(readsWrong('', environment), /^Alloy's arguments as read \(nothing\) do not hold run, so what they do not hold proves nothing$/)
+  assert.match(readsWrong('/c/alloy-1.22.0/alloy', environment), /do not hold run/)
+  // a Mac that leaves a signed program's environment out: the proof fails in those words, never passes
+  assert.equal(readsWrong(command, { text: '', vars: {}, why: 'macOS shows no environment for this program' }), "Alloy's environment could not be read: macOS shows no environment for this program")
+  assert.match(readsWrong(command, { text: 'OTHER=1', vars: { OTHER: '1' }, why: '' }), new RegExp(`does not hold ${name}=${value.replaceAll('.', '\\.')}, which the command sets`))
+})
+
+test('no /proc is left in the Alloy check or its pure part: what they read of processes, they read through the process readers', () => {
+  for (const f of ['scripts/grafana-alloy-check.mjs', 'scripts/lib/grafana-alloy-check.mjs']) {
+    const text = readFileSync(join(ROOT, f), 'utf8')
+    assert.deepEqual(text.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\/proc(?![\w-])/.test(l)).map(([n, l]) => `${f}:${n}: ${l.trim()}`), [])
+    assert.ok(!/realpathSync|readlinkSync/.test(text), `${f} resolves a path itself`)
+  }
 })
 
 // The check run on a cache holding `ids`, each build's program an empty file, into a folder of
-// its own: what it wrote, what it printed, its exit code, and what is in the cache after.
-function checkOn(ids) {
+// its own: what it wrote, what it printed, its exit code, and what is in the cache after. `arch` runs
+// it as on Linux of that arch.
+function checkOn(ids, arch) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-alloy-check-'))
   try {
     const cache = join(dir, 'cache')
@@ -238,7 +276,9 @@ function checkOn(ids) {
       writeFileSync(join(cache, id, bin), '')
     }
     const env = callerEnv({ SKYGGN_GRAFANA_CACHE: cache, SKYGGN_GRAFANA_OFFSET: '13000' })
-    const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), join(dir, 'out')], { env, encoding: 'utf8', timeout: 30000 })
+    const as = join(dir, 'arch.mjs')
+    writeFileSync(as, `Object.defineProperty(process, 'arch', { value: '${arch}' })\n`)
+    const r = spawnSync(process.execPath, [...(arch ? ['--import', pathToFileURL(as).href] : []), join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), join(dir, 'out')], { env, encoding: 'utf8', timeout: 30000 })
     return { code: r.status, out: `${r.stdout}${r.stderr}`, got: JSON.parse(readFileSync(join(dir, 'out', 'grafana-alloy.json'), 'utf8')), cache: readdirSync(cache).sort() }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -258,6 +298,21 @@ test('the check, with the stack in the cache but not Alloy, shows as skipped wit
   assert.deepEqual(cache, VERSIONS.map(v => v.id).sort())
 })
 
+test('the check runs where the native stack does, from that system\'s builds: on Linux arm64 it looks for arm64\'s, and elsewhere it is skipped, naming why', () => {
+  const arm = checkOn(versionsOf('linux-arm64'), 'arm64')
+  assert.equal(arm.got.status, 'skipped')
+  assert.match(arm.got.why, /^alloy-1\.22\.0 not in /)
+  // arm64's Loki and Alloy alone, the two whose names say the system: x86_64's list, of the programs or of
+  // Alloy, would miss Loki or Alloy too, and the check stops at the cache either way
+  const own = checkOn([...versionsOf('linux-arm64'), alloyOf('linux-arm64')].filter(v => /^(?:loki|alloy)-/.test(v.id)), 'arm64')
+  const rest = versionsOf('linux-arm64').filter(v => !v.id.startsWith('loki-')).map(v => v.id)
+  assert.equal(rest.length, 4)
+  assert.ok(own.got.why.startsWith(`${rest.join(', ')} not in `), own.got.why)
+  const none = checkOn([], 'riscv64')
+  assert.deepEqual([none.got.status, none.got.why], ['skipped', 'the stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only, not linux riscv64'])
+  assert.equal(none.code, 0)
+})
+
 test("the outage's missing marks are told by when they were sent", () => {
   const parts = [['sent before Alloy restarted', ['o-0', 'o-1', 'o-2']], ['after', ['o-3', 'o-4']]]
   assert.equal(partsWrong('the remote', parts, { logs: ['o-3', 'o-4'], metrics: ['o-0', 'o-1', 'o-2', 'o-3', 'o-4'], traces: ['o-0', 'o-1', 'o-2', 'o-3', 'o-4', 'o-4'] }),
@@ -275,14 +330,32 @@ test("a command stopped by a Ctrl-C is told from one the check's own time limit 
 
 test('the cleanup kills only a stack program from the cache, never a pid the system gave away', () => {
   const seen = [
-    { name: 'otelcol', pid: 10, exe: '/c/alloy-1.22.0/alloy-linux-amd64' },
-    { name: 'otelcol', pid: 10, exe: '/c/alloy-1.22.0/alloy-linux-amd64' },
-    { name: 'loki', pid: 11, exe: '/usr/bin/bash' },
-    { name: 'tempo', pid: 12, exe: '' },
-    { name: 'grafana', pid: 13, exe: '/cache2/grafana' },
+    { name: 'otelcol', pid: 10, program: `/c/${alloyOf().id}/${alloyOf().bin}` },
+    { name: 'otelcol', pid: 10, program: `/c/${alloyOf().id}/${alloyOf().bin}` },
+    { name: 'loki', pid: 11, program: '/usr/bin/bash' },
+    { name: 'tempo', pid: 12, program: '' },
+    { name: 'grafana', pid: 13, program: '/cache2/grafana' },
+    // a Mac's reader names the command, the path as handed first
+    { name: 'prometheus', pid: 14, program: '/c/prometheus-3.16.0/prometheus --config.file=/w/data/conf/prometheus.yml' },
   ]
-  assert.deepEqual(strays(seen, '/c/').map(s => s.pid), [10])
-  assert.deepEqual(strays(seen, '/c').map(s => s.pid), [10])
+  // the prefix as the reader's within gives it, a slash at its end
+  assert.deepEqual(strays(seen, '/c/').map(s => s.pid), [10, 14])
+})
+
+test('alone stops is judged only after a scan in alone runs that found alloy\'s pid: a blind scan finds nothing left too', () => {
+  const good = { seen: true, stop: { code: 0, out: 'stopped alloy\n', last: 'stopped alloy' }, left: { found: [], why: '' }, open: [], took: 1200, ports: [4318, 4317, 12345] }
+  assert.deepEqual(aloneStopsJudged(good), { status: 'passed', why: "stop stopped alloy in 1.2 s: no program of the cache runs from the run's folder, and the door's ports and Alloy's own (4318, 4317, 12345) are free" })
+  // the scan before the stop found no alloy: nothing after it is a proof
+  assert.deepEqual(aloneStopsJudged({ ...good, seen: false }), { status: 'not judged', why: "the scan in alone runs did not find alloy's pid, so one that finds nothing after stop would prove nothing" })
+  assert.equal(aloneStopsJudged({ ...good, seen: false, left: { found: [{ pid: 9, program: '/c/alloy' }], why: '' } }).status, 'not judged')
+  assert.deepEqual(aloneStopsJudged({ ...good, left: { found: [{ pid: 9, program: '/c/alloy run x' }], why: '' } }), { status: 'failed', why: 'still running after stop: /c/alloy run x (pid 9)' })
+  assert.deepEqual(aloneStopsJudged({ ...good, left: { found: [], why: 'ps cannot run (EPERM)' } }), { status: 'failed', why: 'the processes could not be read: ps cannot run (EPERM)' })
+  assert.deepEqual(aloneStopsJudged({ ...good, open: [4318] }), { status: 'failed', why: 'still listening after stop: 4318' })
+  assert.deepEqual(aloneStopsJudged({ ...good, stop: { code: 1, out: 'x\n', last: 'x' } }), { status: 'failed', why: 'stop failed: x' })
+  assert.deepEqual(aloneStopsJudged({ ...good, stop: { code: 0, out: 'stopped otelcol\n', last: '' } }), { status: 'failed', why: 'stop did not say it stopped alloy: stopped otelcol' })
+  // the check hands it the scan of alone runs
+  const check = readFileSync(new URL('../grafana-alloy-check.mjs', import.meta.url), 'utf8')
+  assert.match(check, /aloneStopsJudged\(\{ seen: programs\.some\(p => p\.pid === pid\), stop, left, open, took,/)
 })
 
 // What compose makes of `${NAME:-default}` and `${NAME}` in a value, from the variables it is handed.
@@ -1796,14 +1869,38 @@ test('every socket of Alloy alone on loopback: one listening on every interface 
     row('00000000000000000000000000000000:1F92', '00000000000000000000000000000000:0000', '0A', 17), // :: (every interface)
   ].join('\n')
   const udp = [head, row('00000000:14E9', '00000000:0000', '07', 18)].join('\n') // udp on every interface
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [11, 12, 15, 16]), { count: 4, wrong: [] })
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [11, 13]).wrong, ['every interface:37958 (listening)'])
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [14]).wrong, ['10.0.0.10:40001'])
+  // /proc's tables as the Linux reader hands them
+  const linux = inodes => loopbackWrong(procSockets({ tcp, tcp6, udp, udp6: '' }, inodes))
+  assert.deepEqual(linux([11, 12, 15, 16]), { count: 4, wrong: [] })
+  assert.deepEqual(linux([11, 13]).wrong, ['every interface:37958 (listening)'])
+  assert.deepEqual(linux([14]).wrong, ['10.0.0.10:40001'])
   // a loopback near end does not pass a far end that leaves: the far address is named
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [19]), { count: 1, wrong: ['93.184.216.34:443'] })
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [17]).wrong, ['every interface:8082 (listening)'])
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], [18]).wrong, ['every interface:5353'])
-  assert.deepEqual(loopbackWrong([tcp, tcp6, udp, ''], []), { count: 0, wrong: [] })
+  assert.deepEqual(linux([19]), { count: 1, wrong: ['93.184.216.34:443'] })
+  assert.deepEqual(linux([17]).wrong, ['every interface:8082 (listening)'])
+  assert.deepEqual(linux([18]).wrong, ['every interface:5353'])
+  assert.deepEqual(linux([]), { count: 0, wrong: [] })
+  // the same sockets in lsof's field form, as the Mac reader hands them: `*` every interface, IPv6 in
+  // brackets, a T line but ST= no state, a field the reader does not ask for passed over
+  const file = (fd, t, P, n, st) => [`f${fd}`, `t${t}`, `P${P}`, `n${n}`, ...(st ? [`TST=${st}`, 'TQR=0', 'TQS=0'] : [])].join('\n')
+  const lsof = ['p42', 'calloy-darwin-arm64',
+    file(11, 'IPv4', 'TCP', '127.0.0.1:37957', 'LISTEN'),
+    file(12, 'IPv4', 'TCP', '127.0.0.1:40000->127.0.0.1:37957', 'ESTABLISHED'),
+    file(13, 'IPv4', 'TCP', '*:37958', 'LISTEN'),
+    file(14, 'IPv4', 'TCP', '10.0.0.10:40001->93.184.216.34:443', 'ESTABLISHED'),
+    file(15, 'IPv6', 'TCP', '[::1]:8080', 'LISTEN'),
+    file(16, 'IPv6', 'TCP', '[::ffff:127.0.0.1]:8081->[::ffff:127.0.0.1]:40000', 'ESTABLISHED'),
+    file(17, 'IPv6', 'TCP', '*:8082', 'LISTEN'),
+    file(18, 'IPv4', 'UDP', '*:5353'),
+    file(19, 'IPv4', 'TCP', '127.0.0.1:40002->93.184.216.34:443', 'ESTABLISHED'),
+    'p99', file(3, 'IPv4', 'TCP', '*:37959', 'LISTEN'), ''].join('\n')
+  const mac = fds => loopbackWrong(lsofFiles(lsof).filter(f => f.pid === 42 && fds.includes(Number(f.f))).map(lsofSocket))
+  assert.deepEqual(mac([11, 12, 15, 16]), { count: 4, wrong: [] })
+  assert.deepEqual(mac([11, 13]).wrong, ['every interface:37958 (listening)'])
+  assert.deepEqual(mac([14]).wrong, ['10.0.0.10:40001'])
+  assert.deepEqual(mac([19]), { count: 1, wrong: ['93.184.216.34:443'] })
+  assert.deepEqual(mac([17]).wrong, ['every interface:8082 (listening)'])
+  assert.deepEqual(mac([18]).wrong, ['every interface:5353'])
+  assert.deepEqual(mac([]), { count: 0, wrong: [] })
 })
 
 // What Alloy 1.22.0 answered with profiling off: a profiling path as any path it does not know, 200
@@ -1864,13 +1961,13 @@ test('status --json with the stores off: the alone shape, the list, the label an
 })
 
 // Alloy alone as the check reads it on a run that passes (made-up paths and pids)
-const ALLOY_BIN = '/c/alloy-1.22.0/alloy-linux-amd64'
+const ALLOY_BIN = `/c/${alloyOf().id}/${alloyOf().bin}`
 const ALONE_AT = `/w/data/conf-alloy/${ALONE_FILE}`
 const aloneFacts = () => ({
-  programs: [{ pid: 4242, exe: ALLOY_BIN }], pid: 4242, alloy: ALLOY_BIN,
-  args: [ALLOY_BIN, 'run', ALONE_AT, '--server.http.listen-addr=127.0.0.1:45345', '--storage.path=/w/data/alloy', '--disable-reporting', '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s', ...ALONE_FLAGS],
-  file: ALONE_AT, env: { SKYGGN_GRAFANA_BIND: '127.0.0.1', SKYGGN_GRAFANA_IDENTITY: 'drop', SKYGGN_GRAFANA_MACHINE: 'off', SKYGGN_GRAFANA_FORWARD_QUEUE_DIR: QUEUE },
-  machine: false, busy: [], sockets: { count: 3, wrong: [] },
+  programs: [{ pid: 4242, program: ALLOY_BIN }], pid: 4242, alloy: ALLOY_BIN, runsAlloy: true,
+  command: [ALLOY_BIN, 'run', ALONE_AT, '--server.http.listen-addr=127.0.0.1:45345', '--storage.path=/w/data/alloy', '--disable-reporting', '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s', ...ALONE_FLAGS].join(' '),
+  file: ALONE_AT, doorTaken: true, door: 45318, env: { SKYGGN_GRAFANA_BIND: '127.0.0.1', SKYGGN_GRAFANA_IDENTITY: 'drop', SKYGGN_GRAFANA_MACHINE: 'off', SKYGGN_GRAFANA_FORWARD_QUEUE_DIR: QUEUE },
+  machine: false, busy: [], sockets: { count: 3, wrong: [], why: '' },
   profiles: PROFILE_PATHS.map(p => pageOf(p, 200)), none: NONE, support: pageOf(SUPPORT_PATH, 403, ''),
   doc: aloneDoc(), list: FIVE_LIST, label: 'desk', queue: QUEUE, toQueue: QUEUE, queueHere: true,
   conf: [ALONE_FILE], entries: ['.skyggn-grafana', 'alloy', 'conf-alloy', 'run'],
@@ -1883,12 +1980,14 @@ test('Alloy alone as it runs: one program from its file with profiling and the b
   assert.equal(aloneRunWrong(aloneFacts()), '')
   const stores = forwardText(readFileSync(join(ROOT, 'grafana', 'alloy', FORWARD_BASE), 'utf8'), CONTRACT, FIVE_LIST)
   for (const [why, change, words] of [
-    ['a second program', f => { f.programs.push({ pid: 4243, exe: '/c/prometheus-3.16.0/prometheus' }) }, /programs of the cache that run from the run's folder are .*prometheus.*, not one alloy \(pid 4242\)$/],
+    ['a second program', f => { f.programs.push({ pid: 4243, program: '/c/prometheus-3.16.0/prometheus' }) }, /programs of the cache that run from the run's folder are .*prometheus.*, not one alloy \(pid 4242\)$/],
     ['no program', f => { f.programs = [] }, /are none, not one alloy/],
-    ['another program', f => { f.programs[0].exe = '/c/otelcol-0.165.0/otelcol-contrib' }, /^the one program is \/c\/otelcol/],
-    ['another file', f => { f.args[2] = '/w/data/conf-alloy/forward.alloy' }, /not run \/w\/data\/conf-alloy\/alone\.alloy$/],
-    ['profiling on', f => { f.args = f.args.filter(a => a !== ALONE_FLAGS[0]) }, /^alloy was started without --server\.http\.enable-pprof=false: /],
-    ['the bundle on', f => { f.args = f.args.filter(a => a !== ALONE_FLAGS[1]) }, /^alloy was started without --server\.http\.disable-support-bundle: /],
+    ['another program', f => { f.programs[0].program = '/c/otelcol-0.165.0/otelcol-contrib'; f.runsAlloy = false }, /^the one program is \/c\/otelcol/],
+    ['another file', f => { f.command = f.command.replace(ALONE_AT, '/w/data/conf-alloy/forward.alloy') }, /not \/c\/.* run \/w\/data\/conf-alloy\/alone\.alloy$/],
+    // one text: a file whose path the right one begins is another file
+    ['a file that begins as its own', f => { f.command = f.command.replace(ALONE_AT, `${ALONE_AT}.old`) }, /not \/c\/.* run \/w\/data\/conf-alloy\/alone\.alloy$/],
+    ['profiling on', f => { f.command = f.command.replace(` ${ALONE_FLAGS[0]}`, '') }, /^alloy was started without --server\.http\.enable-pprof=false: /],
+    ['the bundle on', f => { f.command = f.command.replace(` ${ALONE_FLAGS[1]}`, '') }, /^alloy was started without --server\.http\.disable-support-bundle: /],
     ['a second file rendered', f => { f.conf = [ALONE_FILE, 'forward.alloy'] }, /^the rendered folder holds alone\.alloy, forward\.alloy, not alone\.alloy alone$/],
     ['a store folder', f => { f.entries = [...f.entries, 'prometheus'] }, /^the data folder holds prometheus with the stores off$/],
     ['the file names a store', f => { f.text = stores }, /^alone\.alloy names a store: SKYGGN_GRAFANA_PROMETHEUS_$/],
@@ -1896,8 +1995,9 @@ test('Alloy alone as it runs: one program from its file with profiling and the b
     ['the machine scrape on, machine not shared', f => { f.env.SKYGGN_GRAFANA_MACHINE = 'on' }, /SKYGGN_GRAFANA_MACHINE=on, not off, with machine not shared$/],
     ['the machine scrape off, machine shared', f => { f.machine = true }, /SKYGGN_GRAFANA_MACHINE=off, not on, with machine shared$/],
     ['a store port listens', f => { f.busy = ['prometheus 42090'] }, /^a store's port listens with the stores off: prometheus 42090$/],
-    ['no socket read', f => { f.sockets = { count: 0, wrong: [] } }, /sockets could not be read/],
-    ['a socket off loopback', f => { f.sockets = { count: 3, wrong: ['every interface:37318 (listening)'] } }, /not on loopback: every interface:37318/],
+    ['the door not seen taken', f => { f.doorTaken = false }, /^free\(\) calls the door's port 45318 free while alloy listens on it, so the store ports it calls free prove nothing$/],
+    ['no socket read', f => { f.sockets = { count: 0, wrong: [], why: 'lsof printed no socket of pid 4242' } }, /^alloy's sockets could not be read: lsof printed no socket of pid 4242$/],
+    ['a socket off loopback', f => { f.sockets = { count: 3, wrong: ['every interface:37318 (listening)'], why: '' } }, /not on loopback: every interface:37318/],
     ['a profile served', f => { f.profiles[1] = pageOf('/debug/pprof/heap', 200, Buffer.from([0x1f, 0x8b])) }, /^alloy serves a profile: \/debug\/pprof\/heap answers 200/],
     ['the bundle served', f => { f.support = pageOf(SUPPORT_PATH, 200, 'PK') }, /^alloy's support bundle is not refused: /],
     ['status --json not alone', f => { f.doc.stores = undefined }, /^status --json says stores/],
@@ -1939,7 +2039,7 @@ test('Alloy alone in the check: --alone asks no claude and needs Alloy alone in 
   const source = readFileSync(join(ROOT, 'scripts', 'grafana-alloy-check.mjs'), 'utf8')
   assert.match(source, /^const noClaude = ALONE_ONLY \? '' : toolsMissing\(\)\nif \(!ALONE_ONLY\) ENGINE_VERSION = /m)
   assert.equal(source.split("spawnSync(CLAUDE, ['--version']").length - 1, 1)
-  assert.match(source, /^const absent = \[\.\.\.\(ALONE_ONLY \? \[\] : VERSIONS\), ALLOY\]\.filter\(/m)
+  assert.match(source, /^const absent = \[\.\.\.\(ALONE_ONLY \? \[\] : versionsOf\(\)\), ALLOY\]\.filter\(/m)
   // --alone ends before up --alloy; the whole check runs alone once down and reset passed
   assert.ok(source.indexOf('  await aloneProofs()\n  finish(leftOut(verdict(proofs)))\n}') < source.indexOf("const up = command('up', '--alloy')"))
   const after = source.indexOf("if (proofs['down and reset']?.status === 'passed') {")
@@ -1954,11 +2054,13 @@ test('Alloy alone in the check: --alone asks no claude and needs Alloy alone in 
   // own environment is what the store variables are judged in; the token is looked for plain and as
   // the Basic header carries it; too few pages read is a failure, not a pass
   assert.match(source, /: listJudged\(got, \{[^}]*\}\) \|\| \(values\.length \? `an identity value reached the remote/)
-  assert.match(source, /programs, pid, alloy, args, file, env: vars, machine: list\.includes\('machine'\)/)
+  assert.match(source, /programs, pid, alloy: ALLOY_AT, runsAlloy: reader\.runs\(pid, ALLOY_AT\), command: args, file, env: vars, doorTaken, door: cfg\.ports\.otlpHttp, machine: list\.includes\('machine'\)/)
+  // a read that cannot be trusted fails before any absence is judged: the scan, then Alloy's arguments and environment
+  assert.match(source, /const wrong = scan\.why \? `the processes could not be read: \$\{scan\.why\}` : readsWrong\(args, environment\) \|\| aloneRunWrong\(/)
   assert.match(source, /heldIn\(places, \[token, Buffer\.from\(`\$\{user\}:\$\{token\}`\)\.toString\('base64'\)\]\)/)
   assert.match(source, /if \(unread \|\| pages < 5\)/)
   // the stores-on queue for the same address, user and list is kept as the lists' proof runs it
-  assert.match(source, /if \(typed === FIVE_LITERAL\[0\]\) fiveQueue = envOf\(procText\(collectorPid\(\), 'environ'\)\)\.SKYGGN_GRAFANA_FORWARD_QUEUE_DIR/)
+  assert.match(source, /if \(typed === FIVE_LITERAL\[0\]\) fiveQueue = reader\.environment\(collectorPid\(\)\)\.vars\.SKYGGN_GRAFANA_FORWARD_QUEUE_DIR/)
 })
 
 test('the check with --alone, Alloy not in the cache: skipped naming Alloy alone, its record apart from the whole check\'s', () => {

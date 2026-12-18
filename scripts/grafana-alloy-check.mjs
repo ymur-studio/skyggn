@@ -104,7 +104,13 @@
 //   printed line, no file of the run but its own, not in Alloy's arguments, environment or any
 //   page of its own; and stop leaves nothing running or listening.
 // `--alone` runs these last proofs alone, with no stack and no claude: only Alloy need be in the cache.
-// The whole run is bounded: past 13 minutes it fails, never skips, at the proof it was at. The stack
+// What it reads of Alloy's processes it reads through the readers of scripts/lib/proc-read.mjs, Linux's
+// or a Mac's, by ps and lsof (SKYGGN_CHECK_READERS=macos picks the Mac's on Linux, with the stand-ins
+// SKYGGN_CHECK_PS and SKYGGN_CHECK_LSOF name). What a read does not hold counts only once the same read showed what is
+// surely there: Alloy's run argument, a variable the command sets, the door's listening port, this
+// process in a scan; and a port is free by the command's own free(), first shown to call a running one
+// taken. The whole run is bounded: past 13 minutes it fails (20 on a Mac), never skips, at the proof it
+// was at. The stack
 // is stopped and the folder deleted whatever happens, and a stack program the command left running
 // is killed and named. It never downloads: without the stack's binaries and Alloy in the cache it
 // shows as skipped. What it found goes to .ci/grafana-alloy.json, or to the folder given as its
@@ -112,9 +118,8 @@
 // check's); on a failure, the stack's logs beside it. Each proof there holds `ms`, the time since
 // the proof before it (the first's since the check began), and `afterMs` the time after the last.
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
-import { createServer as createNet } from 'node:net'
 import { arch, hostname, platform, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -123,13 +128,15 @@ import { gunzipSync } from 'node:zlib'
 import { WORKER, asked } from './lib/agents.mjs'
 import { verdict } from './lib/background.mjs'
 import { bashInBackground, sse } from './lib/fake-model.mjs'
-import { ALONE_FILE, ALONE_FLAGS, ARN, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, STORES_PRESENCE, alikeIn, basic, boundLine, branchesText, branchesWrong, captureLacks, capturedBodies, deliveryWrong, entryNamesIn, extras, familyJudged, familyNamesWrong, gridJudged, gridPoints, gridRequest, gridSums, gridSwing, guardExtras, interrupted, keysByMark, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listJudged, listenOn, literalsWrong, logSaid, marksOf, noneWrong, notJudgedLine, notLanded, outsideAsked, outsideSockets, pairWrong, partsWrong, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, heldIn, identityValuesAt, loopbackWrong, plantedArrived, plants, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairWrong, shapedSignals, shapedTick, skipWhy, stackState, startPlan, storesMarkWrong, storesPresenceTick, strays, sumsOf, sumsWrong, teeRecord, unprovenOf, wordAt, sampleVars } from './lib/grafana-alloy-check.mjs'
+import { ALONE_FILE, ALONE_FLAGS, ARN, FAMILY, FIVE_LITERAL, FORWARD_COMPONENT, GRID, GRIDLESS, LISTS_LITERAL, MARK_KEYS, STORES_PRESENCE, alikeIn, basic, boundLine, branchesText, branchesWrong, captureLacks, capturedBodies, deliveryWrong, doorWrong, entryNamesIn, extras, familyJudged, familyNamesWrong, gridJudged, gridPoints, gridRequest, gridSums, gridSwing, guardExtras, interrupted, keysByMark, labelPartsWrong, labelsByMark, labelTick, labelWrong, leftOut, listJudged, listenOn, literalsWrong, logSaid, marksOf, noneWrong, notJudgedLine, notLanded, outsideAsked, outsideSockets, pairWrong, partsWrong, PROFILE_PATHS, SUPPORT_PATH, aloneCapture, aloneRunWrong, aloneStopsJudged, heldIn, identityValuesAt, loopbackWrong, plantedArrived, plants, readsWrong, recordsIn, recordsMissing, replayOf, replayWrong, shapedIdentityTick, shapedPairWrong, shapedSignals, shapedTick, skipWhy, stackState, startPlan, storesMarkWrong, storesPresenceTick, strays, sumsOf, sumsWrong, teeRecord, unprovenOf, wordAt, sampleVars } from './lib/grafana-alloy-check.mjs'
 import { loadBoards } from './lib/dashboard-files.mjs'
-import { ASKS_AT_ONCE, MUST_HAVE_DATA, POLL_MS, forwardBatchMs, identityWrong, inOrder, lokiNames, machineWrong, panelsWrong, proofClock, promNames, rowsOf, settingsFor, sumOf, tempoNames, timed, tookSaid, answersAlone, targetsOf, triedSince, unfilled } from './lib/grafana-check.mjs'
+import { ASKS_AT_ONCE, MACHINE_MEMORY, MUST_HAVE_DATA, POLL_MS, forwardBatchMs, identityWrong, inOrder, lokiNames, machineSystem, machineWrong, systemFigures, panelsWrong, proofClock, promNames, rowsOf, settingsFor, sumOf, tempoNames, timed, tookSaid, answersAlone, targetsOf, triedSince, unfilled } from './lib/grafana-check.mjs'
 import { demoPayloads } from './lib/grafana-demo.mjs'
-import { ALLOY_CONF, ALLOY_TEMPLATES, FORWARD_BASE, IDENTITY_KEYS, SERVICES, VERSIONS, build, commands, config, groupsOf, identityIn, labelOf, listRefusal, listText, listWords, parseGroups, queueDir, readContract } from './lib/grafana.mjs'
+import { ALLOY_CONF, ALLOY_TEMPLATES, FORWARD_BASE, IDENTITY_KEYS, NATIVE_ON, SERVICES, alloyOf, build, runsNatively, versionsOf, commands, config, groupsOf, identityIn, labelOf, listRefusal, listText, listWords, parseGroups, queueDir, readContract } from './lib/grafana.mjs'
 import { expected } from './lib/grafana-model.mjs'
 import { decode, signalOf } from './lib/otlp.mjs'
+import { hasArg, procReader } from './lib/proc-read.mjs'
+import { freeRead } from './lib/process.mjs'
 import { CLAUDE, startSession, toolsMissing } from './lib/session.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -143,13 +150,14 @@ const wait = ms => new Promise(done => setTimeout(done, ms))
 // the end must not wait on the event loop: a Ctrl-C ends the run inside a command
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
-// Alloy's build in the cache, as the command unpacks it.
-const ALLOY = { id: 'alloy-1.22.0', bin: 'alloy-linux-amd64' }
+// Alloy's build in the cache, as the command unpacks it on this system.
+const ALLOY = alloyOf()
 const ALLOY_BASE_PORT = 12345
 // where the collector's log is kept when the check fails: Alloy's once it is shown to run
 const ALLOY_LOG = join(OUT, 'grafana-alloy.otelcol.log')
-// The whole run's bound: past it the check fails at the proof it was at, never skips.
-const BOUND_MS = 13 * 60_000
+// The whole run's bound: past it the check fails at the proof it was at, never skips. A Mac's reads run a
+// child each, and its disk syncs are slower.
+const BOUND_MS = (platform() === 'darwin' ? 20 : 13) * 60_000
 const began = Date.now()
 // the proof the run is at, for the bound's line
 let at = 'the start'
@@ -161,6 +169,13 @@ const offset = process.env.SKYGGN_GRAFANA_OFFSET || '13000'
 // proof must then count, or the groups fail
 const WANT_ENTRY_PROOF = process.env.SKYGGN_WANT_ENTRY_PROOF === '1'
 const cache = config(process.env).cache
+// Alloy as the command hands it to spawn, and as ps on a Mac prints it (none where the stack does not run)
+const ALLOY_AT = ALLOY ? join(cache, ALLOY.id, ALLOY.bin) : ''
+// What the check reads of processes, this system's way (or a Mac's, with SKYGGN_CHECK_READERS=macos)
+const reader = procReader()
+// A port is free by the command's own rule, a Mac's where the Mac's readers are used; a bind the system
+// refuses ends the run, as a read that failed, never taken or free
+const freeHere = port => freeRead(port, { platform: reader.system === 'macos' ? 'darwin' : process.platform }).catch(err => finish({ status: 'failed', why: `${at}: ${err.message}` }))
 let work = ''
 const env = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('SKYGGN_GRAFANA_'))),
@@ -260,9 +275,6 @@ function setMode(st, mode) {
     st.held = []
   }
 }
-const free = port => new Promise(done => {
-  const s = createNet().once('error', () => done(false)).listen(port, '127.0.0.1', () => s.close(() => done(true)))
-})
 const remote = standIn()
 const second = standIn()
 const marksAt = (st, run) => Object.fromEntries(Object.entries(st.got).map(([k, v]) => [k, v.filter(m => m.startsWith(`${run}-`))]))
@@ -302,8 +314,6 @@ tee.server = createHttp((req, res) => {
 
 // Every collector pid the check saw, so one the command left running can be found at the end.
 const seenPids = new Map()
-const exeOf = pid => { try { return realpathSync(`/proc/${pid}/exe`) } catch { return '' } }
-const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
 // The stack's pid files as they are now, beside every collector pid seen.
 function pidsNow() {
   const run = join(work, 'data', 'run')
@@ -336,15 +346,15 @@ function cleanUp(failed) {
   apart = true
   if (existsSync(join(work, 'data'))) command('reset', '--yes')
   apart = false
-  const left = strays(before.filter(p => alive(p.pid)).map(p => ({ ...p, exe: exeOf(p.pid) })), cache)
+  const left = strays(before.filter(p => reader.alive(p.pid)).map(p => ({ ...p, program: reader.program(p.pid), alloy: reader.runs(p.pid, ALLOY_AT) })), reader.within(cache))
   for (const p of left) {
     try { process.kill(p.pid, 'SIGKILL') } catch {}
     const deadline = Date.now() + 5000
-    while (Date.now() < deadline && alive(p.pid)) sleep(100)
+    while (Date.now() < deadline && reader.alive(p.pid)) sleep(100)
   }
   rmSync(work, { recursive: true, force: true })
   work = ''
-  return left.map(p => `${p.exe.endsWith(`/${ALLOY.bin}`) ? 'alloy' : p.name} (pid ${p.pid})`)
+  return left.map(p => `${p.alloy ? 'alloy' : p.name} (pid ${p.pid})`)
 }
 // what each proof found, by its name, with the ms it took since the proof before it
 const proofs = {}
@@ -380,9 +390,9 @@ const end = finish
 // The bound: past it the run fails at the proof it was at, whatever it waits on.
 setTimeout(() => finish({ status: 'failed', why: boundLine(BOUND_MS / 60_000, at), proofs }), BOUND_MS)
 
-if (platform() !== 'linux' || arch() !== 'x64') end({ status: 'skipped', why: `the stack runs on linux x64 only, not ${platform()} ${arch()}` })
+if (!runsNatively(process)) end({ status: 'skipped', why: `the stack runs on ${NATIVE_ON} only, not ${platform()} ${arch()}` })
 // alone needs Alloy and nothing else of the cache
-const absent = [...(ALONE_ONLY ? [] : VERSIONS), ALLOY].filter(v => !existsSync(join(cache, v.id, v.bin)))
+const absent = [...(ALONE_ONLY ? [] : versionsOf()), ALLOY].filter(v => !existsSync(join(cache, v.id, v.bin)))
 if (absent.length) end({ status: 'skipped', why: skipWhy(absent.map(v => v.id), cache, offset) })
 // the groups' session runs a real claude in tmux: without either that proof alone is left out (the
 // lists are then fed the planted records alone), and the check ends skipped, never passed, naming it
@@ -528,43 +538,9 @@ function collectorPid() {
   if (pid) seenPids.set(pid, 'otelcol')
   return pid
 }
-const procText = (pid, what) => { try { return readFileSync(`/proc/${pid}/${what}`, 'utf8') } catch { return '' } }
-// A process's environment from /proc's text: { name: value }.
-const envOf = text => Object.fromEntries(text.split('\0').filter(Boolean).map(kv => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]))
 // The queue Alloy had with the stores on, sending tools,agents,requests,sessions,usage to the stand-in
 // as the user: Alloy alone, sending the same to the same, must name it too.
 let fiveQueue = ''
-// The programs of the stack's cache whose command line names `dir`: [{ pid, exe }].
-function programsOf(dir) {
-  const own = `${realpathSync(cache)}/`
-  const out = []
-  for (const p of readdirSync('/proc').filter(x => /^\d+$/.test(x))) {
-    const exe = exeOf(p)
-    if (exe.startsWith(own) && procText(p, 'cmdline').split('\0').some(a => a.includes(dir))) out.push({ pid: Number(p), exe })
-  }
-  return out
-}
-// A process's socket tables (tcp, tcp6, udp, udp6, as /proc shows them) and its sockets' inodes.
-function socketsOf(pid) {
-  const inodes = []
-  try {
-    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
-      const m = /^socket:\[(\d+)\]$/.exec((() => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) } catch { return '' } })())
-      if (m) inodes.push(m[1])
-    }
-  } catch {}
-  return { tables: ['tcp', 'tcp6', 'udp', 'udp6'].map(t => procText(pid, `net/${t}`)), inodes }
-}
-function socketsOut(pid) {
-  const inodes = []
-  try {
-    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
-      const m = /^socket:\[(\d+)\]$/.exec((() => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) } catch { return '' } })())
-      if (m) inodes.push(m[1])
-    }
-  } catch {}
-  return outsideSockets([procText(pid, 'net/tcp'), procText(pid, 'net/tcp6')], inodes)
-}
 // Alloy's own /metrics as text, '' when it does not answer.
 const alloyMetrics = () => fetch(`http://127.0.0.1:${alloyPort}/metrics`, { signal: AbortSignal.timeout(5000) }).then(r => r.text(), () => '')
 
@@ -632,17 +608,19 @@ console.log(`stack up at offset ${offset}: Grafana ${GRAFANA}; claude ${ENGINE_V
 at = 'alloy runs'
 {
   const pid = collectorPid()
-  const args = procText(pid, 'cmdline').split('\0').filter(Boolean)
-  const program = exeOf(pid)
+  const args = reader.command(pid)
   const want = ['--disable-reporting', `--server.http.listen-addr=127.0.0.1:${alloyPort}`, '--stability.level=public-preview', '--feature.component-shutdown-deadline=5s']
   const status = command('status')
   const row = status.out.split('\n').find(l => /^alloy\s/.test(l)) ?? ''
   const ready = await fetch(`http://127.0.0.1:${alloyPort}/-/ready`, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false)
-  const outside = socketsOut(pid)
-  if (program !== realpathSync(join(cache, ALLOY.id, ALLOY.bin))) prove('alloy runs', 'failed', `the collector runs ${program || 'nothing'}, not ${join(cache, ALLOY.id, ALLOY.bin)}`)
-  else if (want.some(w => !args.includes(w))) prove('alloy runs', 'failed', `Alloy was started without ${want.filter(w => !args.includes(w)).join(', ')}: ${args.join(' ')}`)
+  const held = reader.sockets(pid)
+  const unread = held.why || doorWrong(held.sockets, cfg.ports.otlpHttp)
+  const outside = outsideSockets(held.sockets)
+  if (!reader.runs(pid, ALLOY_AT)) prove('alloy runs', 'failed', `the collector runs ${reader.program(pid) || 'nothing'}, not ${ALLOY_AT}`)
+  else if (want.some(w => !hasArg(args, w))) prove('alloy runs', 'failed', `Alloy was started without ${want.filter(w => !hasArg(args, w)).join(', ')}: ${args}`)
   else if (!/^alloy\s+up\b/.test(row)) prove('alloy runs', 'failed', `status does not read alloy up: ${row || status.last}`)
   else if (!ready) prove('alloy runs', 'failed', `Alloy's own server does not answer on 127.0.0.1:${alloyPort}`)
+  else if (unread) prove('alloy runs', 'failed', `Alloy's sockets could not be read: ${unread}`)
   else if (outside.length) prove('alloy runs', 'failed', `Alloy holds connections that leave the machine: ${outside.join(', ')}`)
   else prove('alloy runs', 'passed', `the collector is ${ALLOY.id} from the cache, started with ${want.join(' ')}; status reads "${row.replace(/\s+/g, ' ').trim()}", its own server answers on 127.0.0.1:${alloyPort}, and it holds no connection that leaves the machine`)
 }
@@ -700,7 +678,7 @@ at = 'machine'
     } catch (err) {
       return `Prometheus did not answer: ${err.message}`
     }
-    return machineWrong(series, hostname())
+    return machineWrong(series, hostname(), { system: machineSystem(platform()), collector: 'alloy', marked: systemFigures(contract) })
   }, 60000)
   if (wrong) prove('machine', 'failed', wrong)
   else prove('machine', 'passed', `Prometheus holds ${series.length} series of the machine's own figures through Alloy (${[...new Set(series.map(x => x.__name__))].sort().join(', ')}), none naming the host by a label or by its name`)
@@ -813,11 +791,14 @@ at = 'identity'
 at = 'the token'
 {
   const pid = collectorPid()
+  const args = reader.command(pid)
+  const environment = reader.environment(pid)
+  const unread = readsWrong(args, environment)
   const places = {
     'a printed line': printed,
     'the config file': existsSync(join(work, 'grafana.json')) ? readFileSync(join(work, 'grafana.json'), 'utf8') : '',
-    "Alloy's arguments": procText(pid, 'cmdline'),
-    "Alloy's environment": procText(pid, 'environ'),
+    "Alloy's arguments": args,
+    "Alloy's environment": environment.text,
   }
   const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []))
   // the stores' data and the queue's files hold what was sent, not settings
@@ -825,7 +806,8 @@ at = 'the token'
   for (const file of walk(join(work, 'data')).filter(kept)) places[file.slice(work.length + 1)] = readFileSync(file, 'latin1')
   const b64 = Buffer.from(`${user}:${token}`).toString('base64')
   const found = Object.entries(places).filter(([, text]) => text.includes(token) || text.includes(b64)).map(([where]) => where)
-  if (found.length) prove('the token', 'failed', `the token is in ${found.join(', ')}`)
+  if (unread) prove('the token', 'failed', unread)
+  else if (found.length) prove('the token', 'failed', `the token is in ${found.join(', ')}`)
   else prove('the token', 'passed', `the token is in none of ${Object.keys(places).length} places: every printed line, the config file, Alloy's arguments and environment, and every file under the data folder but the stores' and the queue's`)
 }
 
@@ -889,9 +871,11 @@ at = 'the label'
   if (!wrong) {
     const from = remote.bodies.length
     sent = [...await sendLabeled('lab', 3), ...await ticks('labt', 0, 3)]
-    // the machine's figures, scraped every 30 s: wait for one after the label
+    // the machine's figures, scraped every 30 s: wait for its memory figure after the label, this system's
+    // name of it under Alloy (node_memory_total_bytes on a Mac)
+    const memory = MACHINE_MEMORY[machineSystem(platform())].alloy
     const came = await until(async () => [await arrivedSince(from, sent.filter(m => m.startsWith('lab-')), ['metrics', 'logs', 'traces']), deliveryWrong('the remote', sent.filter(m => m.startsWith('labt-')), marksAt(remote, 'labt')),
-      recordsIn(sinceAt(from)).some(r => r.service === 'machine') ? '' : 'no machine figure yet'].filter(Boolean).join('; '), 90000)
+      recordsIn(sinceAt(from)).some(r => r.service === 'machine' && r.name === memory) ? '' : `no ${memory} of the machine's yet`].filter(Boolean).join('; '), 90000)
     await wait(3000)
     wrong = came || labelWrong(sinceAt(from), KEY, 'desk', { signals: ['metrics', 'logs', 'traces'], services: ['claude-code', 'skyggn', 'machine'] })
     if (wrong) wrong = `at every group with label desk: ${wrong}`
@@ -1271,7 +1255,7 @@ async function listRun(typed, { label } = {}) {
   if (r.code !== 0) return `share ${typed} --yes failed: ${r.last}`
   await turn()
   // the queue Alloy is handed with the stores on, for Alloy alone's to be held to
-  if (typed === FIVE_LITERAL[0]) fiveQueue = envOf(procText(collectorPid(), 'environ')).SKYGGN_GRAFANA_FORWARD_QUEUE_DIR ?? ''
+  if (typed === FIVE_LITERAL[0]) fiveQueue = reader.environment(collectorPid()).vars.SKYGGN_GRAFANA_FORWARD_QUEUE_DIR ?? ''
   // the new list in force: a shaped tick reaches the stores, and the remote on each signal the list
   // carries. The capture is fed again only once the stores hold the tick: fed sooner, it can share
   // the tick's batch to a store, and a batch the store refuses (Prometheus can answer 400 to one that
@@ -1358,7 +1342,7 @@ if (!(await readyFor('lists', { url: to }))) {
     const line = listRefusal(contract, ['usage'])
     if (r.code === 0) wrong = `share usage --yes was taken: ${r.out.trim().split('\n').join(' / ')}`
     else if (!line || !r.out.includes(line)) wrong = `share usage --yes did not say the need's line "${line}": ${r.out.trim().split('\n').join(' / ')}`
-    else if (collectorPid() !== pid || !procText(pid, 'stat')) wrong = 'share usage --yes, refused, restarted or stopped the collector'
+    else if (collectorPid() !== pid || !reader.alive(pid)) wrong = 'share usage --yes, refused, restarted or stopped the collector'
   }
   // the label first, then the five as typed
   if (!wrong && !notHere) {
@@ -1402,7 +1386,7 @@ if (!(await readyFor('one group a branch', { label: undefined, url: to }))) {
     const pid = collectorPid()
     process.kill(pid, 'SIGTERM')
     const t0 = Date.now()
-    while (Date.now() - t0 < 20000 && procText(pid, 'stat')) await wait(100)
+    while (Date.now() - t0 < 20000 && reader.alive(pid)) await wait(100)
     const file = join(work, 'data', ALLOY_CONF, ALLOY_TEMPLATES[1])
     writeFileSync(file, text)
     const bins = Object.fromEntries(SERVICES.map(s => [s, join(cache, build(s, 'alloy').id)]))
@@ -1467,10 +1451,10 @@ if (!(await readyFor('one group a branch', { label: undefined, url: to }))) {
     }
   }
   // the branches' Alloy stopped, and the stack's own started again by up
-  if (child?.pid && alive(child.pid)) {
+  if (child?.pid && reader.alive(child.pid)) {
     process.kill(child.pid, 'SIGTERM')
     const t0 = Date.now()
-    while (Date.now() - t0 < 20000 && alive(child.pid)) await wait(100)
+    while (Date.now() - t0 < 20000 && reader.alive(child.pid)) await wait(100)
   }
   const again = command('up')
   if (again.code === 0) collectorPid()
@@ -1553,7 +1537,7 @@ at = 'an outage'
   const pid = collectorPid()
   const t0 = Date.now()
   process.kill(pid, 'SIGTERM')
-  while (Date.now() - t0 < 20000 && procText(pid, 'stat')) await wait(100)
+  while (Date.now() - t0 < 20000 && reader.alive(pid)) await wait(100)
   const stopped = Date.now() - t0
   const again = command('up')
   if (again.code === 0) collectorPid()
@@ -1619,15 +1603,18 @@ at = 'every POST 200'
 at = 'down and reset'
 {
   const pid = collectorPid()
+  // the test that judges the ports after, first shown to call the running door's port taken
+  const seen = !(await freeHere(cfg.ports.otlpHttp))
   const down = command('down')
   const reset = command('reset', '--yes')
   const all = [...Object.values(cfg.ports), alloyPort]
   const busy = []
-  for (const p of all) if (!(await free(p))) busy.push(p)
-  if (down.code !== 0) prove('down and reset', 'failed', `down failed: ${down.last}`)
+  for (const p of all) if (!(await freeHere(p))) busy.push(p)
+  if (!seen) prove('down and reset', 'failed', `free() called the door's port ${cfg.ports.otlpHttp} free while Alloy ran, so what it says after down proves nothing`)
+  else if (down.code !== 0) prove('down and reset', 'failed', `down failed: ${down.last}`)
   else if (reset.code !== 0) prove('down and reset', 'failed', `reset --yes failed: ${reset.last}`)
   else if (busy.length) prove('down and reset', 'failed', `still listening after down and reset: ${busy.join(', ')}`)
-  else if (procText(pid, 'stat')) prove('down and reset', 'failed', `Alloy (pid ${pid}) still runs after down`)
+  else if (reader.alive(pid)) prove('down and reset', 'failed', `Alloy (pid ${pid}) still runs after down`)
   else if (existsSync(join(work, 'data', 'run'))) prove('down and reset', 'failed', 'reset --yes left the data folder\'s run folder')
   else prove('down and reset', 'passed', `down stopped the stack and reset --yes deleted its data: none of its ${all.length} ports is listening`)
 }
@@ -1652,7 +1639,6 @@ async function aloneProofs() {
   const label = 'desk'
   const data = join(work, 'data')
   const file = join(data, ALLOY_CONF, ALONE_FILE)
-  const alloy = realpathSync(join(cache, ALLOY.id, ALLOY.bin))
   const wantAlone = expected(contract, list)
   // the stand-in takes the token again, whatever an earlier proof left it wanting
   want = basic(user, token)
@@ -1660,19 +1646,23 @@ async function aloneProofs() {
   at = 'alone runs'
   const start = command('start', '--stores', 'off', '--to', to, '--user', user, '--token-file', tokenFile, '--share', typed, '--label', label, '--yes')
   const pid = (() => { try { return collectorPid() } catch { return 0 } })()
-  const programs = programsOf(work)
+  const scan = reader.programsIn(cache, work)
+  const programs = scan.found
   for (const p of programs) seenPids.set(p.pid, 'otelcol')
   if (start.code !== 0 || !pid) {
     prove('alone runs', 'failed', `start --stores off did not start alloy alone: ${start.last}`)
     for (const name of ['alone sends', 'the token alone', 'alone stops']) notJudged(name, 'alone runs failed before it: alloy alone did not start')
     return
   }
-  const args = procText(pid, 'cmdline').split('\0').filter(Boolean)
-  const vars = envOf(procText(pid, 'environ'))
+  const args = reader.command(pid)
+  const environment = reader.environment(pid)
+  const vars = environment.vars
   const busy = []
-  for (const [key, port] of Object.entries(cfg.ports)) if (key !== 'otlpHttp' && key !== 'otlpGrpc' && !(await free(port))) busy.push(`${key} ${port}`)
-  const { tables, inodes } = socketsOf(pid)
-  const sockets = loopbackWrong(tables, inodes)
+  for (const [key, port] of Object.entries(cfg.ports)) if (key !== 'otlpHttp' && key !== 'otlpGrpc' && !(await freeHere(port))) busy.push(`${key} ${port}`)
+  // the store ports called free count only once the same test called the door's taken
+  const doorTaken = !(await freeHere(cfg.ports.otlpHttp))
+  const held = reader.sockets(pid)
+  const sockets = { ...loopbackWrong(held.sockets), why: held.why || doorWrong(held.sockets, cfg.ports.otlpHttp) }
   const page = async path => {
     try {
       const r = await fetch(`http://127.0.0.1:${alloyPort}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
@@ -1691,8 +1681,8 @@ async function aloneProofs() {
   // with the stores on, Alloy had this queue for the same address, user and list (the lists' proof);
   // --alone runs no such proof, and holds it to the folder --to names
   const toQueue = fiveQueue || queueDir({ data }, { url: to, user, share: list })
-  const wrong = aloneRunWrong({
-    programs, pid, alloy, args, file, env: vars, machine: list.includes('machine'), busy, sockets, profiles, none, support, doc, list, label, queue, toQueue, queueHere: existsSync(queue),
+  const wrong = scan.why ? `the processes could not be read: ${scan.why}` : readsWrong(args, environment) || aloneRunWrong({
+    programs, pid, alloy: ALLOY_AT, runsAlloy: reader.runs(pid, ALLOY_AT), command: args, file, env: vars, doorTaken, door: cfg.ports.otlpHttp, machine: list.includes('machine'), busy, sockets, profiles, none, support, doc, list, label, queue, toQueue, queueHere: existsSync(queue),
     conf: existsSync(join(data, ALLOY_CONF)) ? readdirSync(join(data, ALLOY_CONF)).sort() : [],
     entries: existsSync(data) ? readdirSync(data).sort() : [],
     text: existsSync(file) ? readFileSync(file, 'utf8') : '',
@@ -1728,7 +1718,10 @@ async function aloneProofs() {
   // /-/ready and /)
   at = 'the token alone'
   {
-    const places = { 'a printed line': printed, "Alloy's arguments": procText(pid, 'cmdline'), "Alloy's environment": procText(pid, 'environ') }
+    const args = reader.command(pid)
+    const environment = reader.environment(pid)
+    const unreadArgs = readsWrong(args, environment)
+    const places = { 'a printed line': printed, "Alloy's arguments": args, "Alloy's environment": environment.text }
     const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []))
     for (const f of walk(work).filter(f => f !== tokenFile && statSync(f).size < 4e6)) places[f.slice(work.length + 1)] = readFileSync(f, 'latin1')
     let pages = 0
@@ -1744,7 +1737,8 @@ async function aloneProofs() {
       unread = err.message
     }
     const found = heldIn(places, [token, Buffer.from(`${user}:${token}`).toString('base64')])
-    if (unread || pages < 5) prove('the token alone', 'failed', `Alloy's own pages could not be read: ${unread || `${pages} pages`}`)
+    if (unreadArgs) prove('the token alone', 'failed', unreadArgs)
+    else if (unread || pages < 5) prove('the token alone', 'failed', `Alloy's own pages could not be read: ${unread || `${pages} pages`}`)
     else if (found.length) prove('the token alone', 'failed', `the token, plain or as the Basic header carries it, is in ${found.join(', ')}`)
     else prove('the token alone', 'passed', `the token, plain or as the Basic header carries it, is in none of ${Object.keys(places).length} places: every printed line, every file of the run but its own, Alloy's arguments and environment, and ${pages} pages of Alloy's own (its components, each one's, /metrics, /-/ready and /)`)
   }
@@ -1755,13 +1749,11 @@ async function aloneProofs() {
     const t0 = Date.now()
     const stop = command('stop')
     const took = Date.now() - t0
-    const left = programsOf(work)
+    const left = reader.programsIn(cache, work)
     const open = []
-    for (const p of [cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort]) if (!(await free(p))) open.push(p)
-    if (stop.code !== 0) prove('alone stops', 'failed', `stop failed: ${stop.last}`)
-    else if (!/^stopped alloy$/m.test(stop.out)) prove('alone stops', 'failed', `stop did not say it stopped alloy: ${stop.out.trim().split('\n').join(' / ')}`)
-    else if (left.length) prove('alone stops', 'failed', `still running after stop: ${left.map(p => `${p.exe} (pid ${p.pid})`).join(', ')}`)
-    else if (open.length) prove('alone stops', 'failed', `still listening after stop: ${open.join(', ')}`)
-    else prove('alone stops', 'passed', `stop stopped alloy in ${(took / 1000).toFixed(1)} s: no program of the cache runs from the run's folder, and the door's ports and Alloy's own (${[cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort].join(', ')}) are free`)
+    for (const p of [cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort]) if (!(await freeHere(p))) open.push(p)
+    const j = aloneStopsJudged({ seen: programs.some(p => p.pid === pid), stop, left, open, took, ports: [cfg.ports.otlpHttp, cfg.ports.otlpGrpc, alloyPort] })
+    if (j.status === 'not judged') notJudged('alone stops', j.why)
+    else prove('alone stops', j.status, j.why)
   }
 }

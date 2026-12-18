@@ -4,10 +4,10 @@ From nothing to skyggn in Claude Code, then the stack, a remote, and taking it a
 
 ## 1. Before you start
 
-- **Windows:** run Claude Code in a terminal in the Linux side, clone skyggn there, and run every command below there, as on Ubuntu. Setup writes the settings of that Claude Code, in the Linux home; the Desktop app on Windows reads the Windows side's settings, which setup does not write. Where doctor's `claude` line says `none in the Linux side`, install Claude Code in the Linux side as on Ubuntu, then run setup there.
+- **Windows:** installed by name, the mod runs in Claude Code on Windows itself (section 2). For a clone, setup and the stack, run Claude Code in a terminal in WSL, clone skyggn there, and run every command below there, as on Ubuntu. Setup writes the settings of that Claude Code, in your home in WSL; the Desktop app on Windows reads Windows' own settings, which setup does not write. Where doctor's `claude` line says `none in the Linux side`, install Claude Code in WSL as on Ubuntu, then run setup there.
   - Where it says `none on the PATH: the Desktop app runs its own Claude Code here`, do the same, and use Claude Code in a terminal there, not the Desktop app.
-- **Ubuntu:** Claude Code. For setup, doctor and the stack, Node 22.18 or later, from nodejs.org or nvm: `node --version` tells which you have, and Ubuntu's own `nodejs` package is often older. On x86_64 the stack needs nothing more; elsewhere it runs under Docker.
-- **macOS:** Claude Code. For setup, doctor and the stack, Node 22.18 or later; for the stack, Docker Desktop: on macOS the stack runs under Docker alone. skyggn is still to try on macOS and on ARM machines ([Tested builds](../README.md#tested-builds)).
+- **Ubuntu:** Claude Code. For setup, doctor and the stack, Node 22.18 or later, from nodejs.org or nvm: `node --version` tells which you have, and Ubuntu's own `nodejs` package is often older. On x86_64 and arm64 the stack needs nothing more; elsewhere it runs under Docker.
+- **macOS:** Claude Code. For setup, doctor and the stack, Node 22.18 or later. On Apple silicon, Node's arm64 build (`node -p process.arch` says `arm64`) runs the stack natively, with nothing more; with its Intel build, doctor and `start` say what to run. On an Intel Mac the stack runs under Docker Desktop ([Tested builds](../README.md#tested-builds)).
 - **Claude Code:** the backdrop needs 2.1.330 or later; the tested builds are in [the README](../README.md#tested-builds).
 
 The mod itself needs no Node and no build step; Node runs setup, doctor and the stack.
@@ -19,8 +19,8 @@ There are two ways.
 - **The mod alone, installed by name:** type `/plugin install skyggn --marketplace ymur-studio/skyggn` in Claude Code, or run `claude plugin install skyggn --marketplace ymur-studio/skyggn` in the shell. The [README's Install](../README.md#the-mod-alone) says what you see. Its id is `skyggn@skyggn`. Setup and the stack do not run from it: they need a clone.
 - **The mod and the stack, from a clone:** the steps below. Where both are on, the clone loads in the installed copy's place; `enabledPlugins."skyggn@inline": false` turns the clone off.
 
-1. Clone skyggn, say into `~/tools/skyggn`: `git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn`. On Windows, keep it in your home in the Linux side, not on a Windows drive.
-2. From that folder, `node scripts/grafana.mjs setup`. It loads the mod, then offers the local stack (section 4), or on Linux x86_64 Alloy alone (section 6, step 8), and a remote (section 6), and names `cloud push` for the dashboards in Grafana Cloud (section 6, step 7), which it never runs. It asks before each step that changes anything: a no skips a step, and Ctrl-C stops it, with what is done kept. Its last line says whether `/skyggn` opens the pane here, or what is missing.
+1. Clone skyggn, say into `~/tools/skyggn`: `git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn`. On Windows, keep it in your home in WSL, not on a Windows drive.
+2. From that folder, `node scripts/grafana.mjs setup`. It loads the mod, then offers the local stack (section 4), or where it runs natively Alloy alone (section 6, step 8), and a remote (section 6), and names `cloud push` for the dashboards in Grafana Cloud (section 6, step 7), which it never runs. It asks before each step that changes anything: a no skips a step, and Ctrl-C stops it, with what is done kept. Its last line says whether `/skyggn` opens the pane here, or what is missing.
    - Before it writes `CLAUDE_CODE_PLUGIN_DIRS`, naming this folder, into the `env` block of `~/.claude/settings.json`, it shows the line and asks `write it? [y/N]`, and its first write keeps a copy beside the file, `settings.json.before-skyggn-setup`.
 3. Or by hand: keep a copy of the settings file, `~/.claude/settings.json`. Then add the folder's full path to its `env` block, beside any keys already there:
 
@@ -28,13 +28,13 @@ There are two ways.
    { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/home/you/tools/skyggn" } }
    ```
 
-   Write the full path, not `~`: on macOS it starts `/Users/you`, and on Windows it is the path in the Linux side.
+   Write the full path, not `~`: on macOS it starts `/Users/you`, and on Windows it is the path in WSL.
 
 4. Or, for one terminal session alone: `claude --plugin-dir ~/tools/skyggn`.
 5. Open a new thread. A thread that was open before may not know skyggn's commands.
    - In a terminal, `◈ skyggn  [ open ]` stands above the prompt from the start.
    - In a Desktop app that reads the settings setup wrote (not on Windows: section 1), `◈ skyggn` and its **open** button stand there from your first message on.
-6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.20.0`.
+6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.21.0`.
 
 ## 3. First look
 
@@ -50,7 +50,7 @@ There are two ways.
 
 Every command runs from a clone of skyggn (section 2).
 
-1. `node scripts/grafana.mjs start`, or setup's second step. The first time, Docker pulls the stack's images, about 3.0 GB on disk (Alloy's image takes about 1.0 GB more on disk), or the native way downloads about 768 MB once. A remote (section 6) also needs Alloy: natively, Alloy is about 181 MB to download. `start` takes a way that can run here, or says what would let one; after a reboot it brings back the stack it started, with its data.
+1. `node scripts/grafana.mjs start`, or setup's second step. The first time, Docker pulls the stack's images, about 3.0 GB on disk (Alloy's image takes about 1.0 GB more on disk), or the native way downloads about 768 MB once. A remote (section 6) also needs Alloy: natively, Alloy is about 181 MB to download. On Linux arm64 the native way downloads about 704 MB, and Alloy downloads about 163 MB. On a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB. `start` takes a way that can run here, or says what would let one; after a reboot it brings back the stack it started, with its data.
 2. It lists each key it would write into `~/.claude/settings.json`, asks `write these? [y/N]` (answer `y`), and at its first write keeps a copy beside the file, `settings.json.before-skyggn-grafana`.
 3. It prints Grafana's address, `http://127.0.0.1:3000`. Open it: there is no login, and only this machine can reach it. `node scripts/grafana.mjs sample` sends a made-up session, which the dashboards show once the **Sample** menu says `shown`.
 4. Open a new thread. Claude Code's own export reaches the stack only from an engine started after `start` (in the Desktop app, open the app again). In a thread that was already open, `/reload-plugins` brings skyggn's records alone.
@@ -73,7 +73,7 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 ### On each machine
 
 1. In the Cloud portal, your stack's OpenTelemetry tile gives the OTLP endpoint, `https://otlp-gateway-<region>.grafana.net/otlp`, and the instance id. Make an access policy token with `metrics:write`, `logs:write` and `traces:write`, one for each machine, so that one can be revoked alone: under the portal's **Security**, **Access Policies**, create a policy with those scopes, then **Add token** to it. Grafana shows a token once: keep it until step 2 has taken it.
-2. `node scripts/grafana.mjs token`. Wait for its prompt, then paste the token alone. It is never shown, and never goes on a command line. It goes into a file readable by you alone, in `~/.config/skyggn/`: on Windows, in the Linux home, not on a Windows drive.
+2. `node scripts/grafana.mjs token`. Wait for its prompt, then paste the token alone. It is never shown, and never goes on a command line. It goes into a file readable by you alone, in `~/.config/skyggn/`: on Windows, in your home in WSL, not on a Windows drive.
 3. `node scripts/grafana.mjs start --to <endpoint> --user <instance id> --label <name>`. A label is 1 to 32 letters, digits, dashes or underscores, starting with a letter or a digit. Everyone who reads the remote sees it, so pick one that says nothing about you, and give each machine its own.
 4. It shows where the copy goes, then asks `send which?`. Type `usage,sessions,requests,agents,tools`. With these five, every panel of the four dashboards draws but **Memory**, **Load**, **GPU**, **GPU heat and power** and **Asked you**. `machine` adds **Memory** and **Load**, and the two GPU panels as well once `start --gpu on` is given. `prompts` adds **Asked you**. At the remote, names show as ids, and each machine's label is a pick of the **Machine** menu ([What a stack in the cloud shows](grafana.md#what-a-stack-in-the-cloud-shows)). [What leaves this machine](what-leaves.md) says what each group carries.
    - On a second machine, type the first one's list, which `node scripts/grafana.mjs share` prints there.
@@ -89,12 +89,12 @@ One Grafana Cloud stack can take what several machines send, each with its own t
 
 ### Alloy alone
 
-8. On Linux x86_64 (Ubuntu, and Windows in the Linux side), `start --stores off` runs Grafana Alloy alone, with no Prometheus, Loki, Tempo or Grafana: the remote keeps the history, and this machine keeps none ([Alloy alone](grafana.md#alloy-alone)). The dashboards need nothing from this machine once another pushed them (step 7). Step 1 comes first, for this machine's own token.
+8. On Linux, x86_64 or arm64 (Ubuntu, and WSL on Windows), and on macOS with Apple silicon, `start --stores off` runs Grafana Alloy alone, with no Prometheus, Loki, Tempo or Grafana: the remote keeps the history, and this machine keeps none ([Alloy alone](grafana.md#alloy-alone)). The dashboards need nothing from this machine once another pushed them (step 7). Step 1 comes first, for this machine's own token.
    - By setup, while the stack is down: answer `alone` at its second step. It is never the default, and `setup --yes` never picks it.
    - By hand: step 2's `token`, then `node scripts/grafana.mjs start --stores off --to <endpoint> --user <instance id> --label <name>`. Answer `send which?` as in step 4, and `write these? [y/N]` with `y`.
    - A blank answer, or a list start refuses, starts nothing and saves nothing.
 9. Open a new thread and work in it a little, then `node scripts/grafana.mjs status`: its first row is `alloy alone`, and its `answers` row reads as in step 5.
-   - Nothing starts Alloy alone again after a reboot, and what Claude Code sends until then is lost; the same holds whenever Windows stops its Linux side. `node scripts/grafana.mjs start` brings it back.
+   - Nothing starts Alloy alone again after a reboot, and what Claude Code sends until then is lost; the same holds whenever Windows stops WSL. `node scripts/grafana.mjs start` brings it back.
 
 ## 7. Updating
 
@@ -117,7 +117,7 @@ Doctor prints none of the remote's address, id, label or token, nor a gcx server
   - Check that this folder's trust prompt was accepted, and that the session was not started with `claude --safe-mode`.
   - From a clone, doctor's `mod` line ends with `move this folder's hooks/ out of it` when a `hooks/hooks.json` at the clone's top names a hooks module beside `mod/hooks/hooks.json`: where the settings name the clone, Claude Code loads neither. Move that `hooks` folder out of the clone, then open a new thread.
   - The debug log (`claude --debug`) has a line starting `hooks module` for a mod it refused ([Claude Code's troubleshooting](https://code.claude.com/docs/en/plugins/mods/troubleshoot)).
-  - On Windows, the Desktop app reads the Windows side's settings, not the Linux side's (section 1): use Claude Code in a terminal in the Linux side.
+  - On Windows, the Desktop app reads Windows' own settings, not WSL's (section 1): install by name from Claude Code on Windows itself, or use Claude Code in a terminal in WSL.
 - **A background task or a workflow run keeps reading as running after it ended**, on a Team or Enterprise login or a machine with managed settings: Claude Code's built-in guard passes over the hook skyggn reads for it ([Known limits](guide.md#known-limits)).
 - **doctor's `export` line says Claude Code's managed settings win over yours:** Claude Code's own export then [follows the administrator's settings](https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination), and skyggn's own records, sent to `otlpEndpoint`, still go. `/status` in Claude Code names the managed source it selected on its `Setting sources` line.
 - **`/skyggn-grafana` says `not sending: otlpEndpoint is empty`:** set it in `/config`, or run `node scripts/grafana.mjs start` from a clone of skyggn, then `/reload-plugins` in that thread.

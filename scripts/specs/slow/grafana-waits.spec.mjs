@@ -1,7 +1,8 @@
 // The stack's commands that wait, in the slower lane: stop beside a stack it cannot stop from here, for
 // each answer Docker gives, takes the export out, leaves the stack and says what stops it; and down with
-// Alloy as the collector stops it first and kills it after 15 s. The command runs against a stub docker,
-// a stack this command did not start and a cache of fake programs (grafana-fakes.mjs).
+// Alloy as the collector stops it first and kills it after 15 s, or says the system refused the kill. The
+// command runs against a stub docker, a stack this command did not start and a cache of fake programs
+// (grafana-fakes.mjs).
 // grafana-start.spec.mjs holds stop's other ways, and grafana-collector.spec.mjs Alloy's other ways, on
 // every change. Nothing here reaches the network.
 import assert from 'node:assert/strict'
@@ -10,7 +11,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { CLI, endAll as killAll, fakeCache, pause, quietOffset } from '../fakes.mjs'
-import { BEFORE, COMPOSE, NO_CONFIG, SESSIONS, binOf, cli, cliAsync, lines, scratch, startAs, startCase, strangerStack, taken } from '../grafana-fakes.mjs'
+import { BEFORE, COMPOSE, NO_CONFIG, SESSIONS, binOf, cli, cliAsync, faults, lines, scratch, startAs, startCase, strangerStack, taken } from '../grafana-fakes.mjs'
 
 // The command in these specs never runs on the default ports, which are a person's own stack's.
 const QUIET = quietOffset()
@@ -54,27 +55,37 @@ test('beside a stack it cannot stop from here, stop takes the export out, leaves
   }
 })
 
-test('the collector goes first with Alloy too, and a kill after 15 s is said', { timeout: 60_000 }, async () => {
-  const dir = scratch()
-  const pids = []
-  try {
-    const cache = fakeCache(dir)
-    const data = join(dir, 'data')
-    const log = join(dir, 'order.log')
-    // this Alloy ignores TERM: the command kills it after 15 s, and says so
-    pids.push(startAs(data, 'otelcol', binOf(cache, 'otelcol', 'alloy'), `trap 'echo alloy >> ${log}' TERM; while :; do sleep 0.1; done`))
-    for (const s of ['prometheus', 'loki', 'tempo', 'grafana']) {
-      pids.push(startAs(data, s, binOf(cache, s), `trap 'echo ${s} >> ${log}; exit 0' TERM; while :; do sleep 0.1; done`))
+test('the collector goes first with Alloy too, and a kill after 15 s is said; a kill the system refuses is said as that, never as a kill', { timeout: 90_000 }, async () => {
+  for (const refused of [false, true]) {
+    const dir = scratch()
+    const pids = []
+    try {
+      const cache = fakeCache(dir)
+      const data = join(dir, 'data')
+      const log = join(dir, 'order.log')
+      // this Alloy ignores TERM: the command kills it after 15 s, and says so
+      const alloy = startAs(data, 'otelcol', binOf(cache, 'otelcol', 'alloy'), `trap 'echo alloy >> ${log}' TERM; while :; do sleep 0.1; done`)
+      pids.push(alloy)
+      for (const s of ['prometheus', 'loki', 'tempo', 'grafana']) {
+        pids.push(startAs(data, s, binOf(cache, s), `trap 'echo ${s} >> ${log}; exit 0' TERM; while :; do sleep 0.1; done`))
+      }
+      await pause(300)
+      const env = { SKYGGN_GRAFANA_DATA: data, SKYGGN_GRAFANA_CACHE: cache, SKYGGN_GRAFANA_OFFSET: QUIET }
+      const r = await cliAsync(['down'], refused ? { ...env, SKYGGN_SPEC_NO_SIGNAL: 'SIGKILL', NODE_OPTIONS: [process.env.NODE_OPTIONS, faults(dir)].filter(Boolean).join(' ') } : env)
+      const order = readFileSync(log, 'utf8').trim().split('\n')
+      assert.equal(order[0], 'alloy', order.join(' '))
+      assert.deepEqual(order.slice(1).sort(), ['grafana', 'loki', 'prometheus', 'tempo'])
+      if (!refused) {
+        assert.equal(r.code, 0, r.err)
+        assert.deepEqual(lines(r.out), ['alloy did not stop within 15 s: killed it', `stopped prometheus, loki, tempo, alloy, grafana; data kept in ${data}`])
+        continue
+      }
+      assert.equal(r.code, 1, r.out)
+      assert.deepEqual(lines(r.out), [`stopped prometheus, loki, tempo, grafana; data kept in ${data}`])
+      assert.equal(r.err.trim(), `cannot stop alloy (pid ${alloy}): the system refused the signal (a sandbox?): run this command outside the sandbox`)
+    } finally {
+      killAll(pids)
+      rmSync(dir, { recursive: true, force: true })
     }
-    await pause(300)
-    const r = await cliAsync(['down'], { SKYGGN_GRAFANA_DATA: data, SKYGGN_GRAFANA_CACHE: cache, SKYGGN_GRAFANA_OFFSET: QUIET })
-    assert.equal(r.code, 0, r.err)
-    assert.deepEqual(lines(r.out), ['alloy did not stop within 15 s: killed it', `stopped prometheus, loki, tempo, alloy, grafana; data kept in ${data}`])
-    const order = readFileSync(log, 'utf8').trim().split('\n')
-    assert.equal(order[0], 'alloy', order.join(' '))
-    assert.deepEqual(order.slice(1).sort(), ['grafana', 'loki', 'prometheus', 'tempo'])
-  } finally {
-    killAll(pids)
-    rmSync(dir, { recursive: true, force: true })
   }
 })

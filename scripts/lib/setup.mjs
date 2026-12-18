@@ -6,7 +6,7 @@
 //   1. the mod: CLAUDE_CODE_PLUGIN_DIRS in Claude Code's settings names this folder (with doctor's
 //      claude line first where no claude is on the PATH, and its Windows-side line);
 //   2. the stack: `start --native` or `start --docker`, which asks its own question about the keys;
-//      on Linux x86_64 also alloy alone (`alone`): `token`, three answers, then `start --stores off
+//      where the native stack runs also alloy alone (`alone`): `token`, three answers, then `start --stores off
 //      --to … --native`, which asks what to send; on a machine that runs alloy alone, that again;
 //   3. a remote (in a terminal, on a stack that is up): `token`, three answers, then `start --to`;
 //      with alloy alone, nothing: it sends to the remote already;
@@ -38,7 +38,7 @@ import { fileURLToPath } from 'node:url'
 
 import { endChildren, holdGroup, run, signalGroup, stopOnSignals } from './child.mjs'
 import {
-  ALLOY, DOWNLOAD, INSIDE_INSTALLED, aloneRuns, INSTALLED_ID, cloneOffLine, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
+  HERE, INSIDE_INSTALLED, INSTALLED_ID, INTEL_NODE, NATIVE_ON, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, macNative, translatedSays, volumesUnseen, alloyOf, downloadOf, runsNatively, systemOf, cloneOffLine, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
   nativeDataIn, nodeLine, nodeOld, normalUrl, onWindowsSide, parseSettings, readSaved, settingsOn, shellArg, startWay, storesRefusal, toRefusal, tokenFileOf, userRefusal, wayNeedsVolumes,
 } from './grafana.mjs'
 
@@ -65,16 +65,21 @@ export const TRIES = 3
 // --- what setup says ---
 
 export { nodeLine }
-export const NO_TERMINAL = `no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts the stack (natively about ${mb(DOWNLOAD.native)} MB downloaded once, or under Docker images that take about ${gb(DOWNLOAD.images)} GB on disk; five programs left running) and writes the export keys, so every new Claude Code session sends to it; a remote is set up in a terminal`
+// `system` as SYSTEMS keys it: the native stack's download is that system's, and named only where it runs.
+export const noTerminal = (system = HERE) => {
+  const d = downloadOf(system)
+  const way = `${d.native ? `natively about ${mb(d.native)} MB downloaded once, or ` : ''}under Docker images that take about ${gb(d.images)} GB on disk`
+  return `no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts the stack (${way}; five programs left running) and writes the export keys, so every new Claude Code session sends to it; a remote is set up in a terminal`
+}
 // The same, where the config file has the stores off: --yes starts alloy alone again.
 export const NO_TERMINAL_ALONE = 'no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts alloy alone again (one program left running, sending to the remote saved) and writes the export keys, so every new Claude Code session sends to it'
 export const stopLine = at => `setup stopped${at ? ` at ${at}` : ''}: what is done stays; ${DOCTOR}`
 const STEP = { settings: 'step 1 (the mod)', stack: 'step 2 (the stack)', remote: 'step 3 (the remote)' }
-const NATIVE_WORDS = `natively (no Docker; about ${mb(DOWNLOAD.native)} MB downloaded once)`
-const DOCKER_WORDS = `under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk)`
+const nativeWords = system => `natively (no Docker; about ${mb(downloadOf(system).native)} MB downloaded once)`
+const DOCKER_WORDS = `under Docker (images that take about ${gb(downloadOf().images)} GB on disk)`
 const REMOTE_LATER = `${COMMAND} token, then ${COMMAND} start --to <address> --user <id> --label <name> (docs/runbook.md, 6)`
-// Alloy alone, as step 2 offers it on Linux x86_64: the word, and the line said before the question.
-export const ALONE_LINE = `alone: only Grafana Alloy runs here, sending to a remote such as Grafana Cloud, which keeps the history (about ${mb(DOWNLOAD.alloy)} MB downloaded once)`
+// Alloy alone, as step 2 offers it where the native stack runs: the line said before the question.
+export const aloneLine = system => `alone: only Grafana Alloy runs here, sending to a remote such as Grafana Cloud, which keeps the history (about ${mb(downloadOf(system).alloy)} MB downloaded once)`
 // The heading of step 2 where alloy alone is offered, and of step 3 once it is the way.
 const STACK_HEADING = 'the local Grafana stack, which keeps the history'
 const STACK_OR_ALONE = 'the history: the local Grafana stack keeps it, or alloy alone sends it to a remote'
@@ -101,8 +106,6 @@ const ASKS_NEXT = `start asks next what to send: where another machine sends to 
 // there, for the person to run, never run by setup.
 export const CLOUD_ONCE = `they go to each Cloud stack once, from any one machine, and again after an update of skyggn: ${COMMAND} cloud push in your own terminal; a stack that has them needs nothing from this one`
 
-// The native stack's programs are Linux x86_64 builds, alloy alone's too: one test, start's own.
-export const nativeHere = (platform, arch) => aloneRuns({ platform, arch })
 // This machine as a person names it.
 export function systemName({ platform, arch, wsl }) {
   const cpu = arch === 'x64' ? 'x86_64' : arch
@@ -127,7 +130,7 @@ export function gate(facts, flags) {
   if (other.length) return `setup takes --yes, --native and --docker alone, not ${other.map(k => `--${k}`).join(', ')}`
   if (flags?.native && flags?.docker) return '--docker and --native: choose one'
   if (nodeOld(facts.node)) return nodeLine(facts.node)
-  if (!facts.tty && !flags?.yes) return facts.alone ? NO_TERMINAL_ALONE : NO_TERMINAL
+  if (!facts.tty && !flags?.yes) return facts.alone ? NO_TERMINAL_ALONE : noTerminal(facts.system)
   return null
 }
 
@@ -262,17 +265,23 @@ export function stackOf(facts) {
 const wayWords = way => ({ native: 'natively', docker: 'under Docker', other: 'not started by this command' }[way])
 
 // Step 2's choice. `facts`: `{ platform, arch, wsl, stack, savedWay, docker, volumes, nativeData,
-// data }`, `docker` being dockerVerdict's answer, `volumes` true when this command's Docker
+// data, translated }`, `docker` being dockerVerdict's answer, `volumes` true when this command's Docker
 // volumes are there, `nativeData` when the native stores hold data, `data` the native stack's
-// folder as shown. The default is the way start would take (startWay). `{ skip }`, `{ refuse, fatal }` (fatal under --yes alone:
+// folder as shown, `translated` an Intel Node on Apple silicon. The default is the way start would take (startWay). `{ skip }`, `{ refuse, fatal }` (fatal under --yes alone:
 // a stack that cannot start), `{ run }` with `ask` (a yes or no), or `{ choices, default }` (a way
 // to pick), with `notStarted`, the line a skip there ends with, where start would stop too: what
-// start says then. On Linux x86_64 the choices hold `alone` too, never the default, with `alone` the
+// start says then. Where the native stack runs the choices hold `alone` too, never the default, with `alone` the
 // lines its pick says first: `{ refuse }` when start would refuse alloy alone here before anything
 // (start's own line), else `{ lines }`. `f.saved` is what the config file remembers. A machine whose
 // config file has the stores off (`st.alone`) is asked only about alloy alone.
 export function stackStep(f, flags) {
   const st = f.stack
+  const native = runsNatively(f)
+  // an Intel Node on Apple silicon: beside the native stack, start's own line, and nothing is run;
+  // else said once, then on as on an Intel Mac, with a bare start where the person picked no way
+  const intel = !native && f.platform === 'darwin' && Boolean(f.translated)
+  const beside = intelRefusal({ translated: intel, onFile: (st.ours ?? 0) > 0, docker: flags.docker, saved: f.savedWay, nativeData: f.nativeData })
+  if (beside) return { refuse: beside, fatal: Boolean(flags.yes) }
   if (st.alone) return aloneStep(f, flags)
   if (st.up && st.exportOn) return { skip: `the stack is up (${wayWords(st.way)}), and the export is on: start again applies a change` }
   if (st.up) {
@@ -282,23 +291,26 @@ export function stackStep(f, flags) {
       no: `the export stays off: ${COMMAND} on turns it on`,
     }
   }
-  const native = nativeHere(f.platform, f.arch)
   const docker = f.docker ?? {}
   const system = systemName(f)
   const yes = flags.yes ? ['--yes'] : []
   const noDocker = `on ${system} the stack runs under Docker: ${docker.why}; ${dockerFix(docker.kind, f)}, then run setup again`
   if (flags.native) {
-    if (!native) return { refuse: 'the native stack runs on Linux x86_64 only: leave out --native to use Docker', fatal: Boolean(flags.yes) }
-    return { run: ['start', '--native', ...yes], ask: `start it ${NATIVE_WORDS}? [y/N] ` }
+    if (intel) return { refuse: intelNeeds('--native'), fatal: Boolean(flags.yes) }
+    if (!native) return { refuse: `the native stack runs on ${NATIVE_ON} only: leave out --native to use Docker`, fatal: Boolean(flags.yes) }
+    return { run: ['start', '--native', ...yes], ask: `start it ${nativeWords(systemOf(f))}? [y/N] ` }
   }
   if (flags.docker) {
     if (!docker.ok) return { refuse: docker.line, fatal: Boolean(flags.yes) }
     return { run: ['start', '--docker', ...yes], ask: `start it ${DOCKER_WORDS}? [y/N] ` }
   }
-  const j = startWay({ ours: st.ours ?? 0, saved: f.savedWay, nativeHere: native, verdict: docker, nativeData: f.nativeData, volumes: f.volumes })
-  const lines = []
+  const j = startWay({ ours: st.ours ?? 0, saved: f.savedWay, nativeHere: native, verdict: docker, nativeData: f.nativeData, volumes: f.volumes, platform: f.platform })
+  const lines = intel ? [INTEL_NODE] : []
   let def = j.way
   let notStarted
+  // a Mac's native stack while a docker command does not answer: start runs it as a bare start, which
+  // remembers no way, so a later start with Docker answering still finds a stack kept there
+  const bare = macNative({ platform: f.platform, nativeHere: native }) && j.by === 'docker down'
   if (j.stop === 'docker' && j.by === 'docker down') {
     // no way remembered, no native data, and a docker command that does not answer: start
     // Docker, or the native stack, which start then remembers
@@ -321,16 +333,19 @@ export function stackStep(f, flags) {
     lines.push(`${both}: native or docker says which to start`)
     notStarted = `${STOPS_TOO}: ${COMMAND} start --native or ${COMMAND} start --docker says which to start`
     def = 'skip'
-  } else if (j.stop) return { refuse: noDocker, fatal: Boolean(flags.yes) }
-  if (flags.yes) return { run: ['start', `--${def}`, '--yes'] }
+  } else if (j.stop) return { refuse: intel ? intelNoDocker(docker.why, dockerFix(docker.kind, f), 'setup') : noDocker, fatal: Boolean(flags.yes) }
+  if (bare && !f.nativeData) lines.push(volumesUnseen(docker.why, docker.kind))
+  // an Intel Node's bare start says the line itself
+  if (flags.yes && intel) return { run: ['start', '--yes'] }
+  if (flags.yes) return { run: bare ? ['start', '--yes'] : ['start', `--${def}`, '--yes'], ...(lines.length ? { lines } : {}) }
   // alloy alone runs where the native stack does, and needs no Docker
   const choices = [...(native ? ['native'] : []), ...(docker.ok ? ['docker'] : []), ...(native ? ['alone'] : []), 'skip']
-  if (native && !docker.ok && def !== 'skip') lines.push(`Docker is not offered: ${docker.why}`)
-  if (native) lines.push(ALONE_LINE)
-  const words = [native ? NATIVE_WORDS : '', docker.ok ? DOCKER_WORDS : '', native ? 'alone' : ''].filter(Boolean)
+  if (native && !docker.ok && def !== 'skip' && !(bare && !f.nativeData)) lines.push(`Docker is not offered: ${docker.why}`)
+  if (native) lines.push(aloneLine(systemOf(f)))
+  const words = [native ? nativeWords(systemOf(f)) : '', docker.ok ? DOCKER_WORDS : '', native ? 'alone' : ''].filter(Boolean)
   const said = words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0]
   return {
-    choices, default: def, lines, ask: `${said}? [${choices.join('/')}] (${def}) `, ...(notStarted ? { notStarted } : {}),
+    choices, default: def, lines, ask: `${said}? [${choices.join('/')}] (${def}) `, ...(notStarted ? { notStarted } : {}), ...(bare || intel ? { bare: true } : {}),
     ...(native ? { alone: alonePick(f) } : {}),
   }
 }
@@ -393,7 +408,7 @@ export function remoteStep(f, flags) {
 // The words of step 3's heading: Alloy's download is named where step 3 is asked on this command's
 // native stack and Alloy's program is not in the cache yet (`alloy` true).
 // With alloy alone (`alone` true) the remote is where the history is, not a copy.
-export const remoteHeading = (alloy, alone = false) => (alone ? ALONE_REMOTE : `a copy to a remote, such as Grafana Cloud (optional${alloy ? `; natively it adds Alloy, about ${mb(DOWNLOAD.alloy)} MB to download` : ''})`)
+export const remoteHeading = (alloy, alone = false, system = HERE) => (alone ? ALONE_REMOTE : `a copy to a remote, such as Grafana Cloud (optional${alloy ? `; natively it adds Alloy, about ${mb(downloadOf(system).alloy)} MB to download` : ''})`)
 
 // A refusal of `--to`, `--user` or `--label`, worded for a flag, in the words of an answer to a
 // prompt: one shaped by a token says the token goes in its file, never at the prompt. Every other
@@ -512,7 +527,7 @@ export async function runSetup(io) {
   }
 
   async function steps() {
-    const refusal = gate({ words: [], node: io.nodeVersion, tty: io.isTTY, alone: !io.isTTY && !yes && io.saved().stores === 'off' }, flags)
+    const refusal = gate({ words: [], node: io.nodeVersion, tty: io.isTTY, alone: !io.isTTY && !yes && io.saved().stores === 'off', system: systemOf(io) }, flags)
     if (refusal) {
       print(refusal)
       return 1
@@ -564,9 +579,9 @@ export async function runSetup(io) {
 
     // 2. the stack
     // alloy alone where the config file has the stores off; named beside the stack where step 2 may
-    // offer it: in a terminal, on Linux x86_64, with no way given
+    // offer it: in a terminal, where the native stack runs, with no way given
     const saved = io.saved()
-    const offers = nativeHere(io.platform, io.arch) && !yes && !flags.native && !flags.docker && saved.stores !== 'off'
+    const offers = runsNatively(io) && !yes && !flags.native && !flags.docker && saved.stores !== 'off'
     // where alloy alone may be offered, the heading waits for status: it is offered only while the stack is down
     if (!offers) print(heading(2, saved.stores === 'off' ? ALONE_HEADING : STACK_HEADING))
     let stack = await stackNow(st => { if (offers) print(heading(2, st && !st.up && !st.alone ? STACK_OR_ALONE : STACK_HEADING)) })
@@ -575,13 +590,13 @@ export async function runSetup(io) {
     let failed = null
     // alloy alone: 'done' once its start ended well, picked here or started again
     let alone = null
+    // where the data is, and an Intel Node on Apple silicon, which step 2 asks first whatever runs
+    const here = io.startFacts?.() ?? {}
+    Object.assign(facts, { nativeData: here.nativeData, data: here.data, translated: await io.translated() })
     if (!stack.up && !stack.alone) {
       facts.docker = await noted(io.dockerVerdict(), `asking Docker whether it answers: up to ${secs(waits.compose + waits.info)}`)
-      // where the data is: the native stores' folders, and, only where the answer turns on them,
-      // this command's Docker volumes
-      const here = io.startFacts?.() ?? {}
-      Object.assign(facts, { nativeData: here.nativeData, data: here.data })
-      const asks = { native: flags.native, docker: flags.docker, ours: stack.ours, saved: facts.savedWay, nativeHere: nativeHere(io.platform, io.arch), verdict: facts.docker, nativeData: facts.nativeData }
+      // only where the answer turns on them, this command's Docker volumes
+      const asks = { native: flags.native, docker: flags.docker, ours: stack.ours, saved: facts.savedWay, nativeHere: runsNatively(io), verdict: facts.docker, nativeData: facts.nativeData, platform: io.platform }
       if (wayNeedsVolumes(asks)) {
         const v = await noted(io.volumes(), `asking Docker for this command's volumes: up to ${secs(waits.volumes)}`)
         facts.volumes = v.found
@@ -610,7 +625,8 @@ export async function runSetup(io) {
           if (alone === 'stopped') return 1
           args = null
         } else {
-          args = picked && picked !== 'skip' ? ['start', `--${picked}`] : null
+          // the default a bare start takes (`bare`) is run as a bare start, which then judges the way itself
+          args = picked && picked !== 'skip' ? (picked === t.default && t.bare ? ['start'] : ['start', `--${picked}`]) : null
           if (!args) say(t.notStarted ?? `the stack is not started: ${COMMAND} start starts it`)
         }
       } else if (!yes) {
@@ -645,7 +661,7 @@ export async function runSetup(io) {
       stack = await stackNow()
       if (!stack) return halt(STEP.remote)
       const r = remoteStep({ stack }, flags)
-      print(heading(3, remoteHeading(Boolean(r.ask) && r.way === 'native' && !io.alloyCached(), stack.alone)))
+      print(heading(3, remoteHeading(Boolean(r.ask) && r.way === 'native' && !io.alloyCached(), stack.alone, systemOf(io))))
       if (r.skip) say(r.skip)
       else {
         const go = await yesNo(r.ask)
@@ -932,7 +948,7 @@ export function setupIo(over = {}) {
     // a claude on the PATH, as doctor finds it, and the Desktop app's folder
     claude: over.claude ?? (() => ({ path: onPath(env, 'claude'), desktop: desktopFolders(over.platform ?? process.platform, home).some(isDir) })),
     // Alloy's program in the cache, so forwarding downloads nothing
-    alloyCached: over.alloyCached ?? (() => { try { return statSync(join(cfg().cache, ALLOY.id, ALLOY.bin)).isFile() } catch { return false } }),
+    alloyCached: over.alloyCached ?? (() => { const a = alloyOf(systemOf(io)); try { return statSync(join(cfg().cache, a.id, a.bin)).isFile() } catch { return false } }),
     writeSettings: over.writeSettings ?? ((value, force) => {
       const done = writeKey(settingsFile(), value, force)
       return { ...done, copy: done.copy && tilde(done.copy, home) }
@@ -980,6 +996,8 @@ export function setupIo(over = {}) {
       if (r.error || r.code !== 0) return { found: false, why: 'docker volume ls failed' }
       return { found: holdsVolumes(r.stdout, project) }
     }),
+    // an Intel Node on a Mac with Apple silicon: sysctl asked on darwin-x64 alone
+    translated: over.translated ?? (async () => (asksTranslated(io) ? translatedSays((await run(TRANSLATED[0], TRANSLATED[1], { env, ms: waits.compose })).stdout) : false)),
     // where the stack's data is, for the way start would take: whether the native stores hold data
     startFacts: over.startFacts ?? (() => {
       try {

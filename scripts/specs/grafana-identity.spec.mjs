@@ -9,11 +9,14 @@ import { fileURLToPath } from 'node:url'
 import { IDENTITY_ATTRS, identityTick, keysByMark } from '../lib/grafana-alloy-check.mjs'
 import { identityWrong, lokiNames, promNames, settingsFor, tempoNames } from '../lib/grafana-check.mjs'
 import {
-  ACCOUNT_KEY, FORMER, IDENTITY_KEYS, IDENTITY_NAMES, IDENTITY_OTTL, IDENTITY_PREFIXES, IDENTITY_STATEMENT, MERGE_STATEMENTS, VERSIONS, accountKey, accountOutOfStep, commands, ownAccount, withoutAccount, alloyEnv, build, confFiles, confSums, config, exportKeys, identityFlag, identityIn, identityOf,
+  ACCOUNT_KEY, FORMER, IDENTITY_KEYS, IDENTITY_NAMES, IDENTITY_OTTL, IDENTITY_PREFIXES, IDENTITY_STATEMENT, MERGE_STATEMENTS, versionsOf, accountKey, accountOutOfStep, commands, ownAccount, withoutAccount, alloyEnv, build, confFiles, confSums, config, exportKeys, identityFlag, identityIn, identityOf,
   readSaved, render, savedWith, settingsOff, settingsOn, templateVars, FORWARD_BASE, forwardText, readContract,
 } from '../lib/grafana.mjs'
 import { attributeRows, decode, isIdentity, signalOf } from '../lib/otlp.mjs'
 import { IDENTITY as GRAFANA_SAYS } from './docs-pins/grafana.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const VERSIONS = versionsOf()
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = rel => readFileSync(join(ROOT, rel), 'utf8')
@@ -128,14 +131,15 @@ test('the choice reaches the plain collector\'s config and Alloy\'s environment,
 // --- the plain collector ---
 
 test('the plain collector is OpenTelemetry\'s standard build, pinned as the others are', () => {
-  const v = VERSIONS.find(x => x.service === 'otelcol')
+  // Linux x86_64's build; every system's is in the same folder (spec grafana-stack)
+  const v = versionsOf('linux-x64').find(x => x.service === 'otelcol')
   assert.equal(v.id, 'otelcol-0.165.0')
   assert.equal(v.bin, 'otelcol')
   assert.equal(v.url, 'https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0/otelcol_0.165.0_linux_amd64.tar.gz')
   // as the release lists it: 47,698,347 bytes and this sha256
   assert.equal(v.size, 47698347)
   assert.equal(v.sha256, '78570dd4bd6570bc41eb327869ef913bbf91b87dd8170ebebbf43bec71f6370d')
-  assert.equal(build('otelcol'), v)
+  assert.equal(build('otelcol', undefined, 'linux-x64'), v)
   // the build before it is only known again, never fetched
   assert.deepEqual(FORMER.otelcol, [{ id: 'otelcol-otlp-0.165.0', bin: 'otelcol-otlp' }])
   assert.ok(!VERSIONS.some(x => x.id === 'otelcol-otlp-0.165.0'))

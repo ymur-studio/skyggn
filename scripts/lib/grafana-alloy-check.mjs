@@ -8,6 +8,7 @@ import { gunzipSync } from 'node:zlib'
 import { openVars } from './grafana-check.mjs'
 import { BRANCH_END, BRANCH_ENTRY, BRANCH_START, COUNTER_GRID, IDENTITY_KEYS, IDENTITY_STORED, familyOf, listText, parseGroups, remoteBranch, serviceOf } from './grafana.mjs'
 import { decode, signalOf } from './otlp.mjs'
+import { begins, hasArg } from './proc-read.mjs'
 
 // The service name the check's records go under, so they are found apart from the sample's.
 export const SERVICE = 'skyggn-alloy-check'
@@ -729,38 +730,16 @@ export function deliveryWrong(where, sent, bySignal) {
   return wrong.join('; ')
 }
 
-// The sockets a process holds whose far end is neither loopback nor unset, from the text of
-// /proc/net/tcp and tcp6 and the socket inodes of its fds. Each as `address:port`.
-export function outsideSockets(tables, inodes) {
-  const mine = new Set(inodes.map(String))
-  const out = []
-  for (const table of tables) {
-    for (const line of table.split('\n').slice(1)) {
-      const col = line.trim().split(/\s+/)
-      if (col.length < 10 || !mine.has(col[9])) continue
-      const [hex, port] = col[2].split(':')
-      const remote = hexAddress(hex)
-      if (remote === null) continue
-      out.push(`${remote}:${parseInt(port, 16)}`)
-    }
-  }
-  return out
-}
-// null for an unset or loopback address, else the address as text
-function hexAddress(hex) {
-  if (/^0+$/.test(hex)) return null
-  if (hex.length === 8) {
-    const b = Buffer.from(hex, 'hex').reverse()
-    return b[0] === 127 ? null : [...b].join('.')
-  }
-  // tcp6: four 32-bit words, each little-endian
-  const words = hex.match(/.{8}/g).map(w => Buffer.from(w, 'hex').reverse())
-  const b = Buffer.concat(words)
-  const v4mapped = b.subarray(0, 10).every(x => x === 0) && b[10] === 0xff && b[11] === 0xff
-  if (v4mapped) return b[12] === 127 ? null : [...b.subarray(12)].join('.')
-  if (b.subarray(0, 15).every(x => x === 0) && b[15] === 1) return null
-  return b.toString('hex').match(/.{4}/g).join(':')
-}
+// Whether a socket's host, as the process readers hand it (proc-read.mjs), is loopback: 127.0.0.0/8 or ::1
+// (an IPv4 address mapped into IPv6 comes as the IPv4 one). `*`, every interface, is not.
+const loopback = host => /^127\./.test(host) || host === '::1'
+const endText = e => `${e.host}:${e.port}`
+// The TCP connections a process holds whose far end is neither loopback nor unset (`sockets` as a reader
+// hands them), each as `address:port`.
+export const outsideSockets = sockets => sockets.filter(s => s.proto === 'tcp' && s.far && !loopback(s.far.host)).map(s => endText(s.far))
+// Whether a reader's sockets show the door's listening port: what they do not hold counts only once they
+// show what is surely there. '' or why not.
+export const doorWrong = (sockets, port) => (sockets.some(s => s.listening && s.near.port === port) ? '' : `the sockets as read hold no listener on the door's port ${port}, so what they do not hold proves nothing`)
 
 // What arrived of `sent` on each signal, the missing told by the part of the run they were sent
 // in: `parts` is [[words, marks], ...], such as [['sent before Alloy restarted', before], ['after',
@@ -795,13 +774,13 @@ export function skipWhy(ids, cache, offset) {
 export const interrupted = r => (Boolean(r.signal) && r.error?.code !== 'ETIMEDOUT') || r.status === 130 || r.status === 143
 
 // Which of the processes the stack's pid files named still run as one of the stack's programs:
-// `seen` is [{ name, pid, exe }], `exe` the program /proc says the pid runs now ('' when it is
-// gone). Only a program from the cache counts, so a pid the system gave to another process since
-// is never touched.
-export function strays(seen, cache) {
-  const own = `${cache.replace(/\/+$/, '')}/`
+// `seen` is [{ name, pid, program }], `program` what a process reader names the pid's program now (its
+// real path on Linux, its command on a Mac; '' when it is gone), and `own` what a program of the cache
+// begins with, named the same way and taken as given (the reader's `within`, which ends with a slash).
+// Only a program from the cache counts, so a pid the system gave to another process since is never touched.
+export function strays(seen, own) {
   const out = new Map()
-  for (const s of seen) if (s.exe && s.exe.startsWith(own) && !out.has(s.pid)) out.set(s.pid, s)
+  for (const s of seen) if (s.program && s.program.startsWith(own) && !out.has(s.pid)) out.set(s.pid, s)
   return [...out.values()]
 }
 
@@ -1826,33 +1805,28 @@ export function aloneCapture(word, at) {
 // `<value> in <place>`: none goes, whatever key it came under.
 export const identityValuesAt = bodies => IDENTITY_ATTRS.flatMap(([, v]) => wordAt(bodies, v).map(w => `${v} in ${w}`))
 
-// Whether an address of /proc's tables is loopback: 127.0.0.0/8, ::1 or ::ffff:127.x. The unset
-// address (listening on every interface) is not.
-function loopbackHex(hex) {
-  if (hex.length === 8) return Buffer.from(hex, 'hex').reverse()[0] === 127
-  const b = Buffer.concat(hex.match(/.{8}/g).map(w => Buffer.from(w, 'hex').reverse()))
-  if (b.subarray(0, 15).every(x => x === 0) && b[15] === 1) return true
-  return b.subarray(0, 10).every(x => x === 0) && b[10] === 0xff && b[11] === 0xff && b[12] === 127
+// What the command sets in Alloy's environment whatever else it hands it: before "the token is not in
+// it" counts, the environment as read must hold it.
+export const KNOWN_VARIABLE = ['SKYGGN_GRAFANA_BIND', '127.0.0.1']
+// Whether a process reader's reads of Alloy, its arguments as one text and its environment ({ text, vars,
+// why }), show what is surely there: '' or why what they do not hold proves nothing.
+export function readsWrong(command, environment) {
+  if (!hasArg(command, 'run')) return `Alloy's arguments as read (${command || 'nothing'}) do not hold run, so what they do not hold proves nothing`
+  if (environment.why) return `Alloy's environment could not be read: ${environment.why}`
+  const [name, value] = KNOWN_VARIABLE
+  if (environment.vars[name] !== value) return `Alloy's environment as read does not hold ${name}=${value}, which the command sets, so what it does not hold proves nothing`
+  return ''
 }
-// Every socket of a process (its fds' inodes) in the text of /proc/<pid>/net/tcp, tcp6, udp and
-// udp6: how many, and each that is not on loopback, its near end not loopback (one listening on
-// every interface among them) or its far end neither loopback nor unset.
-export function loopbackWrong(tables, inodes) {
-  const mine = new Set(inodes.map(String))
+// Every socket of a process (`sockets` as a reader hands them): how many, and each that is not on
+// loopback, its near end not loopback (one listening on every interface among them) or its far end
+// neither loopback nor unset.
+export function loopbackWrong(sockets) {
   const out = []
-  let count = 0
-  for (const table of tables) {
-    for (const line of table.split('\n').slice(1)) {
-      const col = line.trim().split(/\s+/)
-      if (col.length < 10 || !mine.has(col[9])) continue
-      count++
-      const [near, nearPort] = col[1].split(':')
-      const [far, farPort] = col[2].split(':')
-      if (!loopbackHex(near)) out.push(`${/^0+$/.test(near) ? 'every interface' : hexAddress(near)}:${parseInt(nearPort, 16)}${col[3] === '0A' ? ' (listening)' : ''}`)
-      else if (!/^0+$/.test(far) && !loopbackHex(far)) out.push(`${hexAddress(far)}:${parseInt(farPort, 16)}`)
-    }
+  for (const s of sockets) {
+    if (!loopback(s.near.host)) out.push(`${s.near.host === '*' ? 'every interface' : s.near.host}:${s.near.port}${s.listening ? ' (listening)' : ''}`)
+    else if (s.far && !loopback(s.far.host)) out.push(endText(s.far))
   }
-  return { count, wrong: out }
+  return { count: sockets.length, wrong: out }
 }
 
 // Whether a page Alloy alone must not serve is shut: '' when it is, else what it serves. `page` and
@@ -1889,24 +1863,26 @@ export function aloneStatusWrong(doc, { list, label, queue }) {
   return ''
 }
 
-// Alloy alone as it runs (the check's reads of /proc, the data folder, the ports, Alloy's pages and
-// status --json): '' when it is as the stores off want it, else the first thing off.
-//   programs  [{ pid, exe }]: the programs of the stack's cache whose command line names the run's folder
-//   pid, alloy  the collector's pid as the command recorded it, and the cache's Alloy program
-//   args, env  its arguments and its environment ({ name: value }); file  the file it must run
+// Alloy alone as it runs (what the process reader read of it, the data folder, the ports, Alloy's pages
+// and status --json): '' when it is as the stores off want it, else the first thing off.
+//   programs  [{ pid, program }]: the programs of the stack's cache whose command line names the run's folder
+//   pid, alloy, runsAlloy  the collector's pid as the command recorded it, the cache's Alloy as the
+//     command hands it to spawn, and whether the reader says that pid runs it
+//   command, env  its arguments as one text and its environment ({ name: value }); file  the file it must run
 //   conf, entries  what <data>/conf-alloy holds, and the data folder
 //   text  the file's text; machine  whether the group machine is shared
-//   busy  each store port that listens; sockets  loopbackWrong's answer
+//   busy  each store port that listens; doorTaken, door  whether the same test called the door's port taken
+//   sockets  loopbackWrong's answer, with `why` when the read proves nothing
 //   profiles, none, support  the pages (pageOpen, supportOpen)
 //   doc, list, label  status --json and what it must say; queue, toQueue, queueHere  the queue Alloy
 //   was handed, the one --to names for the same address, user and list, and whether it is on disk
 export function aloneRunWrong(f) {
-  const names = f.programs.map(p => `${p.exe} (pid ${p.pid})`).join(', ') || 'none'
+  const names = f.programs.map(p => `${p.program} (pid ${p.pid})`).join(', ') || 'none'
   if (f.programs.length !== 1 || f.programs[0].pid !== f.pid) return `the programs of the cache that run from the run's folder are ${names}, not one alloy (pid ${f.pid})`
-  if (f.programs[0].exe !== f.alloy) return `the one program is ${f.programs[0].exe}, not ${f.alloy}`
-  if (f.args[1] !== 'run' || f.args[2] !== f.file) return `alloy runs ${f.args.slice(1, 3).join(' ') || 'nothing'}, not run ${f.file}`
-  const flags = ALONE_FLAGS.filter(a => !f.args.includes(a))
-  if (flags.length) return `alloy was started without ${flags.join(', ')}: ${f.args.slice(1).join(' ')}`
+  if (!f.runsAlloy) return `the one program is ${f.programs[0].program}, not ${f.alloy}`
+  if (!begins(f.command, `${f.alloy} run ${f.file}`)) return `alloy's command is ${f.command || 'nothing'}, not ${f.alloy} run ${f.file}`
+  const flags = ALONE_FLAGS.filter(a => !hasArg(f.command, a))
+  if (flags.length) return `alloy was started without ${flags.join(', ')}: ${f.command}`
   if (JSON.stringify(f.conf) !== JSON.stringify([ALONE_FILE])) return `the rendered folder holds ${f.conf.join(', ') || 'nothing'}, not ${ALONE_FILE} alone`
   const stores = f.entries.filter(e => STORE_FOLDERS.includes(e))
   if (stores.length) return `the data folder holds ${stores.join(', ')} with the stores off`
@@ -1915,8 +1891,9 @@ export function aloneRunWrong(f) {
   if (vars.length) return `alloy's environment names a store: ${vars.join(', ')}`
   const machine = f.machine ? 'on' : 'off'
   if (f.env.SKYGGN_GRAFANA_MACHINE !== machine) return `alloy's environment says SKYGGN_GRAFANA_MACHINE=${f.env.SKYGGN_GRAFANA_MACHINE ?? '(none)'}, not ${machine}, with machine ${f.machine ? '' : 'not '}shared`
+  if (!f.doorTaken) return `free() calls the door's port ${f.door} free while alloy listens on it, so the store ports it calls free prove nothing`
   if (f.busy.length) return `a store's port listens with the stores off: ${f.busy.join(', ')}`
-  if (!f.sockets.count) return "alloy's sockets could not be read"
+  if (f.sockets.why) return `alloy's sockets could not be read: ${f.sockets.why}`
   if (f.sockets.wrong.length) return `alloy holds a socket that is not on loopback: ${f.sockets.wrong.join(', ')}`
   const open = f.profiles.map(p => pageOpen(p, f.none)).filter(Boolean)
   if (open.length) return `alloy serves a profile: ${open.join('; ')}`
@@ -1927,6 +1904,20 @@ export function aloneRunWrong(f) {
   if (!f.queue || f.queue !== f.toQueue) return `alloy alone queues in ${f.queue || 'no folder'}, not ${f.toQueue}, the queue --to has for this address, user and list`
   if (!f.queueHere) return `the queue ${f.queue} is not on disk`
   return ''
+}
+
+// What 'alone stops' says, { status, why }: judged only once the scan of 'alone runs' found Alloy's pid
+// (`seen`), since a scan that sees nothing would find nothing left after the stop too; then stop ended 0
+// saying it stopped alloy, the scan after it read and found no program (`left`, programsIn's), and none
+// of `ports` is still listening (`open`). `took` is the stop's ms.
+export function aloneStopsJudged({ seen, stop, left, open, took, ports }) {
+  if (!seen) return { status: 'not judged', why: "the scan in alone runs did not find alloy's pid, so one that finds nothing after stop would prove nothing" }
+  if (stop.code !== 0) return { status: 'failed', why: `stop failed: ${stop.last}` }
+  if (!/^stopped alloy$/m.test(stop.out)) return { status: 'failed', why: `stop did not say it stopped alloy: ${stop.out.trim().split('\n').join(' / ')}` }
+  if (left.why) return { status: 'failed', why: `the processes could not be read: ${left.why}` }
+  if (left.found.length) return { status: 'failed', why: `still running after stop: ${left.found.map(p => `${p.program} (pid ${p.pid})`).join(', ')}` }
+  if (open.length) return { status: 'failed', why: `still listening after stop: ${open.join(', ')}` }
+  return { status: 'passed', why: `stop stopped alloy in ${(took / 1000).toFixed(1)} s: no program of the cache runs from the run's folder, and the door's ports and Alloy's own (${ports.join(', ')}) are free` }
 }
 
 // The places that hold any of `texts`, by name (`places`: { name: text }).

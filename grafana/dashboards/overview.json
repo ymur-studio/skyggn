@@ -3210,7 +3210,7 @@
         "spec": {
           "id": 19,
           "title": "Memory",
-          "description": "The machine's own figures every 30 s, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Off with start --machine off. Needs: machine.",
+          "description": "The machine's own figures, of the machine picked (at All, each label its own lines): memory used (as free says), available, swap used. Natively on a Mac, available is free plus inactive; swap with Alloy. Off with start --machine off. Needs: machine.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3230,7 +3230,7 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))) or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
+                        "expr": "(sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))) or (sum by (instance) (last_over_time(node_memory_MemTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))) or (sum by (instance) (last_over_time(system_memory_limit_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(system_memory_usage_bytes{instance=~\"$machine\", job=\"machine\", state=~\"free|inactive\"}[1m]))) or (sum by (instance) (last_over_time(node_memory_total_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_free_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_inactive_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
                         "instant": false,
                         "legendFormat": "used {{instance}}",
                         "range": true
@@ -3254,7 +3254,7 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))",
+                        "expr": "sum by (instance) (last_over_time(system_linux_memory_available_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) or sum by (instance) (last_over_time(node_memory_MemAvailable_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) or sum by (instance) (last_over_time(system_memory_usage_bytes{instance=~\"$machine\", job=\"machine\", state=~\"free|inactive\"}[1m])) or (sum by (instance) (last_over_time(node_memory_free_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) + sum by (instance) (last_over_time(node_memory_inactive_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
                         "instant": false,
                         "legendFormat": "available {{instance}}",
                         "range": true
@@ -3278,7 +3278,7 @@
                         "name": "${metrics}"
                       },
                       "spec": {
-                        "expr": "sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~\"$machine\", job=\"machine\", state=\"used\"}[1m])) or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~\"$machine\", job=\"machine\"}[1m])))",
+                        "expr": "sum by (instance) (last_over_time(system_paging_usage_bytes{instance=~\"$machine\", job=\"machine\", state=\"used\"}[1m])) or (sum by (instance) (last_over_time(node_memory_SwapTotal_bytes{instance=~\"$machine\", job=\"machine\"}[1m])) - sum by (instance) (last_over_time(node_memory_SwapFree_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))) or sum by (instance) (last_over_time(node_memory_swap_used_bytes{instance=~\"$machine\", job=\"machine\"}[1m]))",
                         "instant": false,
                         "legendFormat": "swap used {{instance}}",
                         "range": true

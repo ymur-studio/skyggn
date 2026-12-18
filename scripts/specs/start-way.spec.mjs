@@ -13,9 +13,14 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { ALLOY, DATA_MARK, DOWNLOAD, VERSIONS, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
+import { alloyOf, DATA_MARK, SYSTEMS, intelNeeds, downloadOf, mb, runsNatively, versionsOf, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
 import { CLI, callerEnv, cleanEnv, cli, endAll, fakeCache, freeOffset, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
-import { COMPOSE, cliAsync, startCase } from './grafana-fakes.mjs'
+import { COMPOSE, asMac, cliAsync, exeOf, pidOf, running, startCase } from './grafana-fakes.mjs'
+
+// this machine's builds and downloads, as SYSTEMS has them
+const ALLOY = alloyOf()
+const VERSIONS = versionsOf()
+const DOWNLOAD = downloadOf()
 
 // The command never reads this machine's Claude Code managed settings: a path no file can be at (under
 // a file), which every command run with the caller's environment inherits.
@@ -25,28 +30,59 @@ const lines = text => text.trim().split('\n')
 const savedOf = env => (existsSync(env.SKYGGN_GRAFANA_CONFIG) ? JSON.parse(readFileSync(env.SKYGGN_GRAFANA_CONFIG, 'utf8')) : {})
 
 // A scratch folder with a docker of the given kind, a cache of serving programs, free ports and a
-// settings file; `arm64` runs the command as if on another machine, where the native stack cannot:
-// Linux arm64, outside WSL (`wsl` runs it as in WSL); `ubuntu` as on Linux x86_64 outside WSL;
-// `cache: false` leaves the cache empty, so a native start would begin with its download.
-async function wayCase(docker, { arm64 = false, wsl = false, ubuntu = false, cache = true } = {}) {
+// settings file; `arch` runs the command as if on Linux of that arch, outside WSL (`wsl` runs it as in
+// WSL), with that system's builds in the cache: NOWHERE where the native stack cannot run, arm64 where
+// it runs with other builds than x86_64's; `ubuntu` as on this machine's Linux outside WSL;
+// `cache: false` leaves the cache empty, so a native start would begin with its download. `mac`: as on a
+// Mac with Apple silicon (asMac, its cache of the Mac's programs), or `'intel'` as on an Intel Mac, where
+// sysctl says `translated` ('1' for an Intel Node on Apple silicon, else '0'). On a Mac with Apple
+// silicon, `intel` runs a command from an Intel Node there instead (`translated` as above), beside what
+// the arm64 one (`run`) started.
+async function wayCase(docker, { arch, wsl = false, ubuntu = false, cache = true, mac, translated = '0' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'skyggn-start-way-spec-'))
   const env = cleanEnv(dir, { SKYGGN_GRAFANA_OFFSET: await freeOffset() })
   const stub = stubDocker(dir, docker, env.PATH)
-  if (cache) fakeCache(dir)
+  if (mac === true) {
+    const m = asMac(dir)
+    Object.assign(env, { SKYGGN_GRAFANA_CACHE: m.cache, NODE_OPTIONS: m.NODE_OPTIONS })
+  } else if (cache) fakeCache(dir, { system: arch && `linux-${arch}` })
   const served = servedStack(dir)
-  const arch = join(dir, 'arm64.mjs')
-  writeFileSync(arch, `import os from 'node:os'
+  const as = join(dir, 'arch.mjs')
+  writeFileSync(as, `import os from 'node:os'
+import cp from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
-${arm64 ? "Object.defineProperty(process, 'arch', { value: 'arm64' })" : ''}
+${arch ? `Object.defineProperty(process, 'arch', { value: '${arch}' })` : ''}
+${mac === 'intel' ? `Object.defineProperty(process, 'platform', { value: 'darwin' })
+Object.defineProperty(process, 'arch', { value: 'x64' })
+const real = cp.spawnSync
+cp.spawnSync = (file, ...rest) => (file === '/usr/sbin/sysctl' ? { pid: 1, status: 0, signal: null, stdout: ${JSON.stringify(`${translated}
+`)}, stderr: '', output: [] } : real(file, ...rest))` : ''}
 os.release = () => ${JSON.stringify(wsl ? '5.15.0-made-up-microsoft-standard-WSL2' : '6.8.0-made-up-generic')}
 syncBuiltinESMExports()
 `)
-  const node = arm64 || ubuntu ? ['--import', pathToFileURL(arch).href] : []
+  const node = arch || ubuntu || mac === 'intel' ? ['--import', pathToFileURL(as).href] : []
   const settings = join(dir, 's.json')
+  const x64 = join(dir, 'x64.mjs')
+  // sysctl as the command asks it (spawnSync) and as doctor does (spawn)
+  writeFileSync(x64, `import cp from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+Object.defineProperty(process, 'arch', { value: 'x64' })
+const real = cp.spawnSync
+cp.spawnSync = (file, ...rest) => (file === '/usr/sbin/sysctl' ? { pid: 1, status: 0, signal: null, stdout: ${JSON.stringify(`${translated}
+`)}, stderr: '', output: [] } : real(file, ...rest))
+const spawn = cp.spawn
+cp.spawn = (file, args, opts) => (file === '/usr/sbin/sysctl'
+  ? spawn(process.execPath, ['-e', 'process.stdout.write(process.argv[1])', ${JSON.stringify(`${translated}
+`)}], { ...opts, env: { PATH: process.env.PATH } })
+  : spawn(file, args, opts))
+syncBuiltinESMExports()
+`)
+  const intelEnv = { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(x64).href}`.trim() }
   return {
     dir, env, docker: stub, settings,
     start: (...flags) => served.run(['start', '--yes', ...flags, '--settings', settings], env, node),
     run: args => served.run(args, env, node),
+    intel: args => served.run(args, intelEnv, node),
     remember: saved => writeFileSync(env.SKYGGN_GRAFANA_CONFIG, JSON.stringify(saved)),
     done: () => {
       stub.stop()
@@ -56,6 +92,12 @@ syncBuiltinESMExports()
   }
 }
 const upUnderDocker = log => /\bup -d\b/.test(log)
+// A Linux arch with no entry in SYSTEMS: where the native stack cannot run.
+const NOWHERE = 'riscv64'
+test('the systems these cases fake: arm64 runs the native stack, NOWHERE does not', () => {
+  assert.equal(runsNatively({ platform: 'linux', arch: 'arm64' }), true)
+  assert.equal(runsNatively({ platform: 'linux', arch: NOWHERE }), false)
+})
 
 // --- the way, judged: one row per input ---
 
@@ -105,7 +147,7 @@ const WAYS = [
   ['none remembered, no docker command, no native stack', { nativeHere: false, verdict: ABSENT }, { way: 'docker', by: 'no docker', stop: 'none' }],
   ['a fresh machine, or a store\'s data without the mark, Docker answering', { nativeHere: true, verdict: OK }, { way: 'docker', by: 'docker answers' }],
   // where the native stack cannot run, no Docker stops start on its own kind, naming what gets Docker answering
-  ['no native stack here, Docker not answering (macOS, or Linux on arm64)', { nativeHere: false, verdict: DOWN }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  ['no native stack here, Docker not answering (macOS, or Linux of another arch)', { nativeHere: false, verdict: DOWN }, { way: 'docker', by: 'no docker', stop: 'none' }],
   ['no native stack here, Docker refusing this shell', { nativeHere: false, verdict: REFUSED }, { way: 'docker', by: 'no docker', stop: 'none' }],
 ]
 test('the way start takes: a flag, a native stack partly up, the way remembered, where the data is, a docker command that does not answer stopping it, then Docker when it answers', () => {
@@ -190,7 +232,7 @@ test('nothing remembered, no native data, and a docker command that does not ans
   const cases = [
     ...TRACES.map(([what, make]) => ['nodaemon', {}, what, make]),
     ['refuse', {}, ...TRACES[0]], ['nocompose', {}, ...TRACES[5]],
-    // on Linux x86_64 outside WSL, the fix is Docker's own service
+    // on Linux outside WSL, the fix is Docker's own service
     ['nodaemon', { ubuntu: true }, ...TRACES[3]],
   ]
   for (const [mode, system, what, make] of cases) {
@@ -456,7 +498,7 @@ test('with nothing remembered, start runs Docker when it answers and the native 
 })
 
 test('native remembered where the native stack cannot run: the rule with nothing remembered', { timeout: 60_000 }, async () => {
-  const c = await wayCase('ok', { arm64: true })
+  const c = await wayCase('ok', { arch: NOWHERE })
   try {
     c.remember({ way: 'native' })
     const r = await c.start()
@@ -466,12 +508,35 @@ test('native remembered where the native stack cannot run: the rule with nothing
   } finally {
     c.done()
   }
-  const d = await wayCase('absent', { arm64: true })
+  const d = await wayCase('absent', { arch: NOWHERE })
   try {
     d.remember({ way: 'native' })
     const r = await d.start()
     assert.equal(r.code, 1)
-    assert.equal(r.err.trim(), 'no Docker here, and the native stack runs on linux x86_64 only: install Docker, then run this again')
+    assert.equal(r.err.trim(), 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker, then run this again')
+  } finally {
+    d.done()
+  }
+})
+
+test('on Linux arm64 the native stack runs from its own builds; with Docker answering and nothing saved, start still takes Docker', { timeout: 90_000 }, async () => {
+  const arm = SYSTEMS['linux-arm64']
+  const c = await wayCase('absent', { arch: 'arm64' })
+  try {
+    const r = await c.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.equal(savedOf(c.env).way, 'native')
+    // each service runs arm64's program from the cache, never x86_64's
+    for (const v of arm.programs) assert.ok(exeOf(pidOf(c.env.SKYGGN_GRAFANA_DATA, v.service)).endsWith(`/${v.id}/${v.bin}`), v.service)
+  } finally {
+    c.done()
+  }
+  const d = await wayCase('ok', { arch: 'arm64' })
+  try {
+    const r = await d.start()
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+    assert.equal(savedOf(d.env).way, 'docker')
   } finally {
     d.done()
   }
@@ -479,13 +544,13 @@ test('native remembered where the native stack cannot run: the rule with nothing
 
 test('where no stack can run, start\'s fix follows what Docker said and the system: install, start its service, or Docker Desktop on Windows\' Linux side', { timeout: 60_000 }, async () => {
   for (const [docker, wsl, fix] of [
-    ['nodaemon', false, 'Docker\'s daemon does not answer, and the native stack runs on linux x86_64 only: start Docker (its service), then run this again'],
-    ['nocompose', false, 'no docker compose here, and the native stack runs on linux x86_64 only: install Docker\'s compose plugin, then run this again'],
-    ['refuse', false, 'Docker refuses this shell, and the native stack runs on linux x86_64 only: log in again after joining the docker group, then run this again'],
-    ['absent', true, 'no Docker here, and the native stack runs on linux x86_64 only: install Docker Desktop, then run this again'],
-    ['nodaemon', true, 'Docker\'s daemon does not answer, and the native stack runs on linux x86_64 only: start Docker Desktop, then run this again'],
+    ['nodaemon', false, 'Docker\'s daemon does not answer, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: start Docker (its service), then run this again'],
+    ['nocompose', false, 'no docker compose here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker\'s compose plugin, then run this again'],
+    ['refuse', false, 'Docker refuses this shell, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: log in again after joining the docker group, then run this again'],
+    ['absent', true, 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker Desktop, then run this again'],
+    ['nodaemon', true, 'Docker\'s daemon does not answer, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: start Docker Desktop, then run this again'],
   ]) {
-    const c = await wayCase(docker, { arm64: true, wsl })
+    const c = await wayCase(docker, { arch: NOWHERE, wsl })
     try {
       const r = await c.start()
       assert.equal(r.code, 1, `${docker} ${wsl}: ${r.out}`)
@@ -542,6 +607,11 @@ test('up remembers native; a start beside a stack this command did not start rem
 test('what a first start downloads comes from the pinned builds, and start --docker names the images\' size, Alloy\'s added where Alloy is the collector', { timeout: 60_000 }, async () => {
   assert.equal(DOWNLOAD.native, VERSIONS.reduce((n, v) => n + v.size, 0))
   assert.equal(DOWNLOAD.alloy, ALLOY.size)
+  // each system's own figures, as a person there reads them; none where the native stack does not run
+  for (const system of Object.keys(SYSTEMS)) assert.deepEqual([downloadOf(system).native, downloadOf(system).alloy], [versionsOf(system).reduce((n, v) => n + v.size, 0), alloyOf(system).size])
+  assert.deepEqual([mb(downloadOf('linux-x64').native), mb(downloadOf('linux-x64').alloy)], [768, 181])
+  assert.deepEqual([mb(downloadOf('linux-arm64').native), mb(downloadOf('linux-arm64').alloy)], [704, 163])
+  assert.deepEqual([downloadOf('linux-riscv64').native, downloadOf('linux-riscv64').alloy], [undefined, undefined])
   // the images' figure start says, by its key words: the plain collector's images, then with Alloy's
   for (const [flags, size] of [[['--docker'], DOWNLOAD.images], [['--docker', '--alloy'], DOWNLOAD.images + DOWNLOAD.alloyImage]]) {
     const c = await wayCase('ok')
@@ -660,23 +730,371 @@ test('--docker stops in one line when Docker cannot work here; --native starts n
   }
 })
 
-test('off linux x86_64, --native says the native stack cannot run, and with no Docker so does start', async () => {
+test('where the native stack has no build, --native says it cannot run, and with no Docker so does start', async () => {
   const c = await startCase('absent')
   try {
-    const arm = join(c.dir, 'arm.mjs')
-    // Linux arm64, outside WSL
-    writeFileSync(arm, "import os from 'node:os'\nimport { syncBuiltinESMExports } from 'node:module'\nObject.defineProperty(process, 'arch', { value: 'arm64' })\nos.release = () => '6.8.0-made-up-generic'\nsyncBuiltinESMExports()\n")
+    const arm = join(c.dir, 'arch.mjs')
+    // Linux of an arch with no entry in SYSTEMS, outside WSL
+    writeFileSync(arm, `import os from 'node:os'\nimport { syncBuiltinESMExports } from 'node:module'\nObject.defineProperty(process, 'arch', { value: '${NOWHERE}' })\nos.release = () => '6.8.0-made-up-generic'\nsyncBuiltinESMExports()\n`)
     const env = callerEnv({ ...c.env })
     delete env.WSL_DISTRO_NAME
     const run = args => spawnSync(process.execPath, ['--import', pathToFileURL(arm).href, CLI, ...args], { encoding: 'utf8', env })
     const n = run(['start', '--native', '--settings', c.file])
     assert.equal(n.status, 1)
-    assert.equal(n.stderr.trim(), 'the native stack runs on linux x86_64 only: leave out --native to use Docker')
+    assert.equal(n.stderr.trim(), 'the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: leave out --native to use Docker')
     const a = run(['start', '--settings', c.file])
     assert.equal(a.status, 1)
-    assert.equal(a.stderr.trim(), 'no Docker here, and the native stack runs on linux x86_64 only: install Docker, then run this again')
+    assert.equal(a.stderr.trim(), 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker, then run this again')
     assert.ok(!existsSync(join(c.dir, 'data')) && !existsSync(c.file))
   } finally {
     c.done()
+  }
+})
+
+// --- a Mac with Apple silicon, and an Intel Mac ---
+
+// The way on a Mac where the native stack runs, with no way remembered: the native stack unless Docker
+// answers and holds this command's volumes; a docker command that does not answer gives it by `docker
+// down`, which start does not remember. A flag, a stack partly up and a way remembered come first, as
+// on Linux. An Intel Mac (no native stack there) keeps Linux's rule, as WAYS has it.
+const MAC_WAYS = [
+  ['new: Docker answers, no volumes, no native data', { nativeHere: true, volumes: false, verdict: OK }, { way: 'native', by: 'default' }],
+  ['no docker command', { nativeHere: true, verdict: ABSENT }, { way: 'native', by: 'default' }],
+  ['no docker command, native data', { nativeHere: true, nativeData: true, verdict: ABSENT }, { way: 'native', by: 'default' }],
+  ['Docker answers with this command\'s volumes', { nativeHere: true, volumes: true, verdict: OK }, { way: 'docker', by: 'data' }],
+  ['Docker answers, native data alone', { nativeHere: true, nativeData: true, volumes: false, verdict: OK }, { way: 'native', by: 'data' }],
+  ['Docker answers, native data and volumes', { nativeHere: true, nativeData: true, volumes: true, verdict: OK }, { way: null, by: 'data', stop: 'both' }],
+  ...[DOWN, REFUSED, NOCOMPOSE, STOPPED].map(v => [`a docker command that does not answer (${v.kind ?? 'down'})`, { nativeHere: true, verdict: v }, { way: 'native', by: 'docker down' }]),
+  ['a docker command that does not answer, native data', { nativeHere: true, nativeData: true, verdict: DOWN }, { way: 'native', by: 'docker down' }],
+  ['docker remembered, Docker answering', { saved: 'docker', nativeHere: true, nativeData: true, verdict: OK }, { way: 'docker', by: 'saved' }],
+  ['docker remembered, Docker not answering', { saved: 'docker', nativeHere: true, verdict: DOWN }, { way: 'docker', by: 'saved', stop: 'docker' }],
+  ['native remembered', { saved: 'native', nativeHere: true, verdict: UNASKED }, { way: 'native', by: 'saved' }],
+  ['--native', { native: true, nativeHere: true, verdict: UNASKED }, { way: 'native', by: 'flag' }],
+  ['--docker, Docker not answering', { docker: true, nativeHere: true, verdict: DOWN }, { way: 'docker', by: 'flag', stop: 'docker' }],
+  ['a native stack partly up', { ours: 2, nativeHere: true, verdict: UNASKED }, { way: 'native', by: 'partly up' }],
+  // an Intel Mac: Linux's rule where the native stack cannot run
+  ['an Intel Mac, Docker answering', { nativeHere: false, verdict: OK }, { way: 'docker', by: 'docker answers' }],
+  ['an Intel Mac, no Docker', { nativeHere: false, verdict: ABSENT }, { way: 'docker', by: 'no docker', stop: 'none' }],
+  ['an Intel Mac, Docker not answering', { nativeHere: false, verdict: DOWN }, { way: 'docker', by: 'no docker', stop: 'none' }],
+]
+test('on a Mac with Apple silicon the native stack is the default, Docker\'s volumes alone take start there, and a docker command that does not answer gives the native stack unremembered; Linux\'s table is WAYS, unchanged', () => {
+  for (const [what, f, want] of MAC_WAYS) assert.deepEqual(startWay({ ours: 0, platform: 'darwin', ...f }), want, what)
+  // the same facts on Linux are WAYS' rule: the platform alone moves them
+  for (const [what, f, want] of WAYS) assert.deepEqual(startWay({ ours: 0, platform: 'linux', ...f }), want, what)
+  // the volumes are asked for whenever Docker answers and nothing before decides, native data or none
+  const base = { nativeHere: true, nativeData: false, verdict: OK, ours: 0, platform: 'darwin' }
+  assert.equal(wayNeedsVolumes(base), true)
+  assert.equal(wayNeedsVolumes({ ...base, platform: 'linux' }), false)
+  for (const [what, f] of [['Docker not answering', { verdict: DOWN }], ['a way remembered', { saved: 'docker' }], ['a flag', { native: true }], ['a stack partly up', { ours: 1 }], ['an Intel Mac', { nativeHere: false }]]) {
+    assert.equal(wayNeedsVolumes({ ...base, ...f }), false, what)
+  }
+})
+
+// Native data as a native stack leaves it: the mark, and a store that holds something.
+const nativeDataPut = env => {
+  mkdirSync(join(env.SKYGGN_GRAFANA_DATA, 'loki'), { recursive: true })
+  writeFileSync(join(env.SKYGGN_GRAFANA_DATA, 'loki', 'made-up-chunk'), 'x')
+  writeFileSync(join(env.SKYGGN_GRAFANA_DATA, DATA_MARK), 'skyggn grafana stack data\n')
+}
+const volumesPut = c => writeFileSync(join(c.dir, 'docker.pids.volumes'), 'skyggn-grafana_loki\n')
+// start's lines but its last ones (the export keys and where Grafana is), the time a start took made N
+const firstLines = (out, n = 2) => lines(out).slice(0, n).map(l => l.replace(/ in \d+ s$/, ' in N s'))
+
+test('on a Mac with Apple silicon, a person new to skyggn: with no docker command or Docker answering, start runs the native stack and remembers it; with Docker closed it runs it, says where a stack kept in Docker is, and remembers nothing', { timeout: 180_000 }, async t => {
+  for (const docker of ['absent', 'ok']) {
+    const c = await wayCase(docker, { mac: true })
+    try {
+      const r = await c.start()
+      t.diagnostic(`new, docker ${docker}: ${r.out}${r.err}`)
+      assert.equal(r.code, 0, r.err + r.out)
+      assert.deepEqual(firstLines(r.out), ['starting the stack natively', 'stack ready in N s'], docker)
+      assert.equal(savedOf(c.env).way, 'native', docker)
+      // Docker answering is asked for its volumes; no docker command is asked nothing more
+      assert.equal(/volume ls/.test(c.docker.log()), docker === 'ok', c.docker.log())
+      assert.equal(upUnderDocker(c.docker.log()), false)
+    } finally {
+      c.done()
+    }
+  }
+  const c = await wayCase('nodaemon', { mac: true })
+  try {
+    const r = await c.start()
+    t.diagnostic(`new, Docker closed: ${r.out}${r.err}`)
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.deepEqual(firstLines(r.out, 3), ['Docker\'s daemon does not answer, so Docker\'s volumes were not looked at: start --docker runs a stack kept there, once Docker answers', 'starting the stack natively', 'stack ready in N s'])
+    assert.equal(savedOf(c.env).way, undefined)
+    assert.equal((await c.run(['down'])).code, 0)
+    // with native data by now, Docker still closed: natively again, by its data, still unremembered
+    nativeDataPut(c.env)
+    const again = await c.start()
+    t.diagnostic(`native data, Docker closed: ${again.out}${again.err}`)
+    assert.deepEqual(firstLines(again.out), [`starting the stack natively (its data is in ${c.env.SKYGGN_GRAFANA_DATA})`, 'stack ready in N s'])
+    assert.equal(savedOf(c.env).way, undefined)
+    assert.equal((await c.run(['down'])).code, 0)
+    // Docker open now, with a stack kept in its volumes: start finds both and stops
+    c.docker.stop()
+    c.docker = stubDocker(c.dir, 'ok', c.env.PATH)
+    volumesPut(c)
+    const both = await c.start()
+    t.diagnostic(`native data and volumes, Docker open: ${both.out}${both.err}`)
+    assert.equal(both.code, 1, both.out)
+    assert.equal(both.err.trim(), `the stack's data is both in ${c.env.SKYGGN_GRAFANA_DATA} (natively) and in Docker's volumes (compose project skyggn-grafana): start --native or start --docker says which to start`)
+  } finally {
+    c.done()
+  }
+})
+
+// Docker as another kind from here on, in the same folder
+const dockerNow = (c, mode) => { c.docker.stop(); c.docker = stubDocker(c.dir, mode, c.env.PATH) }
+
+test('on a Mac with Apple silicon, a native stack a start finds up with no way remembered is remembered only where a start from nothing would remember it: not with Docker closed or holding its volumes, whether up, partly up, or up with the export off as setup\'s step 2 runs start; with Docker open and no volumes it is', { timeout: 300_000 }, async t => {
+  const gone = async pid => { for (let i = 0; i < 50 && running(pid); i++) await new Promise(r => setTimeout(r, 100)) }
+  // [what, Docker at the second start, its volumes there, what comes between the starts, the way remembered after]
+  for (const [what, docker, volumes, between, want] of [
+    ['up, Docker closed', 'nodaemon', false, async () => {}, undefined],
+    // a real partly up: tempo's whole group gone, so its port is closed
+    ['partly up, Docker closed', 'nodaemon', false, async c => {
+      const pid = pidOf(c.env.SKYGGN_GRAFANA_DATA, 'tempo')
+      process.kill(-pid, 'SIGKILL')
+      await gone(pid)
+    }, undefined],
+    ['up with the export off, as setup\'s step 2 runs start, Docker closed', 'nodaemon', false, async c => assert.equal((await c.run(['off', '--settings', c.settings])).code, 0), undefined],
+    ['up, Docker open holding its volumes', 'ok', true, async () => {}, undefined],
+    ['up, Docker open with no volumes', 'ok', false, async () => {}, 'native'],
+  ]) {
+    const c = await wayCase('nodaemon', { mac: true })
+    try {
+      const first = await c.start()
+      assert.equal(first.code, 0, first.err + first.out)
+      assert.equal(savedOf(c.env).way, undefined, what)
+      await between(c)
+      dockerNow(c, docker)
+      if (volumes) volumesPut(c)
+      const again = await c.start()
+      t.diagnostic(`${what}: ${again.out}${again.err}saved ${JSON.stringify(savedOf(c.env))}`)
+      assert.equal(again.code, 0, again.err + again.out)
+      assert.equal(savedOf(c.env).way, want, what)
+      if (what !== 'up, Docker closed') continue
+      // the stack kept in Docker is still found: down, native data by now, Docker open with its volumes
+      assert.equal((await c.run(['down'])).code, 0)
+      nativeDataPut(c.env)
+      dockerNow(c, 'ok')
+      volumesPut(c)
+      const both = await c.start()
+      assert.deepEqual([both.code, both.err.trim()], [1, `the stack's data is both in ${c.env.SKYGGN_GRAFANA_DATA} (natively) and in Docker's volumes (compose project skyggn-grafana): start --native or start --docker says which to start`], both.out)
+      assert.equal(upUnderDocker(c.docker.log()), false)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('on a Mac with Apple silicon and a docker command with no compose plugin, start says that the plugin is what Docker\'s volumes wait for', { timeout: 60_000 }, async t => {
+  const c = await wayCase('nocompose', { mac: true })
+  try {
+    const r = await c.start()
+    t.diagnostic(`no compose: ${r.out}${r.err}`)
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.deepEqual(firstLines(r.out, 2), ['no docker compose here, so Docker\'s volumes were not looked at: start --docker runs a stack kept there, once Docker\'s compose plugin is installed', 'starting the stack natively'])
+  } finally {
+    c.done()
+  }
+})
+
+test('on a Mac with Apple silicon, a stack kept in Docker: one started by compose by hand runs under Docker while it answers; one remembered since an earlier version stays under Docker, and with Docker closed start names the native stack beside it', { timeout: 180_000 }, async t => {
+  const hand = await wayCase('ok', { mac: true })
+  try {
+    volumesPut(hand)
+    const r = await hand.start()
+    t.diagnostic(`compose by hand, Docker open: ${r.out}${r.err}`)
+    assert.equal(r.code, 0, r.err + r.out)
+    assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+    assert.equal(upUnderDocker(hand.docker.log()), true)
+    assert.equal(savedOf(hand.env).way, 'docker')
+  } finally {
+    hand.done()
+  }
+  for (const docker of ['ok', 'nodaemon']) {
+    const c = await wayCase(docker, { mac: true })
+    try {
+      c.remember({ way: 'docker' })
+      const r = await c.start()
+      t.diagnostic(`docker remembered, docker ${docker}: ${r.out}${r.err}`)
+      if (docker === 'ok') {
+        assert.equal(r.code, 0, r.err + r.out)
+        assert.match(lines(r.out)[0], /^starting the stack with Docker/)
+        assert.equal(savedOf(c.env).way, 'docker')
+      } else {
+        assert.equal(r.code, 1, r.out)
+        assert.equal(r.err.trim(), 'Docker\'s daemon does not answer, and the stack last ran under Docker: once Docker answers, run this again; start --native runs the native stack, with its own data')
+        assert.doesNotMatch(r.out, /starting/)
+      }
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('on a Mac with no docker command, the lines for programs already on the stack\'s ports name no compose: start, up and down; start offers to stop them or move the ports they take', { timeout: 120_000 }, async t => {
+  const c = await wayCase('absent', { mac: true })
+  const close = await strangerStack(c.env.SKYGGN_GRAFANA_OFFSET, { skip: ['grafana'] })
+  try {
+    const s = await c.start()
+    const u = await c.run(['up'])
+    const d = await c.run(['down'])
+    t.diagnostic(`start: ${s.err}up: ${u.err}down: ${d.out}`)
+    assert.equal(s.err.trim(), 'prometheus, loki, tempo and otelcol already answer, not started by this command, and grafana does not: stop them first, or move the stack\'s ports (SKYGGN_GRAFANA_OTLP_HTTP_PORT, SKYGGN_GRAFANA_PROMETHEUS_PORT, SKYGGN_GRAFANA_LOKI_PORT and SKYGGN_GRAFANA_TEMPO_PORT move them, SKYGGN_GRAFANA_OFFSET moves all)')
+    assert.match(u.err.trim(), /^prometheus, loki, tempo and otelcol already answer on their ports, not started by this command: use them as they are \(status, sample, on and off work beside them\), or stop them first(;|$)/)
+    assert.equal(d.out.trim(), 'nothing of this command\'s was running; prometheus, loki, tempo and otelcol answer on their ports, not started by it')
+    for (const r of [s, u, d]) assert.doesNotMatch(r.out + r.err, /compose|Docker/)
+  } finally {
+    await close()
+    c.done()
+  }
+  // one program of another's, as a Prometheus a person runs on its port
+  const one = await wayCase('absent', { mac: true })
+  const closeOne = await strangerStack(one.env.SKYGGN_GRAFANA_OFFSET, { skip: ['loki', 'tempo', 'otelcol', 'grafana'] })
+  try {
+    const s = await one.start()
+    assert.equal(s.err.trim(), 'prometheus already answers, not started by this command, and loki, tempo, otelcol and grafana do not: stop it first, or move the stack\'s ports (SKYGGN_GRAFANA_PROMETHEUS_PORT moves it, SKYGGN_GRAFANA_OFFSET moves all)')
+  } finally {
+    await closeOne()
+    one.done()
+  }
+  // with a docker command there, the compose part is said, as on Linux
+  const o = await wayCase('ok', { mac: true })
+  const closeO = await strangerStack(o.env.SKYGGN_GRAFANA_OFFSET, { skip: ['grafana'] })
+  try {
+    const d = await o.run(['down'])
+    assert.match(d.out.trim(), /not started by it: if Docker runs them, docker compose -f .* down stops them$/)
+  } finally {
+    await closeO()
+    o.done()
+  }
+})
+
+test('an Intel Mac runs the stack under Docker as before; an Intel Node on Apple silicon says first that the arm64 one runs it natively, then goes on as there', { timeout: 120_000 }, async t => {
+  const INTEL = 'this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)'
+  const NONE = 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker Desktop, then run this again'
+  const INTEL_NONE = 'this Node is built for Intel, and no Docker here: run this with the arm64 Node (nodejs.org), which runs the stack natively, or install Docker Desktop, then run this again'
+  // where the command is not up (a build of the native stack wanted by another), the same line says this
+  assert.equal(intelNeeds('this command'), `${INTEL}: this command needs that one`)
+  for (const translated of ['0', '1']) {
+    const c = await wayCase('absent', { mac: 'intel', translated })
+    try {
+      const r = await c.start()
+      const n = await c.start('--native')
+      const u = await c.run(['up'])
+      t.diagnostic(`intel, translated ${translated}: start: ${r.out}${r.err}--native: ${n.out}${n.err}up: ${u.out}${u.err}`)
+      // on Apple silicon one line, the arm64 Node first and Docker Desktop second; an Intel Mac's lines stay
+      assert.deepEqual([r.code, r.out.trim(), r.err.trim()], [1, '', translated === '1' ? INTEL_NONE : NONE], translated)
+      assert.deepEqual([n.code, n.out.trim(), n.err.trim()], [1, '', translated === '1' ? `${INTEL}: --native needs that one` : 'the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: leave out --native to use Docker'], translated)
+      assert.deepEqual([u.code, u.out.trim(), u.err.trim()], [1, '', translated === '1' ? `${INTEL}: up needs that one` : 'the stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only; grafana/docker-compose.yml is the other way'], translated)
+      assert.equal(existsSync(c.env.SKYGGN_GRAFANA_DATA), false)
+    } finally {
+      c.done()
+    }
+    const d = await wayCase('ok', { mac: 'intel', translated })
+    try {
+      const r = await d.start()
+      t.diagnostic(`intel, translated ${translated}, Docker open: ${r.out}${r.err}`)
+      assert.equal(r.code, 0, r.err + r.out)
+      assert.deepEqual(lines(r.out).slice(0, translated === '1' ? 2 : 1).map(l => l.replace(/ \(the first time.*$/, '')), [...(translated === '1' ? [INTEL] : []), 'starting the stack with Docker'])
+      assert.equal(savedOf(d.env).way, 'docker')
+    } finally {
+      d.done()
+    }
+  }
+})
+
+test('an Intel Node on Apple silicon beside the native stack stops in one line, whatever the flags, and starts and saves nothing; status, down and doctor work from it and name Alloy as Alloy; an Intel Mac stops in a line too, never a TypeError', { timeout: 300_000 }, async t => {
+  const INTEL = 'this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)'
+  const BESIDE = `${INTEL}: the stack here runs natively; run this with the arm64 Node`
+  const ELSE = `${BESIDE}, or start --docker for another stack, under Docker`
+  const show = (what, r) => t.diagnostic(`${what}: ${r.code} ${r.out}${r.err}`)
+  for (const translated of ['1', '0']) {
+    const c = await wayCase('ok', { mac: true, translated })
+    try {
+      // the native stack with Alloy, started by the arm64 Node, with a remote that is sent nothing yet
+      c.remember({ collector: 'alloy', forward: { url: 'https://made-up.example/otlp', user: '135791', tokenFile: join(c.dir, 'remote.token'), share: [] } })
+      const up = await c.run(['up'])
+      assert.equal(up.code, 0, up.err + up.out)
+      const saved = savedOf(c.env)
+      const settings = ['--settings', c.settings]
+      // [args, what it ends with on an Intel Node there]
+      for (const [args, err] of [
+        [['start', '--yes', ...settings], BESIDE],
+        [['start', '--docker', '--yes', ...settings], BESIDE],
+        [['start', '--native', '--yes', ...settings], BESIDE],
+        [['up'], BESIDE],
+        [['share', 'usage,sessions', '--yes'], BESIDE],
+        [['label', 'desk'], BESIDE],
+      ]) {
+        const r = await c.intel(args)
+        show(`translated ${translated}, ${args.slice(0, 2).join(' ')}`, r)
+        assert.doesNotMatch(r.err, /Cannot read|TypeError|undefined/, args.join(' '))
+        if (translated === '1') assert.deepEqual([r.code, r.err.trim()], [1, err], args.join(' '))
+      }
+      // an Intel Mac whose data folder holds a stack it cannot run: the line, never a TypeError
+      if (translated === '0') {
+        const r = await c.intel(['start', '--yes', ...settings])
+        assert.deepEqual([r.code, r.err.trim()], [1, 'the stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only; grafana/docker-compose.yml is the other way'], r.out)
+        continue
+      }
+      assert.deepEqual(savedOf(c.env), saved)
+      assert.equal(upUnderDocker(c.docker.log()), false)
+      const st = await c.intel(['status'])
+      const doc = await c.intel(['doctor'])
+      show('status', st)
+      show('doctor', doc)
+      assert.match(st.out, /^alloy +up {4}/m)
+      assert.doesNotMatch(st.out, /^otelcol/m)
+      assert.match(doc.out, /^system +macOS on Apple silicon \(this Node is the Intel build\)$/m)
+      const down = await c.intel(['down'])
+      show('down', down)
+      assert.equal(down.code, 0, down.err)
+      assert.match(down.out, /^stopped prometheus, loki, tempo, alloy, grafana; data kept in /)
+      // nothing runs now, the native way remembered: a start or up there stops, but with --docker
+      nativeDataPut(c.env)
+      for (const args of [['start', '--yes', ...settings], ['start', '--native', '--yes', ...settings], ['up']]) {
+        const r = await c.intel(args)
+        show(`native remembered, ${args.slice(0, 2).join(' ')}`, r)
+        assert.deepEqual([r.code, r.err.trim()], [1, ELSE], args.join(' '))
+      }
+      assert.deepEqual(savedOf(c.env), saved)
+      assert.equal(upUnderDocker(c.docker.log()), false)
+      // alloy alone, started by the arm64 Node: the same line, though no --stores off is typed here
+      writeFileSync(join(c.dir, 'remote.token'), 'glc_made_up_token_for_spec\n', { mode: 0o600 })
+      c.remember({ ...saved, forward: { ...saved.forward, share: ['usage', 'sessions'] } })
+      const alone = await c.run(['up', '--stores', 'off'])
+      assert.equal(alone.code, 0, alone.err + alone.out)
+      for (const args of [['start', '--yes', ...settings], ['start', '--docker', '--yes', ...settings], ['up']]) {
+        const r = await c.intel(args)
+        show(`alone, ${args.slice(0, 2).join(' ')}`, r)
+        assert.deepEqual([r.code, r.err.trim()], [1, BESIDE], `alone, ${args.join(' ')}`)
+      }
+      assert.equal((await c.run(['down'])).code, 0)
+      c.remember(saved)
+      const docker = await c.intel(['start', '--docker', '--yes', ...settings])
+      show('native remembered, start --docker', docker)
+      assert.equal(docker.code, 0, docker.err + docker.out)
+      assert.match(lines(docker.out)[0], /^starting the stack with Docker/)
+    } finally {
+      c.done()
+    }
+  }
+  // nothing remembered and native data, Docker open or closed: the same, and nothing remembered after
+  for (const docker of ['ok', 'nodaemon']) {
+    const c = await wayCase(docker, { mac: true, translated: '1' })
+    try {
+      nativeDataPut(c.env)
+      const r = await c.intel(['start', '--yes', '--settings', c.settings])
+      show(`native data, Docker ${docker}`, r)
+      assert.deepEqual([r.code, r.out.trim(), r.err.trim()], [1, '', ELSE], docker)
+      assert.deepEqual(savedOf(c.env), {})
+      assert.equal(upUnderDocker(c.docker.log()), false)
+    } finally {
+      c.done()
+    }
   }
 })

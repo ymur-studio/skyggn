@@ -69,11 +69,9 @@ export function reloadSettings(settings) {
   return { ...settings, pluginConfigs: { ...settings.pluginConfigs, skyggn: { ...settings.pluginConfigs.skyggn, options } } }
 }
 
-// The config folder a claude process was started with, from its environment as /proc holds it.
-export function configDirOf(environ) {
-  const line = environ.split('\0').find(v => v.startsWith('CLAUDE_CONFIG_DIR='))
-  return line ? line.slice('CLAUDE_CONFIG_DIR='.length) : ''
-}
+// Whether loopback is the only network there is, by the names of the interfaces: `lo` on Linux, `lo0`
+// on a Mac.
+export const onlyLoopback = (names, platform = process.platform) => names.every(n => n === (platform === 'darwin' ? 'lo0' : 'lo'))
 
 // What a reload after the shell moved must leave: the session's record as it first went, naming
 // the folder the session was opened in, and every record, those sent after the reload among them,
@@ -555,17 +553,45 @@ export function costCounterSeen(count, resets) {
 
 // --- the machine's own figures in the store ---
 
-// The memory figure each collector sends: the plain collector's hostmetrics, or Alloy's unix exporter.
-export const MACHINE_MEMORY = ['system_memory_limit_bytes', 'node_memory_MemTotal_bytes']
+// The system a check runs on, as the contract names it on a figure that one system alone sends.
+export const machineSystem = (platform = process.platform) => (platform === 'darwin' ? 'macos' : 'linux')
+const SYSTEM_WORDS = { linux: 'Linux', macos: 'macOS' }
+
+// The memory figure each collector sends, by system: the plain collector's host_metrics receiver
+// (otelcol), or Alloy's unix exporter (alloy). On a Mac the plain collector has no available figure,
+// only the memory's use by state, and Alloy's names are not Linux's.
+export const MACHINE_MEMORY = {
+  linux: { otelcol: 'system_memory_limit_bytes', alloy: 'node_memory_MemTotal_bytes' },
+  macos: { otelcol: 'system_memory_usage_bytes', alloy: 'node_memory_total_bytes' },
+}
+
+// The machine's figures the contract says one system alone sends (its `system`), by that system, as
+// the contract names them. The checks alone read it: to know what to wait for, and what must not be there.
+export function systemFigures(contract) {
+  const out = {}
+  for (const r of contract?.records ?? []) if (r.system !== undefined) (out[r.system] ??= []).push(r.name)
+  return out
+}
+// Whether Prometheus's name `stored` is the contract's `name`: dots read as underscores, and the unit's
+// suffix after it.
+const storedAs = (name, stored) => { const flat = name.replaceAll('.', '_'); return stored === flat || stored.startsWith(`${flat}_`) }
 
 // What is wrong with the machine's series in Prometheus (`series`, /api/v1/series?match[]={job="machine"}'s
-// data): none at all, no memory figure, or a label that names the host: a host name or id by its key
-// (host_*, net_host_*, server_*, machine_id), or the machine's own name (`hostname`) as any value. ''
-// when all is so.
-export function machineWrong(series, hostname) {
+// data): none at all, no memory figure of this system's collector, a figure the contract says another
+// system alone sends (`marked`, systemFigures's), or a label that names the host: a host name or id by
+// its key (host_*, net_host_*, server_*, machine_id), or the machine's own name (`hostname`) as any
+// value. `here` is { system, collector }: Linux's plain collector unless given. '' when all is so.
+export function machineWrong(series, hostname, { system = 'linux', collector = 'otelcol', marked = {} } = {}) {
   const list = Array.isArray(series) ? series : []
   if (!list.length) return 'Prometheus holds no series with job="machine"'
-  if (!list.some(s => MACHINE_MEMORY.includes(s.__name__))) return `no memory figure among the machine's series (${[...new Set(list.map(s => s.__name__))].sort().join(', ')})`
+  const names = [...new Set(list.map(s => s.__name__))].sort()
+  const memory = MACHINE_MEMORY[system]?.[collector]
+  if (!names.includes(memory)) return `no memory figure among the machine's series: ${memory ?? `no figure known for ${system} and ${collector}`} is not among ${names.join(', ')}`
+  for (const [other, figures] of Object.entries(marked)) {
+    if (other === system) continue
+    const there = names.filter(n => figures.some(f => storedAs(f, n)))
+    if (there.length) return `on ${SYSTEM_WORDS[system] ?? system} the machine's series hold ${there.join(', ')}, which ${SYSTEM_WORDS[other] ?? other} alone sends`
+  }
   const keys = [...new Set(list.flatMap(s => Object.keys(s)))].filter(k => /^(host|net_host|server|machine_id|k8s|container)/i.test(k))
   if (keys.length) return `the machine's series carry ${keys.sort().join(', ')}`
   const name = String(hostname ?? '').trim().toLowerCase()
@@ -579,33 +605,78 @@ export function machineWrong(series, hostname) {
 const GIB = 1073741824
 const MIB = 1048576
 
-// Two made-up machines, each by its label, with the figures it sends: memory and swap in bytes and
-// the load averages as Alloy's unix exporter names them, and one card in nvidia-smi's units (%, MiB,
-// °C, W). No figure of one equals the other's, nor the two added. A label holds no regex sign, so
-// it fills `$machine` as Grafana writes a value picked.
+// Made-up machines, each by its label, with its system, its collector and the figures it sends: memory
+// and swap in bytes, the load averages, and on Linux one card in nvidia-smi's units (%, MiB, °C, W); a
+// Mac sends no card's. Two Linux machines and a Mac send Alloy's names, as a remote is sent them; the
+// other Mac sends the plain collector's, which no remote holds (only Alloy forwards): it tests the
+// queries alone, and sends no swap, as a Mac's plain collector does not. For each figure the overview
+// draws, no machine's equals another's, nor two others' added. A label holds no regex sign, so it fills
+// `$machine` as Grafana writes a value picked.
 export const TWO_MACHINES = {
-  'desk-a': { memTotal: 16 * GIB, memAvailable: 10 * GIB, swapTotal: 2 * GIB, swapFree: 1.5 * GIB, load1: 1.5, load5: 1.25, load15: 0.75, gpu: { utilization: 25, memoryUsed: 2048, memoryTotal: 8192, temperature: 51, power: 70 } },
-  'desk-b': { memTotal: 32 * GIB, memAvailable: 20 * GIB, swapTotal: 4 * GIB, swapFree: 1 * GIB, load1: 3, load5: 2.5, load15: 2, gpu: { utilization: 50, memoryUsed: 6144, memoryTotal: 16384, temperature: 64, power: 150 } },
+  'desk-a': { system: 'linux', collector: 'alloy', memTotal: 16 * GIB, memAvailable: 10 * GIB, swapTotal: 2 * GIB, swapFree: 1.5 * GIB, load1: 1.5, load5: 1.25, load15: 0.75, gpu: { utilization: 25, memoryUsed: 2048, memoryTotal: 8192, temperature: 51, power: 70 } },
+  'desk-b': { system: 'linux', collector: 'alloy', memTotal: 32 * GIB, memAvailable: 20 * GIB, swapTotal: 4 * GIB, swapFree: 1 * GIB, load1: 3, load5: 2.5, load15: 2, gpu: { utilization: 50, memoryUsed: 6144, memoryTotal: 16384, temperature: 64, power: 150 } },
+  'mac-a': { system: 'macos', collector: 'alloy', memTotal: 24 * GIB, memFree: 2.5 * GIB, memInactive: 5.25 * GIB, swapTotal: 2.5 * GIB, swapUsed: 1.25 * GIB, load1: 2.25, load5: 1.75, load15: 1.5 },
+  'mac-b': { system: 'macos', collector: 'otelcol', memTotal: 8 * GIB, memFree: 0.75 * GIB, memInactive: 2.5 * GIB, load1: 0.5, load5: 0.625, load15: 0.875 },
 }
 
-// What a machine's figures send under each unix exporter name, as a remote's copy carries them.
-const UNIX_NAMES = {
-  node_memory_MemTotal_bytes: f => f.memTotal,
-  node_memory_MemAvailable_bytes: f => f.memAvailable,
-  node_memory_SwapTotal_bytes: f => f.swapTotal,
-  node_memory_SwapFree_bytes: f => f.swapFree,
-  node_load1: f => f.load1,
-  node_load5: f => f.load5,
-  node_load15: f => f.load15,
+// What a machine's figures send under each name, by system and collector, as a remote's copy (Alloy's)
+// or a Mac's own stores (the plain collector's) hold them: [name, unit, points of one time], each
+// point a figure and its attributes.
+const one = figure => f => [[figure(f), []]]
+const STATE = 'state'
+const SENT_NAMES = {
+  linux: {
+    alloy: [
+      ['node_memory_MemTotal_bytes', '', one(f => f.memTotal)],
+      ['node_memory_MemAvailable_bytes', '', one(f => f.memAvailable)],
+      ['node_memory_SwapTotal_bytes', '', one(f => f.swapTotal)],
+      ['node_memory_SwapFree_bytes', '', one(f => f.swapFree)],
+      ['node_load1', '', one(f => f.load1)],
+      ['node_load5', '', one(f => f.load5)],
+      ['node_load15', '', one(f => f.load15)],
+    ],
+  },
+  macos: {
+    alloy: [
+      ['node_memory_total_bytes', '', one(f => f.memTotal)],
+      ['node_memory_free_bytes', '', one(f => f.memFree)],
+      ['node_memory_inactive_bytes', '', one(f => f.memInactive)],
+      ['node_memory_swap_total_bytes', '', one(f => f.swapTotal)],
+      ['node_memory_swap_used_bytes', '', one(f => f.swapUsed)],
+      ['node_load1', '', one(f => f.load1)],
+      ['node_load5', '', one(f => f.load5)],
+      ['node_load15', '', one(f => f.load15)],
+    ],
+    // the units make Prometheus's names (By: _bytes); the load averages' own unit adds nothing; no swap,
+    // which its config turns off there
+    otelcol: [
+      ['system.memory.limit', 'By', one(f => f.memTotal)],
+      ['system.memory.usage', 'By', f => [[f.memTotal - f.memFree - f.memInactive, [[STATE, 'used']]], [f.memFree, [[STATE, 'free']]], [f.memInactive, [[STATE, 'inactive']]]]],
+      ['system.cpu.load_average.1m', '', one(f => f.load1)],
+      ['system.cpu.load_average.5m', '', one(f => f.load5)],
+      ['system.cpu.load_average.15m', '', one(f => f.load15)],
+    ],
+  },
 }
+// The names a made-up machine sends, in order: its system's for its collector.
+export const sentNames = f => (SENT_NAMES[f.system]?.[f.collector] ?? []).map(([name]) => name)
+
+// What the overview's Memory draws of one machine: on Linux used is the whole less available, and
+// swap used the whole less free; on a Mac available is free plus inactive, used the rest, and swap
+// used is sent as it is, under Alloy alone (undefined: none).
+const memoryOf = f => (f.system === 'macos'
+  ? { used: f.memTotal - f.memFree - f.memInactive, available: f.memFree + f.memInactive, swapUsed: f.swapUsed }
+  : { used: f.memTotal - f.memAvailable, available: f.memAvailable, swapUsed: f.swapTotal - f.swapFree })
+// A card's figure of a machine, or undefined for one that sends none (a Mac).
+const card = figure => f => (f.gpu ? figure(f.gpu) : undefined)
 
 // The overview's panels of the machine's own figures, by id and title, each target (by ref) with what
-// it reads of one machine's figures.
+// it reads of one machine's figures: undefined where that machine sends none.
 export const MACHINE_PANELS = [
-  [19, 'Memory', { A: f => f.memTotal - f.memAvailable, B: f => f.memAvailable, C: f => f.swapTotal - f.swapFree }],
+  [19, 'Memory', { A: f => memoryOf(f).used, B: f => memoryOf(f).available, C: f => memoryOf(f).swapUsed }],
   [20, 'Load', { A: f => f.load1, B: f => f.load5, C: f => f.load15 }],
-  [21, 'GPU', { A: f => f.gpu.utilization / 100, B: f => f.gpu.memoryUsed * MIB, C: f => f.gpu.memoryTotal * MIB }],
-  [22, 'GPU heat and power', { A: f => f.gpu.temperature, B: f => f.gpu.power }],
+  [21, 'GPU', { A: card(g => g.utilization / 100), B: card(g => g.memoryUsed * MIB), C: card(g => g.memoryTotal * MIB) }],
+  [22, 'GPU heat and power', { A: card(g => g.temperature), B: card(g => g.power) }],
 ]
 
 // Each Machine the proof picks: every label, then All.
@@ -613,19 +684,23 @@ export const MACHINE_PICKS = [...Object.keys(TWO_MACHINES), ALL_MACHINES.machine
 
 // The OTLP/JSON body of the machines' figures at each of `times` (ms), as a remote is sent them: one
 // resource a machine, service.name machine and the label as service.instance.id and nothing else (the
-// remote branch keeps service.name alone, then sets the label), the unix exporter's gauges, and the
-// card's figures as the GPU poller sends them (gpuBody).
+// remote branch keeps service.name alone, then sets the label), its system's names for its collector,
+// as gauges, and a card's figures as the GPU poller sends them (gpuBody) where it has one.
 export function twoMachinesBody(times, machines = TWO_MACHINES) {
   const ns = t => String(BigInt(Math.round(t)) * 1000000n)
   const kv = (key, value) => ({ key, value: { stringValue: value } })
   return {
     resourceMetrics: Object.entries(machines).map(([label, f]) => {
-      const cards = times.map(t => gpuBody([{ index: '0', model: 'made-up card', ...f.gpu }], t).resourceMetrics[0].scopeMetrics[0])
+      const metrics = (SENT_NAMES[f.system]?.[f.collector] ?? []).map(([name, unit, points]) => ({
+        name, ...(unit ? { unit } : {}),
+        gauge: { dataPoints: times.flatMap(t => points(f).map(([value, attrs]) => ({ timeUnixNano: ns(t), asDouble: value, ...(attrs.length ? { attributes: attrs.map(([k, v]) => kv(k, v)) } : {}) }))) },
+      }))
+      const cards = f.gpu ? times.map(t => gpuBody([{ index: '0', model: 'made-up card', ...f.gpu }], t).resourceMetrics[0].scopeMetrics[0]) : []
       return {
         resource: { attributes: [kv('service.name', MACHINE_SERVICE), kv('service.instance.id', label)] },
         scopeMetrics: [
-          { scope: { name: 'check.machines' }, metrics: Object.entries(UNIX_NAMES).map(([name, figure]) => ({ name, gauge: { dataPoints: times.map(t => ({ timeUnixNano: ns(t), asDouble: figure(f) })) } })) },
-          { ...cards[0], metrics: cards[0].metrics.map((m, i) => ({ ...m, gauge: { dataPoints: cards.flatMap(c => c.metrics[i].gauge.dataPoints) } })) },
+          { scope: { name: 'check.machines' }, metrics },
+          ...(cards.length ? [{ ...cards[0], metrics: cards[0].metrics.map((m, i) => ({ ...m, gauge: { dataPoints: cards.flatMap(c => c.metrics[i].gauge.dataPoints) } })) }] : []),
         ],
       }
     }),
@@ -655,16 +730,18 @@ export function machinePanelsWrong(overview) {
 export const machineTargets = (overview, machine) =>
   targetsOf(overview, '', { ...openVars(''), machine }).filter(t => MACHINE_PANELS.some(([id]) => id === t.id))
 
-// The series of a Prometheus answer as Grafana frames it: each frame's labels and its figures.
+// The series of a Prometheus answer as Grafana frames it: each frame's labels and its figures. An answer
+// with no series is one frame with no label and no row, which is none.
 export const seriesOf = result => (result?.frames ?? []).map(frame => {
   const i = frame.schema?.fields?.findIndex(f => f.type === 'number') ?? -1
-  return { labels: i < 0 ? {} : frame.schema.fields[i].labels ?? {}, values: i < 0 ? [] : (frame.data?.values?.[i] ?? []).filter(Number.isFinite) }
-})
+  return { rows: frame.data?.values?.[0]?.length ?? 0, labels: i < 0 ? {} : frame.schema.fields[i].labels ?? {}, values: i < 0 ? [] : (frame.data?.values?.[i] ?? []).filter(Number.isFinite) }
+}).filter(s => s.rows || Object.keys(s.labels).length).map(({ labels, values }) => ({ labels, values }))
 
 // What is wrong with the machine panels' answers with Machine set to `machine`: `answers` holds
 // { id, refId, error, unfilled, series } per target (series as seriesOf reads them). At a label each
 // target answers that machine's one series alone, reading its own figure; at All one series of each
-// machine, each its own figure, beside whatever else the stores hold. One line per thing wrong.
+// machine, each its own figure, beside whatever else the stores hold. A machine that sends no such
+// figure (a Mac's card) has no series of it. One line per thing wrong.
 export function machinesWrong(machine, answers, machines = TWO_MACHINES) {
   const at = machine === ALL_MACHINES.machine ? 'at All' : `at Machine ${machine}`
   const wrong = []
@@ -679,6 +756,7 @@ export function machinesWrong(machine, answers, machines = TWO_MACHINES) {
       const own = label => {
         const want = figure(machines[label])
         const got = series.filter(s => (s.labels?.instance ?? '') === label)
+        if (want === undefined) return got.length ? `${name} answers ${got.length} series of ${label}, which sends no such figure` : ''
         if (got.length !== 1) return `${name} answers ${got.length} series of ${label}, not 1`
         if (!got[0].values.length) return `${name}: the series of ${label} holds no figure`
         const off = got[0].values.find(v => Math.abs(v - want) > Math.abs(want) * 1e-9)
@@ -848,6 +926,31 @@ export function originAsks(ports, started) {
 
 // The close Loki gives a tail its limit refuses (max_concurrent_tail_requests: 0).
 const TAIL_REFUSED = /max concurrent tail requests limit exceeded/
+
+// What a socket carries within `ms` after its upgrade: the text of each data frame, and the text of its
+// close. `head` is what came in one packet with the 101, where a refusal sent at once may be; it is read first.
+export function readSocket(sock, head, ms) {
+  const frames = []
+  let closed = ''
+  let buf = Buffer.alloc(0)
+  const take = bytes => {
+    buf = Buffer.concat([buf, bytes])
+    while (buf.length >= 2) {
+      let len = buf[1] & 127
+      let at = 2
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4 } else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); at = 10 }
+      if (buf.length < at + len) return
+      const [op, payload] = [buf[0] & 15, buf.subarray(at, at + len)]
+      buf = buf.subarray(at + len)
+      if (op === 1 || op === 2) frames.push(payload.toString())
+      if (op === 8) closed = payload.subarray(2).toString()
+    }
+  }
+  sock.on('error', () => {})
+  take(head)
+  sock.on('data', take)
+  return new Promise(done => setTimeout(() => { sock.destroy(); done({ frames, closed }) }, ms))
+}
 
 // How many records a frame of Loki's tail carries: its streams' values; a frame that is not JSON
 // and names streams counts as one.

@@ -11,12 +11,17 @@ import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { DASHBOARDS_ALONE, DOWNLOAD, INSIDE_INSTALLED, LABEL_RULE, NODE_NEEDS, WINDOWS_SIDE, claudeAbsent, configDirRefusal, desktopFolders, dockerVerdict, gb, labelRefusal, mb, nodeLine as libNodeLine, storesRefusal, toRefusal, userRefusal } from '../lib/grafana.mjs'
+import { DASHBOARDS_ALONE, HERE, downloadOf, systemOf, INSIDE_INSTALLED, LABEL_RULE, NODE_NEEDS, WINDOWS_SIDE, claudeAbsent, configDirRefusal, desktopFolders, dockerVerdict, gb, labelRefusal, mb, nodeLine as libNodeLine, storesRefusal, toRefusal, userRefusal } from '../lib/grafana.mjs'
 import {
-  ALONE_LINE, ALONE_NOT_STARTED, ALONE_SENDS, COLLECTOR_TAKEN, CLOUD_HEADING, CLOUD_ONCE, COPY_SUFFIX, INSTEAD_LINE, MENU_LATER, NO_LABEL, NO_TERMINAL, NO_TERMINAL_ALONE, aloneStopped, doneLine, gate, nodeLine, plan, promptWords, remoteHeading, remoteStep, settingsFacts, settingsStep, setupIo, stackOf, stackStep, writeKey,
+  aloneLine, noTerminal, ALONE_NOT_STARTED, ALONE_SENDS, COLLECTOR_TAKEN, CLOUD_HEADING, CLOUD_ONCE, COPY_SUFFIX, INSTEAD_LINE, MENU_LATER, NO_LABEL, NO_TERMINAL_ALONE, aloneStopped, doneLine, gate, nodeLine, plan, promptWords, remoteHeading, remoteStep, settingsFacts, settingsStep, setupIo, stackOf, stackStep, writeKey,
 } from '../lib/setup.mjs'
 import { NO_DAEMON, cleanEnv, cli, endAll, endHangs, fakeCache, fakeClaude, fakeDocker, freeOffset, resolveIn, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
 import { COMPOSE_OK, CTRL_C, DOCKER_ABSENT, DOCKER_OK, EOF, childCase, harness, kept, linux, runCase, scratch, statusFacts, statusProgram, underCtrlC } from './setup-fakes.mjs'
+// the downloads and the alone line of the system `linux` fakes (Linux x86_64), which the steps below are
+// handed; the line with no terminal is this machine's, as the command says it
+const DOWNLOAD = downloadOf(systemOf(linux))
+const ALONE_LINE = aloneLine(systemOf(linux))
+const NO_TERMINAL = noTerminal(HERE)
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -56,9 +61,12 @@ test('setup refuses words, the flags it does not take, both ways, a Node before 
   assert.equal(gate({ ...ok, tty: false, alone: true }, { yes: true }), null)
   assert.equal(NO_TERMINAL_ALONE, 'no terminal to ask on: run setup in your own terminal to be asked at each step. setup --yes asks nothing: it loads the mod, starts alloy alone again (one program left running, sending to the remote saved) and writes the export keys, so every new Claude Code session sends to it')
   assert.match(NO_TERMINAL, /^no terminal to ask on: run setup in your own terminal/)
-  // its figures are the download's own
-  assert.ok(NO_TERMINAL.includes(`about ${mb(DOWNLOAD.native)} MB`) && NO_TERMINAL.includes(`under Docker images that take about ${gb(DOWNLOAD.images)} GB on disk`))
-  assert.ok(NO_TERMINAL.includes('768 MB') && NO_TERMINAL.includes('3.0 GB'))
+  // its figures are the download's own, each system's; where the native stack does not run, Docker's alone
+  assert.ok(noTerminal('linux-x64').includes(`about ${mb(DOWNLOAD.native)} MB`) && noTerminal('linux-x64').includes(`under Docker images that take about ${gb(DOWNLOAD.images)} GB on disk`))
+  assert.ok(noTerminal('linux-x64').includes('natively about 768 MB') && noTerminal('linux-x64').includes('3.0 GB'))
+  assert.ok(noTerminal('linux-arm64').includes('natively about 704 MB') && noTerminal('linux-arm64').includes('3.0 GB'))
+  assert.ok(!noTerminal('linux-riscv64').includes('natively') && noTerminal('linux-riscv64').includes('starts the stack (under Docker images that take about 3.0 GB on disk; five programs'))
+  assert.equal(gate({ ...ok, tty: false, system: 'linux-arm64' }, {}), noTerminal('linux-arm64'))
 })
 
 // --- step 1: the settings ---
@@ -289,8 +297,12 @@ test('step 1 refuses a file that is not JSON, not an object, an env or a key of 
 
 // --- step 2: the stack ---
 
-const mac = { platform: 'darwin', arch: 'arm64', wsl: false }
+// an Intel Mac: no native stack there (a Mac with Apple silicon runs it, as `apple` below)
+const mac = { platform: 'darwin', arch: 'x64', wsl: false }
+// Linux of an arch with no entry in SYSTEMS: no native stack there
+const nowhere = { platform: 'linux', arch: 'riscv64', wsl: false }
 const arm = { platform: 'linux', arch: 'arm64', wsl: false }
+const apple = { platform: 'darwin', arch: 'arm64', wsl: false }
 
 test('step 2 is done when the stack is up with the export on, and runs a bare start when it is up with the export off', () => {
   for (const way of ['native', 'docker', 'other']) {
@@ -408,14 +420,25 @@ test('step 2 with Docker remembered and not answering: skip by default in a term
   assert.match(y.refuse, /setup --native runs the native stack, with its own data$/)
 })
 
-test('step 2 elsewhere than Linux x86_64: Docker alone, never native, and no Docker skips the step', () => {
-  for (const sys of [mac, arm]) {
+test('step 2 on Linux arm64: the native stack and alloy alone are offered as on x86_64, with arm64\'s own downloads', () => {
+  const s = stackStep({ ...arm, stack: DOWN, docker: DOCKER_OK }, {})
+  assert.deepEqual([s.default, s.choices], ['docker', ['native', 'docker', 'alone', 'skip']])
+  assert.equal(s.ask, `natively (no Docker; about 704 MB downloaded once), under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk) or alone? [native/docker/alone/skip] (docker) `)
+  assert.deepEqual(s.lines, [aloneLine('linux-arm64')])
+  assert.ok(aloneLine('linux-arm64').includes('(about 163 MB downloaded once)'))
+  assert.deepEqual(stackStep({ ...arm, stack: DOWN, docker: DOCKER_OK }, { native: true }).ask, 'start it natively (no Docker; about 704 MB downloaded once)? [y/N] ')
+  assert.deepEqual(stackStep({ ...arm, stack: DOWN, docker: DOCKER_ABSENT }, { yes: true }).run, ['start', '--native', '--yes'])
+  assert.equal(remoteHeading(true, false, 'linux-arm64'), 'a copy to a remote, such as Grafana Cloud (optional; natively it adds Alloy, about 163 MB to download)')
+})
+
+test('step 2 where the native stack has no build: Docker alone, never native, and no Docker skips the step', () => {
+  for (const sys of [mac, nowhere]) {
     const s = stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK, savedWay: 'native', volumes: false }, {})
     assert.deepEqual([s.choices, s.default], [['docker', 'skip'], 'docker'])
     assert.equal(s.ask, `under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk)? [docker/skip] (docker) `)
     assert.deepEqual(stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK }, { yes: true }).run, ['start', '--docker', '--yes'])
     const none = stackStep({ ...sys, stack: DOWN, docker: DOCKER_ABSENT }, {})
-    const name = sys === mac ? 'macOS arm64' : 'Linux arm64'
+    const name = sys === mac ? 'macOS x86_64' : 'Linux riscv64'
     // Docker Desktop on macOS, Docker itself on Linux
     assert.deepEqual(none, { refuse: `on ${name} the stack runs under Docker: no Docker here; ${sys === mac ? 'install Docker Desktop' : 'install Docker'}, then run setup again`, fatal: false })
     const down = stackStep({ ...sys, stack: DOWN, docker: DOCKER_DOWN }, {})
@@ -425,7 +448,7 @@ test('step 2 elsewhere than Linux x86_64: Docker alone, never native, and no Doc
     const gone = dockerVerdict({ error: { code: 'ENOENT' } }, undefined, { link: { path: '/made-up/bin/docker' }, ...sys })
     assert.equal(stackStep({ ...sys, stack: DOWN, docker: gone }, {}).refuse, `on ${name} the stack runs under Docker: the docker command is a link to a path that is not there; ${sys === mac ? 'repair or reinstall Docker Desktop' : 'repair or reinstall Docker'}, then run setup again`)
     assert.equal(stackStep({ ...sys, stack: DOWN, docker: DOCKER_ABSENT }, { yes: true }).fatal, true)
-    assert.deepEqual(stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK }, { native: true }), { refuse: 'the native stack runs on Linux x86_64 only: leave out --native to use Docker', fatal: false })
+    assert.deepEqual(stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK }, { native: true }), { refuse: 'the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: leave out --native to use Docker', fatal: false })
   }
 })
 
@@ -438,18 +461,18 @@ const SAVED_ALONE = { collector: 'alloy', forward: { url: ADDR, user: ID, tokenF
 const ALONE_UP = { up: true, way: 'native', ours: 1, exportOn: true, remote: true, alone: true }
 const ALONE_DOWN = { up: false, way: null, ours: 0, exportOn: false, remote: true, alone: true }
 
-test('step 2 offers alloy alone on Linux x86_64 alone, in every choice it asks there, never as the default, and --yes never picks it', () => {
+test('step 2 offers alloy alone where the native stack runs alone, in every choice it asks there, never as the default, and --yes never picks it', () => {
   const states = [
     { docker: DOCKER_OK }, { docker: DOCKER_OK, nativeData: true }, { docker: DOCKER_OK, nativeData: true, volumes: true }, { docker: DOCKER_OK, savedWay: 'docker' },
     { docker: DOCKER_DOWN }, { docker: DOCKER_DOWN, savedWay: 'docker' }, { docker: DOCKER_ABSENT }, { docker: DOCKER_STOPPED },
   ]
-  for (const sys of [linux, { ...linux, wsl: true }]) {
+  for (const sys of [linux, { ...linux, wsl: true }, arm, apple]) {
     for (const f of states) {
       const s = stackStep({ ...sys, stack: DOWN, ...f }, {})
       const at = JSON.stringify(f)
       assert.ok(s.choices.includes('alone'), at)
       assert.notEqual(s.default, 'alone', at)
-      assert.equal(s.lines.at(-1), ALONE_LINE, at)
+      assert.equal(s.lines.at(-1), aloneLine(systemOf(sys)), at)
       assert.match(s.ask, / or alone\? \[[a-z/]*alone\/skip\] \([a-z]+\) $/, at)
       // unattended: never alone, never --stores
       const y = stackStep({ ...sys, stack: DOWN, ...f }, { yes: true })
@@ -458,7 +481,7 @@ test('step 2 offers alloy alone on Linux x86_64 alone, in every choice it asks t
     }
   }
   // elsewhere: not a word of it
-  for (const sys of [mac, arm]) {
+  for (const sys of [mac, nowhere]) {
     const s = stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK }, {})
     assert.equal(JSON.stringify(s).includes('alone'), false)
   }
@@ -499,7 +522,7 @@ test('step 2 on a machine that runs alloy alone: what is, and only what the mode
   // no way to pick: no Docker, no native stack, no second alloy alone
   for (const s of [ALONE_UP, ALONE_DOWN, { ...ALONE_UP, exportOn: false }]) assert.equal(step(s).choices, undefined)
   // what the mode refuses is refused in start's words: --docker, identity kept in the stores
-  const docker = '--stores off runs natively, on Linux x86_64 (and Windows in the Linux side): start --stores on --docker'
+  const docker = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'
   assert.deepEqual(step(ALONE_DOWN, { docker: true }), { refuse: docker, fatal: false })
   assert.deepEqual(step(ALONE_DOWN, { docker: true, yes: true }), { refuse: docker, fatal: true })
   assert.deepEqual(step(ALONE_DOWN, {}, { ...SAVED_ALONE, identity: 'keep' }), { refuse: 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off', fatal: false })
@@ -754,7 +777,7 @@ test('setup --yes in Windows\' Linux side with a docker that is a link to a path
   assert.equal(c.printed().at(-1), 'setup stopped: no stack: Docker Desktop is not running (the docker command is a link to a path that is not there): start Docker Desktop and run setup again, or setup --native to run the stack natively (which is then remembered)')
 })
 
-test('setup --yes on macOS with no Docker writes step 1, then exits 1 after step 4\'s line', async () => {
+test('setup --yes on an Intel Mac with no Docker writes step 1, then exits 1 after step 4\'s line', async () => {
   const c = await kept({ flags: { yes: true }, system: mac, docker: DOCKER_ABSENT })
   assert.equal(c.code(), 1)
   assert.equal(keyIn(c.text), ROOT)
@@ -762,7 +785,7 @@ test('setup --yes on macOS with no Docker writes step 1, then exits 1 after step
   const lines = c.printed()
   // with the stores on, --yes says no more of Cloud than the heading
   assert.match(lines.at(-2), /^4 of 4 /)
-  assert.equal(lines.at(-1), 'setup stopped: no stack: on macOS arm64 the stack runs under Docker: no Docker here; install Docker Desktop, then run setup again')
+  assert.equal(lines.at(-1), 'setup stopped: no stack: on macOS x86_64 the stack runs under Docker: no Docker here; install Docker Desktop, then run setup again')
   // in a terminal the step is skipped, and setup ends well
   const t = await kept({ answers: ['y'], system: mac, docker: DOCKER_ABSENT })
   assert.equal(t.code(), 0, out(t))
@@ -1406,10 +1429,10 @@ test('setup again on a machine that runs alloy alone: what is, nothing the mode 
   // setup --docker: refused in start's words, and under --yes setup stops on it
   const docker = await kept({ flags: { docker: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] })
   assert.deepEqual(docker.spawned(), [])
-  assert.ok(docker.printed().includes('        --stores off runs natively, on Linux x86_64 (and Windows in the Linux side): start --stores on --docker'), out(docker))
+  assert.ok(docker.printed().includes('        --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'), out(docker))
   const dockerYes = await kept({ flags: { yes: true, docker: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] })
   assert.equal(dockerYes.code(), 1)
-  assert.equal(dockerYes.printed().at(-1), 'setup stopped: no stack: --stores off runs natively, on Linux x86_64 (and Windows in the Linux side): start --stores on --docker')
+  assert.equal(dockerYes.printed().at(-1), 'setup stopped: no stack: --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker')
 })
 
 test('setup --yes never picks alloy alone, wherever the stack would start', async () => {
@@ -1423,7 +1446,7 @@ test('setup --yes never picks alloy alone, wherever the stack would start', asyn
   }
 })
 
-test('step 2\'s heading names alloy alone only where it may be offered: no way given, in a terminal, on Linux x86_64', async () => {
+test('step 2\'s heading names alloy alone only where it may be offered: no way given, in a terminal, where the native stack runs', async () => {
   const head = c => c.printed().find(l => l.startsWith('2 of 4'))
   const offered = await kept({ answers: ['y', 'skip'], docker: DOCKER_OK })
   assert.equal(head(offered), '2 of 4  the history: the local Grafana stack keeps it, or alloy alone sends it to a remote')
@@ -1741,7 +1764,7 @@ test('setup with no terminal and no --yes: exit 1, the line on stderr alone, not
     assert.deepEqual(d.calls(), [])
     // the help says what setup may start, and what --yes starts again
     const help = (await cli(['help'], env)).out
-    assert.ok(help.includes('start the stack, forward a copy to a remote, or on Linux x86_64 alloy alone\n'), help)
+    assert.ok(help.includes('start the stack, forward a copy to a remote, or on Linux (x86_64 or arm64) and macOS (Apple silicon) alloy alone\n'), help)
     assert.ok(help.includes('asking nothing; never a new remote or alloy alone; starts a saved alloy alone again\n'), help)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1848,4 +1871,102 @@ test('setup --yes as the command, Docker answering: the stack under Docker, no v
   } finally {
     await d.done()
   }
+})
+
+// --- a Mac with Apple silicon, and an Intel Node there ---
+
+const VOLUMES_UNSEEN = 'Docker\'s daemon does not answer, so Docker\'s volumes were not looked at: start --docker runs a stack kept there, once Docker answers'
+const INTEL = 'this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)'
+
+test('step 2 on a Mac with Apple silicon: the native stack with the Mac\'s figures is the default but for a stack kept in Docker, and with Docker closed it is a bare start', () => {
+  const step = (f, flags = {}) => stackStep({ ...apple, stack: DOWN, ...f }, flags)
+  const native = 'natively (no Docker; about 741 MB downloaded once)'
+  const alone = 'alone: only Grafana Alloy runs here, sending to a remote such as Grafana Cloud, which keeps the history (about 98 MB downloaded once)'
+  // [what, facts, choices, default, lines, --yes runs]
+  for (const [what, f, choices, def, lines, yes] of [
+    ['no docker command', { docker: DOCKER_ABSENT }, 'native/alone/skip', 'native', ['Docker is not offered: no Docker here', alone], ['start', '--native', '--yes']],
+    ['Docker answering, nothing kept', { docker: DOCKER_OK, volumes: false }, 'native/docker/alone/skip', 'native', [alone], ['start', '--native', '--yes']],
+    ['Docker answering, its volumes kept', { docker: DOCKER_OK, volumes: true }, 'native/docker/alone/skip', 'docker', [alone], ['start', '--docker', '--yes']],
+    ['Docker closed, nothing here', { docker: DOCKER_DOWN }, 'native/alone/skip', 'native', [VOLUMES_UNSEEN, alone], ['start', '--yes']],
+    ['Docker closed, native data', { docker: DOCKER_DOWN, nativeData: true }, 'native/alone/skip', 'native', ['Docker is not offered: Docker\'s daemon does not answer', alone], ['start', '--yes']],
+    // a docker command with no compose plugin: the plugin is what Docker's volumes wait for
+    ['no compose plugin, nothing here', { docker: { ok: false, kind: 'nocompose', why: 'no docker compose here' } }, 'native/alone/skip', 'native', ['no docker compose here, so Docker\'s volumes were not looked at: start --docker runs a stack kept there, once Docker\'s compose plugin is installed', alone], ['start', '--yes']],
+  ]) {
+    const s = step(f)
+    assert.deepEqual([s.choices.join('/'), s.default, s.lines], [choices, def, lines], what)
+    assert.ok(s.ask.startsWith(choices.includes('docker') ? `${native}, under Docker` : `${native} or alone?`), `${what}: ${s.ask}`)
+    // a bare start where start itself remembers nothing
+    assert.equal(Boolean(s.bare), yes.length === 2, what)
+    assert.deepEqual(step(f, { yes: true }).run, yes, what)
+  }
+  // a Docker way remembered: as on Linux, with the native stack named beside it
+  const kept = step({ docker: DOCKER_DOWN, savedWay: 'docker' })
+  assert.deepEqual([kept.default, kept.lines[0]], ['skip', 'the stack last ran under Docker, and Docker\'s daemon does not answer: once Docker answers, setup starts it again; native starts the native stack, with its own data'])
+  assert.deepEqual(step({ docker: DOCKER_DOWN, savedWay: 'docker' }, { yes: true }), { refuse: 'the stack last ran under Docker, and Docker\'s daemon does not answer: once Docker answers, run setup again; setup --native runs the native stack, with its own data', fatal: true })
+  // an Intel Node there: the one line first, then as on an Intel Mac, a bare start where no way was
+  // picked (which says the line itself); --native refused in its words
+  const intel = { ...mac, stack: DOWN, translated: true }
+  assert.deepEqual(stackStep({ ...intel, docker: DOCKER_OK }, {}).lines, [INTEL])
+  assert.equal(stackStep({ ...intel, docker: DOCKER_OK }, {}).bare, true)
+  assert.deepEqual(stackStep({ ...intel, docker: DOCKER_OK }, { yes: true }), { run: ['start', '--yes'] })
+  // ... beside the native stack: start's own line, and nothing run; --docker goes on with nothing running
+  const BESIDE = `${INTEL}: the stack here runs natively; run this with the arm64 Node`
+  const ELSE = `${BESIDE}, or start --docker for another stack, under Docker`
+  // [what, facts, flags, step 2]
+  for (const [what, f, flags, want] of [
+    ['the native stack up', { stack: { ...UP, exportOn: false }, docker: DOCKER_OK }, {}, { refuse: BESIDE, fatal: false }],
+    ['the native stack up, --docker --yes', { stack: UP, docker: DOCKER_OK }, { docker: true, yes: true }, { refuse: BESIDE, fatal: true }],
+    ['partly up', { stack: { ...DOWN, ours: 2 }, docker: DOCKER_OK }, {}, { refuse: BESIDE, fatal: false }],
+    ['native remembered', { savedWay: 'native', docker: DOCKER_OK }, {}, { refuse: ELSE, fatal: false }],
+    ['native data, nothing remembered, Docker closed, --yes', { nativeData: true, docker: DOCKER_DOWN }, { yes: true }, { refuse: ELSE, fatal: true }],
+    ['native remembered, --docker --yes', { savedWay: 'native', docker: DOCKER_OK }, { docker: true, yes: true }, { run: ['start', '--docker', '--yes'], ask: 'start it under Docker (images that take about 3.0 GB on disk)? [y/N] ' }],
+    ['Docker remembered beside native data, --yes', { savedWay: 'docker', nativeData: true, docker: DOCKER_OK }, { yes: true }, { run: ['start', '--yes'] }],
+  ]) assert.deepEqual(stackStep({ ...intel, ...f }, flags), want, what)
+  // with no Docker: one line, the arm64 Node first and Docker Desktop second
+  assert.deepEqual(stackStep({ ...intel, docker: DOCKER_ABSENT }, {}), { refuse: 'this Node is built for Intel, and no Docker here: run setup with the arm64 Node (nodejs.org), which runs the stack natively, or install Docker Desktop, then run setup again', fatal: false })
+  assert.deepEqual(stackStep({ ...intel, docker: DOCKER_ABSENT }, { yes: true }).refuse.startsWith('this Node is built for Intel, and no Docker here: run setup with the arm64 Node'), true)
+  assert.deepEqual(stackStep({ ...intel, docker: DOCKER_OK }, { native: true }), { refuse: `${INTEL}: --native needs that one`, fatal: false })
+  // an Intel Mac says none of it
+  assert.equal(JSON.stringify(stackStep({ ...mac, stack: DOWN, docker: DOCKER_OK }, {})).includes('Intel'), false)
+})
+
+test('setup on a Mac with Apple silicon, each person: what is said, what start is run with, and what is asked', async t => {
+  const say = (what, c) => t.diagnostic(`${what}:\n${c.seen().join('\n')}\nran: ${JSON.stringify(c.spawned())}`)
+  // new, no Docker, unattended: the native stack, remembered by start
+  const a = await kept({ flags: { yes: true }, system: apple, docker: DOCKER_ABSENT })
+  say('new, no Docker, --yes', a)
+  assert.equal(a.code(), 0, out(a))
+  assert.deepEqual(a.spawned(), [['start', '--native', '--yes']])
+  // Docker closed, unattended: a bare start, and the line that says where a stack kept in Docker is
+  const b = await kept({ flags: { yes: true }, system: apple, docker: DOCKER_DOWN })
+  say('new, Docker closed, --yes', b)
+  assert.deepEqual(b.spawned(), [['start', '--yes']])
+  assert.ok(b.printed().includes(`        ${VOLUMES_UNSEEN}`), out(b))
+  // ... in a terminal, the default is the native stack, run as a bare start; another pick is that pick
+  for (const [answer, ran] of [['', ['start']], ['native', ['start']], ['alone', null], ['skip', null]]) {
+    if (answer === 'alone') continue
+    const c = await kept({ answers: ['y', answer, 'n'], system: apple, docker: DOCKER_DOWN, status: [statusFacts({ up: false }), statusFacts({ up: !!ran })] })
+    say(`Docker closed, in a terminal, "${answer}"`, c)
+    assert.deepEqual(c.spawned(), ran ? [ran] : [], answer)
+    assert.ok(c.asked().some(q => q.trim() === 'natively (no Docker; about 741 MB downloaded once) or alone? [native/alone/skip] (native)'), c.asked().join('\n'))
+  }
+  // Docker open, its volumes kept by a compose run by hand: Docker is the default
+  const d = await kept({ answers: ['y', '', 'n'], system: apple, docker: DOCKER_OK, volumes: { found: true }, status: [statusFacts({ up: false }), statusFacts({ up: true, way: 'docker' })] })
+  say('compose by hand, Docker open', d)
+  assert.deepEqual(d.spawned(), [['start', '--docker']])
+  assert.equal(d.volumesAsked(), 1)
+  // Docker open, nothing kept: the native stack, the volumes asked for once
+  const e = await kept({ answers: ['y', '', 'n'], system: apple, docker: DOCKER_OK, status: [statusFacts({ up: false }), statusFacts({ up: true })] })
+  say('new, Docker open', e)
+  assert.deepEqual([e.spawned(), e.volumesAsked()], [[['start', '--native']], 1])
+  // an Intel Node there, Docker open: the one line, then Docker's way
+  const f = await kept({ answers: ['y', '', 'n'], system: mac, translated: true, docker: DOCKER_OK, status: [statusFacts({ up: false }), statusFacts({ up: true, way: 'docker' })] })
+  say('an Intel Node on Apple silicon, Docker open', f)
+  assert.ok(f.printed().includes(`        ${INTEL}`), out(f))
+  assert.deepEqual(f.spawned(), [['start']])
+  // an Intel Node beside the native stack, the export off: start's own line, and nothing run
+  const g = await kept({ flags: { yes: true }, system: mac, translated: true, docker: DOCKER_OK, status: [statusFacts({ up: true, exportOn: false })] })
+  say('an Intel Node beside the native stack, --yes', g)
+  assert.ok(g.printed().includes(`        ${INTEL}: the stack here runs natively; run this with the arm64 Node`), out(g))
+  assert.deepEqual(g.spawned(), [])
 })

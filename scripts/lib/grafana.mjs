@@ -13,57 +13,115 @@ import { inflateRawSync } from 'node:zlib'
 // empty one is unset.
 export const isSet = (env, name) => typeof env?.[name] === 'string' && env[name] !== ''
 
-// Pinned builds for linux x86_64, each with the sum its release publishes. `strip` drops the
-// archive's top folder; `bin` is the program inside what is unpacked.
-export const VERSIONS = [
-  {
-    service: 'prometheus', id: 'prometheus-3.16.0', strip: 1, bin: 'prometheus', size: 113671675,
-    url: 'https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz',
-    sha256: '68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34',
-  },
-  {
-    service: 'loki', id: 'loki-3.7.10', strip: 0, bin: 'loki-linux-amd64', size: 48289314,
-    url: 'https://github.com/grafana/loki/releases/download/v3.7.10/loki-linux-amd64.zip',
-    sha256: '200e74f7e631969bd0f2a066a2e1d33cdea9b3c0801aaaa7d78947c4ac29bddb',
-  },
-  {
-    service: 'tempo', id: 'tempo-3.1.1', strip: 0, bin: 'tempo', size: 72954853,
-    url: 'https://github.com/grafana/tempo/releases/download/v3.1.1/tempo_3.1.1_linux_amd64.tar.gz',
-    sha256: 'cc7efc370d2e5cfdf93792060da4ea9d6c2a3aae348ccc95cbaaaf3393e1d339',
-  },
-  // OpenTelemetry's standard build: the one with the transform processor that holds identity back
-  {
-    service: 'otelcol', id: 'otelcol-0.165.0', strip: 0, bin: 'otelcol', size: 47698347,
-    url: 'https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0/otelcol_0.165.0_linux_amd64.tar.gz',
-    sha256: '78570dd4bd6570bc41eb327869ef913bbf91b87dd8170ebebbf43bec71f6370d',
-  },
-  {
-    service: 'grafana', id: 'grafana-13.3.1', strip: 1, bin: 'bin/grafana', size: 485420117,
-    url: 'https://dl.grafana.com/oss/release/grafana-13.3.1.linux-amd64.tar.gz',
-    sha256: '6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531',
-  },
-]
+// The native stack's pinned builds, one entry a system it runs on, keyed `<platform>-<arch>` as Node
+// names them (process.platform, process.arch). Each holds the five programs, in the order they are
+// started, and Grafana Alloy: the archive (`url`), its size and the sum its release publishes, and the
+// program inside what is unpacked (`bin`). `strip` drops the archive's top folder. A program's folder
+// in the cache (`id`) is the same on every system. Another system is another entry: every gate asks
+// runsNatively, and every figure and name comes from here.
+const GH = 'https://github.com'
+export const ALLOY_ID = 'alloy-1.22.0'
+const builds = (os, cpu, pins) => {
+  const of = (service, id, strip, bin, url) => ({ service, id, strip, bin, size: pins[id][0], url, sha256: pins[id][1] })
+  return {
+    programs: [
+      of('prometheus', 'prometheus-3.16.0', 1, 'prometheus', `${GH}/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.${os}-${cpu}.tar.gz`),
+      of('loki', 'loki-3.7.10', 0, `loki-${os}-${cpu}`, `${GH}/grafana/loki/releases/download/v3.7.10/loki-${os}-${cpu}.zip`),
+      of('tempo', 'tempo-3.1.1', 0, 'tempo', `${GH}/grafana/tempo/releases/download/v3.1.1/tempo_3.1.1_${os}_${cpu}.tar.gz`),
+      // OpenTelemetry's standard build: the one with the transform processor that holds identity back
+      of('otelcol', 'otelcol-0.165.0', 0, 'otelcol', `${GH}/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0/otelcol_0.165.0_${os}_${cpu}.tar.gz`),
+      of('grafana', 'grafana-13.3.1', 1, 'bin/grafana', `https://dl.grafana.com/oss/release/grafana-13.3.1.${os}-${cpu}.tar.gz`),
+    ],
+    // in the plain collector's place when asked for: never among the programs, so the services, the
+    // plain downloads and every plain sum stay as they are. One zip, one program.
+    alloy: of('otelcol', ALLOY_ID, 0, `alloy-${os}-${cpu}`, `${GH}/grafana/alloy/releases/download/v1.22.0/alloy-${os}-${cpu}.zip`),
+  }
+}
+export const SYSTEMS = {
+  'linux-x64': builds('linux', 'amd64', {
+    'prometheus-3.16.0': [113671675, '68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34'],
+    'loki-3.7.10': [48289314, '200e74f7e631969bd0f2a066a2e1d33cdea9b3c0801aaaa7d78947c4ac29bddb'],
+    'tempo-3.1.1': [72954853, 'cc7efc370d2e5cfdf93792060da4ea9d6c2a3aae348ccc95cbaaaf3393e1d339'],
+    'otelcol-0.165.0': [47698347, '78570dd4bd6570bc41eb327869ef913bbf91b87dd8170ebebbf43bec71f6370d'],
+    'grafana-13.3.1': [485420117, '6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531'],
+    'alloy-1.22.0': [180541925, '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9'],
+  }),
+  'linux-arm64': builds('linux', 'arm64', {
+    'prometheus-3.16.0': [103819916, 'fd8571b8162f4020232d886f17340bcf92e1722985ae3b4c1d096157826c0fbe'],
+    'loki-3.7.10': [42564433, '13c3f926c8bb020b225b2802fa8e2d4e969186d6d2a8fd15e26f323a71beff83'],
+    'tempo-3.1.1': [63598902, '3e2fcb4836f9baca220583ebcf487bc2917bcaa79baeb17d870c8e1d94a7326b'],
+    'otelcol-0.165.0': [42348046, 'e59c320b90885610e346f3f82d2ceca55c5c30ede1549fd14cce577d175901cd'],
+    'grafana-13.3.1': [451598391, 'a96fa3dfe94eebb036e53bb4c9c19a9b35bb19fb42f788baf17000f8b6972b33'],
+    'alloy-1.22.0': [163380657, 'cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3'],
+  }),
+  // a Mac with Apple silicon
+  'darwin-arm64': builds('darwin', 'arm64', {
+    'prometheus-3.16.0': [111599006, 'f7c71b553316f822bdd860a3ea527ebefb2f8e944e5b7dfd419ae2653cf3ba01'],
+    'loki-3.7.10': [44671049, 'e991ddbd16ad7d85c00372ad28529ea30c2a09b71d5d23ef02a018c0a6865059'],
+    'tempo-3.1.1': [66885526, '41fdfef960383fde3980f91bb850ab39573a3821e776cbc1c93bdb0fd122a75c'],
+    'otelcol-0.165.0': [45066044, '1d68c0f41011a571199cd9489b04dd554e12091cacba862803a5c8ef0004d32a'],
+    'grafana-13.3.1': [472846146, '696acf9e2ea9858c5fe1da9cfd557302a503eb3b85f38a7255b696701c7cad89'],
+    'alloy-1.22.0': [97559304, 'f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071'],
+  }),
+}
+// Where the native stack runs, as the lines say it: every system SYSTEMS holds.
+export const NATIVE_ON = 'Linux (x86_64 or arm64) and macOS (Apple silicon)'
+
+// A system's key in SYSTEMS, from anything with a platform and an arch (process, or doctor's and
+// setup's facts); HERE is this process's.
+export const systemOf = ({ platform, arch }) => `${platform}-${arch}`
+export const HERE = systemOf(process)
+// Whether the native stack, and Alloy alone, runs on that system: the one test every gate asks.
+export const runsNatively = here => Object.hasOwn(SYSTEMS, systemOf(here))
+// An Intel build of Node on a Mac with Apple silicon runs translated, and says x64: asked on
+// darwin-x64 alone, where `/usr/sbin/sysctl -in sysctl.proc_translated` prints 1 for it (anything
+// else is an Intel Mac). It runs as an Intel Mac does but beside the native stack (intelRefusal), and
+// the one line doctor, setup, --native and a bare start say then is INTEL_NODE.
+export const TRANSLATED = ['/usr/sbin/sysctl', ['-in', 'sysctl.proc_translated']]
+export const asksTranslated = ({ platform, arch }) => platform === 'darwin' && arch === 'x64'
+export const translatedSays = out => String(out ?? '').trim() === '1'
+export const INTEL_NODE = 'this Node is built for Intel, and the arm64 one runs the stack natively (nodejs.org)'
+// What such a Node cannot run itself, `what` (up, --native, this), said in one line.
+export const intelNeeds = what => `${INTEL_NODE}: ${what} needs that one`
+// Such a Node where Docker cannot run the stack either: the arm64 Node first, then Docker's fix, in one
+// line. `why`, dockerVerdict's few words; `fix`, dockerFix's; `run`, the command's own name for itself.
+export const intelNoDocker = (why, fix, run = 'this') => `this Node is built for Intel, and ${why}: run ${run} with the arm64 Node (nodejs.org), which runs the stack natively, or ${fix}, then run ${run} again`
+// Such a Node beside the native stack, which it cannot run: the line a command that would start or
+// restart a service stops with, else null. `translated`, as above; `onFile`, a service of the native
+// stack on file that is not gone; `starts`, the command would start the stack from nothing; `docker`,
+// --docker typed; `saved`, the way the config file remembers; `nativeData`, nativeDataIn's answer. A
+// service on file stops it whatever the flags. With none, a native way remembered, or native data with
+// no way remembered, stops a command that would start the stack, unless --docker is typed: nothing is
+// started or saved. A Docker way remembered goes on, as the arm64 Node's start would. Else it goes on
+// as on an Intel Mac.
+export function intelRefusal({ translated, onFile, starts = true, docker, saved, nativeData }) {
+  if (!translated) return null
+  const line = `${INTEL_NODE}: the stack here runs natively; run this with the arm64 Node`
+  if (onFile) return line
+  if (starts && !docker && (saved === 'native' || (saved === undefined && nativeData))) return `${line}, or start --docker for another stack, under Docker`
+  return null
+}
+// A system's five programs (none where the native stack does not run), and its Alloy.
+export const versionsOf = (system = HERE) => SYSTEMS[system]?.programs ?? []
+export const alloyOf = (system = HERE) => SYSTEMS[system]?.alloy
+// Whether a program's path is Alloy's, by any system's name for it: what runs is named by the program on
+// file, never by this Node's system (an Intel Node on Apple silicon has none of its own).
+export const isAlloy = exe => Object.values(SYSTEMS).some(s => String(exe).endsWith(`/${s.alloy.bin}`))
 
 // Started in this order; Grafana last, so its datasources answer when it first asks.
-export const SERVICES = VERSIONS.map(v => v.service)
+export const SERVICES = ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana']
 
-// Grafana Alloy, in the plain collector's place when asked for: never in VERSIONS, so the services,
-// the plain downloads and every plain sum stay as they are. One zip, one program.
-export const ALLOY = {
-  service: 'otelcol', id: 'alloy-1.22.0', strip: 0, bin: 'alloy-linux-amd64', size: 180541925,
-  url: 'https://github.com/grafana/alloy/releases/download/v1.22.0/alloy-linux-amd64.zip',
-  sha256: '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9',
-}
-
-// What a first start downloads, in bytes: the native stack's five programs, and Alloy's more when
-// it forwards. Under Docker, what the images take on disk once pulled, each image's size as Docker
-// gives it (not what a pull downloads): the five services' images, and Alloy's more when it forwards. Every figure a person reads of these comes from here.
-export const DOWNLOAD = {
-  native: VERSIONS.reduce((sum, v) => sum + v.size, 0),
-  alloy: ALLOY.size,
+// What a first start downloads on a system, in bytes: the native stack's five programs, and Alloy's
+// more when it forwards (undefined where the native stack does not run). Under Docker, what the
+// images take on disk once pulled, each image's size as Docker gives it (not what a pull downloads):
+// the five services' images, and Alloy's more when it forwards. Every figure a person reads of these
+// comes from here.
+export const downloadOf = (system = HERE) => ({
+  native: SYSTEMS[system]?.programs.reduce((sum, v) => sum + v.size, 0),
+  alloy: alloyOf(system)?.size,
   images: 3033346500,
   alloyImage: 956889160,
-}
+})
 // A download in whole megabytes (768) or, from a gigabyte, in tenths of one (3.0), as the lines say it.
 export const mb = n => Math.round(n / 1e6)
 export const gb = n => (n / 1e9).toFixed(1)
@@ -72,8 +130,9 @@ export const gb = n => (n / 1e9).toFixed(1)
 // again in a stack started by an earlier version, so it is still found, stopped and restarted.
 export const FORMER = { otelcol: [{ id: 'otelcol-otlp-0.165.0', bin: 'otelcol-otlp' }] }
 
-// The build a service runs: Alloy for the collector when `collector` is 'alloy', else the pinned one.
-export const build = (service, collector) => (service === 'otelcol' && collector === 'alloy' ? ALLOY : VERSIONS.find(v => v.service === service))
+// The build a service runs on a system: Alloy for the collector when `collector` is 'alloy', else the
+// pinned one; undefined where the native stack does not run.
+export const build = (service, collector, system = HERE) => (service === 'otelcol' && collector === 'alloy' ? alloyOf(system) : versionsOf(system).find(v => v.service === service))
 
 export const archiveName = v => v.url.slice(v.url.lastIndexOf('/') + 1)
 
@@ -331,7 +390,7 @@ export function templateVars(cfg, root) {
 
 // The machine's memory, swap, load and CPU use, every 30 s into Prometheus beside the rest: on unless
 // asked off (start --machine off, saved as "machine": "off"). The plain collector reads them with its
-// hostmetrics receiver from grafana/conf/otelcol-machine.yaml, handed to it as a second config only
+// host_metrics receiver from grafana/conf/otelcol-machine.yaml, handed to it as a second config only
 // while on; Alloy with its unix exporter, which reads SKYGGN_GRAFANA_MACHINE. Nothing per process,
 // no host name or machine id (no resource detection), and the door's identity step in front of them.
 export const machineOf = cfg => (cfg?.machine === 'off' ? 'off' : 'on')
@@ -341,6 +400,10 @@ export const machineOf = cfg => (cfg?.machine === 'off' ? 'off' : 'on')
 export const gpuOf = cfg => (cfg?.gpu === 'on' ? 'on' : 'off')
 // The plain collector's second config, under grafana/conf: the machine's receiver and its pipeline.
 export const MACHINE_CONF = 'otelcol-machine.yaml'
+// Its third, on macOS alone: the memory's use by state, which is all the collector reads of a Mac's
+// memory beside the whole (it has no available figure there). Handed after MACHINE_CONF, only by the
+// native stack on macOS while the machine's figures are on: never on Linux, never under Docker.
+export const MACHINE_MAC_CONF = 'otelcol-machine-macos.yaml'
 
 // `--machine`'s or `--gpu`'s value, or a line that says what it must be.
 export function switchFlag(name, text) {
@@ -451,17 +514,27 @@ export function renderAll(root, vars) {
 export function readerOf(rel) {
   const first = rel.split(/[\\/]/)[0]
   if (first === 'grafana.ini' || first === 'provisioning') return 'grafana'
-  return { 'prometheus.yml': 'prometheus', 'loki.yaml': 'loki', 'tempo.yaml': 'tempo', 'otelcol.yaml': 'otelcol', [MACHINE_CONF]: 'otelcol' }[first] ?? null
+  return { 'prometheus.yml': 'prometheus', 'loki.yaml': 'loki', 'tempo.yaml': 'tempo', 'otelcol.yaml': 'otelcol', [MACHINE_CONF]: 'otelcol', [MACHINE_MAC_CONF]: 'otelcol' }[first] ?? null
 }
+
+// The configs under grafana/conf that a service reads only where it is handed them by name, on one
+// system: each counts in a sum, and is written into the data folder, only where it is handed, so
+// a stack that is never handed it sums and writes what it did before the file was added.
+export const HANDED_ONLY = [MACHINE_MAC_CONF]
+// Which of them a native stack's argument lists (`cmds`, from commands) hand over.
+export const handedOf = cmds => HANDED_ONLY.filter(rel => SERVICES.some(s => (cmds[s]?.args ?? []).some(a => a.endsWith(`/${rel}`))))
+// Configs as [relative path, text] without those of HANDED_ONLY that `handed` does not name.
+export const handedFiles = (files, handed = []) => files.filter(([rel]) => !HANDED_ONLY.includes(rel) || handed.includes(rel))
 
 // A short sum of what each service reads, from configs as [relative path, text], so a service
 // started from other configs than these can be told apart. `extra` adds text to one service's
-// sum, or to all of them under '*'. Dashboards are no config: Grafana reads them from disk live.
-export function confSums(files, extra = {}) {
+// sum, or to all of them under '*'. A file of HANDED_ONLY counts only when `handed` names it (Docker
+// is handed none). Dashboards are no config: Grafana reads them from disk live.
+export function confSums(files, extra = {}, handed = []) {
   const out = {}
   for (const s of SERVICES) {
     const hash = createHash('sha256')
-    for (const [rel, text] of files) {
+    for (const [rel, text] of handedFiles(files, handed)) {
       const by = readerOf(rel)
       if (by === null || by === s) hash.update(`${rel}\0${text}\0`)
     }
@@ -476,12 +549,12 @@ export function confSums(files, extra = {}) {
 // takes it. So an update that changes a service's arguments restarts it at the next up or start, with its
 // data kept, as one that changes its configs does.
 export function nativeSumsOf(files, cmds, extra = {}) {
-  return confSums(files, Object.fromEntries(SERVICES.map(s => [s, [`args\0${cmds[s].args.join('\0')}`, ...(extra[s] === undefined ? [] : [extra[s]])].join('\0')])))
+  return confSums(files, Object.fromEntries(SERVICES.map(s => [s, [`args\0${cmds[s].args.join('\0')}`, ...(extra[s] === undefined ? [] : [extra[s]])].join('\0')])), handedOf(cmds))
 }
 
 // How each service is started: program, arguments and extra environment. `conf` is the folder
-// of rendered configs, `bins` the unpacked folder of each service.
-export function commands(cfg, bins, conf) {
+// of rendered configs, `bins` the unpacked folder of each service, `platform` the system's.
+export function commands(cfg, bins, conf, platform = process.platform) {
   const p = cfg.ports
   const at = s => join(bins[s], build(s, cfg.collector).bin)
   return {
@@ -505,8 +578,9 @@ export function commands(cfg, bins, conf) {
     tempo: { bin: at('tempo'), args: [`-config.file=${join(conf, 'tempo.yaml')}`] },
     otelcol: cfg.collector === 'alloy'
       ? { bin: at('otelcol'), args: alloyArgs(cfg, join(cfg.data, ALLOY_CONF, alloyTemplate(cfg))), env: alloyEnv(cfg) }
-      // the machine's receiver is a second config, merged into the first, only while it is on
-      : { bin: at('otelcol'), args: [`--config=file:${join(conf, 'otelcol.yaml')}`, ...(machineOf(cfg) === 'on' ? [`--config=file:${join(conf, MACHINE_CONF)}`] : [])] },
+      // the machine's receiver is a second config, merged into the first, only while it is on; on
+      // macOS a third after it turns on the memory's use by state
+      : { bin: at('otelcol'), args: [`--config=file:${join(conf, 'otelcol.yaml')}`, ...(machineOf(cfg) === 'on' ? [MACHINE_CONF, ...(platform === 'darwin' ? [MACHINE_MAC_CONF] : [])].map(f => `--config=file:${join(conf, f)}`) : [])] },
     grafana: {
       bin: at('grafana'),
       args: ['server', `--homepath=${bins.grafana}`, `--config=${join(conf, 'grafana.ini')}`],
@@ -918,7 +992,7 @@ export function size(bytes) {
 // (`--share`), never identity, with the token read by Alloy itself from a file.
 //
 // What the command calls here:
-//   ALLOY                         the pinned build; build(service, collector) picks it for 'otelcol'
+//   alloyOf(system), ALLOY_ID     the pinned build and its folder; build(service, collector) picks it for 'otelcol'
 //   ALLOY_PORT, alloyPort(env, ports)  its own HTTP server (UI, /metrics): 12345 + the offset, or
 //                                 SKYGGN_GRAFANA_ALLOY_PORT; throws one line past 65535 or on a clash
 //   ALLOY_CONF, ALLOY_DATA, queueDir(cfg, fwd)  <data>/conf-alloy (the one file Alloy runs, rendered
@@ -1075,7 +1149,7 @@ export function alloyText(cfg, root, contract = readContract(root)) {
 
 // --- the stores off: Alloy alone ---
 //
-// `start --stores off` (and `up`) runs Grafana Alloy alone, natively on Linux x86_64: no Prometheus,
+// `start --stores off` (and `up`) runs Grafana Alloy alone, natively where the stack runs: no Prometheus,
 // Loki, Tempo or Grafana here, and what the person shares goes to the remote. Saved as "stores": "off"
 // beside the forward it needs, and only with a list that is not empty; `--stores on` takes it out.
 //
@@ -1100,19 +1174,17 @@ export const NOTHING_TO_SEND = '--stores off needs something to send: --share <g
 export const NO_REMOTE_ALONE = '--stores off sends to a remote alone: --to <address> --user <id>'
 // up takes what start remembered: the same two lines, naming the commands that set them
 const UP_LINES = { [NOTHING_TO_SEND]: '--stores off needs something to send: share <groups> picks it', [NO_REMOTE_ALONE]: '--stores off sends to a remote alone: start --stores off --to <address> --user <id>' }
-// Where Alloy alone runs: natively, on Linux x86_64 alone, its one pinned build.
-export const aloneRuns = ({ platform, arch }) => platform === 'linux' && arch === 'x64'
-
 // --stores as given, else what the config file remembers: 'on' or 'off'.
 export const storesWanted = (flags, saved) => (flags.stores === undefined ? storesOf(saved) : switchFlag('stores', flags.stores) === 'off' ? 'off' : 'on')
 
 // What cannot go with the stores off, before anything is read or started: one line, or null when
 // the stores are on or nothing stands in the way. `here` is { platform, arch, what }: the system, and
 // the command (start or up). The remote and the list are wanted's to judge.
-export function storesRefusal(flags, saved, { platform = process.platform, arch = process.arch, what = 'start' } = {}) {
+export function storesRefusal(flags, saved, { platform = process.platform, arch = process.arch, what = 'start', translated = false } = {}) {
   if (storesWanted(flags, saved) !== 'off') return null
-  if (!aloneRuns({ platform, arch })) {
-    return `--stores off runs natively on Linux x86_64 alone; ${platform === 'darwin' ? 'on macOS, ' : ''}start --stores on runs the stack under Docker`
+  if (!runsNatively({ platform, arch })) {
+    if (platform === 'darwin' && translated) return `--stores off runs natively on ${NATIVE_ON} alone: ${INTEL_NODE}`
+    return `--stores off runs natively on ${NATIVE_ON} alone; ${platform === 'darwin' ? 'on an Intel Mac, ' : ''}start --stores on runs the stack under Docker`
   }
   // off as typed now, or as the config file remembers it: a remembered one is undone by --stores on
   const typed = flags.stores !== undefined
@@ -1121,7 +1193,7 @@ export function storesRefusal(flags, saved, { platform = process.platform, arch 
   if (flags.keep !== undefined) return `--keep is how long the stores keep data, and they are off${typed ? '' : `: ${what} --stores on --keep <days>`}`
   if (flags.identity !== undefined && identityFlag(flags.identity) === 'keep') return `--identity keep gives the stores identity, and they are off; a remote never gets it${typed ? '' : `: ${what} --stores on --identity keep`}`
   if (flags.identity === undefined && saved.identity === 'keep') return `identity is kept in the stores (start --identity keep), and they are off: ${what} --identity drop --stores off`
-  if (flags.docker) return `--stores off runs natively, on Linux x86_64 (and Windows in the Linux side): ${typed ? 'leave out --docker' : 'start --stores on --docker'}`
+  if (flags.docker) return `--stores off runs natively, on ${NATIVE_ON}, and Windows in the Linux side: ${typed ? 'leave out --docker' : 'start --stores on --docker'}`
   if (what === 'start' && !flags.native && saved.way === 'docker') return '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'
   return null
 }
@@ -1216,7 +1288,7 @@ export function collectorExtra(cfg, root, how = 'native') {
   const text = alloyText(cfg, root)
   const f = sends(cfg) ? { url: cfg.forward.url, user: cfg.forward.user, tokenFile: cfg.forward.tokenFile, share: cfg.forward.share, ...(cfg.forward.label ? { label: cfg.forward.label } : {}) } : null
   const started = how === 'native' ? { args: alloyArgs(cfg, join(cfg.data, ALLOY_CONF, name)), env: alloyEnv(cfg) } : { port: cfg.ports.alloyHttp }
-  return JSON.stringify({ build: ALLOY.id, template: name, text, forward: f, ...started, ...(storesOff(cfg) ? { stores: 'off' } : {}) })
+  return JSON.stringify({ build: ALLOY_ID, template: name, text, forward: f, ...started, ...(storesOff(cfg) ? { stores: 'off' } : {}) })
 }
 
 export const tokenFileOf = (cfg, given) => (given ? resolve(given) : join(dirname(cfg.configFile), 'remote.token'))
@@ -1406,7 +1478,7 @@ export const holdsVolumes = (stdout, project) => String(stdout ?? '').split('\n'
 //   native, docker   the flags;
 //   ours             how many services of this command's native stack run (a stack partly up);
 //   saved            the way the config file remembers, or undefined;
-//   nativeHere       whether the native stack runs on this machine (Linux x86_64);
+//   nativeHere       whether the native stack runs on this machine (runsNatively);
 //   verdict          dockerVerdict's answer;
 //   nativeData       whether the native stores' folders hold data (nativeDataIn);
 //   volumes          whether this command's Docker volumes are there: asked only while Docker
@@ -1421,6 +1493,13 @@ export const holdsVolumes = (stdout, project) => String(stdout ?? '').split('\n'
 // way, or, by `docker down`, a docker command here with no way saved and no native data), `both`
 // (data natively and in Docker's volumes), `none` (no Docker, and no native stack here). `way` is
 // null for `both` and for `docker down`, where start takes neither way until it is told.
+// `platform` is the system's (process.platform for start, the facts' for setup and doctor). On a Mac
+// where the native stack runs (macNative) the native stack is the default: with no way remembered,
+// Docker's volumes are asked for whenever Docker answers, and only they, or native data beside them,
+// take start elsewhere; a docker command that is there and does not answer gives the native stack
+// by `docker down`, which start does not remember, so a later start with Docker answering still
+// finds a stack kept in Docker; no docker command, or nothing anywhere, gives it by `default`.
+export const macNative = f => f.platform === 'darwin' && Boolean(f.nativeHere)
 export function startWay(f) {
   // Docker is asked only where the answer turns on it: `verdict` may be a getter
   const ok = () => f.verdict?.ok === true
@@ -1430,6 +1509,15 @@ export function startWay(f) {
   if (f.ours > 0) return { way: 'native', by: 'partly up' }
   if (f.saved === 'docker') return docker('saved')
   if (f.saved === 'native' && f.nativeHere) return { way: 'native', by: 'saved' }
+  if (f.saved === undefined && macNative(f)) {
+    const nativeData = Boolean(f.nativeData)
+    if (ok()) {
+      if (nativeData && f.volumes === true) return { way: null, by: 'data', stop: 'both' }
+      if (f.volumes === true) return { way: 'docker', by: 'data' }
+      return { way: 'native', by: nativeData ? 'data' : 'default' }
+    }
+    return { way: 'native', by: f.verdict?.kind === 'absent' ? 'default' : 'docker down' }
+  }
   // with no way remembered, where the data is says where the stack ran
   if (f.saved === undefined) {
     const nativeData = Boolean(f.nativeHere && f.nativeData)
@@ -1444,13 +1532,19 @@ export function startWay(f) {
 }
 // start's line where the stack's data is both in the native data folder and in this command's Docker
 // volumes, with no way remembered: start stops with it, and doctor's docker line says it.
+// start's line on a Mac where the native stack runs, with no way remembered and no native data, when
+// a docker command is there and does not answer (`why` and `kind`, dockerVerdict's; with no compose,
+// what is missing is its plugin): start runs the native stack, remembers no way, and says where a
+// stack kept in Docker still is.
+export const volumesUnseen = (why, kind) => `${why}, so Docker's volumes were not looked at: start --docker runs a stack kept there, once ${kind === 'nocompose' ? 'Docker\'s compose plugin is installed' : 'Docker answers'}`
 export const bothLine = (data, project) => `the stack's data is both in ${data} (natively) and in Docker's volumes (compose project ${project}): start --native or start --docker says which to start`
 
 // Whether startWay's answer turns on the volumes, so they are worth asking Docker for: Docker
 // answers, nothing before them decides, and the native stores hold data (with none, a Docker that
-// answers is the way whether or not its volumes are there).
+// answers is the way whether or not its volumes are there); on a Mac where the native stack runs,
+// whatever the native stores hold.
 export const wayNeedsVolumes = f => !f.native && !f.docker && !(f.ours > 0) && f.saved === undefined &&
-  Boolean(f.nativeHere && f.nativeData) && f.verdict?.ok === true
+  Boolean(f.nativeHere && (f.nativeData || macNative(f))) && f.verdict?.ok === true
 
 // --- the Node they run on ---
 
@@ -1473,7 +1567,7 @@ export const nodeLine = version => `${String(version).replace(/^v/, '')}: the st
 // this folder: setup writes the settings of the Claude Code that runs here, and one on the Windows
 // side reads its own settings.
 export function claudeAbsent({ platform, wsl, desktop }) {
-  if (platform === 'darwin' && desktop) return { kind: 'none-mac', here: true, text: 'none on the PATH: the Desktop app brings its own (not run on macOS), and the pane\'s foot says skyggn\'s version there' }
+  if (platform === 'darwin' && desktop) return { kind: 'none-mac', here: true, text: 'none on the PATH: the Desktop app brings its own, and the pane\'s foot says skyggn\'s version there' }
   if (platform === 'darwin') return { kind: 'none', here: false, text: 'none on the PATH: install Claude Code, or the Desktop app' }
   if (wsl && desktop) return { kind: 'none-desktop', here: true, text: 'none on the PATH: the Desktop app runs its own Claude Code here, and the pane\'s foot says skyggn\'s version there' }
   if (wsl) return { kind: 'none-wsl', here: false, text: 'none in the Linux side: install Claude Code here as on Ubuntu and run node scripts/grafana.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own (docs/runbook.md, 1)' }
@@ -2620,8 +2714,8 @@ const ALONE_WORDS = [
     '// The door\'s cleaning step, before the remote\'s branch sees a record: identity, every attribute whose key starts'],
   ["// The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off (node scripts/grafana.mjs",
     "// The machine's own figures, every 30 s, unless SKYGGN_GRAFANA_MACHINE says off, as it does with the stores off"],
-  ['// start --machine off): memory in all and available, swap in all and free, the load averages and the time the',
-    '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free, the load averages and the time the'],
+  ['// start --machine off): memory in all and available, swap in all and free (on macOS memory in all, free and',
+    '// unless the group machine is shared and start --machine is on: memory in all and available, swap in all and free (on macOS memory in all, free and'],
   ['// after this step stores no span with a link while identity is held back. An exemplar\'s are not cleaned',
     '// after this step passes no span with a link while identity is held back. An exemplar\'s are not cleaned'],
   ['// either: Prometheus, as the stack runs it, keeps no exemplar. Claude Code sends neither.',

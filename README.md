@@ -10,7 +10,7 @@ To try it, type `/plugin install skyggn --marketplace ymur-studio/skyggn` in Cla
 
 Like any mod, it runs with your permissions and hears each prompt and tool call. Out of the box it opens no port, makes no network connection until you give it an address, writes one file, sends an agent only the words you type, and stops an agent, a workflow or a background task only when you press **yes, stop** ([What it can reach, and how to check](#what-it-can-reach-and-how-to-check)).
 
-skyggn runs on Linux x86_64, and on Windows in its Linux side ([Tested builds](#tested-builds)).
+skyggn runs on Windows x86_64, Linux x86_64, Linux arm64 and macOS arm64 (Apple silicon). On Windows the stack runs in WSL ([Tested builds](#tested-builds) says what is checked on each).
 
 https://github.com/user-attachments/assets/3cfebf90-4ecc-49b9-8b8a-e4818359a33a
 
@@ -54,7 +54,7 @@ In Claude Code, type:
 
 Claude Code may ask to add the marketplace and where to install it: Enter takes `Install for you (user scope)`, and Escape skips an options screen if one follows. From a shell, `claude plugin install skyggn --marketplace ymur-studio/skyggn` installs without asking, and a session already open loads it at `/reload-plugins`. The band shows in a terminal at once, and in the Desktop app from your next message.
 
-- **The Desktop app** [reads the settings a terminal on the same machine writes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope), so install from that terminal. On Windows the app reads the Windows side's settings, not the Linux side's ([the runbook, section 1](docs/runbook.md#1-before-you-start)).
+- **The Desktop app** [reads the settings a terminal on the same machine writes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope), so install from that terminal. On Windows the app reads Windows' own settings, not WSL's ([the runbook, section 1](docs/runbook.md#1-before-you-start)).
 - **Update:** `claude plugin marketplace update skyggn`, then `claude plugin update skyggn@skyggn`; the new version loads in the next session, or at `/reload-plugins`.
 - **Remove:** `claude plugin uninstall skyggn@skyggn` deletes its options and keeps the saved picks file and the marketplace entry. Then `claude plugin marketplace remove skyggn` takes out the marketplace and its cache. The rest is in [the runbook, section 9](docs/runbook.md#9-taking-it-down).
 - **What it copies:** this repository's `mod` folder alone, under 1 MB, [into Claude Code's plugin cache](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins). Claude Code also keeps [a clone of this whole repository](https://code.claude.com/docs/en/plugins/loading#find-plugins-on-disk) as the marketplace.
@@ -62,15 +62,15 @@ Claude Code may ask to add the marketplace and where to install it: Enter takes 
 
 ### The mod and the stack
 
-Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux x86_64, and under Docker elsewhere. Natively the first start downloads about 768 MB, and 181 MB more with Alloy, Grafana's collector; under Docker the images take about 3.0 GB on disk, and Alloy's about 1.0 GB more.
+Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon), and under Docker elsewhere. Natively the first start downloads about 768 MB, and 181 MB more with Alloy, Grafana's collector; on Linux arm64 it downloads about 704 MB, and 163 MB more with Alloy; on a Mac it downloads about 741 MB, and 98 MB more with Alloy. Under Docker the images take about 3.0 GB on disk, and Alloy's about 1.0 GB more.
 
-1. Clone this repository (on Windows, in the Linux side):
+1. Clone this repository (on Windows, in WSL):
 
    ```bash
    git clone https://github.com/ymur-studio/skyggn ~/tools/skyggn
    ```
 
-2. In that folder, run setup. It loads the mod, starts the stack and, in a terminal, offers a remote, asking before each step that changes anything; on Linux x86_64 it also offers Alloy alone in the stack's place, sending straight to a remote:
+2. In that folder, run setup. It loads the mod, starts the stack and, in a terminal, offers a remote, asking before each step that changes anything; where the stack runs natively it also offers Alloy alone in the stack's place, sending straight to a remote:
 
    ```bash
    node scripts/grafana.mjs setup
@@ -142,7 +142,7 @@ The groups come from one file, `grafana/contract/records.v1.json`, and [docs/wha
 
 Three checks, for a reader who trusts nothing:
 
-- In a clone, `claude plugin validate .` lists the events it listens to and the calls it makes, which should be the 16 events of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 21 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read).
+- In a clone, `claude plugin validate .` lists the events it listens to and the calls it makes, which should be the 16 events of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 21 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read). Some builds also print `Hosts not declared`, a note and no warning: the manifest has no host to list, since the one address the mod reaches is the one you give it.
 - `find mod -type f | wc -l` counts what an install by name loads: 39 files, all of them text. `grep -rnF '$.http.fetch' mod` then shows the only two places the mod reaches the network, both in `mod/hooks/records.ts`.
 - `node scripts/what-leaves.mjs` writes [docs/what-leaves.md](docs/what-leaves.md) again from the contract and the dashboards' needs; `git diff` then shows no change. The groups a remote gets are rendered at each start from the same contract.
 
@@ -150,7 +150,7 @@ An update that adds a call type or an event changes `tests/allowed-calls.txt` or
 
 ## The stack
 
-It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetry collector or Grafana Alloy, with four dashboards written in Go with Grafana's Foundation SDK ([Changing a dashboard](docs/grafana.md#changing-a-dashboard)). It can forward the groups you pick to a remote such as Grafana Cloud, and push the dashboards there with gcx, Grafana's command line tool ([The dashboards in Grafana Cloud](docs/grafana.md#the-dashboards-in-grafana-cloud)). On Linux x86_64, Alloy alone (`start --stores off`) runs Alloy by itself: the remote keeps the history, and only what waits to go is kept here.
+It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetry collector or Grafana Alloy, with four dashboards written in Go with Grafana's Foundation SDK ([Changing a dashboard](docs/grafana.md#changing-a-dashboard)). It can forward the groups you pick to a remote such as Grafana Cloud, and push the dashboards there with gcx, Grafana's command line tool ([The dashboards in Grafana Cloud](docs/grafana.md#the-dashboards-in-grafana-cloud)). On Linux (x86_64 or arm64) and macOS (Apple silicon), Alloy alone (`start --stores off`) runs Alloy by itself: the remote keeps the history, and only what waits to go is kept here.
 
 ## Read more
 
@@ -164,7 +164,7 @@ It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetr
 
 ## Tested builds
 
-0.20.0 is tested with Claude Code 2.1.318, 2.1.337, 2.1.341 and 2.1.346. The backdrop draws on 2.1.330 and later. A newer build may behave differently. skyggn and its stack run on Linux x86_64, and on Windows in its Linux side; macOS, ARM machines and Windows outside its Linux side are in [Still to do](docs/still-to-do.md).
+0.21.0 is tested with Claude Code 2.1.318, 2.1.341, 2.1.345, 2.1.346, 2.1.347 and 2.1.351. The backdrop draws on 2.1.330 and later. A newer build may behave differently. The mod runs on each system named at the top of this page, and on Windows the stack runs in WSL. Every check runs on Linux x86_64, and none on Windows itself. On Linux arm64 and on macOS with Apple silicon the stack runs natively, checked by the native check and the two Grafana checks on Claude Code 2.1.351 against a fake model; the two run the mod there too, in a real session. What is still to try is in [Still to do](docs/still-to-do.md).
 
 ## Sending a change
 

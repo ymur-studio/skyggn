@@ -767,6 +767,9 @@ case "$1" in
   scripts/validate-warnings.mjs) echo 'known: the icon' ;;
   scripts/type-check.mjs) printf 'passed\\tthe types of Claude Code %s\\n' "$2" ;;
   scripts/go-check.mjs) printf 'passed\\tgo1.26.0, 9 tests\\n' ;;
+  scripts/native-check.mjs | scripts/grafana-check.mjs | scripts/grafana-alloy-check.mjs)
+    if [ -d "\${SKYGGN_GRAFANA_CACHE:-/none}" ]; then there=made; else there=named; fi
+    echo "cache $1 \${SKYGGN_GRAFANA_CACHE-unset} $there" >> "$STUB_LOG" ;;
   --test) echo 'ran the specs' ;;
 esac
 exit 0
@@ -913,11 +916,80 @@ test('with SKYGGN_SKIP_TERMINAL=1 the build part leaves each real-engine check\'
   assert.equal(planted.records['install.json'], undefined)
 })
 
+test('the stack part runs the native check, then the Grafana check and the Alloy check, alone and on one cache: one it makes under TMPDIR and removes, or the one named', () => {
+  const r = partRun('stack', {}, { SKYGGN_GRAFANA_CACHE: undefined })
+  assert.equal(r.code, 0, r.out)
+  assert.deepEqual(r.claudeCalls, [])
+  assert.deepEqual(r.nodeCalls, ['node scripts/native-check.mjs', 'node scripts/grafana-check.mjs', 'node scripts/grafana-alloy-check.mjs', 'node scripts/ci-summary.mjs --part stack'])
+  const caches = r.calls.filter(c => c.startsWith('cache ')).map(c => c.split(' ').slice(2).join(' '))
+  assert.equal(caches.length, 3, r.calls.join('\n'))
+  assert.equal(new Set(caches).size, 1, caches.join('\n'))
+  assert.match(caches[0], /\/tmp\/skyggn-stack-cache\.\w+ made$/)
+  assert.deepEqual(r.tmpLeft, [])
+  assert.deepEqual(r.stages, [])
+  const named = partRun('stack', {}, { SKYGGN_GRAFANA_CACHE: '/a/cache/of/theirs' })
+  assert.deepEqual(named.calls.filter(c => c.startsWith('cache ')).map(c => c.split(' ').slice(2).join(' ')), Array(3).fill('/a/cache/of/theirs named'))
+  // with no claude checks, the native check alone, the two others' records skipped with why
+  const alone = partRun('stack', {}, { SKYGGN_GRAFANA_CACHE: undefined, SKYGGN_SKIP_TERMINAL: '1' })
+  assert.deepEqual(alone.nodeCalls, ['node scripts/native-check.mjs', 'node scripts/ci-summary.mjs --part stack'])
+  for (const f of ['grafana.json', 'grafana-alloy.json']) assert.deepEqual(JSON.parse(alone.records[f]), { status: 'skipped', why: 'left out with SKYGGN_SKIP_TERMINAL=1' }, f)
+  assert.deepEqual(alone.tmpLeft, [])
+})
+
+test('the stack part\'s summary reads its three records alone, names each native case that did not pass, and fails on a failed or missing record', () => {
+  const native = { status: 'passed', why: '11 cases passed', cases: [{ name: 'start', status: 'passed', why: 'up' }, { name: 'empty /proc', status: 'passed', why: 'unknown' }] }
+  const green = { 'stages.tsv': '', 'native.json': native, 'grafana.json': GREEN['grafana.json'], 'grafana-alloy.json': GREEN['grafana-alloy.json'] }
+  const passed = summaryOf(green, ['--part', 'stack'])
+  assert.equal(passed.code, 0, passed.text)
+  assert.deepEqual(Object.keys(passed.checks), ['the stack natively', 'grafana on the real engine', 'grafana through alloy'])
+  assert.match(passed.text, /^=== skyggn CI summary: the stack part ===$/m)
+  assert.match(passed.text, /^RESULT: PASS for what ran\. Everything listed as skipped is still unproven\.$/m)
+  for (const check of [...BUILD_CHECKS.filter(c => c !== 'grafana through alloy'), 'go', 'script specs', 'slow specs']) assert.equal(passed.checks[check], undefined, check)
+  for (const f of ['native.json', 'grafana.json', 'grafana-alloy.json']) {
+    const none = summaryOf({ ...green, [f]: undefined }, ['--part', 'stack'])
+    assert.equal(none.code, 1, none.text)
+    assert.equal(Object.values(none.checks).filter(c => c.status === 'FAILED' && c.why === 'did not run').length, 1, f)
+  }
+  const failed = summaryOf({ ...green, 'native.json': { status: 'failed', why: 'stop failed: port 17000 (grafana) is still taken', cases: [{ name: 'stop', status: 'failed', why: 'port 17000 (grafana) is still taken' }] } }, ['--part', 'stack'])
+  assert.equal(failed.code, 1, failed.text)
+  assert.deepEqual(failed.checks['native case'], { status: 'FAILED', why: 'stop: port 17000 (grafana) is still taken' })
+  assert.match(failed.text, /^RESULT: FAIL$/m)
+})
+
+test('in the stack part a skip fails: a skipped native case, native record, Grafana check or Alloy check, each with its why; only the two left out with SKYGGN_SKIP_TERMINAL=1 stay skipped', () => {
+  const native = { status: 'passed', why: '11 cases passed', cases: [{ name: 'start', status: 'passed', why: 'up' }] }
+  const green = { 'stages.tsv': '', 'native.json': native, 'grafana.json': GREEN['grafana.json'], 'grafana-alloy.json': GREEN['grafana-alloy.json'] }
+  const run = files => summaryOf({ ...green, ...files }, ['--part', 'stack'])
+  const skippedCase = run({ 'native.json': { status: 'passed', why: '10 cases passed, 1 skipped (empty /proc), each named below', cases: [...native.cases, { name: 'empty /proc', status: 'skipped', why: 'unshare -rm fails here (refused)' }] } })
+  assert.equal(skippedCase.code, 1, skippedCase.text)
+  assert.deepEqual(skippedCase.checks['native case'], { status: 'FAILED', why: 'skipped in the stack part: empty /proc: unshare -rm fails here (refused)' })
+  assert.match(skippedCase.text, /^RESULT: FAIL$/m)
+  const whole = { 'native.json': { 'the stack natively': { status: 'skipped', why: 'the stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only, not linux riscv64', cases: [] } }, 'grafana.json': { 'grafana on the real engine': { status: 'skipped', why: 'tmux is not installed' } }, 'grafana-alloy.json': { 'grafana through alloy': { status: 'skipped', why: 'alloy-1.22.0 not in /c' } } }
+  for (const [f, byName] of Object.entries(whole)) {
+    const [[name, record]] = Object.entries(byName)
+    const r = run({ [f]: record })
+    assert.equal(r.code, 1, `${f}: ${r.text}`)
+    assert.deepEqual(r.checks[name], { status: 'FAILED', why: `skipped in the stack part: ${record.why}` }, f)
+    assert.match(r.text, /^RESULT: FAIL$/m, f)
+  }
+  const all = run(Object.fromEntries(Object.entries(whole).map(([f, byName]) => [f, Object.values(byName)[0]])))
+  assert.equal(all.code, 1, all.text)
+  assert.equal(Object.values(all.checks).filter(c => c.status === 'FAILED').length, 3, all.text)
+  // the two left out with SKYGGN_SKIP_TERMINAL=1, as native.sh writes them: skipped, and the part passes
+  const leftOut = { status: 'skipped', why: 'left out with SKYGGN_SKIP_TERMINAL=1' }
+  const alone = run({ 'grafana.json': leftOut, 'grafana-alloy.json': leftOut })
+  assert.equal(alone.code, 0, alone.text)
+  assert.deepEqual([alone.checks['grafana on the real engine'], alone.checks['grafana through alloy']], Array(2).fill({ status: 'SKIPPED', why: leftOut.why }))
+  // the native check is no check SKYGGN_SKIP_TERMINAL=1 leaves out: with that why it still fails
+  const nativeLeft = run({ 'native.json': { ...leftOut, cases: [] } })
+  assert.equal(nativeLeft.code, 1, nativeLeft.text)
+})
+
 test('ci.sh refuses a part it does not know, in one line, before it touches .ci or runs anything', () => {
   for (const part of ['lint', 'Commit', 'all,commit', 'Slow']) {
     const r = partRun(part)
     assert.equal(r.code, 2, r.out)
-    assert.equal(r.out, `SKYGGN_CI_PART is all, build, commit or slow, not ${part}\n`)
+    assert.equal(r.out, `SKYGGN_CI_PART is all, build, commit, slow or stack, not ${part}\n`)
     assert.deepEqual(r.calls, [])
     assert.ok(r.kept, `${part}: .ci was cleared`)
   }
@@ -1060,7 +1132,7 @@ test('the summary refuses a part it does not know', () => {
   for (const args of [['--part', 'lint'], ['--part']]) {
     const { code, text } = summaryOf({ 'stages.tsv': COMMIT_PART }, args)
     assert.equal(code, 2, text)
-    assert.match(text, /^--part is all, build, commit or slow, not /m)
+    assert.match(text, /^--part is all, build, commit, slow or stack, not /m)
   }
 })
 

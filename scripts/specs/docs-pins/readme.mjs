@@ -64,7 +64,7 @@ export const LINKS = {
     '<source media="(prefers-color-scheme: light)" srcset="docs/images/skyggn-levels-light.svg">', 'src="docs/images/skyggn-levels-light.svg" width='],
 }
 // The figures of a download, as the README gives them.
-export const DOWNLOADS = ['first start downloads about 768 MB, and 181 MB more with Alloy', 'images take about 3.0 GB on disk, and Alloy\'s about 1.0 GB more']
+export const DOWNLOADS = ['first start downloads about 768 MB, and 181 MB more with Alloy', 'on Linux arm64 it downloads about 704 MB, and 163 MB more with Alloy', 'images take about 3.0 GB on disk, and Alloy\'s about 1.0 GB more', 'on a Mac it downloads about 741 MB, and 98 MB more with Alloy']
 // What doctor prints of a remote, in Sending a change.
 export const DOCTOR_PRINTS = 'doctor prints none of a remote\'s address, id or label'
 

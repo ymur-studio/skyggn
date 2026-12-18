@@ -10,6 +10,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
   - Each record is in one `group`, with `needs` where it needs another group. Each attribute, span event, mask (`builtin-tools`, `model-arn`), resource key, shared key and record field (`fields`) has a type, a meaning, a class and a `place` ("What a remote is sent" below).
   - At its top: `groups` (in order, each with its `line` and `drawn`, whether a shipped panel or picker reads it), `needs`, `alone`, `label`, `mark` and `fields`.
   - A key that no shipped panel, picker or usage-report query reads carries a short `reason` (the dashboards spec's reasons rule).
+  - A machine figure that one system alone sends carries `system` (`linux` or `macos`). Only the checks read it, to know which memory figure to wait for and which names must not be there (`systemFigures`). `remoteBranch`, `carried` and `expected` never do: such a figure goes in every list that holds `machine`, like every other (`grafana-machine.spec.mjs` renders lists with and without the key).
   - `scripts/specs/grafana-contract.spec.mjs` holds its shape (each entry in one known place, no agent id without `agents`, the API's ids and identity at `never`, a words key at `words`), and holds it to the wire and to `mod/hooks/export.ts`.
 - `serviceOf(contract, name)` beside `familyOf(contract)`, in `scripts/lib/grafana.mjs`: the one place that judges which service a sender's name is, from the contract's `services.<key>.family`. `familyOf` also refuses a family that would take another service's key or another family's names.
   - The rendered branch, `share`, `status` and the Alloy check ask it. A store's selector of the family is `familyMatcher`.
@@ -32,8 +33,9 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 ### What a change leaves alone
 
 - Nothing changes for a person who asks for neither `--alloy` nor `--to`: `grafana/conf/**` and `docker-compose.yml` stay byte for byte. A file added to the first, or an edit to the second, changes every service's sum and restarts every service of every running stack once.
+  - The one exception is a file of `HANDED_ONLY` (the Mac's memory config, `stack.md`, "The machine's and the card's figures"): it counts only in the sum of a stack it is handed to.
 - So Alloy's files are never under `grafana/conf/`, and never an edit to `docker-compose.yml`. `grafana-alloy.spec.mjs` pins the plain sums, natively and for Docker, and `grafana-alloy-check.spec.mjs` pins the base compose file's sha256.
-- Alloy is not in `VERSIONS`: that list makes `SERVICES`, and the Grafana check skips when any of it is missing. Alloy is `ALLOY`, picked by `build()`.
+- Alloy is not among a system's programs (`versionsOf`), which the Grafana check skips without; `SERVICES` names the five. Alloy is `alloyOf`, picked by `build()`.
 
 ### Identity at the door
 
@@ -195,7 +197,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 
 ### Alloy alone
 
-- `start --stores off` or `up --stores off` runs Alloy alone, natively on Linux x86_64 (`aloneRuns`), as the stack's one service (`servicesOf`). What the command does in this mode is in `stack.md`, "Alloy alone".
+- `start --stores off` or `up --stores off` runs Alloy alone, natively wherever the stack does (`runsNatively`: Linux x86_64 and arm64, and macOS on Apple silicon), as the stack's one service (`servicesOf`). What the command does in this mode is in `stack.md`, "Alloy alone".
 - `readSaved` takes `"stores": "off"` only beside a saved forward whose list is not empty; `emptyAlone` names `share <groups>` for an empty one.
 - Its one file is `<data>/conf-alloy/alone.alloy` (`ALONE_TEMPLATE`), `aloneText` of the text `forwardText` renders for the saved list: the stores' exporters (`STORE_BLOCKS`) cut out, the fan-out narrowed to `BRANCH_ENTRY`, and the comment lines `ALONE_WORDS` names reworded.
 - Every other line, the remote's branch whole, is as `--to` renders it, so identity, the groups, the words, the label, the mark, the token file, the batch and the disk queue are as with `--to`.
@@ -227,7 +229,10 @@ The specs prove the command with stand-ins: a fake cache, a served stack, and a 
 - Each wait through `until` asks again every `POLL_MS` up to its own bound. Where a proof needs Alloy to have tried a remote that is away, it waits for a dropped connection after the last tick and for the forward batch's timeout (`forwardBatchMs`, `triedSince`).
 - In `none` and in each list run, the capture is fed again only once the stores hold the shaped tick: a batch the store refuses (Prometheus can answer 400 to one that holds replayed points) is dropped whole, the tick with it.
 - `a refused token` asks less often than `POLL_MS`, because each pass runs `status` through `spawnSync`, which holds the stand-in remote that must answer.
-- Past `BOUND_MS` it fails at the proof it was at, and never skips.
+- Past `BOUND_MS` (13 minutes, 20 on a Mac) it fails at the proof it was at, and never skips.
+- What it reads of Alloy's process it reads through the readers of `scripts/lib/proc-read.mjs` (`testing.md`, "CI: parts, lanes, stops and locks", the native check's part): its arguments as one text, judged by `begins` and `hasArg`; whether it still runs; the programs of the cache that name the run's folder; its environment (on a Mac what `ps -Eww` prints after what `ps -ww` prints); its sockets (on a Mac `/usr/sbin/lsof -nP -a -p <pid> -i -Ts -F pftPnT`, read by its rows). No line of the check or its pure part names `/proc` (spec `grafana-alloy-check`), and no path is resolved there.
+- An absence counts only once the same read showed what is surely there: Alloy's arguments hold `run` and its environment `SKYGGN_GRAFANA_BIND` (`readsWrong`) before the token is looked for in them, its sockets hold the door's listener (`doorWrong`) before none may leave the machine, a scan lists the check's own pid, and the command's `free()` calls the door's port taken before the ports after `down` or a stop are called free. A read that fails fails the proof; where macOS shows no environment for Alloy, the proof fails in those words.
+- `SKYGGN_CHECK_READERS=macos` runs the check's Mac branches on Linux, with stand-ins for `ps` and `lsof` that `SKYGGN_CHECK_PS` and `SKYGGN_CHECK_LSOF` name.
 
 ### Its proofs
 
@@ -269,6 +274,7 @@ Most proofs send shaped ticks ("Running it" says what one is). The identity pair
 ### The label proof and the Desktop session
 
 - The label proof (`labelTick`, `labelWrong`, `labelsByMark`, `labelPartsWrong`) sets `label desk` and reads each resource the stand-in got, asks each store for the label, sends a sender's own `service.instance.id` with none set, and queues ticks under one label before `label desk-2`.
+- Before it judges the machine's figures it waits at the stand-in for this system's memory figure under Alloy (`MACHINE_MEMORY`: `node_memory_MemTotal_bytes` on Linux, `node_memory_total_bytes` on a Mac).
 - A command holds the check's own process still, and its stand-in remotes with it. So after a command the check turns the loop (`turn()`) before a stand-in's mode changes: otherwise what the outgoing Alloy sent to a remote that was away reads as a leak. `modeAfterCommand` names any place that forgets.
 - The Desktop session has `CLAUDE_CODE_ENTRYPOINT=claude-desktop` on its command line, written by `sessionCommand` in `scripts/lib/session.mjs`. It takes only the names of `SESSION_VARIABLES` (`CLAUDE_CODE_ENTRYPOINT` alone), so no session's variable can point the engine, its export or its traffic away from the local stand-in.
 - `entryNameSaid` counts that session as the real proof only when it names itself in the family other than `claude-code`. Otherwise the line passes, unless the run sets `SKYGGN_WANT_ENTRY_PROOF=1`: set it on a build that names itself by its entry point.
@@ -276,11 +282,11 @@ Most proofs send shaped ticks ("Running it" says what one is). The identity pair
 ### Alloy alone's four
 
 - They run after `down and reset`, and only once it passed, with the config file, the settings file and the data folder deleted first, as a second machine starts it (`aloneProofs`): `start --stores off` to a stand-in, with a list and a label.
-- `alone runs` (`aloneRunWrong`): one program runs from the run's folder, the cache's Alloy, on `alone.alloy` with `ALONE_FLAGS`. No store's folder (`STORE_FOLDERS`), variable (`STORE_VARIABLE`) or port is there, and each socket of Alloy's is on loopback (`loopbackWrong`).
+- `alone runs` (`aloneRunWrong`): one program runs from the run's folder, the cache's Alloy, on `alone.alloy` with `ALONE_FLAGS`. No store's folder (`STORE_FOLDERS`), variable (`STORE_VARIABLE`) or port is there, the door's port called taken first, and each socket of Alloy's is on loopback (`loopbackWrong`), the door's listener among them.
   - Each of `PROFILE_PATHS` is shut (`pageOpen`), and `SUPPORT_PATH` gives no 2xx (`supportOpen`). `status --json` is in the alone shape (`aloneStatusWrong`), and the queue is the one the same list had with the stores on.
 - `alone sends`: the plants and a tick carrying identity (`aloneCapture`) are each answered 200, and reach the stand-in as `listJudged` holds that list, with no made-up identity value under any key (`identityValuesAt`).
 - `the token alone`: the token, plain or as base64 of `user:token`, is in no printed line, no file of the run but its own, not in Alloy's arguments or environment, and on none of Alloy's own pages (`heldIn`). Too few pages read fails it.
-- `alone stops`: after `stop` no program of the cache runs from the run's folder, and the ports are free.
+- `alone stops`: after `stop` no program of the cache runs from the run's folder, and the ports are free. It is judged only where the scan of `alone runs` found Alloy's pid (`aloneStopsJudged`), else it is not judged: a scan that sees nothing finds nothing left too.
 - `node scripts/grafana-alloy-check.mjs --alone [<folder>]` runs those four by themselves, with no stack and no `claude`, needing only Alloy in the cache. Its record is `grafana-alloy-alone.json`, never `grafana-alloy.json`.
 
 ## The Alloy check's guards
