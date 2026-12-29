@@ -118,7 +118,7 @@ const bare = expr => expr
   .replaceAll('instance=~"$machine", ', '')
   .replaceAll('session_id=~"$session", ', '')
 const storeOf = t => t.group
-// The stack's Grafana (13.3.1) provisions each file of the folder, or of a folder under it, whose
+// Grafana 13.3.1 provisions each file of the folder, or of a folder under it, whose
 // name ends in .json, and no other: not a .DS_Store, a .txt, an upper-case .JSON, a file with no
 // extension or a .json.bak, even one holding a dashboard. So the set is every such file, at any depth.
 const provisioned = () => readdirSync(DIR, { recursive: true, withFileTypes: true })

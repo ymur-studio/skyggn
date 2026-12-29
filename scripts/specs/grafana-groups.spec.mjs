@@ -295,7 +295,7 @@ function gridWrong(steps) {
 }
 
 // The resource's fields the rebuild leaves behind, with the words a fault names each by: no list sends
-// them (with the stack's Alloy (1.22.0), a resource's dropped count does not reach the remote).
+// them (with Alloy 1.22.0, a resource's dropped count does not reach the remote).
 const REBUILT = [['entity_refs', 'entity refs'], ['dropped_attributes_count', 'resource dropped count']]
 // The rebuild of each resource from its attributes (DROPS' rebuild in the lib): once, right after the
 // identity filter, no keys. [] when it is right.

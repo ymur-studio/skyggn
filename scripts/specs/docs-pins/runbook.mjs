@@ -43,7 +43,7 @@ export const TAKE_DOWN = {
   keys: ['`node scripts/grafana.mjs stop` takes its keys out of the settings', 'take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file', '`pluginConfigs.skyggn`', '`pluginConfigs."skyggn@inline"`'],
 }
 // The figures of a download, as the runbook gives them once, in section 4's first step.
-export const DOWNLOADS = ['downloads about 768 MB', 'about 3.0 GB on disk', 'about 1.0 GB more on disk', 'about 181 MB to download', 'On Linux arm64 the native way downloads about 704 MB, and Alloy downloads about 163 MB.', 'On a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB']
+export const DOWNLOADS = ['downloads about 777 MB', 'about 3.1 GB on disk', 'about 1.0 GB more on disk', 'about 181 MB to download', 'On Linux arm64 the native way downloads about 712 MB, and Alloy downloads about 163 MB.', 'On a Mac the native way downloads about 749 MB, and Alloy downloads about 98 MB']
 // The Cloud section, and its step that answers send which?
 export const CLOUD = { heading: /^## \d+\. A remote: Grafana Cloud$/, step: 'send which?' }
 // Step 7, the dashboards in Grafana Cloud: the line it begins with.

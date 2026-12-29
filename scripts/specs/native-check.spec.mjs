@@ -325,8 +325,8 @@ test('a bare start on a Mac with no docker command: natively with no reason afte
   assert.deepEqual(bareStartWrong('starting the stack natively (its data is in /d)\n', 'native'), ['start said "starting the stack natively (its data is in /d)", not "starting the stack natively" with no reason after it'])
   assert.deepEqual(bareStartWrong('starting the stack with Docker\n', undefined), ['start said "starting the stack with Docker", not "starting the stack natively" with no reason after it', 'the way saved is none, not native'])
   assert.deepEqual(bareStartWrong('nothing\n', 'native'), ['start said no starting line, not "starting the stack natively" with no reason after it'])
-  const doctor = (docker, native, fix = '2 to fix: claude, mod') => `skyggn doctor: 0.24.0 in /x\nnode         22.0.0\nnative       ${native}\ndocker       ${docker}\n${fix}\n`
-  const sizes = 'none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more'
+  const doctor = (docker, native, fix = '2 to fix: claude, mod') => `skyggn doctor: 0.24.1 in /x\nnode         22.0.0\nnative       ${native}\ndocker       ${docker}\n${fix}\n`
+  const sizes = 'none of its programs yet: the first native start downloads about 749 MB, and Alloy 98 MB more'
   const good = doctor('no docker command: the native stack needs none', `${sizes} to forward`)
   assert.deepEqual(doctorMacWrong(good, sizes), [])
   assert.deepEqual(doctorMacWrong(doctor('no docker command: install Docker', `${sizes} to forward`, '3 to fix: docker, claude, mod'), sizes), [
@@ -334,8 +334,8 @@ test('a bare start on a Mac with no docker command: natively with no reason afte
     'it counts docker to fix',
   ])
   // Linux's sizes on a Mac
-  assert.deepEqual(doctorMacWrong(doctor('no docker command: the native stack needs none', 'none of its programs yet: the first native start downloads about 768 MB, and Alloy 181 MB more to forward'), sizes), [
-    `its native line is "none of its programs yet: the first native start downloads about 768 MB, and Alloy 181 MB more to forward", not "${sizes}…"`,
+  assert.deepEqual(doctorMacWrong(doctor('no docker command: the native stack needs none', 'none of its programs yet: the first native start downloads about 777 MB, and Alloy 181 MB more to forward'), sizes), [
+    `its native line is "none of its programs yet: the first native start downloads about 777 MB, and Alloy 181 MB more to forward", not "${sizes}…"`,
   ])
   assert.deepEqual(doctorMacWrong('', sizes), ['its docker line is missing, not "no docker command: the native stack needs none"', `its native line is missing, not "${sizes}…"`])
 })

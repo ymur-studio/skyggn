@@ -600,6 +600,7 @@ async function applyKeep(cfg) {
   if (!running.length) return false
   const kept = await keptNow(cfg)
   if (!differs(kept, cfg.retentionDays)) return false
+  await fetchBefore(cfg, ['otelcol', ...running])
   console.log(`keeping ${daysText(cfg.retentionDays)} (was ${keptText(kept)}): restarting the stores`)
   const { left } = await stopAll(cfg, ['otelcol', ...running])
   if (left.length) stop(left.join('; '))
@@ -647,17 +648,33 @@ function startedSum(cfg, s) {
   }
 }
 
-// The services of this command's own stack started with other configs than it would start them
-// with now (after an update of skyggn, say) are stopped, for `up` to start again with the new
+// Whether a running service's program is another build than this command would start: its folder in the
+// cache names its version. One whose program cannot be read is left to its sum.
+function otherBuild(cfg, s) {
+  const v = buildHere(s, cfg.collector)
+  const { exe } = look(cfg, s)
+  if (!exe || exe.endsWith(`/${v.id}/${v.bin}`)) return false
+  // the build's folder can be a link to one of another name, and a program runs under its real path
+  try { return exe !== realpathSync(join(binDir(cfg, v), v.bin)) } catch { return true }
+}
+
+// Fetches, before `restarts` stop, all that `up` then starts or restarts in the same run: them, what is not
+// up, and what runs another version's program. So a failed download leaves the stack as it was.
+const fetchBefore = (cfg, restarts) => ensureBinaries(cfg, servicesOf(cfg).filter(s => restarts.includes(s) || !alive(cfg, s) || otherBuild(cfg, s)))
+
+// The services of this command's own stack started with another version's program or other configs than it
+// would start them with now (after an update of skyggn, say) are stopped, for `up` to start again with the new
 // ones: the collector with any store, first, so what it holds reaches them. The data stays.
 // Says so in one line, naming each, and returns whether it did. Dashboards are read live and never count.
 async function applyConfigs(cfg) {
   const running = SERVICES.filter(s => alive(cfg, s))
   if (!running.length) return false
   const want = nativeSums(cfg)
+  // another version's program: Loki's and Tempo's arguments name no version, so their sums do not say
+  const other = running.filter(s => otherBuild(cfg, s))
   const changed = running.filter(s => {
     const had = startedSum(cfg, s)
-    return had !== '' && had !== want[s]
+    return other.includes(s) || (had !== '' && had !== want[s])
   })
   if (!changed.length) return false
   const flush = changed.some(s => STORES.includes(s)) && running.includes('otelcol') && !changed.includes('otelcol')
@@ -665,7 +682,9 @@ async function applyConfigs(cfg) {
   const restarts = flush ? ['otelcol', ...changed] : changed
   // fetched before anything stops, so a failed download leaves the stack as it was
   await ensureBinaries(cfg, restarts)
-  console.log(`its configs or its arguments changed since it started: restarting ${listed(SERVICES.filter(s => restarts.includes(s)).map(s => nameOf(cfg, s)))}`)
+  const names = listed(SERVICES.filter(s => restarts.includes(s)).map(s => nameOf(cfg, s)))
+  if (other.length) console.log(`its program, its configs or its arguments changed since it started: restarting ${names}`)
+  else console.log(`its configs or its arguments changed since it started: restarting ${names}`)
   const { left } = await stopAll(cfg, restarts)
   if (left.length) stop(left.join('; '))
   return true
@@ -728,8 +747,7 @@ async function applyCollector(cfg) {
   if (!had) return false
   const line = switchLine(had, cfg)
   if (!line) return false
-  // fetched before the running one stops, so a failed download leaves the stack as it was
-  await ensureBinaries(cfg, ['otelcol'])
+  await fetchBefore(cfg, ['otelcol'])
   console.log(line)
   const dropped = queued(had.forward) && !sameQueue(cfg.forward, had.forward) ? had.forward : null
   const waiting = dropped ? await waitingNow(savedPort(cfg) ?? cfg.ports.alloyHttp) : null
@@ -2340,7 +2358,7 @@ async function start(cfg, flags, settingsPath, keep) {
   if (flags.docker && flags.native) stop('--docker and --native: choose one')
   // the other system's records stop a native start alone: not --docker, nor the Docker way remembered
   refuseUnknown(cfg, () => storesOff(keep.want) || SERVICES.some(s => held(cfg, s)) || (j => j.way !== 'docker' && j.stop !== 'docker')(wayHere(cfg, flags, 0)))
-  // refused before anything starts: a clash or a bad file is no reason to fetch about 768 MB
+  // refused before anything starts: a clash or a bad file is no reason to fetch about 777 MB
   planOn({ ...cfg, stores: keep.want.stores }, flags, settingsPath)
   // an http loopback remote is this machine natively, and Alloy's own container under Docker:
   // asked of what would be forwarded to, given now or remembered
@@ -2382,7 +2400,7 @@ async function start(cfg, flags, settingsPath, keep) {
   if (turning(cfg)) {
     if (!storesOff(cfg)) await storesPortsFree(cfg)
     await ensureBinaries(cfg, storesOff(cfg) ? ['otelcol'] : SERVICES)
-  } else if (had && switchLine(had, cfg)) await ensureBinaries(cfg, ['otelcol'])
+  } else if (had && switchLine(had, cfg)) await fetchBefore(cfg, ['otelcol'])
   let text = keep.text
   if (keep.from === 'flag') text = saveConfig(cfg, text, { keepDays: keep.days })
   text = saveConfig(cfg, text, collectorPatch(want))

@@ -37,7 +37,7 @@ History is optional. From a clone, `node scripts/grafana.mjs setup` starts a loc
 - **Each row:** its state, model, tokens and time.
 - **Clear and undo:** **clear** forgets what has finished, and reads **undo** for 30 seconds after; `/skyggn-clear` can't be undone.
 - **Your limits:** session context and your usage windows, at the pane's foot and in the band, never sent or logged; asking for them sends no request.
-- **The look fold**, at the pane's foot: colors, pictures and, in the Desktop app, a backdrop behind the conversation that pictures your context and the week's usage, off until you pick one. The backdrop moves while Claude works and answers the pointer.
+- **The look fold**, at the pane's foot: colors, pictures and, in the Desktop app, a backdrop behind the conversation that pictures your context and the week's usage, off until you pick one. The backdrop moves while Claude works and answers the pointer; its moving layer runs on the graphics card.
 - **[Off in one thread](docs/guide.md#off-in-one-thread):** `/skyggn off` hides skyggn in a thread (a Claude Code conversation, carried on across a `/clear` or a `/branch`); `/skyggn on` brings it back.
 
 ## Install
@@ -62,7 +62,7 @@ Claude Code may ask to add the marketplace and where to install it: Enter takes 
 
 ### The mod and the stack
 
-Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon), and under Docker elsewhere; on Windows it runs in WSL. Natively the first start downloads about 768 MB, and 181 MB more with Alloy, Grafana's collector; on Linux arm64 it downloads about 704 MB, and 163 MB more with Alloy; on a Mac it downloads about 741 MB, and 98 MB more with Alloy. Under Docker the images take about 3.0 GB on disk, and Alloy's about 1.0 GB more.
+Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon), and under Docker elsewhere; on Windows it runs in WSL. Natively the first start downloads about 777 MB, and 181 MB more with Alloy, Grafana's collector; on Linux arm64 it downloads about 712 MB, and 163 MB more with Alloy; on a Mac it downloads about 749 MB, and 98 MB more with Alloy. Under Docker the images take about 3.1 GB on disk, and Alloy's about 1.0 GB more.
 
 1. Clone this repository (on Windows, in WSL):
 
@@ -112,7 +112,7 @@ Each level above the mod is a choice of its own, made with a command in a clone.
 | | You do | You get | What leaves this machine | To undo |
 |---|---|---|---|---|
 | **The mod** (the default) | install it by name ([Install](#install)) | the band and the pane | nothing from skyggn | `claude plugin uninstall skyggn@skyggn`; its one file and the marketplace entry stay |
-| **A local stack** | a clone, then `start`, and a yes to the settings keys it writes | Grafana, its stores and four dashboards, open on `127.0.0.1` with no login ([SECURITY.md](SECURITY.md#listeners)) | nothing of yours; the first start downloads the stack ([how it is checked](SECURITY.md#outbound-connections)) | `stop`; the data stays until you delete it |
+| **A local stack** | a clone, then `start`, and a yes to the settings keys it writes | Grafana, its stores and four dashboards, open on `127.0.0.1` with no login ([SECURITY.md](SECURITY.md#listeners)) | nothing of yours; the first start downloads the stack, and one after an update what is new ([how it is checked](SECURITY.md#outbound-connections)) | `stop`; the data stays until you delete it |
 | **A remote** | `token`, then `start --to` and the groups you pick | a copy at your remote, such as Grafana Cloud | the groups you pick (of [ten](docs/what-leaves.md)) and any label you give; never your Claude account, email, organization or install id ([limits](docs/grafana.md#known-limits)); the remote learns your account there and your network address | `start --local` (Alloy alone: `start --stores on --local`); `stop` only pauses it; what was sent stays there |
 | **Cloud dashboards** | gcx signed in as an Editor, then `cloud push`, and a yes before it stores anything | the four dashboards in your Grafana Cloud stack | the folder `skyggn` and its dashboards, none of your records; the token stays in gcx's file ([more](SECURITY.md#outbound-connections)) | delete the folder `skyggn` and the service account there, and gcx's file here |
 
@@ -142,7 +142,7 @@ The groups come from one file, `grafana/contract/records.v1.json`, and [docs/wha
 
 Three checks, for a reader who trusts nothing:
 
-- In a clone, `claude plugin validate .` lists the hooks it registers and the calls it makes, which should be the 16 hooks of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 22 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read). Some builds also print `Hosts not declared`, a note and no warning: the manifest has no host to list, since the one address the mod reaches is the one you give it, on this machine.
+- In a clone, `claude plugin validate .` lists the hooks it registers and the calls it makes (newer builds print hundreds of lines on the backdrop's shaders as well: `claude plugin validate . | grep -v ' shader '` leaves them out), which should be the 16 hooks of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 22 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read). Some builds also print `Hosts not declared`, a note and no warning: the manifest has no host to list, since the one address the mod reaches is the one you give it, on this machine.
 - `find mod -type f | wc -l` counts what an install by name loads: 58 files, all of them text. `grep -rnF '$.http.fetch' mod` then shows the only two places the mod reaches the network, both in `mod/hooks/records.ts`.
 - `node scripts/what-leaves.mjs` writes [docs/what-leaves.md](docs/what-leaves.md) again from the contract and the dashboards' needs; `git diff` then shows no change. The groups a remote gets are rendered at each start from the same contract.
 
@@ -164,7 +164,7 @@ It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetr
 
 ## Tested builds
 
-0.24.0 is tested with Claude Code 2.1.318, 2.1.341, 2.1.345, 2.1.346, 2.1.347, 2.1.351 and 2.1.358. The backdrop draws on 2.1.330 and later. A newer build may behave differently. The mod runs on each system named at the top of this page, and on Windows the stack runs in WSL. Every check runs on Linux x86_64, and none on Windows itself. On Linux arm64 and on macOS with Apple silicon the stack runs natively, checked by the native check and the two Grafana checks on Claude Code 2.1.358 against a fake model; the two run the mod there too, in a real session. What is still to try is in [Still to do](docs/still-to-do.md).
+0.24.1 is tested with Claude Code 2.1.318, 2.1.341, 2.1.345, 2.1.346, 2.1.347, 2.1.351 and 2.1.358. The backdrop draws on 2.1.330 and later. A newer build may behave differently. The mod runs on each system named at the top of this page, and on Windows the stack runs in WSL. Every check runs on Linux x86_64, and none on Windows itself. On Linux arm64 and on macOS with Apple silicon the stack runs natively, checked by the native check and the two Grafana checks on Claude Code 2.1.358 against a fake model; the two run the mod there too, in a real session. What is still to try is in [Still to do](docs/still-to-do.md).
 
 ## Sending a change
 

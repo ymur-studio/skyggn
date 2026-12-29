@@ -912,6 +912,13 @@ test('every system\'s pinned builds have a URL of that system, a 64-hex sum, a s
       sums.push(v.sha256)
     }
     assert.equal(new Set(versionsOf(system).map(archiveName)).size, versionsOf(system).length)
+    // each archive's name in the cache holds its version: another version's, kept there, is another file
+    for (const v of [...versionsOf(system), alloyOf(system)]) {
+      const version = v.id.slice(v.id.indexOf('-') + 1)
+      const next = { ...v, id: v.id.replace(version, '99.0.1'), url: v.url.replaceAll(version, '99.0.1') }
+      assert.ok(archiveName(v).includes(version), `${system} ${archiveName(v)}`)
+      assert.notEqual(archiveName(next), archiveName(v), `${system} ${v.id}`)
+    }
     assert.deepEqual(ids(system), ids('linux-x64'), system)
   }
   // no sum is another system's
@@ -1478,7 +1485,7 @@ test('status asks the stores what they hold over the last day and names what the
     res.setHeader('content-type', 'application/json')
     if (url.pathname.startsWith('/loki/api/v1/query_range')) return res.end(JSON.stringify({ data: { result: [] } }))
     if (!list) { res.statusCode = 404; return res.end('{}') }
-    // The stack's Loki (3.7.10), holding none of what is asked, answers no data at all
+    // Loki 3.7.10, holding none of what is asked, answers no data at all
     res.end(JSON.stringify(store === 'tempo' ? { tagValues: list.map(value => ({ type: 'string', value })) } : store === 'loki' && !list.length ? { status: 'success' } : { status: 'success', data: list }))
   })
   const servers = { loki: serve('loki'), prometheus: serve('prometheus'), tempo: serve('tempo') }

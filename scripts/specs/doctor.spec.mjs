@@ -138,7 +138,7 @@ const CASES = [
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, alloy: false } }), /its 5 programs are in/],
   ['native', 'none', false, f => Object.assign(f, { native: { ...f.native, have: 0 } }), new RegExp(`^none of its programs yet: the first native start downloads about ${mb(DOWNLOAD.native)} MB, and Alloy ${mb(DOWNLOAD.alloy)} MB more to forward$`)],
   // on Linux arm64 too, with its own figures
-  ['native', 'none', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 704 MB, and Alloy 163 MB more to forward$/],
+  ['native', 'none', false, f => Object.assign(linux(f), { arch: 'arm64', native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 712 MB, and Alloy 163 MB more to forward$/],
   ['native', 'some', false, f => Object.assign(f, { native: { ...f.native, have: 2 } }), /^2 of 5 of its programs are in ~\/\.cache\/skyggn\/grafana.*the next native start downloads the rest/],
   ['native', 'notar', true, f => Object.assign(f, { native: { ...f.native, have: 0, tar: false } }), /^no tar on the PATH.*the native start unpacks with it/],
   // no tar where start takes Docker's way (no way remembered, Docker answers), or the stack is not wanted: nothing to fix
@@ -157,7 +157,7 @@ const CASES = [
   ['native', 'intel-node', false, f => Object.assign(macOS(f), { translated: true }), /^this Node is built for Intel, and the arm64 one runs the stack natively \(nodejs\.org\)$/],
   ['native', 'intel-node', false, f => alone()(Object.assign(macOS(f), { translated: true })), /^this Node is built for Intel/],
   // a Mac with Apple silicon: the native stack, with the Mac's own figures
-  ['native', 'none', false, f => Object.assign(apple(f), { native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more to forward$/],
+  ['native', 'none', false, f => Object.assign(apple(f), { native: { ...f.native, have: 0 } }), /^none of its programs yet: the first native start downloads about 749 MB, and Alloy 98 MB more to forward$/],
   ['native', 'ready', false, apple, /^the stack can run here without Docker: its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana$/],
   // Linux of an arch with no entry in SYSTEMS
   ['native', 'elsewhere', false, f => Object.assign(linux(f), { arch: 'riscv64', native: { ...f.native, here: false } }), /^not on Linux riscv64.*the stack runs under Docker/],
@@ -603,7 +603,7 @@ test('doctor on a Mac, each person: no Docker is nothing to fix where the native
   const DOWN_STATUS = { json: statusOf({ whose: null, claude: 'off', skyggn: 'off' }) }
   const fresh = f => Object.assign(apple(f), { wanted: false, way: undefined, native: { ...f.native, have: 0, alloy: false, data: false }, status: DOWN_STATUS })
   const people = [
-    ['new, no Docker', f => Object.assign(fresh(f), { docker: { kind: 'absent' } }), { native: 'none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more to forward', docker: 'no docker command: the native stack needs none' }],
+    ['new, no Docker', f => Object.assign(fresh(f), { docker: { kind: 'absent' } }), { native: 'none of its programs yet: the first native start downloads about 749 MB, and Alloy 98 MB more to forward', docker: 'no docker command: the native stack needs none' }],
     ['new, Docker closed', f => Object.assign(fresh(f), { docker: { kind: 'nodaemon' } }), { docker: 'its daemon does not answer: the native stack needs none; start --docker runs a stack kept in Docker, once it answers' }],
     ['new, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: false }), { docker: 'answers: Docker Compose version v5.7.0' }],
     ['started by compose by hand, nothing remembered, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: true }), { docker: 'answers: Docker Compose version v5.7.0' }],

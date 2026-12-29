@@ -859,11 +859,11 @@ test('the take-down names every folder and file the command writes, and reset --
 // in a clause that names x86_64, arm64's in one that names arm64 or follows one that does (a bracket after a
 // clause follows it), x86_64's in every other; a first download in a clause that names both, or follows one
 // that does, is a line. A bare figure in a clause that names a system, after a clause with a word of a download
-// (`(704 MB on arm64)`), is that system's figure of the kind the clause before names: Alloy's where it names
+// (`(712 MB on arm64)`), is that system's figure of the kind the clause before names: Alloy's where it names
 // Alloy, else the first download; and `N MB more with Alloy` is Alloy's. Read sentence by sentence
 // and clause by clause (a clause ends at `;`, a bracket, or a `:` or `,` that no figure follows, at
 // once or after `about` or `a`), MiB and GiB read as MB and GB. The native stack's first download,
-// 768 MB on x86_64 and 704 MB on arm64 today, and Docker's images without Alloy's, only in a clause that does not name Alloy;
+// 777 MB on x86_64 and 712 MB on arm64 today, and Docker's images without Alloy's, only in a clause that does not name Alloy;
 // Alloy's download and its program, 181 MB and 163 MB, only in a clause that names Alloy or follows one that
 // does (a clause in brackets is not the one it follows); Docker's images with Alloy's, and Alloy's
 // image alone, only in a clause that names Alloy. The first download as `downloads about N MB`, `about N MB to download` or `about N
@@ -905,7 +905,7 @@ const systemIn = t => {
   return arm && x64 ? BOTH : arm ? ARM : x64 ? X64 : undefined
 }
 // Not read, so not to be written: a figure that only a sentence before gives its meaning ('these are about
-// 704 MB and 163 MB'), 'with Alloy, 163 MB more', and both systems' figures in one clause (a true one is refused).
+// 712 MB and 163 MB'), 'with Alloy, 163 MB more', and both systems' figures in one clause (a true one is refused).
 function downloadsWrong(docs, downloads = ALL_DOWNLOADS, programs = ALL_PROGRAMS, notDownloads = NOT_DOWNLOADS) {
   const out = []
   const num = t => Number(t.replace(/,/g, ''))
@@ -966,9 +966,9 @@ function downloadsWrong(docs, downloads = ALL_DOWNLOADS, programs = ALL_PROGRAMS
 test('every figure of a download, an image or a program in the docs is the one the command computes and prints', () => {
   const docs = userDocs()
   const [x64, arm64] = ['linux-x64', 'linux-arm64'].map(downloadOf)
-  assert.deepEqual([mb(x64.native), mb(x64.alloy), gb(x64.images), gb(x64.alloyImage), gb(x64.images + x64.alloyImage)], [768, 181, '3.0', '1.0', '4.0'])
-  assert.deepEqual([mb(arm64.native), mb(arm64.alloy)], [704, 163])
-  assert.deepEqual([mb(downloadOf(MAC).native), mb(downloadOf(MAC).alloy)], [741, 98])
+  assert.deepEqual([mb(x64.native), mb(x64.alloy), gb(x64.images), gb(x64.alloyImage), gb(x64.images + x64.alloyImage)], [777, 181, '3.1', '1.0', '4.0'])
+  assert.deepEqual([mb(arm64.native), mb(arm64.alloy)], [712, 163])
+  assert.deepEqual([mb(downloadOf(MAC).native), mb(downloadOf(MAC).alloy)], [749, 98])
   // presence: the runbook and the stack's page give each figure
   assert.ok(runbookPins.DOWNLOADS.every(p => docs[RUNBOOK].includes(p)))
   assert.ok(readmePins.DOWNLOADS.every(p => docs['README.md'].includes(p)))
@@ -977,15 +977,15 @@ test('every figure of a download, an image or a program in the docs is the one t
   const plant = (file, from, to) => downloadsWrong(with1(docs, file, t => swap(t, from, to)))
   const cut = lines => lines.map(x => x.replace(/ \(.*$/, ''))
   // planted: the figure before it was computed, in each spelling, and one program's
-  assert.deepEqual(plant(RUNBOOK, 'downloads about 768 MB', 'downloads about 765 MB'), [`${RUNBOOK}: downloads about 765 MB: a first download is 768 MB, and Alloy's 181 MB`])
-  assert.deepEqual(plant('docs/grafana.md', 'about 768 MB to download', 'about 765 MB to download'), ['docs/grafana.md: about 765 MB to download: a first download is 768 MB, and Alloy\'s 181 MB'])
-  assert.deepEqual(plant('docs/grafana.md', 'about 768 MB to download', 'about 765MB to download'), ['docs/grafana.md: about 765MB to download: a first download is 768 MB, and Alloy\'s 181 MB'])
+  assert.deepEqual(plant(RUNBOOK, 'downloads about 777 MB', 'downloads about 765 MB'), [`${RUNBOOK}: downloads about 765 MB: a first download is 777 MB, and Alloy's 181 MB`])
+  assert.deepEqual(plant('docs/grafana.md', 'about 777 MB to download', 'about 765 MB to download'), ['docs/grafana.md: about 765 MB to download: a first download is 777 MB, and Alloy\'s 181 MB'])
+  assert.deepEqual(plant('docs/grafana.md', 'about 777 MB to download', 'about 765MB to download'), ['docs/grafana.md: about 765MB to download: a first download is 777 MB, and Alloy\'s 181 MB'])
   assert.deepEqual(plant('docs/grafana.md', 'a 181 MB download', 'a 180 MB download'), ['docs/grafana.md: a 180 MB download: no program is that'])
   // planted: Docker's images in another figure, on the runbook and on the stack's page
-  assert.deepEqual(plant(RUNBOOK, 'about 3.0 GB on disk', 'about 2.9 GB on disk'), [`${RUNBOOK}: 2.9 GB (stack's images, about 2.9 GB on disk): no download, image or program of the stack is that`])
-  assert.deepEqual(plant('docs/grafana.md', 'which take about 3.0 GB on disk', 'which take about 3 GB on disk'), ['docs/grafana.md: 3 GB (which take about 3 GB on disk): no download, image or program of the stack is that'])
+  assert.deepEqual(plant(RUNBOOK, 'about 3.1 GB on disk', 'about 2.9 GB on disk'), [`${RUNBOOK}: 2.9 GB (stack's images, about 2.9 GB on disk): no download, image or program of the stack is that`])
+  assert.deepEqual(plant('docs/grafana.md', 'which take about 3.1 GB on disk', 'which take about 3 GB on disk'), ['docs/grafana.md: 3 GB (which take about 3 GB on disk): no download, image or program of the stack is that'])
   // planted: a wrong figure in any other words near a download, a fetch, an image, a pull or the disk
-  const added = to => plant(RUNBOOK, 'downloads about 768 MB once.', `downloads about 768 MB once. ${to}`).map(x => x.replace(/ \(.*$/, ''))
+  const added = to => plant(RUNBOOK, 'downloads about 777 MB once.', `downloads about 777 MB once. ${to}`).map(x => x.replace(/ \(.*$/, ''))
   assert.deepEqual(added('It is a download of about 765 MB.'), [`${RUNBOOK}: 765 MB`])
   assert.deepEqual(added('Docker pulls 3 GB of images.'), [`${RUNBOOK}: 3 GB`])
   assert.deepEqual(added('That is about 765 MB to fetch.'), [`${RUNBOOK}: 765 MB`])
@@ -999,40 +999,40 @@ test('every figure of a download, an image or a program in the docs is the one t
   assert.deepEqual(downloadsWrong(docs, ALL_DOWNLOADS, { ...ALL_PROGRAMS, [X64]: ALL_PROGRAMS[X64].map(v => (v.id === ALLOY_ID ? { ...v, size: 2e8 } : v)) }), ['docs/grafana.md: a 181 MB download: no program is that'])
   assert.deepEqual([...new Set(downloadsWrong(docs, eachDownload({ images: 2.9e9 })).map(x => x.replace(/: .*/, '')))].sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
   // only arm64's first download moved: each arm64 clause alone
-  assert.deepEqual(cut(downloadsWrong(docs, { ...ALL_DOWNLOADS, [ARM]: { ...ALL_DOWNLOADS[ARM], native: 7e8 } })), ['README.md: downloads about 704 MB: on arm64 a first download is 700 MB, and Alloy\'s 163 MB', 'docs/grafana.md: 704 MB', `${RUNBOOK}: downloads about 704 MB: on arm64 a first download is 700 MB, and Alloy's 163 MB`])
+  assert.deepEqual(cut(downloadsWrong(docs, { ...ALL_DOWNLOADS, [ARM]: { ...ALL_DOWNLOADS[ARM], native: 7e8 } })), ['README.md: downloads about 712 MB: on arm64 a first download is 700 MB, and Alloy\'s 163 MB', 'docs/grafana.md: 712 MB', `${RUNBOOK}: downloads about 712 MB: on arm64 a first download is 700 MB, and Alloy's 163 MB`])
   // planted: each system's figure where the other's stands. Alloy's two swapped on the stack's page (the r2-3 plant), the
   // README's arm64 clause given x86_64's, and arm64's figure said of x86_64
-  assert.deepEqual(cut(plant('docs/grafana.md', 'about 181 MB downloaded once (163 MB on Linux arm64)', 'about 163 MB downloaded once (181 MB on Linux arm64)')), ['docs/grafana.md: about 163 MB downloaded: a first download is 768 MB, and Alloy\'s 181 MB', 'docs/grafana.md: 181 MB'])
-  assert.deepEqual(plant('README.md', 'on Linux arm64 it downloads about 704 MB', 'on Linux arm64 it downloads about 768 MB'), ['README.md: downloads about 768 MB: on arm64 a first download is 704 MB, and Alloy\'s 163 MB'])
-  assert.deepEqual(added('On x86_64 the native stack downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(cut(plant('docs/grafana.md', 'about 181 MB downloaded once (163 MB on Linux arm64)', 'about 163 MB downloaded once (181 MB on Linux arm64)')), ['docs/grafana.md: about 163 MB downloaded: a first download is 777 MB, and Alloy\'s 181 MB', 'docs/grafana.md: 181 MB'])
+  assert.deepEqual(plant('README.md', 'on Linux arm64 it downloads about 712 MB', 'on Linux arm64 it downloads about 777 MB'), ['README.md: downloads about 777 MB: on arm64 a first download is 712 MB, and Alloy\'s 163 MB'])
+  assert.deepEqual(added('On x86_64 the native stack downloads about 712 MB.'), [`${RUNBOOK}: downloads about 712 MB: a first download is 777 MB, and Alloy's 181 MB`])
   assert.deepEqual(added('Alloy is a 163 MB download.'), [`${RUNBOOK}: a 163 MB download: no program is that`])
   // valid: arm64's figures where the clause names arm64, or goes on from one that does
-  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB.'), [])
+  assert.deepEqual(added('On arm64 the native stack downloads about 712 MB.'), [])
   assert.deepEqual(added('On arm64, Alloy is a 163 MB download.'), [])
-  assert.deepEqual(added('On arm64 it downloads about 704 MB, and Alloy downloads about 163 MB.'), [])
+  assert.deepEqual(added('On arm64 it downloads about 712 MB, and Alloy downloads about 163 MB.'), [])
   // planted (r6): an arm64 figure in a bracket or a short form given another, and x86_64's given arm64's
-  assert.deepEqual(cut(plant('docs/grafana.md', '(704 MB on Linux arm64)', '(768 MB on Linux arm64)')), ['docs/grafana.md: 768 MB'])
+  assert.deepEqual(cut(plant('docs/grafana.md', '(712 MB on Linux arm64)', '(777 MB on Linux arm64)')), ['docs/grafana.md: 777 MB'])
   assert.deepEqual(cut(plant('docs/grafana.md', 'downloaded once (163 MB on Linux arm64)', 'downloaded once (181 MB on Linux arm64)')), ['docs/grafana.md: 181 MB'])
   assert.deepEqual(cut(plant('docs/grafana.md', 'a 181 MB download (163 MB on Linux arm64)', 'a 181 MB download (181 MB on Linux arm64)')), ['docs/grafana.md: 181 MB'])
   assert.deepEqual(plant('README.md', 'and 163 MB more with Alloy;', 'and 181 MB more with Alloy;'), ['README.md: 181 MB more with Alloy: on arm64 Alloy\'s download is 163 MB'])
   assert.deepEqual(plant('README.md', 'and 181 MB more with Alloy,', 'and 163 MB more with Alloy,'), ['README.md: 163 MB more with Alloy: Alloy\'s download is 181 MB'])
-  assert.deepEqual(plant(RUNBOOK, 'downloads about 704 MB, and Alloy downloads about 163 MB.', 'downloads about 768 MB, and Alloy downloads about 181 MB.'), [`${RUNBOOK}: downloads about 768 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`, `${RUNBOOK}: downloads about 181 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`])
+  assert.deepEqual(plant(RUNBOOK, 'downloads about 712 MB, and Alloy downloads about 163 MB.', 'downloads about 777 MB, and Alloy downloads about 181 MB.'), [`${RUNBOOK}: downloads about 777 MB: on arm64 a first download is 712 MB, and Alloy's 163 MB`, `${RUNBOOK}: downloads about 181 MB: on arm64 a first download is 712 MB, and Alloy's 163 MB`])
   // a clause that names x86_64 takes x86_64's figures whatever comes before it; one that names both, or follows
   // one that does, takes no first download
-  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB, and on x86_64 it downloads about 768 MB.'), [])
-  assert.deepEqual(added('On arm64 the native stack downloads about 704 MB; on x86_64 it downloads about 768 MB.'), [])
-  assert.deepEqual(added('Unlike arm64, x86_64 downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: a first download is 768 MB, and Alloy's 181 MB`])
-  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: x86_64 and arm64 differ: on x86_64 a first download is 768 MB, and Alloy's 181 MB`])
-  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 768 MB.'), [`${RUNBOOK}: downloads about 768 MB: x86_64 and arm64 differ: on x86_64 a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('On arm64 the native stack downloads about 712 MB, and on x86_64 it downloads about 777 MB.'), [])
+  assert.deepEqual(added('On arm64 the native stack downloads about 712 MB; on x86_64 it downloads about 777 MB.'), [])
+  assert.deepEqual(added('Unlike arm64, x86_64 downloads about 712 MB.'), [`${RUNBOOK}: downloads about 712 MB: a first download is 777 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 712 MB.'), [`${RUNBOOK}: downloads about 712 MB: x86_64 and arm64 differ: on x86_64 a first download is 777 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('On Linux, x86_64 or arm64, the native stack downloads about 777 MB.'), [`${RUNBOOK}: downloads about 777 MB: x86_64 and arm64 differ: on x86_64 a first download is 777 MB, and Alloy's 181 MB`])
   // a Mac's figures: a clause naming macOS, a Mac or Apple silicon is the Mac's, whatever arm64 it also says
-  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 741 MB, and Alloy downloads about 98 MB.'), [])
+  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 749 MB, and Alloy downloads about 98 MB.'), [])
   assert.deepEqual(added('On macOS (arm64), Alloy is a 98 MB download.'), [])
-  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
-  assert.deepEqual(added('On macOS on arm64 the native way downloads about 704 MB.'), [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
-  assert.deepEqual(added('On arm64 the native way downloads about 741 MB.'), [`${RUNBOOK}: downloads about 741 MB: on arm64 a first download is 704 MB, and Alloy's 163 MB`])
-  assert.deepEqual(cut(plant(RUNBOOK, 'a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB.', 'a Mac the native way downloads about 704 MB, and Alloy downloads about 163 MB.')),
-    [`${RUNBOOK}: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`, `${RUNBOOK}: downloads about 163 MB: on a Mac a first download is 741 MB, and Alloy's 98 MB`])
-  assert.deepEqual(plant('README.md', 'on a Mac it downloads about 741 MB', 'on a Mac it downloads about 704 MB'), ['README.md: downloads about 704 MB: on a Mac a first download is 741 MB, and Alloy\'s 98 MB'])
+  assert.deepEqual(added('On a Mac with Apple silicon the native way downloads about 712 MB.'), [`${RUNBOOK}: downloads about 712 MB: on a Mac a first download is 749 MB, and Alloy's 98 MB`])
+  assert.deepEqual(added('On macOS on arm64 the native way downloads about 712 MB.'), [`${RUNBOOK}: downloads about 712 MB: on a Mac a first download is 749 MB, and Alloy's 98 MB`])
+  assert.deepEqual(added('On arm64 the native way downloads about 749 MB.'), [`${RUNBOOK}: downloads about 749 MB: on arm64 a first download is 712 MB, and Alloy's 163 MB`])
+  assert.deepEqual(cut(plant(RUNBOOK, 'a Mac the native way downloads about 749 MB, and Alloy downloads about 98 MB.', 'a Mac the native way downloads about 712 MB, and Alloy downloads about 163 MB.')),
+    [`${RUNBOOK}: downloads about 712 MB: on a Mac a first download is 749 MB, and Alloy's 98 MB`, `${RUNBOOK}: downloads about 163 MB: on a Mac a first download is 749 MB, and Alloy's 98 MB`])
+  assert.deepEqual(plant('README.md', 'on a Mac it downloads about 749 MB', 'on a Mac it downloads about 712 MB'), ['README.md: downloads about 712 MB: on a Mac a first download is 749 MB, and Alloy\'s 98 MB'])
   assert.deepEqual(plant('docs/grafana.md', 'On a Mac, Alloy is a 98 MB download', 'On a Mac, Alloy is a 163 MB download'), ['docs/grafana.md: a 163 MB download: no program is that'])
   // only the Mac's first download moved: each Mac clause alone
   assert.deepEqual(cut(downloadsWrong(docs, { ...ALL_DOWNLOADS, [MAC]: { ...ALL_DOWNLOADS[MAC], native: 7e8 } })).map(x => x.replace(/: .*/, '')).sort(), ['README.md', 'docs/grafana.md', RUNBOOK])
@@ -1048,27 +1048,27 @@ test('every figure of a download, an image or a program in the docs is the one t
   // not name Alloy, and without where it does; the stack's first download said of Alloy, in both
   // forms; a figure right after a colon; GiB and MiB; Alloy's figures where nothing names Alloy
   assert.deepEqual(added('The five images take about 4.0 GB on disk.'), [`${RUNBOOK}: 4.0 GB`])
-  assert.deepEqual(added('It is about 3.0 GB of images with Alloy.'), [`${RUNBOOK}: 3.0 GB`])
-  assert.deepEqual(added('Alloy downloads about 768 MB.'), [`${RUNBOOK}: downloads about 768 MB: a first download is 768 MB, and Alloy's 181 MB`])
-  assert.deepEqual(added('Alloy is about 768 MB to download.'), [`${RUNBOOK}: about 768 MB to download: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('It is about 3.1 GB of images with Alloy.'), [`${RUNBOOK}: 3.1 GB`])
+  assert.deepEqual(added('Alloy downloads about 777 MB.'), [`${RUNBOOK}: downloads about 777 MB: a first download is 777 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('Alloy is about 777 MB to download.'), [`${RUNBOOK}: about 777 MB to download: a first download is 777 MB, and Alloy's 181 MB`])
   assert.deepEqual(added("Docker's images: 2.9 GB."), [`${RUNBOOK}: 2.9 GB`])
   assert.deepEqual(added('The images, 2.9 GiB once there.'), [`${RUNBOOK}: 2.9 GB`])
-  assert.deepEqual(added('Pulled images take 3.1 GiB on disk.'), [`${RUNBOOK}: 3.1 GB`])
+  assert.deepEqual(added('Pulled images take 3.2 GiB on disk.'), [`${RUNBOOK}: 3.2 GB`])
   assert.deepEqual(added('It is a download of about 765 MiB.'), [`${RUNBOOK}: 765 MB`])
-  assert.deepEqual(added('The stack downloads about 181 MB.'), [`${RUNBOOK}: downloads about 181 MB: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('The stack downloads about 181 MB.'), [`${RUNBOOK}: downloads about 181 MB: a first download is 777 MB, and Alloy's 181 MB`])
   assert.deepEqual(added('Grafana is a 181 MB download.'), [`${RUNBOOK}: a 181 MB download: no program is that`])
   assert.deepEqual(added('The five images take about 1.0 GB on disk.'), [`${RUNBOOK}: 1.0 GB`])
   // planted (each a false line a looser check would take): Alloy's 181 MB as the native way's, beside a
   // bracket that names Alloy, in the runbook's own sentence; a figure after `, about` or `: about`,
   // which does not end its clause; Alloy's 181 MB in a clause that names it only after
-  assert.deepEqual(plant(RUNBOOK, 'or the native way downloads about 768 MB once', 'or the native way downloads about 181 MB once'), [`${RUNBOOK}: downloads about 181 MB: a first download is 768 MB, and Alloy's 181 MB`])
-  assert.deepEqual(plant(RUNBOOK, 'images, about 3.0 GB on disk (', 'images, about 2.9 GB (').map(x => x.replace(/ \(.*$/, '')), [`${RUNBOOK}: 2.9 GB`])
+  assert.deepEqual(plant(RUNBOOK, 'or the native way downloads about 777 MB once', 'or the native way downloads about 181 MB once'), [`${RUNBOOK}: downloads about 181 MB: a first download is 777 MB, and Alloy's 181 MB`])
+  assert.deepEqual(plant(RUNBOOK, 'images, about 3.1 GB on disk (', 'images, about 2.9 GB (').map(x => x.replace(/ \(.*$/, '')), [`${RUNBOOK}: 2.9 GB`])
   assert.deepEqual(added("Docker's images: about 2.9 GB."), [`${RUNBOOK}: 2.9 GB`])
   assert.deepEqual(added('Docker pulls the images, about 2.9 GB.'), [`${RUNBOOK}: 2.9 GB`])
   assert.deepEqual(added('Grafana is a 181 MB download, beside Alloy.'), [`${RUNBOOK}: a 181 MB download: no program is that`])
   // planted: the clause a 181 MB clause follows is the last before it, not the first; Alloy's images read only in a
   // clause that names Alloy, never from the clause before
-  assert.deepEqual(added('Alloy is optional, and Docker answers; the native stack downloads about 181 MB.'), [`${RUNBOOK}: downloads about 181 MB: a first download is 768 MB, and Alloy's 181 MB`])
+  assert.deepEqual(added('Alloy is optional, and Docker answers; the native stack downloads about 181 MB.'), [`${RUNBOOK}: downloads about 181 MB: a first download is 777 MB, and Alloy's 181 MB`])
   assert.deepEqual(added('Alloy runs beside it; the images take about 4.0 GB on disk.'), [`${RUNBOOK}: 4.0 GB`])
   // what the check does not read: a figure with no word of a download, a fetch, an image, a pull or
   // the disk near it in its clause (two false lines out of its reach)
@@ -1076,17 +1076,17 @@ test('every figure of a download, an image or a program in the docs is the one t
   assert.deepEqual(added('Docker needs about 2.9 GB.'), [])
   // valid: each figure where it may stand, in each form, a figure after a colon among them
   assert.deepEqual(added('With Alloy the images take about 4.0 GB on disk.'), [])
-  assert.deepEqual(added("Docker's images: 3.0 GB on disk."), [])
-  assert.deepEqual(added('The images, 3.0 GiB once there.'), [])
+  assert.deepEqual(added("Docker's images: 3.1 GB on disk."), [])
+  assert.deepEqual(added('The images, 3.1 GiB once there.'), [])
   assert.deepEqual(added('With Alloy, it is about 181 MB to download.'), [])
   assert.deepEqual(added('Alloy downloads about 181 MB once.'), [])
   assert.deepEqual(added("Alloy's image: about 1.0 GB on disk."), [])
   assert.deepEqual(added('Alloy is Grafana\'s collector, under its license: a 181 MB download.'), [])
-  assert.deepEqual(added('Grafana is a 485 MB download.'), [])
+  assert.deepEqual(added('Grafana is a 494 MB download.'), [])
   assert.deepEqual(added('Memory: about 0.85 GB while up.'), [])
   const listed = [{ file: RUNBOOK, figure: '765 MB', why: 'a planted figure' }]
-  assert.deepEqual(downloadsWrong(with1(docs, RUNBOOK, t => swap(t, 'downloads about 768 MB once.', 'downloads about 768 MB once. It is a download of about 765 MB.')), undefined, undefined, listed), [])
-  assert.deepEqual(downloadsWrong(with1(docs, 'docs/grafana.md', t => swap(t, 'about 768 MB to download', 'about 768 MB to download, and a download of about 765 MB')), undefined, undefined, listed).map(x => x.replace(/ \(.*$/, '')), ['docs/grafana.md: 765 MB'])
+  assert.deepEqual(downloadsWrong(with1(docs, RUNBOOK, t => swap(t, 'downloads about 777 MB once.', 'downloads about 777 MB once. It is a download of about 765 MB.')), undefined, undefined, listed), [])
+  assert.deepEqual(downloadsWrong(with1(docs, 'docs/grafana.md', t => swap(t, 'about 777 MB to download', 'about 777 MB to download, and a download of about 765 MB')), undefined, undefined, listed).map(x => x.replace(/ \(.*$/, '')), ['docs/grafana.md: 765 MB'])
 })
 
 // --- the Node it runs on ---
@@ -2187,7 +2187,9 @@ test('every restart line the docs quote starts as scripts/grafana.mjs prints it'
   const old = '`configs changed since it started: restarting loki and otelcol`'
   assert.deepEqual(restartQuoteWrong({ 'docs/grafana.md': `A changed file reads ${old}.` }, source), ['docs/grafana.md: configs changed since it started: restarting loki and otelcol'])
   assert.notDeepEqual(restartQuoteWrong(docs, source.replaceAll('its configs or its arguments changed since it started', 'configs changed since it started')), [])
-  assert.deepEqual(restartQuoteWrong(docs, source.replaceAll('console.log(`its configs or its arguments changed', 'say(`its configs or its arguments changed')), ['scripts/grafana.mjs prints no restart line'])
+  assert.deepEqual(restartQuoteWrong(docs, source.replaceAll(/console\.log\((?=`its (?:program, its )?configs or its arguments changed)/g, 'say(')), ['scripts/grafana.mjs prints no restart line'])
+  // each of the two lines is held apart: with one gone, the docs' quote of it is named
+  assert.deepEqual(restartQuoteWrong({ 'docs/agents/stack.md': docs['docs/agents/stack.md'] }, source.replaceAll('console.log(`its program, ', 'say(`its program, ')), ['docs/agents/stack.md: its program, its configs or its arguments changed since it started: restarting loki, tempo and otelcol'])
   // valid: the line with another service list, wrapped nowhere
   assert.deepEqual(restartQuoteWrong({ 'docs/guide.md': 'It reads `its configs or its arguments changed since it started: restarting tempo`.' }, source), [])
 })

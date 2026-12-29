@@ -204,6 +204,10 @@ globalThis.fetch = async (url, opts) => {
 `)
     return file
   }
+  // an older Alloy's archive, kept in the cache under the release's own name, which holds no version
+  const older = join(cache, 'dl', ALLOY.url.slice(ALLOY.url.lastIndexOf('/') + 1))
+  mkdirSync(dirname(older), { recursive: true })
+  writeFileSync(older, 'an older version')
   const s = servedStack(c.dir)
   const env = { ...c.env, SKYGGN_GRAFANA_CACHE: cache }
   const run = (args, pin) => new Promise(done => {
@@ -231,10 +235,12 @@ globalThis.fetch = async (url, opts) => {
     // the pinned one is fetched once, unpacked and started
     const good = await run(['up', '--alloy'], true)
     assert.equal(good.code, 0, good.err + good.out)
-    assert.deepEqual(lines(good.out).slice(0, 3), [fetchingAlloy, 'unpacking alloy-1.22.0', 'the collector becomes alloy: restarting it, the stores stay up'])
+    assert.deepEqual(lines(good.out).slice(0, 3), [fetchingAlloy, `unpacking ${ALLOY.id}`, 'the collector becomes alloy: restarting it, the stores stay up'])
     assert.deepEqual(readFileSync(fetched, 'utf8').trim().split('\n'), [ALLOY.url, ALLOY.url])
     assert.equal(statSync(join(cache, ALLOY.id, ALLOY.bin)).mode & 0o777, 0o755)
     assert.ok(existsSync(join(cache, 'dl', archiveName(ALLOY))))
+    // the older archive was neither taken for it nor touched
+    assert.equal(readFileSync(older, 'utf8'), 'an older version')
     assert.ok(exeOf(pidOf(env.SKYGGN_GRAFANA_DATA, 'otelcol')).endsWith(`/${ALLOY.id}/${ALLOY.bin}`))
     // never again
     assert.equal((await run(['down'], true)).code, 0)

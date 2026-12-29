@@ -240,7 +240,7 @@ test('a native stack from before the door is brought over by the next start: the
     const over = await s.run(['start', '--yes', '--settings', c.file], c.env)
     assert.equal(over.code, 0, over.err + over.out)
     assert.deepEqual(lines(over.out).slice(0, 4).map(l => l.replace(/\d+ s$/, 'N s')), [
-      'stack already up (native)', 'its configs or its arguments changed since it started: restarting otelcol', LINE, 'stack ready in N s',
+      'stack already up (native)', 'its program, its configs or its arguments changed since it started: restarting otelcol', LINE, 'stack ready in N s',
     ])
     assert.ok(!running(old))
     assert.ok(exeOf(pidOf(data, 'otelcol')).endsWith('/otelcol-0.165.0/otelcol'))

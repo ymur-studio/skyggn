@@ -2,7 +2,7 @@
 // visitor with no login, configs changed since the stack started, and a plain stack that nothing
 // changes. The fakes are in grafana-fakes.mjs; nothing here reaches the network.
 import assert from 'node:assert/strict'
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -16,7 +16,7 @@ import {
 import { contextRefusal } from '../lib/grafana-cloud.mjs'
 import { AT_FORMS } from '../lib/grafana-usage.mjs'
 import { CLI, fakeCache, freeOffset, keepAnswers, endAll as killAll, pause, quietOffset } from './fakes.mjs'
-import { scratch, NO_CONFIG, LAYOUTS, cli, startAs, binOf, cliAsync, strangerStack, COMPOSE, startCase, lines, servedStack } from './grafana-fakes.mjs'
+import { scratch, NO_CONFIG, LAYOUTS, cli, startAs, binOf, cliAsync, strangerStack, COMPOSE, startCase, lines, servedStack, exeOf, pidOf } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never runs on the default ports, which are a person's own stack's.
@@ -846,6 +846,81 @@ test('each service\'s sum covers the configs it reads, and no dashboard', () => 
   assert.deepEqual(SERVICES.filter(s => confSums([...files, ['new.yaml', 'x']])[s] !== base[s]), SERVICES)
   assert.deepEqual(SERVICES.filter(s => confSums(files, { grafana: 'Admin' })[s] !== base[s]), ['grafana'])
   assert.ok(!files.some(([rel]) => rel.endsWith('.json')))
+})
+
+test('the native stack: up and start restart once each service that runs another version\'s program, its new one fetched first, and keep the data', { timeout: 90_000 }, async () => {
+  const c = await startCase('absent')
+  const s = servedStack(c.dir)
+  const { root, cli: copy } = rootCopy(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const cache = c.env.SKYGGN_GRAFANA_CACHE
+  const env = c.env
+  const run = args => s.run(args, env, copy)
+  const lib = join(root, 'scripts', 'lib', 'grafana.mjs')
+  // an update that pins another version of a program: its folder in the cache, and its address
+  const update = (service, version) => {
+    const { id } = build(service)
+    const old = id.slice(id.indexOf('-') + 1)
+    const text = readFileSync(lib, 'utf8')
+    assert.ok(text.includes(id), id)
+    writeFileSync(lib, text.replaceAll(id, `${service}-${version}`).replaceAll(old, version))
+    return { was: join(cache, id), now: join(cache, `${service}-${version}`) }
+  }
+  try {
+    const first = await run(['up'])
+    assert.equal(first.code, 0, first.err + first.out)
+    assert.equal(s.starts().length, 5)
+    writeFileSync(join(data, 'loki', 'kept.txt'), 'the data')
+    const sum = readFileSync(join(data, 'run', 'loki.conf'), 'utf8')
+
+    // its new program cannot be had: nothing stops, the old one goes on
+    const loki = update('loki', '99.0.1')
+    const failed = await run(['up'])
+    assert.equal(failed.code, 1, failed.out)
+    assert.match(failed.out, /^fetching loki-99\.0\.1 /)
+    assert.ok(!failed.out.includes('restarting'), failed.out)
+    assert.ok(exeOf(pidOf(data, 'loki')).startsWith(`${loki.was}/`))
+    assert.equal(s.starts().length, 5)
+    // nor with a second change in the same run, which stops others first: the new program is fetched before
+    for (const also of [['--keep', '14'], ['--alloy']]) {
+      const both = await run(['up', ...also])
+      assert.equal(both.code, 1, both.out)
+      assert.match(both.out, /^fetching loki-99\.0\.1 /, also.join(' '))
+      assert.ok(!/restarting|becomes/.test(both.out), both.out)
+      assert.equal(s.starts().length, 5)
+      for (const svc of SERVICES) assert.ok(exeOf(pidOf(data, svc)), `${svc} still runs after up ${also.join(' ')}`)
+    }
+
+    // there, it takes the old one's place, the collector first, though no config or argument changed
+    cpSync(loki.was, loki.now, { recursive: true })
+    const u = await run(['up'])
+    assert.equal(u.code, 0, u.err + u.out)
+    assert.equal(lines(u.out)[0], 'its program, its configs or its arguments changed since it started: restarting loki and otelcol')
+    assert.deepEqual(s.starts().slice(5).sort(), ['loki', 'otelcol'])
+    assert.ok(exeOf(pidOf(data, 'loki')).startsWith(`${loki.now}/`))
+    assert.equal(readFileSync(join(data, 'run', 'loki.conf'), 'utf8'), sum)
+    assert.equal(readFileSync(join(data, 'loki', 'kept.txt'), 'utf8'), 'the data')
+    assert.equal((await run(['up'])).out.trim(), `already up: Grafana at http://127.0.0.1:${c.ports.grafana}`)
+    assert.equal(s.starts().length, 7)
+
+    // start does the same; the new one's folder is a link to one of another name here, and restarts it once too
+    const tempo = update('tempo', '99.0.2')
+    const real = join(cache, 'tempo kept elsewhere')
+    cpSync(tempo.was, real, { recursive: true })
+    symlinkSync(real, tempo.now)
+    const st = await run(['start', '--settings', c.file])
+    assert.equal(st.code, 0, st.err + st.out)
+    assert.deepEqual(lines(st.out).slice(0, 2), ['stack already up (native)', 'its program, its configs or its arguments changed since it started: restarting tempo and otelcol'])
+    assert.ok(exeOf(pidOf(data, 'tempo')).startsWith(`${real}/`))
+    assert.ok(!(await run(['start', '--settings', c.file])).out.includes('restarting'))
+    assert.equal(s.starts().length, 9)
+  } finally {
+    await cliAsync(['down'], env, copy)
+    for (const svc of SERVICES) {
+      try { killAll([Number(readFileSync(join(data, 'run', `${svc}.pid`), 'utf8'))]) } catch {}
+    }
+    c.done()
+  }
 })
 
 test('the native stack: up and start restart once what changed configs or arguments touch, keep the data, and a dashboard restarts nothing', { timeout: 90_000 }, async () => {

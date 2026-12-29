@@ -617,8 +617,8 @@ test('what a first start downloads comes from the pinned builds, and start --doc
   assert.equal(DOWNLOAD.alloy, ALLOY.size)
   // each system's own figures, as a person there reads them; none where the native stack does not run
   for (const system of Object.keys(SYSTEMS)) assert.deepEqual([downloadOf(system).native, downloadOf(system).alloy], [versionsOf(system).reduce((n, v) => n + v.size, 0), alloyOf(system).size])
-  assert.deepEqual([mb(downloadOf('linux-x64').native), mb(downloadOf('linux-x64').alloy)], [768, 181])
-  assert.deepEqual([mb(downloadOf('linux-arm64').native), mb(downloadOf('linux-arm64').alloy)], [704, 163])
+  assert.deepEqual([mb(downloadOf('linux-x64').native), mb(downloadOf('linux-x64').alloy)], [777, 181])
+  assert.deepEqual([mb(downloadOf('linux-arm64').native), mb(downloadOf('linux-arm64').alloy)], [712, 163])
   assert.deepEqual([downloadOf('linux-riscv64').native, downloadOf('linux-riscv64').alloy], [undefined, undefined])
   // the images' figure start says, by its key words: the plain collector's images, then with Alloy's
   for (const [flags, size] of [[['--docker'], DOWNLOAD.images], [['--docker', '--alloy'], DOWNLOAD.images + DOWNLOAD.alloyImage]]) {
@@ -643,7 +643,7 @@ test('start runs the stack with Docker when Docker can be used here, on the port
     const r = await cliAsync(['start', '--yes', '--settings', c.file], { ...c.env, COMPOSE_PROJECT_NAME: 'mine' })
     assert.equal(r.code, 0, r.err + r.out)
     const out = lines(r.out)
-    assert.equal(out[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+    assert.equal(out[0], 'starting the stack with Docker (the first time pulls its images, about 3.1 GB on disk)')
     assert.match(out[1], /^stack ready in \d+ s$/)
     // compose cannot add an offset: each port goes as its own variable
     assert.match(c.docker.log(), new RegExp(`^compose -p mine -f ${COMPOSE} up -d grafana=${c.ports.grafana} days=7 hours=168 role=Editor$`, 'm'))
@@ -779,7 +779,7 @@ test('--docker stops in one line when Docker cannot work here; --native starts n
     assert.doesNotMatch(c.docker.log(), /\bup -d\b/)
     const d = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
     assert.equal(d.code, 0, d.err)
-    assert.equal(lines(d.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.0 GB on disk)')
+    assert.equal(lines(d.out)[0], 'starting the stack with Docker (the first time pulls its images, about 3.1 GB on disk)')
     const both = await cliAsync(['start', '--docker', '--native'], c.env)
     assert.equal(both.code, 1)
     assert.equal(both.err.trim(), '--docker and --native: choose one')

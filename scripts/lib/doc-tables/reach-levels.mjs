@@ -446,7 +446,7 @@ export function levels({ bind, groups, dashboards }) {
       name: 'A local stack',
       does: 'a clone, then `start`, and a yes to the settings keys it writes',
       gets: `Grafana, its stores and ${word(dashboards)} dashboards, open on \`${bind}\` with no login ([SECURITY.md](SECURITY.md#listeners))`,
-      leaves: 'nothing of yours; the first start downloads the stack ([how it is checked](SECURITY.md#outbound-connections))',
+      leaves: 'nothing of yours; the first start downloads the stack, and one after an update what is new ([how it is checked](SECURITY.md#outbound-connections))',
       undo: '`stop`; the data stays until you delete it',
       step: { note: `open on \`${bind}\``, does: 'a clone, `start`, one yes', leaves: 'nothing of yours' },
     },

@@ -145,7 +145,7 @@ On Desktop, with Claude Code 2.1.330 or later, a picture behind the conversation
 `/skyggn off` hides skyggn in the thread it is typed in.
 
 - **What goes:** the row above the prompt, and a backdrop skyggn set in this thread. Each Desktop thread keeps its own backdrop, so another thread's stays. An open pane shows a **turn on** button.
-- **What goes on:** skyggn still counts agents, workflows and tasks, and still sends its records where `otlpEndpoint` holds an address that counts and no redirect has stopped the sending. Its reply then says so, and `/skyggn-grafana` still tells where they go. An agent that starts while off shows once skyggn is on again. Claude Code's own export is not touched.
+- **What goes on:** skyggn still counts agents, workflows and tasks, and still sends its records where `otlpEndpoint` holds an address that counts and neither a redirect nor a web proxy has stopped the sending. Its reply then says so, and `/skyggn-grafana` still tells where they go. An agent that starts while off shows once skyggn is on again. Claude Code's own export is not touched.
 - **The way back:** `/skyggn on`, the pane's **turn on**, or `/skyggn` alone, which also opens the pane. A demo or the tour started while off turns it on too.
 - **Where it is kept:** with the thread's look fold presses, in Claude Code's plugin store. A reload, a `/clear`, a `/branch` and a resume of the thread keep it off, and a new thread starts on. Off is never part of a default. If the store refuses to keep it, the thread stays off for this session alone, and nothing says so.
 

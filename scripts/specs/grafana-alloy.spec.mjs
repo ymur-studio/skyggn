@@ -44,10 +44,12 @@ const COMPOSE = join(ROOT, 'grafana', 'docker-compose.yml')
 // Grafana's alone, both ways, and so do grafana.ini's comments. The second config's comment made true
 // for macOS (otelcol-machine.yaml) changes the collector's alone, both ways; the Mac's third config
 // (otelcol-machine-macos.yaml, HANDED_ONLY) changes none, natively or under Docker, on Linux.
+// A new image (the compose file) changes all five under Docker and none natively, where another version's
+// program is seen by its folder (otherBuild in scripts/grafana.mjs); a new Alloy changes every sum under Alloy.
 // One test, near ALLOY_NATIVE below, holds every pinned sum.
 const NATIVE = { prometheus: 'b5d63feca1611256', loki: '51333dad9c5500fa', tempo: '44196f2f2cbc919b', otelcol: '66dec2b939ab1abd', grafana: '48635e910ceb401b' }
-const DOCKER = { prometheus: '2cc8f5ea4d76d9e0', loki: '1908478d8355f99f', tempo: 'e5b3bb939bc3c5d1', otelcol: '73320f77492a5a0d', grafana: 'd7657672e55f0692' }
-const DOCKER_ADMIN = { ...DOCKER, grafana: 'c952d67e47c1b965' }
+const DOCKER = { prometheus: 'a04cfc516e6f7c85', loki: 'ece5a850a0ad980f', tempo: 'faeefb8291cf7226', otelcol: 'c5683c1162e913fc', grafana: '881a10b3b3201627' }
+const DOCKER_ADMIN = { ...DOCKER, grafana: 'be13fa6de7f0f1d0' }
 
 // The native sums as the command works them out, on fixed folders and ports: the configs and each
 // service's argument list.
@@ -71,7 +73,8 @@ test('a native service\'s sum takes its argument list: an argument changed moves
     const moved = nativeSumsOf(files, { ...cmds, [s]: { ...cmds[s], args } })
     assert.deepEqual(SERVICES.filter(x => moved[x] !== base[x]), [s], s)
   }
-  // the same arguments, another program or environment: nothing moves, as only the list is summed
+  // the same arguments, another program or environment: nothing moves, as only the list is summed (up looks
+  // at the program itself)
   assert.deepEqual(nativeSumsOf(files, { ...cmds, grafana: { ...cmds.grafana, env: {} } }), base)
   const touched = nativeSumsOf(files.map(([rel, text]) => [rel, rel === 'loki.yaml' ? `${text}# changed\n` : text]), cmds)
   assert.deepEqual(SERVICES.filter(s => touched[s] !== base[s]), ['loki'])
@@ -107,19 +110,19 @@ test('no plain sum, port or command gains anything from Alloy being there', () =
 
 // Alloy's size and sum on each system, as its release publishes them
 const ALLOY_PINS = {
-  'linux-x64': [180541925, '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9'],
-  'linux-arm64': [163380657, 'cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3'],
-  'darwin-arm64': [97559304, 'f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071'],
+  'linux-x64': [180540095, 'e4217fa90d5030aa2a1d4ea2b4300b0a4b54f9a11f5e81f2c83e6f1c80376e57'],
+  'linux-arm64': [163378957, '9a04e335264053da88349aa0329b0717a6b3e8f52118b417359e6830ef8c5528'],
+  'darwin-arm64': [97562891, 'd5fd7e96b2968e241aa8b8aefa57ecac6b29c976f1f6f6beff03859358c34bec'],
 }
 
-test('Alloy is pinned on each system: the v1.22.0 zip of that system, its size and sum, in one folder everywhere', () => {
+test('Alloy is pinned on each system: the v1.22.1 zip of that system, its size and sum, in one folder everywhere', () => {
   assert.deepEqual(Object.keys(ALLOY_PINS), Object.keys(SYSTEMS))
   for (const [system, [size, sum]] of Object.entries(ALLOY_PINS)) {
     const a = alloyOf(system)
     const [os, arch] = system.split('-')
     const cpu = arch === 'x64' ? 'amd64' : arch
     assert.equal(a.service, 'otelcol')
-    assert.equal(a.url, `https://github.com/grafana/alloy/releases/download/v1.22.0/alloy-${os}-${cpu}.zip`)
+    assert.equal(a.url, `https://github.com/grafana/alloy/releases/download/v1.22.1/alloy-${os}-${cpu}.zip`)
     assert.deepEqual([a.size, a.sha256], [size, sum], system)
     assert.equal(a.id, ALLOY_ID)
     assert.equal(a.bin, `alloy-${os}-${cpu}`)
@@ -971,7 +974,7 @@ test('where the token cannot be written, and what token --remove will not delete
 // Alloy was started with, so a person who updates sees it restart only when this changes. The stores
 // off add to it; with them on they add nothing. Like NATIVE above,
 // a change to the forward template or to Alloy's start changes these, and restarts every Alloy once.
-const ALLOY_NATIVE = { local: 'cbb1c373a3828392', forward: '50b086d13d93d1f5', label: 'c5c53307dcc7028b', machine: '4e3def9746bf9805' }
+const ALLOY_NATIVE = { local: 'afdd35ab6deea091', forward: 'e02b9f852918a9fb', label: '2b124c030eaec229', machine: '7db91e91294b6c47' }
 const alloySum = cfg => {
   const files = confFiles(join(ROOT, 'grafana', 'conf')).map(([rel, text]) => [rel, render(text, templateVars(cfg, '/r'))])
   return nativeSumsOf(files, commands(cfg, BINS, '/d/conf'), { otelcol: joinExtra(collectorExtra(cfg, ROOT), machineExtra(cfg)) }).otelcol

@@ -62,7 +62,7 @@ services:
     restart: unless-stopped
 
   loki:
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     labels:
       skyggn.conf: "${SKYGGN_GRAFANA_CONF_LOKI:-}"
     command: ["-config.file=/etc/loki/loki.yaml", "-config.expand-env=true"]
@@ -79,7 +79,7 @@ services:
     restart: unless-stopped
 
   tempo:
-    image: grafana/tempo:3.1.1
+    image: grafana/tempo:3.1.2
     labels:
       skyggn.conf: "${SKYGGN_GRAFANA_CONF_TEMPO:-}"
     command: ["-config.file=/etc/tempo/tempo.yaml", "-config.expand-env=true"]
@@ -123,7 +123,7 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.4
     labels:
       skyggn.conf: "${SKYGGN_GRAFANA_CONF_GRAFANA:-}"
     environment:

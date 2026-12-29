@@ -63,9 +63,9 @@ test('setup refuses words, the flags it does not take, both ways, a Node before 
   assert.match(NO_TERMINAL, /^no terminal to ask on: run setup in your own terminal/)
   // its figures are the download's own, each system's; where the native stack does not run, Docker's alone
   assert.ok(noTerminal('linux-x64').includes(`about ${mb(DOWNLOAD.native)} MB`) && noTerminal('linux-x64').includes(`under Docker images that take about ${gb(DOWNLOAD.images)} GB on disk`))
-  assert.ok(noTerminal('linux-x64').includes('natively about 768 MB') && noTerminal('linux-x64').includes('3.0 GB'))
-  assert.ok(noTerminal('linux-arm64').includes('natively about 704 MB') && noTerminal('linux-arm64').includes('3.0 GB'))
-  assert.ok(!noTerminal('linux-riscv64').includes('natively') && noTerminal('linux-riscv64').includes('starts the stack (under Docker images that take about 3.0 GB on disk; five programs'))
+  assert.ok(noTerminal('linux-x64').includes('natively about 777 MB') && noTerminal('linux-x64').includes('3.1 GB'))
+  assert.ok(noTerminal('linux-arm64').includes('natively about 712 MB') && noTerminal('linux-arm64').includes('3.1 GB'))
+  assert.ok(!noTerminal('linux-riscv64').includes('natively') && noTerminal('linux-riscv64').includes('starts the stack (under Docker images that take about 3.1 GB on disk; five programs'))
   assert.equal(gate({ ...ok, tty: false, system: 'linux-arm64' }, {}), noTerminal('linux-arm64'))
 })
 
@@ -346,7 +346,7 @@ test('step 2 on Linux x86_64: the way start would take is the default, Docker fi
   // the flags win, each asked as a yes or no in a terminal
   assert.deepEqual(pick({ volumes: true }, { native: true }).run, ['start', '--native'])
   assert.deepEqual(pick({ nativeData: true }, { docker: true, yes: true }).run, ['start', '--docker', '--yes'])
-  assert.match(pick({}, { docker: true }).ask, /^start it under Docker \(images that take about 3\.0 GB on disk\)\? \[y\/N\] $/)
+  assert.match(pick({}, { docker: true }).ask, /^start it under Docker \(images that take about 3\.1 GB on disk\)\? \[y\/N\] $/)
 })
 
 test('step 2 with no way remembered, no native data and a docker command that does not answer: skip by default, naming what gets Docker answering and native; refused under --yes', () => {
@@ -429,10 +429,10 @@ test('step 2 with Docker remembered and not answering: skip by default in a term
 test('step 2 on Linux arm64: the native stack and alloy alone are offered as on x86_64, with arm64\'s own downloads', () => {
   const s = stackStep({ ...arm, stack: DOWN, docker: DOCKER_OK }, {})
   assert.deepEqual([s.default, s.choices], ['docker', ['native', 'docker', 'alone', 'skip']])
-  assert.equal(s.ask, `natively (no Docker; about 704 MB downloaded once), under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk) or alone? [native/docker/alone/skip] (docker) `)
+  assert.equal(s.ask, `natively (no Docker; about 712 MB downloaded once), under Docker (images that take about ${gb(DOWNLOAD.images)} GB on disk) or alone? [native/docker/alone/skip] (docker) `)
   assert.deepEqual(s.lines, [aloneLine('linux-arm64')])
   assert.ok(aloneLine('linux-arm64').includes('(about 163 MB downloaded once)'))
-  assert.deepEqual(stackStep({ ...arm, stack: DOWN, docker: DOCKER_OK }, { native: true }).ask, 'start it natively (no Docker; about 704 MB downloaded once)? [y/N] ')
+  assert.deepEqual(stackStep({ ...arm, stack: DOWN, docker: DOCKER_OK }, { native: true }).ask, 'start it natively (no Docker; about 712 MB downloaded once)? [y/N] ')
   assert.deepEqual(stackStep({ ...arm, stack: DOWN, docker: DOCKER_ABSENT }, { yes: true }).run, ['start', '--native', '--yes'])
   assert.equal(remoteHeading(true, false, 'linux-arm64'), 'a copy to a remote, such as Grafana Cloud (optional; natively it adds Alloy, about 163 MB to download)')
 })
@@ -1903,7 +1903,7 @@ const INTEL = 'this Node is built for Intel, and the arm64 one runs the stack na
 
 test('step 2 on a Mac with Apple silicon: the native stack with the Mac\'s figures is the default but for a stack kept in Docker, and with Docker closed it is a bare start', () => {
   const step = (f, flags = {}) => stackStep({ ...apple, stack: DOWN, ...f }, flags)
-  const native = 'natively (no Docker; about 741 MB downloaded once)'
+  const native = 'natively (no Docker; about 749 MB downloaded once)'
   const alone = 'alone: only Grafana Alloy runs here, sending to a remote such as Grafana Cloud, which keeps the history (about 98 MB downloaded once)'
   // [what, facts, choices, default, lines, --yes runs]
   for (const [what, f, choices, def, lines, yes] of [
@@ -1942,7 +1942,7 @@ test('step 2 on a Mac with Apple silicon: the native stack with the Mac\'s figur
     ['partly up', { stack: { ...DOWN, ours: 2 }, docker: DOCKER_OK }, {}, { refuse: BESIDE, fatal: false }],
     ['native remembered', { savedWay: 'native', docker: DOCKER_OK }, {}, { refuse: ELSE, fatal: false }],
     ['native data, nothing remembered, Docker closed, --yes', { nativeData: true, docker: DOCKER_DOWN }, { yes: true }, { refuse: ELSE, fatal: true }],
-    ['native remembered, --docker --yes', { savedWay: 'native', docker: DOCKER_OK }, { docker: true, yes: true }, { run: ['start', '--docker', '--yes'], ask: 'start it under Docker (images that take about 3.0 GB on disk)? [y/N] ' }],
+    ['native remembered, --docker --yes', { savedWay: 'native', docker: DOCKER_OK }, { docker: true, yes: true }, { run: ['start', '--docker', '--yes'], ask: 'start it under Docker (images that take about 3.1 GB on disk)? [y/N] ' }],
     ['Docker remembered beside native data, --yes', { savedWay: 'docker', nativeData: true, docker: DOCKER_OK }, { yes: true }, { run: ['start', '--yes'] }],
   ]) assert.deepEqual(stackStep({ ...intel, ...f }, flags), want, what)
   // with no Docker: one line, the arm64 Node first and Docker Desktop second
@@ -1971,7 +1971,7 @@ test('setup on a Mac with Apple silicon, each person: what is said, what start i
     const c = await kept({ answers: ['y', answer, 'n'], system: apple, docker: DOCKER_DOWN, status: [statusFacts({ up: false }), statusFacts({ up: !!ran })] })
     say(`Docker closed, in a terminal, "${answer}"`, c)
     assert.deepEqual(c.spawned(), ran ? [ran] : [], answer)
-    assert.ok(c.asked().some(q => q.trim() === 'natively (no Docker; about 741 MB downloaded once) or alone? [native/alone/skip] (native)'), c.asked().join('\n'))
+    assert.ok(c.asked().some(q => q.trim() === 'natively (no Docker; about 749 MB downloaded once) or alone? [native/alone/skip] (native)'), c.asked().join('\n'))
   }
   // Docker open, its volumes kept by a compose run by hand: Docker is the default
   const d = await kept({ answers: ['y', '', 'n'], system: apple, docker: DOCKER_OK, volumes: { found: true }, status: [statusFacts({ up: false }), statusFacts({ up: true, way: 'docker' })] })

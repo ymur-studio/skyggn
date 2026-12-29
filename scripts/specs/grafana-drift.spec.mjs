@@ -169,7 +169,7 @@ test('a store that does not answer costs one line, and one that is down none', (
       }
     }
   }
-  // The stack's Loki (3.7.10), asked of names it holds none of, answers status success and no data
+  // Loki 3.7.10, asked of names it holds none of, answers status success and no data
   // at all: an empty list, in each round, and Prometheus's the same way
   const none = { status: 'success' }
   for (const store of ['loki', 'prometheus']) {

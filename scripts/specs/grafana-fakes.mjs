@@ -363,7 +363,7 @@ const answer = {
   tempo: { '/status/config': () => conf('-config.file=') },
 }[service] ?? {}
 // a store asked which names it holds (status, over the last day) holds none, and says so as it does:
-// Loki with no data at all, as the stack's Loki (3.7.10) answers, Prometheus an empty list, Tempo an empty list
+// Loki with no data at all, as Loki 3.7.10 answers, Prometheus an empty list, Tempo an empty list
 const path = q => q.url.split('?')[0]
 const names = q => path(q).endsWith('/values') ? (path(q).startsWith('/api/v2/search/tag/') ? '{"tagValues":[]}' : path(q).includes('/label/') ? (service === 'loki' ? '{"status":"success"}' : '{"status":"success","data":[]}') : undefined) : undefined
 createServer((q, r) => { q.resume(); r.end(answer[q.url]?.() ?? names(q) ?? (q.url.startsWith('/loki/') ? '{"data":{"result":[]}}' : '{}')) })

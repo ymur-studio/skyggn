@@ -80,7 +80,7 @@ export function driftAsks(now) {
 // The values one answer holds, or undefined when it is not a store's answer of that kind: Loki's
 // and Prometheus's `data`, an array of strings (a `status` other than success fails it); Tempo's
 // `tagValues`, an array of `{ value }`. Loki asked of names it holds none of may answer
-// `{"status":"success"}` with no `data` at all (the stack's Loki, 3.7.10, does on a fresh store and
+// `{"status":"success"}` with no `data` at all (Loki 3.7.10 does on a fresh store and
 // for a service it holds no records of): that is an empty list, not a store that did not answer.
 function valuesOf(store, body) {
   if (!body || typeof body !== 'object') return undefined

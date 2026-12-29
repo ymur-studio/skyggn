@@ -20,48 +20,48 @@ export const isSet = (env, name) => typeof env?.[name] === 'string' && env[name]
 // in the cache (`id`) is the same on every system. Another system is another entry: every gate asks
 // runsNatively, and every figure and name comes from here.
 const GH = 'https://github.com'
-export const ALLOY_ID = 'alloy-1.22.0'
+export const ALLOY_ID = 'alloy-1.22.1'
 const builds = (os, cpu, pins) => {
   const of = (service, id, strip, bin, url) => ({ service, id, strip, bin, size: pins[id][0], url, sha256: pins[id][1] })
   return {
     programs: [
       of('prometheus', 'prometheus-3.16.0', 1, 'prometheus', `${GH}/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.${os}-${cpu}.tar.gz`),
-      of('loki', 'loki-3.7.10', 0, `loki-${os}-${cpu}`, `${GH}/grafana/loki/releases/download/v3.7.10/loki-${os}-${cpu}.zip`),
-      of('tempo', 'tempo-3.1.1', 0, 'tempo', `${GH}/grafana/tempo/releases/download/v3.1.1/tempo_3.1.1_${os}_${cpu}.tar.gz`),
+      of('loki', 'loki-3.7.11', 0, `loki-${os}-${cpu}`, `${GH}/grafana/loki/releases/download/v3.7.11/loki-${os}-${cpu}.zip`),
+      of('tempo', 'tempo-3.1.2', 0, 'tempo', `${GH}/grafana/tempo/releases/download/v3.1.2/tempo_3.1.2_${os}_${cpu}.tar.gz`),
       // OpenTelemetry's standard build: the one with the transform processor that holds identity back
       of('otelcol', 'otelcol-0.165.0', 0, 'otelcol', `${GH}/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0/otelcol_0.165.0_${os}_${cpu}.tar.gz`),
-      of('grafana', 'grafana-13.3.1', 1, 'bin/grafana', `https://dl.grafana.com/oss/release/grafana-13.3.1.${os}-${cpu}.tar.gz`),
+      of('grafana', 'grafana-13.3.4', 1, 'bin/grafana', `https://dl.grafana.com/oss/release/grafana-13.3.4.${os}-${cpu}.tar.gz`),
     ],
     // in the plain collector's place when asked for: never among the programs, so the services, the
     // plain downloads and every plain sum stay as they are. One zip, one program.
-    alloy: of('otelcol', ALLOY_ID, 0, `alloy-${os}-${cpu}`, `${GH}/grafana/alloy/releases/download/v1.22.0/alloy-${os}-${cpu}.zip`),
+    alloy: of('otelcol', ALLOY_ID, 0, `alloy-${os}-${cpu}`, `${GH}/grafana/alloy/releases/download/v1.22.1/alloy-${os}-${cpu}.zip`),
   }
 }
 export const SYSTEMS = {
   'linux-x64': builds('linux', 'amd64', {
     'prometheus-3.16.0': [113671675, '68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34'],
-    'loki-3.7.10': [48289314, '200e74f7e631969bd0f2a066a2e1d33cdea9b3c0801aaaa7d78947c4ac29bddb'],
-    'tempo-3.1.1': [72954853, 'cc7efc370d2e5cfdf93792060da4ea9d6c2a3aae348ccc95cbaaaf3393e1d339'],
+    'loki-3.7.11': [48290618, '85063c20203a7c1f24c2eaab3b057ae088a849118a1ee7828351785ce195af79'],
+    'tempo-3.1.2': [73062992, '93a1ee385673eb9b9bfc1a02c7ca63493364b68f17418fb428a701f43b504b2b'],
     'otelcol-0.165.0': [47698347, '78570dd4bd6570bc41eb327869ef913bbf91b87dd8170ebebbf43bec71f6370d'],
-    'grafana-13.3.1': [485420117, '6acf8939dd2f73332cbcafc27a33973fb1115b8867e7ffa3223c6e2ecbed8531'],
-    'alloy-1.22.0': [180541925, '62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9'],
+    'grafana-13.3.4': [494213123, '1672fdcf07c0119f8878717395d72093b5bfb855cd421c8dbac984c9593a8ec9'],
+    'alloy-1.22.1': [180540095, 'e4217fa90d5030aa2a1d4ea2b4300b0a4b54f9a11f5e81f2c83e6f1c80376e57'],
   }),
   'linux-arm64': builds('linux', 'arm64', {
     'prometheus-3.16.0': [103819916, 'fd8571b8162f4020232d886f17340bcf92e1722985ae3b4c1d096157826c0fbe'],
-    'loki-3.7.10': [42564433, '13c3f926c8bb020b225b2802fa8e2d4e969186d6d2a8fd15e26f323a71beff83'],
-    'tempo-3.1.1': [63598902, '3e2fcb4836f9baca220583ebcf487bc2917bcaa79baeb17d870c8e1d94a7326b'],
+    'loki-3.7.11': [42566280, 'd298898ecc1452337db75a5eef71250a541d1d18b8277730ce5987920ec8d1e3'],
+    'tempo-3.1.2': [63685555, 'f9576b8b72d9a6eb758bd68a671a28eaeee561343bb4ac7e4405e36df84029a7'],
     'otelcol-0.165.0': [42348046, 'e59c320b90885610e346f3f82d2ceca55c5c30ede1549fd14cce577d175901cd'],
-    'grafana-13.3.1': [451598391, 'a96fa3dfe94eebb036e53bb4c9c19a9b35bb19fb42f788baf17000f8b6972b33'],
-    'alloy-1.22.0': [163380657, 'cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3'],
+    'grafana-13.3.4': [459506643, '043a933eab36788179f1a020ce33894c854939dc3c08df0f2349accffd0af219'],
+    'alloy-1.22.1': [163378957, '9a04e335264053da88349aa0329b0717a6b3e8f52118b417359e6830ef8c5528'],
   }),
   // a Mac with Apple silicon
   'darwin-arm64': builds('darwin', 'arm64', {
     'prometheus-3.16.0': [111599006, 'f7c71b553316f822bdd860a3ea527ebefb2f8e944e5b7dfd419ae2653cf3ba01'],
-    'loki-3.7.10': [44671049, 'e991ddbd16ad7d85c00372ad28529ea30c2a09b71d5d23ef02a018c0a6865059'],
-    'tempo-3.1.1': [66885526, '41fdfef960383fde3980f91bb850ab39573a3821e776cbc1c93bdb0fd122a75c'],
+    'loki-3.7.11': [44670969, '2d5330e71528e27b05e455f1436692f1619cffd5e66945c02c8c4a6c2e9b7c41'],
+    'tempo-3.1.2': [66981150, '71b902784f5e711c70bdf125677c7117298f9b3be0c778342a456343528e242f'],
     'otelcol-0.165.0': [45066044, '1d68c0f41011a571199cd9489b04dd554e12091cacba862803a5c8ef0004d32a'],
-    'grafana-13.3.1': [472846146, '696acf9e2ea9858c5fe1da9cfd557302a503eb3b85f38a7255b696701c7cad89'],
-    'alloy-1.22.0': [97559304, 'f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071'],
+    'grafana-13.3.4': [480973103, '9be57a06746c0b73ada374c096667ee26844a7c5fc948a49bf9663aeac93e383'],
+    'alloy-1.22.1': [97562891, 'd5fd7e96b2968e241aa8b8aefa57ecac6b29c976f1f6f6beff03859358c34bec'],
   }),
 }
 // Where the native stack runs, as the lines say it: every system SYSTEMS holds.
@@ -119,10 +119,10 @@ export const SERVICES = ['prometheus', 'loki', 'tempo', 'otelcol', 'grafana']
 export const downloadOf = (system = HERE) => ({
   native: SYSTEMS[system]?.programs.reduce((sum, v) => sum + v.size, 0),
   alloy: alloyOf(system)?.size,
-  images: 3033346500,
-  alloyImage: 956889160,
+  images: 3063591342,
+  alloyImage: 976094974,
 })
-// A download in whole megabytes (768) or, from a gigabyte, in tenths of one (3.0), as the lines say it.
+// A download in whole megabytes (777) or, from a gigabyte, in tenths of one (3.1), as the lines say it.
 export const mb = n => Math.round(n / 1e6)
 export const gb = n => (n / 1e9).toFixed(1)
 
@@ -134,7 +134,12 @@ export const FORMER = { otelcol: [{ id: 'otelcol-otlp-0.165.0', bin: 'otelcol-ot
 // pinned one; undefined where the native stack does not run.
 export const build = (service, collector, system = HERE) => (service === 'otelcol' && collector === 'alloy' ? alloyOf(system) : versionsOf(system).find(v => v.service === service))
 
-export const archiveName = v => v.url.slice(v.url.lastIndexOf('/') + 1)
+// An archive's name in the cache: the release's own, with the build's id in front where that names no
+// version (Loki's, Alloy's), so an older one kept there is never taken for this one.
+export const archiveName = v => {
+  const name = v.url.slice(v.url.lastIndexOf('/') + 1)
+  return name.includes(v.id.slice(v.id.indexOf('-') + 1)) ? name : `${v.id}-${name}`
+}
 
 // Every port the stack listens on but Alloy's own (ALLOY_PORT), each with the variable that moves it alone.
 export const PORTS = [
@@ -451,7 +456,7 @@ export const IDENTITY_STORED = { prometheus: STORED, loki: STORED, tempo: IDENTI
 // since each counted its own share and the sum is what was counted; a gauge's the largest, since each
 // is a reading of one thing at one moment, and adding readings would count it twice (skyggn's
 // session point, value 1, stays 1). Only points of one time are made one: aggregate_on_attributes
-// keeps points of other times apart, as the stack's Alloy (1.22.0) does. The cumulative one keeps the oldest start.
+// keeps points of other times apart, as Alloy 1.22.0 does. The cumulative one keeps the oldest start.
 // No record the contract names is a histogram, and nothing makes one alike: none is touched.
 export const MERGE_STATEMENTS = [
   'aggregate_on_attributes("sum") where type == METRIC_DATA_TYPE_SUM',
@@ -460,7 +465,7 @@ export const MERGE_STATEMENTS = [
 // A counter that is a double, as the remote's merges add it. A merge hands its points on in an order
 // that changes from one request to the next, and a merge after it adds them in that order: three or
 // more doubles can then add up to two values a last bit apart, and a remote reads the lower as the
-// counter's reset (the stack's Alloy, 1.22.0, does so through the door's merge, remote_identity's and
+// counter's reset (Alloy 1.22.0 does so through the door's merge, remote_identity's and
 // the groups').
 // So on the remote's path, before its first merge (remote_identity's datapoint block, after its
 // identity delete), each point of a monotonic double sum goes to the nearest 2^-30: it moves by 2^-31
@@ -2507,7 +2512,7 @@ const CLEARS = {
 // exemplar's and a span link's attributes cannot be cleaned, so a point or a span with one is
 // dropped (the identity filter, `filter`); a resource's entity refs have no path in the statements,
 // so each resource is rebuilt from its attributes alone, which leaves them behind (remote_resource,
-// `rebuild`), and leaves its dropped count behind too, as the stack's Alloy (1.22.0) does. A contract that lets
+// `rebuild`), and leaves its dropped count behind too, as Alloy 1.22.0 does. A contract that lets
 // one of them go is refused at render.
 const DROPS = {
   metrics: { exemplars: { by: 'filter', path: 'datapoint', condition: 'Len(exemplars) > 0', why: 'its attributes cannot be cleaned' } },
@@ -2583,8 +2588,8 @@ export function remoteBranch(contract, list, { tag = '', next = FORWARD_NEXT } =
     outputTo(input('groupbyattrs remote_resource')),
     '}',
   ].join('\n'))
-  // DROPS' rebuild: with no keys each resource is made again from its attributes alone. With the
-  // stack's Alloy (1.22.0), a scope's name, version and attributes, a metric's unit and description, its
+  // DROPS' rebuild: with no keys each resource is made again from its attributes alone. With
+  // Alloy 1.22.0, a scope's name, version and attributes, a metric's unit and description, its
   // points, a log with its ids and a span with its events go on under it as they came; a scope's schema
   // address does not (the groups' step clears it anyway), nor the resource's dropped count. Before the name step and the groups' steps,
   // so each reads a rebuilt resource, and before the groups' merge, which makes one the alike points

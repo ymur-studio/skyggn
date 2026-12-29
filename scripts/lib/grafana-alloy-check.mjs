@@ -966,7 +966,7 @@ const isId = v => typeof v === 'string' && v.length > 0 && !/^0+$/.test(v)
 // The agent ids: no list without agents sends one.
 export const AGENT_IDS = ['agent_id', 'parent_agent_id', 'gen_ai.conversation.id']
 // The record fields the rebuild of each resource leaves behind, which no list sends: [kind, field,
-// the words a fault names it by] (with the stack's Alloy, 1.22.0, a resource's dropped count does not
+// the words a fault names it by] (with Alloy 1.22.0, a resource's dropped count does not
 // reach the remote). Its entity refs are judged apart, before these. Held to the contract by literalsWrong.
 export const REBUILT_AWAY = [['resource', 'dropped_attributes_count', "a resource's dropped count"]]
 // Each record kind at a remote (`<signal> of <service>`) that carries a field of REBUILT_AWAY, with

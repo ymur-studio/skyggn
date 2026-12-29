@@ -218,7 +218,7 @@ The specs prove the command with stand-ins: a fake cache, a served stack, and a 
 - Its words: the *tee* records what reaches the stack's door (the *capture*) and can send it again; a *plant* is a made-up record the check sends through the tee; a *shaped tick* is a token point, a skyggn `task` log and an interaction span carrying the tick's mark (`shapedTick`), since a record the contract does not list goes to no remote; a *stand-in* is a loopback server playing the remote.
 - `scripts/grafana-alloy-check.mjs` proves Alloy in the collector's place, and forwarding by groups, on the real programs, natively, with no real model: a real `claude` behind a fake model for its `groups` proof.
 - Without tmux or `claude` it leaves `groups` out, saying why, and feeds the lists and the branches the plants alone. A run that left a proof out and failed none ends skipped, never passed, naming the proof (`leftOut`).
-- It is skipped, never passed, without the stack's programs and `alloy-1.22.0` in the cache.
+- It is skipped, never passed, without the stack's programs and `alloy-1.22.1` in the cache.
 - It never downloads. Its data folder, config file, settings file and made-up token are in one throwaway folder, which it removes whatever happens.
 - In a run one step at a time it runs after the Grafana check, at offset 13000 unless `SKYGGN_GRAFANA_OFFSET` is set; under `SKYGGN_CI_LANES=1`, in a lane of its own at `SKYGGN_CI_ALLOY_OFFSET`. Never give it a person's own stack's offset.
 - `SKYGGN_SKIP_TERMINAL=1` is CI's (`scripts/ci/stack.sh`): the stack lane writes a skipped record, and does not start the check.

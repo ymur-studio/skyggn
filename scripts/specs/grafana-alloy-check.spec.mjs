@@ -62,8 +62,8 @@ test('the base compose file is as it was: a change to it would recreate all five
   // goes in a second file.
   // Changed on purpose by the collector that cleans at the door (the standard build's image), and
   // by the machine's own figures (the collector's second config, mounted, and its two variables),
-  // and by Prometheus's CORS flag.
-  assert.equal(createHash('sha256').update(readFileSync(BASE)).digest('hex'), '2f925563de341ba0dbaf80416dd94dee69850e64e381eeffe40294a442115c1e')
+  // by Prometheus's CORS flag, and by the new images of Loki, Tempo and Grafana.
+  assert.equal(createHash('sha256').update(readFileSync(BASE)).digest('hex'), 'ead60e40a2dc16dc5c8cd9e2edbf3c44d206563af4b489f07c6f6c625917042e')
   assert.equal(base().services.otelcol.image, 'otel/opentelemetry-collector:0.165.0')
 })
 
@@ -83,7 +83,7 @@ test('the override turns the service otelcol into Alloy, and touches nothing els
 
 test('Alloy is pinned, and started with the flags it has natively', () => {
   const svc = merged(base(), over()).services.otelcol
-  assert.equal(svc.image, 'grafana/alloy:v1.22.0')
+  assert.equal(svc.image, 'grafana/alloy:v1.22.1')
   // the image's entrypoint is alloy: the command starts with run
   assert.deepEqual(svc.command, [
     'run',
@@ -291,9 +291,9 @@ test('the check, with the stack in the cache but not Alloy, shows as skipped wit
   assert.deepEqual(got, { status: 'skipped', why: got.why, claude: 'not asked', seconds: got.seconds })
   assert.ok(Number.isInteger(got.seconds))
   // the command it gives fetches into the cache the check was given, on a stack of its own
-  assert.match(got.why, /^alloy-1\.22\.0 not in (\S+\/cache): d=\$\(mktemp -d\) && SKYGGN_GRAFANA_CACHE=\1 SKYGGN_GRAFANA_OFFSET=13000 SKYGGN_GRAFANA_DATA="\$d\/data" SKYGGN_GRAFANA_CONFIG="\$d\/grafana\.json" node scripts\/grafana\.mjs up --alloy fetches them on a stack of its own; the same with reset --yes ends it$/)
+  assert.match(got.why, /^alloy-1\.22\.1 not in (\S+\/cache): d=\$\(mktemp -d\) && SKYGGN_GRAFANA_CACHE=\1 SKYGGN_GRAFANA_OFFSET=13000 SKYGGN_GRAFANA_DATA="\$d\/data" SKYGGN_GRAFANA_CONFIG="\$d\/grafana\.json" node scripts\/grafana\.mjs up --alloy fetches them on a stack of its own; the same with reset --yes ends it$/)
   assert.doesNotMatch(got.why, /: node scripts\/grafana\.mjs up --alloy/)
-  assert.match(out, /^grafana alloy check: skipped: alloy-1\.22\.0 not in /m)
+  assert.match(out, /^grafana alloy check: skipped: alloy-1\.22\.1 not in /m)
   assert.equal(code, 0, out)
   assert.deepEqual(cache, VERSIONS.map(v => v.id).sort())
 })
@@ -301,7 +301,7 @@ test('the check, with the stack in the cache but not Alloy, shows as skipped wit
 test('the check runs where the native stack does, from that system\'s builds: on Linux arm64 it looks for arm64\'s, and elsewhere it is skipped, naming why', () => {
   const arm = checkOn(versionsOf('linux-arm64'), 'arm64')
   assert.equal(arm.got.status, 'skipped')
-  assert.match(arm.got.why, /^alloy-1\.22\.0 not in /)
+  assert.match(arm.got.why, /^alloy-1\.22\.1 not in /)
   // arm64's Loki and Alloy alone, the two whose names say the system: x86_64's list, of the programs or of
   // Alloy, would miss Loki or Alloy too, and the check stops at the cache either way
   const own = checkOn([...versionsOf('linux-arm64'), alloyOf('linux-arm64')].filter(v => /^(?:loki|alloy)-/.test(v.id)), 'arm64')
@@ -2074,8 +2074,8 @@ test('the check with --alone, Alloy not in the cache: skipped naming Alloy alone
     assert.deepEqual(readdirSync(join(dir, 'out')), ['grafana-alloy-alone.json'])
     const got = JSON.parse(readFileSync(join(dir, 'out', 'grafana-alloy-alone.json'), 'utf8'))
     assert.equal(got.status, 'skipped')
-    assert.match(got.why, /^alloy-1\.22\.0 not in /)
-    assert.match(r.stdout, /^grafana alloy check --alone: skipped: alloy-1\.22\.0 not in /m)
+    assert.match(got.why, /^alloy-1\.22\.1 not in /)
+    assert.match(r.stdout, /^grafana alloy check --alone: skipped: alloy-1\.22\.1 not in /m)
     assert.deepEqual(readdirSync(cache), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })

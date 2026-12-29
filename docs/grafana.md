@@ -18,21 +18,21 @@ node scripts/grafana.mjs start
 
 `start` runs the stack natively on Linux (x86_64 or arm64) and macOS (Apple silicon), or under Docker, with the same configs, ports and dashboards either way. It takes the way you name, `--native` or `--docker`; without one, the way it last ran, else the way that already holds the stack's data, else Docker where Docker answers, else the native stack where there is no `docker` command. On a Mac with Apple silicon, with no way remembered, the native stack comes first: Docker only where it answers and its volumes hold this stack; while Docker does not answer, the native stack runs and is not remembered. Where it cannot choose, or needs Docker and Docker does not answer, it stops and says what to run.
 
-When the stack is ready, it lists each key it would add to `~/.claude/settings.json` and asks `write these? [y/N]` (`--yes` writes without asking), and prints Grafana's address, `http://127.0.0.1:3000`. A stack already up is used as it is, and one it did not start is left alone. `node scripts/grafana.mjs stop` takes out of the settings what `start` put in, keeping a value you changed, and stops the stack, keeping the data.
+When the stack is ready, it lists each key it would add to `~/.claude/settings.json` and asks `write these? [y/N]` (`--yes` writes without asking), and prints Grafana's address, `http://127.0.0.1:3000`. A stack already up is used as it is, but for what an update changed, and one it did not start is left alone. `node scripts/grafana.mjs stop` takes out of the settings what `start` put in, keeping a value you changed, and stops the stack, keeping the data.
 
 Sessions already running keep their export until they end, and skyggn's sending until `/reload-plugins`.
 
 The stack keeps 7 days of data. `start --keep 30` keeps 30, and is remembered; a smaller number lets the stores drop what is older within hours.
 
-The native stack needs no Docker, and keeps about 3 GB of programs and their archives in `~/.cache/skyggn/grafana`. `node scripts/grafana.mjs setup` runs `start` as its second step ([the runbook](runbook.md#2-install-the-mod)), and in a terminal, where the stack runs natively, also offers [Alloy alone](#alloy-alone).
+The native stack needs no Docker, and keeps about 3 GB of programs and their archives in `~/.cache/skyggn/grafana`, and more after an update. `node scripts/grafana.mjs setup` runs `start` as its second step ([the runbook](runbook.md#2-install-the-mod)), and in a terminal, where the stack runs natively, also offers [Alloy alone](#alloy-alone).
 
 ### By hand, native
 
-`node scripts/grafana.mjs up` fetches what it needs once and starts the stack. On a stack already up, `up` and `start` restart a service whose configs or arguments changed, keeping the data: natively a changed `loki.yaml` reads `its configs or its arguments changed since it started: restarting loki and otelcol`. `node scripts/grafana.mjs sample` sends a made-up 25-minute session and prints the address that shows it. `on` turns both switches on, and `down` stops the stack, keeping its data.
+`node scripts/grafana.mjs up` fetches what it needs once and starts the stack. On a stack already up, `up` and `start` restart a service whose program, configs or arguments changed, keeping the data: natively a changed `loki.yaml` reads `its configs or its arguments changed since it started: restarting loki and otelcol`. `node scripts/grafana.mjs sample` sends a made-up 25-minute session and prints the address that shows it. `on` turns both switches on, and `down` stops the stack, keeping its data.
 
 ### By hand, with Docker
 
-`docker compose -f grafana/docker-compose.yml up -d` pulls an image for each of the five services, which take about 3.0 GB on disk, and Alloy's image about 1.0 GB more. `sample`, `on` and `off` work as natively. `docker compose -f grafana/docker-compose.yml down` keeps the data in Docker's volumes; `down -v` deletes it.
+`docker compose -f grafana/docker-compose.yml up -d` pulls an image for each of the five services, which take about 3.1 GB on disk, and Alloy's image about 1.0 GB more. `sample`, `on` and `off` work as natively. `docker compose -f grafana/docker-compose.yml down` keeps the data in Docker's volumes; `down -v` deletes it.
 
 By hand the stores keep 7 days: `SKYGGN_GRAFANA_RETENTION_DAYS` changes that for Prometheus and Loki, `SKYGGN_GRAFANA_RETENTION_HOURS` for Tempo, and the per-port variables (such as `SKYGGN_GRAFANA_PORT`) move the ports.
 
@@ -146,7 +146,7 @@ node scripts/grafana.mjs start --to https://otlp-gateway-<region>.grafana.net/ot
 
 The plain collector stays the default. Alloy is Grafana's own collector: a 181 MB download (163 MB on Linux arm64), and about twice the plain collector's memory. On a Mac, Alloy is a 98 MB download. Both hold identity back, and the stores get the same through either; only Alloy forwards. `--alloy` checks Alloy against its release's published sum, and `--plain` goes back.
 
-Alloy's usage report to Grafana Labs is off (`--disable-reporting`), and it takes OTLP on `127.0.0.1` only. Its own UI is on `127.0.0.1:12345` (`SKYGGN_GRAFANA_ALLOY_PORT` moves it), with no login, for anyone on this machine. Under Docker it is the image `grafana/alloy:v1.22.0`.
+Alloy's usage report to Grafana Labs is off (`--disable-reporting`), and it takes OTLP on `127.0.0.1` only. Its own UI is on `127.0.0.1:12345` (`SKYGGN_GRAFANA_ALLOY_PORT` moves it), with no login, for anyone on this machine. Under Docker it is the image `grafana/alloy:v1.22.1`.
 
 `--to <address>` forwards a copy of the groups you pick, and nothing until you pick ([What a remote is sent](#what-a-remote-is-sent)). The address is `https`, or, natively, a loopback one for a test remote. It is remembered with your id, the groups and where the token file is, never the token. `--user <id>` is needed once; your id is not a secret. The copy goes with a name and a password (HTTP basic), which for Grafana Cloud are the instance id and the token; a remote that wants another kind of login does not take it.
 
@@ -282,7 +282,7 @@ Run steps 3 and 4 in the shell where `cloud files` just ran, from a folder with 
 
 #### Grafana 12.x or older
 
-The files are Grafana 13's dashboard form, which Grafana 12 and older do not take. The local stack runs Grafana 13.3.1: open a dashboard there, **Export**, **Export as code**, under **Advanced options** **Model: Classic**, and **Share dashboard with another instance**; then import that file as above.
+The files are Grafana 13's dashboard form, which Grafana 12 and older do not take. The local stack runs Grafana 13.3.4: open a dashboard there, **Export**, **Export as code**, under **Advanced options** **Model: Classic**, and **Share dashboard with another instance**; then import that file as above.
 
 #### What a stack in the cloud shows
 
@@ -335,7 +335,7 @@ The panels read the newest record of each id, so a sender sends the whole state 
 
 ### What it costs
 
-The native stack: about 768 MB to download once (704 MB on Linux arm64), and on a Mac about 741 MB to download, kept with what it unpacks in `~/.cache/skyggn/grafana` (about 3 GB in all; nothing removes the cache, not even `reset`); about 0.85 GB of memory while the stack is up; data in `~/.local/share/skyggn/grafana`, about 10 MB for a busy hour.
+The native stack: about 777 MB to download once (712 MB on Linux arm64), and on a Mac about 749 MB to download, kept with what it unpacks in `~/.cache/skyggn/grafana` (about 3 GB in all, and more after an update that brings new programs: nothing removes the old ones, not even `reset`); about 0.85 GB of memory while the stack is up; data in `~/.local/share/skyggn/grafana`, about 10 MB for a busy hour.
 
 With the stack down, sessions are not slower; leaving one takes about two seconds longer only where a stopped stack's port hangs instead of refusing.
 

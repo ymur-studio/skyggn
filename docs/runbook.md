@@ -34,7 +34,7 @@ There are two ways.
 5. Open a new thread. A thread that was open before may not know skyggn's commands.
    - In a terminal, `◈ skyggn  [ open ]` stands above the prompt from the start.
    - In a Desktop app that reads the settings setup wrote (not on Windows: section 1), `◈ skyggn` and its **open** button stand there from your first message on.
-6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.24.0`.
+6. Type `/skyggn`: the pane opens, and its foot shows the version, `0.24.1`.
 
 ## 3. First look
 
@@ -50,7 +50,7 @@ There are two ways.
 
 Every command runs from a clone of skyggn (section 2).
 
-1. `node scripts/grafana.mjs start`, or setup's second step. The first time, Docker pulls the stack's images, about 3.0 GB on disk (Alloy's image takes about 1.0 GB more on disk), or the native way downloads about 768 MB once. A remote (section 6) also needs Alloy: natively, Alloy is about 181 MB to download. On Linux arm64 the native way downloads about 704 MB, and Alloy downloads about 163 MB. On a Mac the native way downloads about 741 MB, and Alloy downloads about 98 MB. `start` takes a way that can run here, or says what would let one; after a reboot it brings back the stack it started, with its data.
+1. `node scripts/grafana.mjs start`, or setup's second step. The first time, Docker pulls the stack's images, about 3.1 GB on disk (Alloy's image takes about 1.0 GB more on disk), or the native way downloads about 777 MB once. A remote (section 6) also needs Alloy: natively, Alloy is about 181 MB to download. On Linux arm64 the native way downloads about 712 MB, and Alloy downloads about 163 MB. On a Mac the native way downloads about 749 MB, and Alloy downloads about 98 MB. `start` takes a way that can run here, or says what would let one; after a reboot it brings back the stack it started, with its data.
 2. It lists each key it would write into `~/.claude/settings.json`, asks `write these? [y/N]` (answer `y`), and at its first write keeps a copy beside the file, `settings.json.before-skyggn-grafana`.
 3. It prints Grafana's address, `http://127.0.0.1:3000`. Open it: there is no login, and only this machine can reach it. `node scripts/grafana.mjs sample` sends a made-up session, which the dashboards show once the **Sample** menu says `shown`.
 4. Open a new thread. Claude Code's own export reaches the stack only from an engine started after `start` (in the Desktop app, open the app again). In a thread that was already open, `/reload-plugins` brings skyggn's records alone.
@@ -102,7 +102,7 @@ skyggn installed by name: `claude plugin marketplace update skyggn`, then `claud
 
 1. `git pull` in its folder. With a dashboard of your own changed, settle its Go, then run `go generate ./...` ([the dashboards' runbook](dashboards.md)): the JSON is made from the Go, so take either side of a conflict there.
 2. Run `/reload-plugins` in each open thread: an open thread runs the version it loaded until then. The pane's foot shows which.
-3. With the stack, run `node scripts/grafana.mjs start` again. It restarts what changed, and the data stays.
+3. With the stack, run `node scripts/grafana.mjs start` again. It downloads what is new, restarts what changed, and the data stays.
 4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards (section 6, step 7). Step by step with gcx, `cloud files <context>` and the gcx line it prints; imported by hand, import the four files again.
 
 ## 8. Troubleshooting
@@ -148,7 +148,7 @@ In this order, as far as you want to go. Every command runs from a clone of skyg
 4. **Delete the data**, in the data folder, `~/.local/share/skyggn/grafana`:
    - Natively, `node scripts/grafana.mjs reset` says what it would delete, and `reset --yes` deletes it. It deletes nothing beside a pid file in `run/` it cannot vouch for, and says what holds it back and what to do about it. `reset` without `--yes`, run before step 3, shows such a file: while any of the stack still runs, the `stop` of step 3 clears one that reads as gone without that check.
    - Under Docker, `docker compose -f grafana/docker-compose.yml -f grafana/docker-compose.alloy.yml down -v` deletes the stack's volumes, and those of every clone run under the same compose project name. Then `node scripts/grafana.mjs reset --yes` deletes what `start` wrote into the data folder.
-5. **Delete the programs:** natively the cache, `~/.cache/skyggn/grafana`, by hand; under Docker the images named in `grafana/docker-compose.yml` and `grafana/docker-compose.alloy.yml`, which `docker image ls` lists, by hand; the dashboards written for a Grafana Cloud stack, `~/.cache/skyggn/push/`, by hand.
+5. **Delete the programs:** natively the cache, `~/.cache/skyggn/grafana`, by hand; under Docker the images named in `grafana/docker-compose.yml` and `grafana/docker-compose.alloy.yml`, and their older versions, which `docker image ls` lists, by hand; the dashboards written for a Grafana Cloud stack, `~/.cache/skyggn/push/`, by hand.
 6. **Delete the stack's choices and the token:** `~/.config/skyggn/`, by hand. Where your shell sets `XDG_CONFIG_HOME`, it is the folder `skyggn/` there. With gcx, its own config file, which `gcx config path` names, holds gcx's sign-in, a service account's token or a browser sign-in: delete it by hand too.
 7. **In a thread:** press `forget default` in the look fold, and pick `off` in its backdrop menu. Each thread's presses stay in Claude Code's plugin store, in a file under `~/.claude/plugins/store/`: `skyggn_skyggn-<hash>.json` for skyggn installed by name, and `skyggn_inline-<hash>.json` for a clone. It outlasts an update and an uninstall: delete it by hand.
 8. **Remove the mod:** installed by name, `claude plugin uninstall skyggn@skyggn`: it deletes `pluginConfigs."skyggn@skyggn"`, and keeps the store file above and the marketplace entry, which [the README's Remove](../README.md#the-mod-alone) takes out. A clone: take `CLAUDE_CODE_PLUGIN_DIRS` out of the settings file, with `pluginConfigs.skyggn`, `pluginConfigs."skyggn@inline"` and, if you set it, `enabledPlugins."skyggn@inline"`, then open new threads. Then delete the files the stack's command wrote beside the settings file: its copy, `settings.json.before-skyggn-grafana`, and its mark, `settings.json.made-by-skyggn-grafana`, if there. Setup's copy, `settings.json.before-skyggn-setup`, goes too, if there.
