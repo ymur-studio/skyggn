@@ -15,25 +15,26 @@
 
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
-import type { AgentState, Card, Run, Task, View } from '../types'
+import type { AgentState, Card, Gathered, Run, Task, View } from '../types'
 import { endpointOf, givenAs, grafanaOf, grafanaSays, projectOf, reportsOn } from './export'
 import { taskEndings, VERSION } from './scenarios'
 import { TRACE_LEN } from './constants'
-import { NO_UNDO, NOT_EXPORTED, UNDO_MS } from './defaults'
-import { colorsOf, lookOf, paletteOf, setLook } from './palette'
+import { NO_PULSE, NO_UNDO, NOT_EXPORTED, NOTHING_GATHERED, UNDO_MS } from './defaults'
+import { counted, isFurther, larger, startFrom, tick, turnEnded } from './gathered'
+import { colorsOf, layerOf, lookOf, paletteOf, setLook } from './palette'
 import { limits, minutes, refreshEvery, setLimits, shownTime } from './options'
-import { atCall, bare, blank, KEEP, kept, keptBlock, own, REPORTS_KEPT, revive, seen, toolDetail, whyEnded, without, workflowNameOf } from './view'
+import { atCall, bare, blank, busyOf, KEEP, kept, keptBlock, own, REPORTS_KEPT, revive, seen, toolDetail, whyEnded, without, workflowNameOf } from './view'
 import { currentView, demoOn, isOff, writeCards } from './state'
 import { keepUsage } from './usage'
 import { clearAgents, clearTasks, cutShort, dropUndo, ENDED, endRuns, haltRuns, inTurn, liftFor, listedAs, noLoops, noteRun, noteTask, setUndoKeptAt, swept, takeOver, tidyKept, toldApart, undoKeptAt } from './changes'
 import type { Cut } from './changes'
-import { askId, askRoot, outboxTo, sendRecords } from './records'
+import { askId, askRoot, outboxTo, refused, sendRecords } from './records'
 import { holdTurns, perform, pickedUp, picksRead, turnSkyggn, within } from './acts'
 import { walkHooks } from './walk'
 import { bandHooks } from './band'
 import { clockSays } from './clock'
 import { paneHooks } from './pane'
-import { backdropHooks, restore } from './backdrop'
+import { backdropHooks, isLayerDrawn, restore } from './backdrop'
 import { givenUp, inTime, keepAtMove, loadPicks, noteLoad, owePicks } from './picks'
 import { copiesOfWord, noSuchWord, placeOfWord } from './legend'
 import { isIdea } from './look'
@@ -72,6 +73,8 @@ const reports = atom({ plugin: 'skyggn', key: 'reports' } as const, {})
 const loadedAt = atom({ plugin: 'skyggn', key: 'loadedAt' } as const, 0)
 const undo = atom({ plugin: 'skyggn', key: 'undo' } as const, NO_UNDO)
 const exported = atom({ plugin: 'skyggn', key: 'exported' } as const, NOT_EXPORTED)
+const pulse = atom({ plugin: 'skyggn', key: 'pulse' } as const, NO_PULSE)
+const gathered = atom({ plugin: 'skyggn', key: 'gathered' } as const, NOTHING_GATHERED)
 
 // What /skyggn help says: one line a command, and the running version last.
 const HELP = [
@@ -121,13 +124,24 @@ export const register: Register = (on, options) => {
     labels: placeOfWord(options.backdropLabels),
     copies: copiesOfWord(options.backdropCopies),
     colors: colorsOf(options.backdropColors),
+    layer: layerOf(options.backdropLayer),
     usage: options.usage !== false,
+    proxied: false,
     reports: reportsOn(options.otlpReports, endpointOf(options.otlpEndpoint)),
   })
   // The palette the pane's and the band's pictures and text are drawn in.
   setLook(lookOf(limits.palette))
   // What this load knows of loops no spawn named.
   const loops = noLoops()
+  // What this load knows of the main turn, for the backdrop's layer: whether it is at work, from its first request to
+  // its end, and the questions it waits for an answer to, one object a call, so the late answer of a turn that has
+  // ended takes away no question of the next one.
+  let isMainAtWork = false
+  const questions = new Set<object>()
+  const forgetTurn = () => {
+    isMainAtWork = false
+    questions.clear()
+  }
   // What this load sends of skyggn's own records, when anything at all.
   const outbox = limits.otlp ? outboxTo(limits.otlp) : undefined
   // The session is at work: a prompt, a step, a turn's end, a tool call, a spawn. Counted in the
@@ -149,11 +163,18 @@ export const register: Register = (on, options) => {
     // session's folder, asked above where records are sent: whatever goes wrong further down, the
     // mod is not left without it.
     let isSweeping = false
+    // An address that does not count, or a web proxy that stops the sending: `isRefusing` while a tick's turn at it is
+    // under way, `isRefusalKept` once this load has kept it.
+    let isRefusing = false
+    let isRefusalKept = false
     // This load's time, once it is known. Until then, and should the clock not answer, the
     // poller never stops: two of them at once are better than none.
     let mine = 0
     // The true clock and the shown one at the last tick, whatever is on show.
     let last: { now: number; shownAt: number } | undefined
+    // What the atom `gathered` holds, as this poller last read or wrote it: unknown until its first tick, and again after
+    // a reset of the state.
+    let keptCount: Gathered | undefined
     const ticks = $.clock.every(1000, () => {
       // A sweep slower than a second is left to finish: the ticks that fall inside it do nothing.
       if (isSweeping) return
@@ -170,8 +191,10 @@ export const register: Register = (on, options) => {
           // Below this load's own time: the state was reset under this load, with no start, and this timer
           // runs on (a /clear and a /branch do so, and a resume in the same process may). The turns are held
           // and the picks owed (and lent to the state) first, so a turn typed while this load's time is written
-          // again waits for the picks loaded again below.
+          // again waits for the picks loaded again below. What was at work before it is over.
           if (at < mine) {
+            forgetTurn()
+            keptCount = undefined
             turnsDone = holdTurns($)
             await owePicks($)
             await update($, loadedAt, () => mine)
@@ -190,6 +213,27 @@ export const register: Register = (on, options) => {
         const now = await $.clock.now()
         const before = last
         last = { now, shownAt: shownTime(now) }
+        // How much is at work and whether a question is open, for the backdrop's layer: written only while one is
+        // drawn and only when it changed, and before the agent list is asked, so a list refused below does not hold it.
+        if (isLayerDrawn()) {
+          const busy = busyOf(all, { isMain: isMainAtWork, now, quietMs: limits.quietMs })
+          const isAsking = questions.size > 0
+          const was = await read($, pulse)
+          if (was.busy !== busy || was.isAsking !== isAsking) await update($, pulse, () => ({ busy, isAsking }))
+        }
+        // How long the thread has been open and its turns, whether or not a layer shows them, so one picked late shows them
+        // whole. What is kept is read before the first write, since a tick may come before the rest of a start: a count of
+        // nothing then writes nothing over the hours of an earlier load. After a reset the count goes back in the same way.
+        tick(now)
+        if (!keptCount) {
+          keptCount = await read($, gathered)
+          startFrom(keptCount)
+        }
+        const count = counted()
+        if (isFurther(keptCount, count)) {
+          await update($, gathered, was => larger(was, count))
+          keptCount = count
+        }
         // Set once anything this tick does draws the band and the pane again by itself.
         let isDrawn = false
         // An undo is open for UNDO_MS, then forgotten, and the band and the pane drawn without it.
@@ -235,6 +279,23 @@ export const register: Register = (on, options) => {
             .catch(() => {})
             .finally(() => {
               out.sending = false
+            })
+        }
+        // An address that is given and does not count has no outbox, and where a web proxy could carry the records none
+        // go (`limits.proxied`, set by the sending): said when the sending stops so, and kept (records.ts), once
+        // the thread's picks are read, so one kept off says nothing, and with no demo on show. Every tick looks: a
+        // /clear loses what was kept, and it is then kept again with nothing said. Never awaited, as the sending is not.
+        if ((outbox ? limits.proxied : limits.otlpGiven) && !isRefusing) {
+          isRefusing = true
+          void (async () => {
+            await picksRead()
+            if (await demoOn($)) return
+            await refused($, now, await isOff($), isRefusalKept)
+            isRefusalKept = true
+          })()
+            .catch(() => {})
+            .finally(() => {
+              isRefusing = false
             })
         }
         // A demo's clock stands still, so the clock alone changes nothing in it.
@@ -356,7 +417,15 @@ export const register: Register = (on, options) => {
       }
     }
 
-    const answer = await next(e)
+    // Claude waits for the person while a question that is no agent's is open: until its call answers, whatever comes of it.
+    const question = {}
+    if (e.tool === 'AskUserQuestion') questions.add(question)
+    let answer
+    try {
+      answer = await next(e)
+    } finally {
+      questions.delete(question)
+    }
     await noteRun($, e, answer)
     await noteTask($, e, answer)
     return answer
@@ -473,6 +542,7 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     stir()
     const agentId = e.agentId
+    if (agentId === undefined) isMainAtWork = true
     if (agentId !== undefined) {
       // A request goes out only once every tool of the last batch has answered, so no tool is
       // running here, and nowhere else is that sure: the engine starts a response's tools while
@@ -529,10 +599,16 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // A subagent's turn ended: its run is over (a resumed agent steps back to running).
+  // A subagent's turn ended: its run is over (a resumed agent steps back to running). The main turn's end, whatever its
+  // reason, ends its work and every question it left open.
   on('turn.complete', async ($, e, next) => {
     stir()
     const agentId = e.agentId
+    if (agentId === undefined) {
+      // Counted once, whatever its reason, and only a turn that made a request.
+      if (isMainAtWork) turnEnded()
+      forgetTurn()
+    }
     if (agentId !== undefined) {
       const now = await $.clock.now()
       const status: AgentState = e.reason === 'answer' ? 'done' : e.reason === 'aborted' ? 'stopped' : 'failed'
@@ -599,7 +675,7 @@ export const register: Register = (on, options) => {
     await picksRead()
     if (arg === 'off') {
       const turned = await turnSkyggn($, false)
-      return { text: turned ? offSaid(turned === 'cleared', outbox !== undefined && !outbox.redirected) : ALREADY_OFF }
+      return { text: turned ? offSaid(turned === 'cleared', outbox !== undefined && !outbox.redirected && !limits.proxied) : ALREADY_OFF }
     }
     if (arg === 'on') return { text: (await turnSkyggn($, true)) ? ON_AGAIN : ALREADY_ON }
     const wasOff = await turnSkyggn($, true)
@@ -648,7 +724,7 @@ export const register: Register = (on, options) => {
         sessionId = out.sessionId
       }
     }
-    return { text: grafanaSays({ endpoint: out.url, reports: limits.reports, grafana: limits.grafana, grafanaGiven: limits.grafanaGiven, sent, sessionId, waiting: out.waiting.recs.length, dropped: out.waiting.dropped, redirected: out.redirected }) }
+    return { text: grafanaSays({ endpoint: out.url, reports: limits.reports, grafana: limits.grafana, grafanaGiven: limits.grafanaGiven, sent, sessionId, waiting: out.waiting.recs.length, dropped: out.waiting.dropped, redirected: out.redirected, proxied: limits.proxied }) }
   })
 
   // ---------- layer 0: the band ----------

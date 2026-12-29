@@ -14,10 +14,11 @@ import { fileURLToPath } from 'node:url'
 import { run } from '../lib/child.mjs'
 import { FIXES, LINES, TESTED, VALUES, doctor, gather, judge, judgeLine, scrub, secretsOf, summary } from '../lib/doctor.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxVariableRefusal, isSet, targetFile } from '../lib/grafana-cloud.mjs'
-import { downloadOf, config, configDirRefusal, managedLine, managedOffLine, mb, versionsOf } from '../lib/grafana.mjs'
+import { downloadOf, config, configDirRefusal, dockerFix, dockerVerdict, exportState, managedLine, managedOffLine, mb, PROXY_SAID, versionsOf } from '../lib/grafana.mjs'
 // the downloads of the system the facts below fake, Linux x86_64, unless a case names another
 const DOWNLOAD = downloadOf('linux-x64')
-import { GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeCache, fakeClaude, fakeDocker, fakeGcx, ioOf, lineOf, ok, pause, program, readLogger, statusOf, userFile, world } from './fakes.mjs'
+import { CLI, GCX_VERSION, GCX_VIEW, GCX_VIEW_BROWSER, doctorRun, fakeCache, fakeClaude, fakeDocker, fakeGcx, inGroup, ioOf, lineOf, ok, pause, program, readLogger, statusOf, userFile, world } from './fakes.mjs'
+import { cliAsync, startCase, strangerStack } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const MANIFEST = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'))
@@ -59,6 +60,7 @@ function base() {
     claude: { path: '/usr/local/bin/claude', answer: ok('2.1.341 (Claude Code)'), ms: 10000 },
     mod: { file: `${HOME}/.claude/settings.json`, configDir: false, exists: true, error: null, entries: [{ path: HERE, isThis: true, other: null }], shell: undefined, options: undefined },
     optionTypes: MANIFEST.userConfig,
+    endpoint: 'http://127.0.0.1:4318',
     wanted: true, way: 'native',
     saved: { forward: null, error: null },
     status: { json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: 'on, to http://127.0.0.1:4318', last: { claude: { at: new Date(Date.now() - 120_000).toISOString() }, skyggn: { at: new Date(Date.now() - 40_000).toISOString() } } }) },
@@ -87,6 +89,19 @@ const installed = o => f => Object.assign(f, { mod: { ...f.mod, installed: true,
 const CLONE_HOW = 'clone skyggn and run setup there \\(README\\.md, Install\\)'
 const PROJECT = 'an install by name for one project is in that project\'s settings, which doctor does not read'
 const status = s => f => Object.assign(f, { status: s })
+// status's line for skyggn where its address is one the mod does not send to, or one read apart; the keys that can hold
+// skyggn's address, `refused` the facts where some hold such a one; and what doctor's export line then adds
+const UNSENT = 'not sending: otlpEndpoint takes an http or https address on this machine alone (127.0.0.1, localhost or [::1]); to send further, forward from the stack'
+const UNSENT_APART = 'not sending: otlpEndpoint holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
+const [AT_PLAIN, AT_INLINE, AT_INSTALLED] = ['skyggn', '"skyggn@inline"', '"skyggn@skyggn"'].map(id => `pluginConfigs.${id}.options.otlpEndpoint`)
+const refused = (...keys) => f => Object.assign(f, { mod: { ...f.mod, refused: keys } })
+const elsewhere = f => Object.assign(f, { mod: { ...f.mod, elsewhere: true } })
+const FORCE = `${AT_PLAIN} holds an address skyggn does not send to: on and start replace it only with --force, and then say where the old one is`
+const FORCE_BOTH = `${AT_PLAIN} and ${AT_INLINE} hold an address skyggn does not send to: on and start replace them only with --force, and then say where the old ones are`
+const SET_IT = `${AT_INSTALLED} holds an address skyggn does not send to: set it in /config to http://127.0.0.1:4318, the stack's, or empty it`
+const OWN_OPTION = 'skyggn installed by name reads its own otlpEndpoint, which on and start do not write: set it in /config to http://127.0.0.1:4318'
+// a pattern that takes these words and nothing else
+const just = text => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
 // status --json with one service read as cannot tell whose: down, as status says it then
 const whoseUnknown = (json, service) => ({ ...json, services: json.services.map(x => (x.service === service ? { ...x, up: false, whose: 'unknown' } : x)) })
 const view = v => f => Object.assign(f, { gcxConfig: { ...f.gcxConfig, view: ok(JSON.stringify(v)) } })
@@ -111,14 +126,14 @@ const CASES = [
   ['node', 'old', true, f => Object.assign(f, { node: 'v22.9.0' }), /^22\.9\.0/],
   ['node', 'ok', false, f => Object.assign(f, { node: '22.18.0' }), /^22\.18\.0/],
   ['node', 'ok', false, f => Object.assign(f, { node: 'v23.0.0' }), /^23\.0\.0/],
-  ['system', 'wsl', false, f => f, /^Windows, in the Linux side \(WSL\).*Linux x86_64/],
+  ['system', 'wsl', false, f => f, /^Windows, in WSL \(Linux x86_64\)$/],
   ['system', 'linux', false, f => Object.assign(linux(f), { arch: 'arm64' }), /^Linux arm64/],
   ['system', 'macos', false, macOS, /^macOS x86_64/],
   ['system', 'macos', false, apple, /^macOS arm64/],
   // an Intel Node on Apple silicon says x64: the Mac is named as it is
   ['system', 'macos', false, f => Object.assign(macOS(f), { translated: true }), /^macOS on Apple silicon \(this Node is the Intel build\)$/],
   ['system', 'other', false, f => Object.assign(f, { platform: 'freebsd', wsl: false }), /^freebsd x86_64/],
-  ['system', 'windows-side', true, f => Object.assign(f, { rootReal: '/mnt/c/Users/you/skyggn' }), /this folder is on the Windows side.*clone it in the Linux home/],
+  ['system', 'windows-side', true, f => Object.assign(f, { rootReal: '/mnt/c/Users/you/skyggn' }), /this folder is on a Windows drive.*clone it in your home in WSL/],
   ['native', 'ready', false, f => f, /^the stack can run here without Docker.*its 5 programs and Alloy are in ~\/\.cache\/skyggn\/grafana/],
   ['native', 'ready', false, f => Object.assign(f, { native: { ...f.native, alloy: false } }), /its 5 programs are in/],
   ['native', 'none', false, f => Object.assign(f, { native: { ...f.native, have: 0 } }), new RegExp(`^none of its programs yet: the first native start downloads about ${mb(DOWNLOAD.native)} MB, and Alloy ${mb(DOWNLOAD.alloy)} MB more to forward$`)],
@@ -172,7 +187,7 @@ const CASES = [
   ['docker', 'nodaemon', false, f => Object.assign(apple(f), { way: undefined, docker: { kind: 'nodaemon' } }), /^its daemon does not answer: the native stack needs none; start --docker runs a stack kept in Docker, once it answers$/],
   ['docker', 'stopped', false, f => Object.assign(apple(f), { way: undefined, docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there: the native stack needs none; start --docker/],
   // ... Docker remembered there is to fix, and the native stack is named beside it
-  ['docker', 'nodaemon', true, f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker; the stack last ran under it; start --native runs the native stack, with its own data$/],
+  ['docker', 'nodaemon', true, f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' } }), /^its daemon does not answer: start Docker Desktop; the stack last ran under it; start --native runs the native stack, with its own data$/],
   // ... and Docker answering: its volumes alone, or both
   ['docker', 'ok', false, f => Object.assign(apple(f), { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: false } }), /^answers: Docker Compose version v5\.7\.0$/],
   ['docker', 'both', true, f => Object.assign(apple(f), { way: undefined, docker: DOCKER_OK, volumes: true, native: { ...f.native, data: true } }), /^answers.*start --native or start --docker says which to start$/],
@@ -189,8 +204,8 @@ const CASES = [
   ['docker', 'nodaemon', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'nodaemon' } }), /^its daemon does not answer.*nothing of the stack is set up\)/],
   ['docker', 'refused', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'refused' } }), /^refuses this shell.*nothing of the stack is set up\)/],
   // a docker command that is a link to a path that is not there: Docker Desktop is not running in
-  // Windows' Linux side, and elsewhere the link is said, to repair or reinstall Docker; start stops on
-  // it as on any docker command that does not answer
+  // WSL, and elsewhere the link is said, to repair or reinstall Docker; start stops on it as on any
+  // docker command that does not answer
   ['docker', 'stopped', true, f => Object.assign(f, { way: undefined, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(the docker command is a link to a path that is not there\).*start Docker Desktop, or start --native to run the stack natively/],
   ['docker', 'stopped', true, f => Object.assign(linux(f), { way: undefined, docker: { kind: 'stopped' } }), /^the docker command is a link to a path that is not there.*repair or reinstall Docker, or start --native to run the stack natively/],
   ['docker', 'stopped', false, f => Object.assign(f, { way: undefined, wanted: false, docker: { kind: 'stopped' } }), /^Docker Desktop is not running \(.*\).*nothing of the stack is set up\)/],
@@ -219,7 +234,7 @@ const CASES = [
   ['claude', 'none-mac', false, f => Object.assign(macOS(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app brings its own, and the pane's foot says skyggn's version there/],
   ['claude', 'none', true, f => Object.assign(macOS(f), { claude: { path: null, desktop: false } }), /^none on the PATH.*install Claude Code, or the Desktop app/],
   ['claude', 'none-desktop', false, f => Object.assign(f, { claude: { path: null, desktop: true } }), /^none on the PATH.*the Desktop app runs its own Claude Code here/],
-  ['claude', 'none-wsl', true, f => Object.assign(f, { claude: { path: null, desktop: false } }), /^none in the Linux side.*install Claude Code here as on Ubuntu and run node scripts\/grafana\.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own \(docs\/runbook\.md, 1\)/],
+  ['claude', 'none-wsl', true, f => Object.assign(f, { claude: { path: null, desktop: false } }), /^none in WSL.*install Claude Code here as on Ubuntu and run node scripts\/grafana\.mjs setup, which writes the settings of the Claude Code that runs here, and one on Windows itself reads its own \(docs\/runbook\.md, 1\)/],
   ['claude', 'none', true, f => Object.assign(linux(f), { claude: { path: null, desktop: true } }), /^none on the PATH.*install Claude Code/],
   ['mod', 'loads', false, f => f, /^~\/\.claude\/settings\.json names this folder.*\/plugin's mods active line tells whether mods load/],
   // this shell's own CLAUDE_CODE_PLUGIN_DIRS is not read: the settings' key is what is judged
@@ -230,7 +245,7 @@ const CASES = [
   // skyggn installed by name, turned off: absent, as with none
   ['mod', 'absent', true, installed({ installed: false, entries: [] }), /does not name this folder/],
   // skyggn installed by name alone: it loads, and is nothing to fix
-  ['mod', 'installed', false, installed({ entries: [] }), /^skyggn installed by name \(skyggn@skyggn\) loads, by ~\/\.claude\/settings\.json.*node scripts\/grafana\.mjs setup loads this folder in its place, which the stack needs/],
+  ['mod', 'installed', false, installed({ entries: [] }), /^skyggn installed by name \(skyggn@skyggn\) loads, by ~\/\.claude\/settings\.json; node scripts\/grafana\.mjs setup loads this folder in its place, and on and start write this folder's options$/],
   // ... and with skyggn@inline turned off, it loads in this folder's place, named or not: the key is named, never setup
   ['mod', 'installed', false, installed({ cloneOff: true }), /^~\/\.claude\/settings\.json names this folder, but turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place.*take enabledPlugins\."skyggn@inline" out/],
   ['mod', 'installed', false, installed({ cloneOff: true, entries: [] }), /^~\/\.claude\/settings\.json turns skyggn@inline off, so skyggn installed by name \(skyggn@skyggn\) loads in this folder's place.*take enabledPlugins\."skyggn@inline" out/],
@@ -277,10 +292,14 @@ const CASES = [
   ['options', 'wrong', true, options({ backdropCopies: 2 }), /^backdropCopies is 2, not a string.*skyggn takes 2 in its place/],
   ['options', 'wrong', true, options({ backdropCopies: 7 }), /^backdropCopies is 7, not a string.*skyggn takes auto in its place/],
   ['options', 'wrong', true, options({ palette: 'neon' }), /^palette is "neon", not one of grid, paper, warm, lit, hologram, ember, mono.*skyggn takes grid in its place/],
-  ['options', 'wrong', true, options({ backdrop: 'waves' }), /^backdrop is "waves", not one of off, rivers, aurora, plumb, eitr.*skyggn takes off in its place/],
+  ['options', 'wrong', true, options({ backdrop: 'waves' }), /^backdrop is "waves", not one of off, rivers, aurora, plumb, eitr, frost, fimbul, blek.*skyggn takes off in its place/],
   ['options', 'wrong', true, options({ backdropLabels: 'left' }), /skyggn takes in the picture in its place/],
   ['options', 'wrong', true, options({ backdropColors: 'red' }), /skyggn takes own in its place/],
+  ['options', 'wrong', true, options({ backdropLayer: 'snow' }), /^backdropLayer is "snow", not one of its own, snowfall, ring, breath, gather, off.*skyggn takes its own in its place/],
   ['options', 'wrong', true, options({ otlpReports: 'true', palette: 'neon' }), /^otlpReports is "true", not true or false.*palette is "neon", not one of /],
+  // an address that holds a name and a password, with a scheme in front or without one: neither is shown
+  ['options', 'wrong', true, options({ usage: 'name:word@example.com:4318' }), /^usage is "\*\*\*@example\.com:4318", not true or false/],
+  ['options', 'wrong', true, options({ usage: 'http://name:word@example.com:4318' }), /^usage is "http:\/\/\*\*\*@example\.com:4318", not true or false/],
   // the options of the copy that loads: the installed copy's own key, never the clone's
   ['options', 'none', false, f => installed({ entries: [], installedOptions: undefined })(options({ palette: 'ember' })(f)), /^none set \(skyggn@skyggn\)/],
   ['options', 'set', false, f => installed({ entries: [], installedOptions: { palette: 'ember' } })(options({ palette: 'neon' })(f)), /^1 set \(skyggn@skyggn\), each of its type/],
@@ -317,8 +336,33 @@ const CASES = [
   ['export', 'on', false, f => f, /^Claude Code's and skyggn's, to this stack/],
   ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to this stack, skyggn's off.*node scripts\/grafana\.mjs on/],
   ['export', 'part', false, status({ json: statusOf({ whose: 'this', skyggn: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's off, skyggn's to this stack.*node scripts\/grafana\.mjs on/],
-  // skyggn's address one the mod does not send to: status says so, and doctor reads it as off
-  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]' }) }), /^Claude Code's to this stack, skyggn's off.*node scripts\/grafana\.mjs on/],
+  // skyggn's address one the mod does not send to: status says so, doctor reads it as off, and names the key that holds it
+  // and the step that works for any key, its command with --force, as the plain one refuses there; to fix, as skyggn sends nothing
+  ['export', 'part', true, f => refused(AT_PLAIN)(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: UNSENT }) })(f)), just(`Claude Code's to this stack, skyggn's off: node scripts/grafana.mjs on --force; ${FORCE}`)],
+  ['export', 'off-up', true, f => refused(AT_INLINE)(status({ json: statusOf({ whose: 'this', skyggn: UNSENT }) })(f)), just(`off: node scripts/grafana.mjs on --force; ${FORCE.replace(AT_PLAIN, AT_INLINE)}`)],
+  ['export', 'off-down', true, f => refused(AT_PLAIN, AT_INLINE)(status({ json: statusOf({ skyggn: UNSENT }) })(f)), just(`off: node scripts/grafana.mjs start --force turns it on with the stack; ${FORCE_BOTH}`)],
+  ['export', 'off-down', true, f => refused(AT_PLAIN)(status({ json: statusOf({ skyggn: UNSENT }) })(Object.assign(macOS(f), { translated: true }))), just(`off: node scripts/grafana.mjs start --force with the arm64 Node turns it on with the stack; ${FORCE}`)],
+  // ... --force replaces Claude Code's own address too: how to leave it is said where it is another
+  ['export', 'elsewhere', true, f => refused(AT_PLAIN)(status({ json: statusOf({ whose: 'this', claude: 'on, to https://made-up.example (not this stack)', skyggn: UNSENT }) })(f)), just(`Claude Code's to another address, skyggn's off; ${FORCE}, and --skyggn-only beside it leaves Claude Code's own address as it is`)],
+  // ... with the telemetry off too, where status says off and the file still holds that address
+  ['export', 'off-up', true, f => elsewhere(refused(AT_PLAIN)(status({ json: statusOf({ whose: 'this', skyggn: UNSENT }) })(f))), just(`off: node scripts/grafana.mjs on --force; ${FORCE}, and --skyggn-only beside it leaves Claude Code's own address as it is`)],
+  // ... an address read apart, of which status says another sentence
+  ['export', 'off-up', true, f => refused(AT_PLAIN)(status({ json: statusOf({ whose: 'this', skyggn: UNSENT_APART }) })(f)), just(`off: node scripts/grafana.mjs on --force; ${FORCE}`)],
+  // ... while skyggn@inline over it is empty, or holds the stack's: on and start refuse all the same, and nothing is to fix, as skyggn does not read it
+  ['export', 'off-up', false, f => refused(AT_PLAIN)(status({ json: statusOf({ whose: 'this' }) })(f)), just(`off: node scripts/grafana.mjs on --force; ${FORCE}`)],
+  ['export', 'on', false, refused(AT_PLAIN), just(`Claude Code's and skyggn's, to this stack; ${FORCE}`)],
+  // off with no address at all says nothing of one
+  ['export', 'part', false, status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) }), /^Claude Code's to this stack, skyggn's off: node scripts\/grafana\.mjs on$/],
+  // the copy installed by name, whose option on and start do not write: its key is named, to fix, run from it too; with
+  // Claude Code's half on, on has nothing to turn on and is not named
+  ['export', 'part', true, f => installed({ entries: [], refused: [AT_INSTALLED] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318', skyggn: UNSENT }) })(f)), just(`Claude Code's to this stack, skyggn's off; ${SET_IT}`)],
+  ['export', 'off-down', true, f => installed({ inside: true, entries: [], refused: [AT_INSTALLED] })(status({ json: statusOf({ skyggn: UNSENT }) })(f)), new RegExp(`${just(SET_IT).source.slice(1)}`)],
+  // ... a clone's key that holds such an address beside it, which on and start take for a clash: the command named writes
+  // Claude Code's half alone, and that key is named; with that half on no command is named, nor the key
+  ['export', 'off-up', false, f => installed({ entries: [], beside: [AT_PLAIN] })(status({ json: statusOf({ whose: 'this' }) })(f)), just(`off: node scripts/grafana.mjs on --claude-only; ${OWN_OPTION}; ${FORCE}`)],
+  ['export', 'off-down', true, f => installed({ entries: [], refused: [AT_INSTALLED], beside: [AT_PLAIN, AT_INLINE] })(status({ json: statusOf({ skyggn: UNSENT }) })(f)), just(`off: node scripts/grafana.mjs start --claude-only turns it on with the stack; ${SET_IT}; ${FORCE_BOTH}`)],
+  ['export', 'part', false, f => installed({ entries: [], beside: [AT_INLINE] })(status({ json: statusOf({ whose: 'this', skyggn: 'on, to http://127.0.0.1:4318' }) })(f)), just(`Claude Code's off, skyggn's to this stack: node scripts/grafana.mjs on --claude-only; ${FORCE.replace(AT_PLAIN, AT_INLINE)}`)],
+  ['export', 'on', false, installed({ entries: [], beside: [AT_PLAIN] }), /^Claude Code's and skyggn's, to this stack$/],
   // managed settings that turn Claude Code's telemetry off: its own export sends nothing, with or
   // without an OTEL_ key, and skyggn's own records still go; the line names the file whose value wins
   ['export', 'managed', true, managedIs({ CLAUDE_CODE_ENABLE_TELEMETRY: ['off', '/d/10-telemetry.json'], OTEL_LOGS_EXPORTER: ['otlp', '/m.json'] }),
@@ -342,13 +386,13 @@ const CASES = [
   ['export', 'off-up', false, status({ json: statusOf({ whose: 'this' }) }), /^off.*node scripts\/grafana\.mjs on/],
   ['export', 'off-down', false, status({ json: statusOf() }), /^off.*node scripts\/grafana\.mjs start turns it on with the stack/],
   ['export', 'off-down', false, f => Object.assign(macOS(f), { translated: true, status: { json: statusOf() } }), /^off: node scripts\/grafana\.mjs start with the arm64 Node turns it on with the stack$/],
-  // run from the installed copy: a clone
-  ['export', 'off-down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^off: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW} turns it on with the stack$`)],
-  ['export', 'off-up', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this' }) })(f)), new RegExp(`^off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}$`)],
-  ['export', 'part', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), new RegExp(`^Claude Code's to this stack, skyggn's off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}$`)],
-  // the installed copy the one that loads, from a clone: skyggn's half off (status reads its own key) needs this folder loaded
-  ['export', 'part', false, f => installed({ entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), /^Claude Code's to this stack, skyggn's off.*skyggn's own records need this folder loaded, as the mod line says/],
-  ['export', 'off-down', false, f => installed({ entries: [] })(status({ json: statusOf() })(f)), /^off.*skyggn's own records need this folder loaded, as the mod line says/],
+  // run from the installed copy: a clone, and skyggn's half by its own option, as from a clone below
+  ['export', 'off-down', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf() })(f)), new RegExp(`^off: node scripts/grafana\\.mjs start in a clone: ${CLONE_HOW} turns it on with the stack; ${just(OWN_OPTION).source.slice(1)}`)],
+  ['export', 'off-up', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this' }) })(f)), new RegExp(`^off: node scripts/grafana\\.mjs on in a clone: ${CLONE_HOW}; ${just(OWN_OPTION).source.slice(1)}`)],
+  ['export', 'part', false, f => installed({ inside: true, entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), just(`Claude Code's to this stack, skyggn's off; ${OWN_OPTION}`)],
+  // the installed copy the one that loads, from a clone: skyggn's half off (status reads its own key) is turned on by its own option
+  ['export', 'part', false, f => installed({ entries: [] })(status({ json: statusOf({ whose: 'this', claude: 'on, to http://127.0.0.1:4318' }) })(f)), just(`Claude Code's to this stack, skyggn's off; ${OWN_OPTION}`)],
+  ['export', 'off-down', false, f => installed({ entries: [] })(status({ json: statusOf() })(f)), just(`off: node scripts/grafana.mjs start turns it on with the stack; ${OWN_OPTION}`)],
   ['export', 'on', false, installed({ entries: [] }), /^Claude Code's and skyggn's, to this stack/],
   ['export', 'unknown', false, status({ failed: 'x' }), /^unknown.*status gave no answer/],
   ['export', 'unknown', false, status({ json: statusOf({ claude: 'the settings file is not valid JSON: nothing written', skyggn: 'the settings file is not valid JSON: nothing written' }) }), /^unknown.*the settings file cannot be read, as the mod line says/],
@@ -531,7 +575,7 @@ test('a person on an Intel Mac who wants only the pane in the Desktop app, with 
   })
   const lines = judge(f)
   assert.deepEqual(lines.filter(l => l.fix), [])
-  assert.equal(lines.find(l => l.label === 'docker').text, 'no docker command: install Docker')
+  assert.equal(lines.find(l => l.label === 'docker').text, 'no docker command: install Docker Desktop')
   assert.equal(lines.find(l => l.label === 'stack').text, 'not set up (optional): node scripts/grafana.mjs setup')
   // and the same person who has started the stack once is told Docker is to fix
   assert.equal(judgeLine('docker', { ...f, wanted: true }).fix, true)
@@ -564,7 +608,7 @@ test('doctor on a Mac, each person: no Docker is nothing to fix where the native
     ['new, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: false }), { docker: 'answers: Docker Compose version v5.7.0' }],
     ['started by compose by hand, nothing remembered, Docker open', f => Object.assign(fresh(f), { docker: DOCKER_OK, volumes: true }), { docker: 'answers: Docker Compose version v5.7.0' }],
     ['under Docker since an earlier version, Docker open', f => Object.assign(apple(f), { way: 'docker', docker: DOCKER_OK, status: DOWN_STATUS }), { docker: 'answers: Docker Compose version v5.7.0' }],
-    ['under Docker since an earlier version, Docker closed', f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' }, status: DOWN_STATUS }), { docker: 'its daemon does not answer: start Docker; the stack last ran under it; start --native runs the native stack, with its own data' }, ['docker']],
+    ['under Docker since an earlier version, Docker closed', f => Object.assign(apple(f), { way: 'docker', docker: { kind: 'nodaemon' }, status: DOWN_STATUS }), { docker: 'its daemon does not answer: start Docker Desktop; the stack last ran under it; start --native runs the native stack, with its own data' }, ['docker']],
     ['the native stack up, forwarding', f => tok({})(Object.assign(apple(f), { saved: { forward: forwardOf(null), error: null }, docker: { kind: 'absent' } })), { native: 'the stack can run here without Docker: its 5 programs and Alloy are in ~/.cache/skyggn/grafana', docker: 'no docker command: the native stack needs none' }],
     ['alloy alone', f => alone()(apple(f)), { native: 'alloy can run here without Docker: it is in ~/.cache/skyggn/grafana', docker: 'no docker command: alloy alone needs none' }],
     ['an Intel Mac, Docker open', f => Object.assign(macOS(f), { docker: DOCKER_OK, way: 'docker' }), { native: 'not on an Intel Mac: the stack runs under Docker', docker: 'answers: Docker Compose version v5.7.0' }],
@@ -580,6 +624,33 @@ test('doctor on a Mac, each person: no Docker is nothing to fix where the native
     if (who.startsWith('an Intel')) continue
     // a Mac with Apple silicon names no Docker-only stack, /proc or a namespace
     assert.doesNotMatch(lines.map(l => l.text).join('\n'), /not on macOS|runs under Docker alone|\/proc|namespace/, who)
+  }
+})
+
+// With no docker command, or a daemon that does not answer, the fix by system: Docker Desktop on
+// macOS (Apple silicon here), Docker in WSL, Docker or its service on Linux. Each row's words are its
+// own literal; doctor's docker line, with Docker the way remembered, and the --docker line hold them.
+test('no docker command, or a daemon that does not answer: doctor and the --docker line give each system\'s fix', () => {
+  const enoent = { error: Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }) }
+  const compose = { code: 0, stdout: 'Docker Compose version v5.7.0\n' }
+  const down = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' }
+  const apart = '; start --native runs the native stack, with its own data'
+  for (const [name, make, kind, words, mac] of [
+    ['Linux', linux, 'absent', 'install Docker', ''],
+    ['Linux', linux, 'nodaemon', 'start Docker (its service)', ''],
+    ['WSL', f => f, 'absent', 'install Docker', ''],
+    ['WSL', f => f, 'nodaemon', 'start Docker', ''],
+    ['macOS', apple, 'absent', 'install Docker Desktop', apart],
+    ['macOS', apple, 'nodaemon', 'start Docker Desktop', apart],
+  ]) {
+    const f = Object.assign(make(base()), { way: 'docker', wanted: true, docker: { kind } })
+    const system = { platform: f.platform, wsl: f.wsl }
+    assert.equal(dockerFix(kind, system), words, `${name} ${kind}`)
+    const line = judgeLine('docker', f)
+    const said = kind === 'absent' ? 'no docker command' : 'its daemon does not answer'
+    assert.deepEqual([line.text, line.fix], [`${said}: ${words}; the stack last ran under it${mac}`, true], `${name} ${kind}`)
+    const verdict = kind === 'absent' ? dockerVerdict(enoent, undefined, system) : dockerVerdict(compose, down, system)
+    assert.equal(verdict.line, kind === 'absent' ? `no Docker here (no docker command): ${words}, or leave out --docker` : `Docker's daemon does not answer: ${words}, then run this again`, `${name} ${kind}`)
   }
 })
 
@@ -903,12 +974,12 @@ test('claude: none on the PATH in WSL with and without the Desktop app\'s folder
   }
 })
 
-test('system: in WSL, this folder on the Windows side is named and is to fix', async () => {
+test('system: in WSL, this folder on a Windows drive is named and is to fix', async () => {
   const w = world()
   try {
     const fs = { ...realFs, realpathSync: p => (p === w.root ? '/mnt/c/Users/you/skyggn' : realFs.realpathSync(p)) }
     const l = await lineIn(ioOf(w, { fs, release: '5.15.0-made-up-microsoft-standard-WSL2' }), 'system')
-    assert.deepEqual([l.kind, l.fix, l.text], ['windows-side', true, 'Windows, in the Linux side (WSL): Linux x86_64; this folder is on the Windows side: clone it in the Linux home'])
+    assert.deepEqual([l.kind, l.fix, l.text], ['windows-side', true, 'Windows, in WSL (Linux x86_64); this folder is on a Windows drive: clone it in your home in WSL'])
     assert.equal((await lineIn(ioOf(w, { release: '5.15.0-made-up-microsoft-standard-WSL2' }), 'system')).kind, 'wsl')
     assert.equal((await lineIn(ioOf(w), 'system')).text, 'Linux x86_64')
   } finally {
@@ -1011,6 +1082,175 @@ test('gcx env from the environment: each variable the cloud commands refuse is t
       // the three commands named are the three that refuse: push with its own line, learn and files with theirs
       assert.ok(gcxVariableRefusal({ [k]: 'planted-value' }, 'push') && gcxVariableRefusal({ [k]: 'planted-value' }), k)
       assert.equal(set.text.includes('planted-value'), false)
+    }
+  } finally {
+    w.done()
+  }
+})
+
+// The export line from a settings file, with status's words for the same file, and whether doctor takes the stack for wanted.
+// `whose`: null with the stack down.
+async function exportFrom(w, data, { installed = false, whose = 'this' } = {}) {
+  const text = JSON.stringify(data)
+  writeFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, text)
+  const { otlpHttp, otlpGrpc } = config(w.env, w.home).ports
+  const { claude, skyggn } = exportState(text, otlpHttp, { installed, grpc: otlpGrpc })
+  const f = await settled(ioOf(w, { readStatus: async () => ok(JSON.stringify(statusOf({ whose, claude, skyggn }))) }))
+  return { ...judgeLine('export', f), wanted: f.wanted }
+}
+
+test('the export line names each key that holds an address skyggn does not send to, read from the settings file: a clone\'s two, and the installed copy\'s own', async () => {
+  const w = world()
+  try {
+    const at = `http://127.0.0.1:${config(w.env, w.home).ports.otlpHttp}`
+    const far = 'https://made-up.example/otlp'
+    const clone = (plain, inline) => ({ env: { CLAUDE_CODE_PLUGIN_DIRS: w.root }, pluginConfigs: { ...(plain === undefined ? {} : { skyggn: { options: { otlpEndpoint: plain } } }), ...(inline === undefined ? {} : { 'skyggn@inline': { options: { otlpEndpoint: inline } } }) } })
+    const off = 'off: node scripts/grafana.mjs on'
+    for (const [plain, inline, fix, text] of [
+      [far, undefined, true, `${off} --force; ${FORCE}`],
+      [undefined, far, true, `${off} --force; ${FORCE.replace(AT_PLAIN, AT_INLINE)}`],
+      [far, far, true, `${off} --force; ${FORCE_BOTH}`],
+      // emptied in /config, which writes skyggn@inline: the one by hand under skyggn stays, and on and start refuse on it
+      [far, '', false, `${off} --force; ${FORCE}`],
+      // an address read apart
+      ['http://a\\b@127.0.0.1:4318', undefined, true, `${off} --force; ${FORCE}`],
+      [far, at, false, `Claude Code's off, skyggn's to this stack: node scripts/grafana.mjs on --force; ${FORCE}`],
+      ['', '  ', false, off],
+      [undefined, undefined, false, off],
+    ]) {
+      const line = await exportFrom(w, clone(plain, inline))
+      assert.deepEqual([line.fix, line.text], [fix, text], JSON.stringify([plain, inline]))
+      // the command the line names, run on that very file, works; without its --force it refuses and writes nothing
+      const run = args => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: w.env, timeout: 60_000 })
+      const named = /: node scripts\/grafana\.mjs ([a-z -]+)(?:;|$)/.exec(line.text)[1].split(' ')
+      const held = readFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, 'utf8')
+      if (named.includes('--force')) {
+        const no = run(named.filter(x => x !== '--force'))
+        assert.equal(no.status, 1, no.stdout)
+        assert.match(no.stderr, /already holds .*: nothing changed \(--force overwrites/)
+        assert.equal(readFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, 'utf8'), held)
+      }
+      const yes = run(named)
+      assert.equal(yes.status, 0, yes.stderr)
+      const { otlpHttp, otlpGrpc } = config(w.env, w.home).ports
+      const now = exportState(readFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, 'utf8'), otlpHttp, { grpc: otlpGrpc })
+      assert.deepEqual([now.claude, now.skyggn], [`on, to ${at}`, `on, to ${at}`])
+      rmSync(`${w.env.SKYGGN_GRAFANA_SETTINGS}.before-skyggn-grafana`, { force: true })
+    }
+    // Claude Code's own address elsewhere, with the telemetry on or off: --force would replace it, and what the line says
+    // of --skyggn-only is so. With the telemetry on the line names no command
+    const leave = ', and --skyggn-only beside it leaves Claude Code\'s own address as it is'
+    for (const [env, text] of [
+      [{ CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com' }, `Claude Code's to another address, skyggn's off; ${FORCE}${leave}`],
+      [{ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com' }, `${off} --force; ${FORCE}${leave}`],
+      [{ CLAUDE_CODE_ENABLE_TELEMETRY: '0', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com' }, `${off} --force; ${FORCE}${leave}`],
+      // this stack's own, as on writes it, with a slash behind it and with /v1/logs behind it, and blanks alone: no other
+      // address, so the line says nothing of --skyggn-only
+      [{ OTEL_EXPORTER_OTLP_ENDPOINT: at }, `${off} --force; ${FORCE}`],
+      [{ OTEL_EXPORTER_OTLP_ENDPOINT: `${at}/` }, `${off} --force; ${FORCE}`],
+      [{ OTEL_EXPORTER_OTLP_ENDPOINT: `${at}/v1/logs` }, `${off} --force; ${FORCE}`],
+      [{ OTEL_EXPORTER_OTLP_ENDPOINT: '  ' }, `${off} --force; ${FORCE}`],
+    ]) {
+      const elsewhere = clone(far)
+      Object.assign(elsewhere.env, env)
+      const line = await exportFrom(w, elsewhere)
+      assert.deepEqual([line.fix, line.text], [true, text], JSON.stringify(env))
+      const half = spawnSync(process.execPath, [CLI, 'on', '--force', '--skyggn-only'], { encoding: 'utf8', env: w.env, timeout: 60_000 })
+      assert.equal(half.status, 0, half.stderr)
+      const kept = JSON.parse(readFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, 'utf8'))
+      assert.deepEqual([kept.env.OTEL_EXPORTER_OTLP_ENDPOINT, kept.pluginConfigs.skyggn.options.otlpEndpoint], [env.OTEL_EXPORTER_OTLP_ENDPOINT, at])
+      rmSync(`${w.env.SKYGGN_GRAFANA_SETTINGS}.before-skyggn-grafana`, { force: true })
+    }
+    // an address elsewhere that holds a query string or a fragment is another address to doctor too, with a scheme and
+    // without: status keeps its words for it, and nothing of what is hidden shows
+    for (const other of ['https://otel.example.com/v1?api_key=abc123', 'https://otel.example.com/v1#part', 'otel.example.com:4318/v1?api_key=abc123']) {
+      const data = clone(at)
+      Object.assign(data.env, { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: other })
+      const line = await exportFrom(w, data)
+      assert.match(line.text, /^Claude Code's to another address, skyggn's to this stack/, other)
+      assert.doesNotMatch(line.text, /abc123|#part/, other)
+    }
+    // a web proxy in the settings' env block: the same line, with what to set and no value of it
+    const both = { ...clone(at, undefined), env: { ...clone(at).env, HTTP_PROXY: 'http://made-up-name:made-up-word@proxy.example.com:3128' } }
+    const { fix, text: proxied } = await exportFrom(w, both)
+    assert.deepEqual([fix, proxied], [false, `Claude Code's off, skyggn's to this stack: node scripts/grafana.mjs on; ${PROXY_SAID}`])
+    // printed as it stands: the scrub finds no address in it to hide
+    assert.equal(scrub(proxied), proxied)
+    both.env.NO_PROXY = 'localhost,127.0.0.1,::1'
+    assert.equal((await exportFrom(w, both)).text, 'Claude Code\'s off, skyggn\'s to this stack: node scripts/grafana.mjs on')
+    // the installed copy the one that loads: its own key alone, to fix where it holds such an address
+    const own = (value, more = {}) => ({ enabledPlugins: { 'skyggn@skyggn': true }, pluginConfigs: { 'skyggn@skyggn': { options: value === undefined ? {} : { otlpEndpoint: value } }, ...more } })
+    for (const [data, fix, text] of [
+      [own(far), true, `${off}; ${SET_IT.replace('http://127.0.0.1:4318', at)}`],
+      [own(''), false, `${off}; ${OWN_OPTION.replace('http://127.0.0.1:4318', at)}`],
+      // ... and a clone's key beside it, on which on refuses
+      [own(undefined, { skyggn: { options: { otlpEndpoint: far } } }), false, `${off} --claude-only; ${OWN_OPTION.replace('http://127.0.0.1:4318', at)}; ${FORCE}`],
+      [own(far, { skyggn: { options: { otlpEndpoint: far } } }), true, `${off} --claude-only; ${SET_IT.replace('http://127.0.0.1:4318', at)}; ${FORCE}`],
+      [own(at, { 'skyggn@inline': { options: { otlpEndpoint: far } } }), false, `Claude Code's off, skyggn's to this stack: node scripts/grafana.mjs on --claude-only; ${FORCE.replace(AT_PLAIN, AT_INLINE)}`],
+      [own(at, { skyggn: { options: { otlpEndpoint: at } } }), false, 'Claude Code\'s off, skyggn\'s to this stack: node scripts/grafana.mjs on'],
+      [own(at), false, 'Claude Code\'s off, skyggn\'s to this stack: node scripts/grafana.mjs on'],
+      [{ ...own(at), env: { http_proxy: 'http://proxy.example.com:3128' } }, false, `Claude Code's off, skyggn's to this stack: node scripts/grafana.mjs on; ${PROXY_SAID}`],
+    ]) {
+      const line = await exportFrom(w, data, { installed: true })
+      assert.deepEqual([line.fix, line.text], [fix, text], JSON.stringify(data))
+      // the command the line names, run on that very file, turns Claude Code's half on; without its --claude-only it refuses
+      const run = args => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: w.env, timeout: 60_000 })
+      if (line.text.includes('--claude-only')) assert.match(run(['on']).stderr, /already holds .*: nothing changed \(--force overwrites/)
+      const yes = run(/: node scripts\/grafana\.mjs ([a-z -]+)(?:;|$)/.exec(line.text)[1].split(' '))
+      assert.equal(yes.status, 0, yes.stderr)
+      const now = JSON.parse(readFileSync(w.env.SKYGGN_GRAFANA_SETTINGS, 'utf8'))
+      assert.deepEqual([now.env.CLAUDE_CODE_ENABLE_TELEMETRY, now.env.OTEL_EXPORTER_OTLP_ENDPOINT], ['1', at])
+      if (line.text.includes('--claude-only')) assert.deepEqual(now.pluginConfigs, data.pluginConfigs)
+      rmSync(`${w.env.SKYGGN_GRAFANA_SETTINGS}.before-skyggn-grafana`, { force: true })
+    }
+    // with the stack down the line names start, run here beside a stack that answers: it turns Claude Code's half on too
+    const beside = own(far, { skyggn: { options: { otlpEndpoint: far } } })
+    const down = await exportFrom(w, beside, { installed: true, whose: null })
+    assert.equal(down.text, `off: node scripts/grafana.mjs start --claude-only turns it on with the stack; ${SET_IT.replace('http://127.0.0.1:4318', at)}; ${FORCE}`)
+    const c = await startCase('ok')
+    const close = await strangerStack(c.offset)
+    try {
+      writeFileSync(c.file, JSON.stringify(beside))
+      const no = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
+      assert.equal(no.code, 1, no.out)
+      assert.match(no.err, /already holds .*: nothing changed \(--force overwrites/)
+      const yes = await cliAsync(['start', '--claude-only', '--yes', '--settings', c.file], c.env)
+      assert.equal(yes.code, 0, yes.err)
+      const now = JSON.parse(readFileSync(c.file, 'utf8'))
+      assert.deepEqual([now.env.OTEL_EXPORTER_OTLP_ENDPOINT, now.pluginConfigs], [`http://127.0.0.1:${c.ports.otlpHttp}`, beside.pluginConfigs])
+    } finally {
+      close()
+      c.done()
+    }
+  } finally {
+    w.done()
+  }
+})
+
+test('the export line names each signal of Claude Code\'s export that a key of its own sends elsewhere, its address shown as doctor shows any', async () => {
+  const w = world()
+  try {
+    const { otlpHttp, otlpGrpc } = config(w.env, w.home).ports
+    const at = `http://127.0.0.1:${otlpHttp}`
+    const env = { CLAUDE_CODE_PLUGIN_DIRS: w.root, CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_LOGS_EXPORTER: 'otlp', OTEL_METRICS_EXPORTER: 'otlp', OTEL_TRACES_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: at }
+    const pluginConfigs = { skyggn: { options: { otlpEndpoint: at } } }
+    const on = 'Claude Code\'s and skyggn\'s, to this stack'
+    for (const signal of ['logs', 'metrics', 'traces']) {
+      const key = `OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`
+      const line = await exportFrom(w, { env: { ...env, [key]: 'https://you:made-up-pw@made-up.example/v1?k=made-up-key' }, pluginConfigs })
+      assert.deepEqual([line.kind, line.fix, line.text], ['on', false, `${on}; Claude Code's ${signal} go to https://***@made-up.example/v1?*** by ${key}, not to this stack`])
+      assert.equal(scrub(line.text), `${on}; Claude Code's ${signal} go to <address> by ${key}, not to this stack`)
+      // this stack's own, with that signal's path or at its gRPC port: nothing said
+      for (const here of [`${at}/v1/${signal}`, `http://127.0.0.1:${otlpGrpc}`]) assert.equal((await exportFrom(w, { env: { ...env, [key]: here }, pluginConfigs })).text, on, here)
+    }
+    // the rest elsewhere, or with no address: status's line is then longer than its first words, and nothing goes to this stack
+    const logs = 'Claude Code\'s logs go to https://made-up.example/v1 by OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, not to this stack'
+    for (const [general, kind, text] of [
+      ['https://other.example', 'elsewhere', `Claude Code's to another address, skyggn's off; ${logs}`],
+      [undefined, 'off-up', `off: node scripts/grafana.mjs on; ${logs}`],
+    ]) {
+      const line = await exportFrom(w, { env: { ...env, OTEL_EXPORTER_OTLP_ENDPOINT: general, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'https://made-up.example/v1' } })
+      assert.deepEqual([line.kind, line.text, line.wanted], [kind, text, false])
     }
   } finally {
     w.done()
@@ -1382,7 +1622,7 @@ test('doctor as a program: nothing to fix is exit 0; a line to fix is exit 1 wit
   }
 })
 
-test('a config file or a variable the stack\'s command refuses is the stack line to fix, and every other line still prints', { timeout: 30_000 }, async () => {
+test('a config file or a variable the stack\'s command refuses is the stack line to fix, and every other line still prints', { timeout: 120_000 }, async () => {
   const w = world()
   try {
     const env = program(w, { SKYGGN_GRAFANA_RETENTION_DAYS: 'many' })
@@ -1392,10 +1632,28 @@ test('a config file or a variable the stack\'s command refuses is the stack line
     assert.equal(days.out.trim().split('\n').at(-1), '1 to fix: stack')
     assert.equal(days.code, 1)
     writeFileSync(w.env.SKYGGN_GRAFANA_CONFIG, '{"way": "podman"}')
-    const way = await doctorRun(program(w))
-    assert.equal(lineOf(way.out, 'stack'), `status failed: ${w.env.SKYGGN_GRAFANA_CONFIG}: way must be "native" or "docker" or left out, not "podman"`)
+    // status's own refusal, whole: the config file's path, then why; doctor's stack line is its first
+    // line cut to 200 characters (statusFacts in doctor.mjs, a cut with no name to import), so under a
+    // long TMPDIR the stack line ends before the reason
+    const wayEnv = program(w)
+    const refused = await inGroup(process.execPath, [CLI, 'status', '--json'], wayEnv, 60_000)
+    assert.ok(!refused.hung && !refused.error, `status --json: ${refused.hung ? 'no end within a minute' : refused.error?.message}`)
+    const first = refused.err.trim().split('\n')[0].trim()
+    assert.equal(first, `${w.env.SKYGGN_GRAFANA_CONFIG}: way must be "native" or "docker" or left out, not "podman"`)
+    assert.notEqual(refused.code, 0)
+    const way = await doctorRun(wayEnv)
+    assert.equal(lineOf(way.out, 'stack'), `status failed: ${first.slice(0, 200)}`)
     assert.equal(lineOf(way.out, 'remote'), 'unknown: the config file cannot be read, as the stack line says')
     assert.equal(way.code, 1)
+    // a refusal longer than the cut, whatever TMPDIR's length: the stack line is its first line's first
+    // 200 characters (the cut's literal, as above), and the lines after it are left out
+    const long = `${'a made-up refusal that runs on past the cut '.repeat(6)}and ends here`
+    assert.ok(long.length > 250, String(long.length))
+    for (const [line, said] of [[long, long.slice(0, 200)], ['a made-up refusal', 'a made-up refusal']]) {
+      const cut = []
+      await doctor(ioOf(w, { readStatus: async () => ({ code: 1, signal: null, stdout: '', stderr: `${line}\na second line\n`, timedOut: false }), print: l => cut.push(l) }))
+      assert.equal(lineOf(cut.join('\n'), 'stack'), `status failed: ${said}`)
+    }
     // an answer that is not status's shape, or no JSON, is no answer, and nothing else breaks on it
     for (const [answer, says] of [['{"shape": 2}', 'its answer is not the shape doctor reads'], ['{"shape": 1, "services": []}', 'its answer is not the shape doctor reads'], ['not json', 'its answer is not JSON']]) {
       const printed = []
@@ -1555,17 +1813,17 @@ test('a whole run: no way remembered, no native data and a docker command that d
     // nothing at all: no config file, no export keys, an empty data folder: a note, not to fix
     fakeDocker(w.bin, { info: 'nodaemon' })
     const bare = await dockerOfRun(w)
-    assert.equal(bare.docker, 'its daemon does not answer: start Docker, or start --native to run the stack natively (optional: nothing of the stack is set up)', bare.out)
+    assert.equal(bare.docker, 'its daemon does not answer: start Docker (its service), or start --native to run the stack natively (optional: nothing of the stack is set up)', bare.out)
     assert.doesNotMatch(bare.summary, /\bdocker\b/)
     // a first start that failed at its download (the config file alone), and the graphics card's pid file
     writeFileSync(w.env.SKYGGN_GRAFANA_CONFIG, JSON.stringify({ keepDays: 30 }))
     mkdirSync(join(w.env.SKYGGN_GRAFANA_DATA, 'run'), { recursive: true })
     writeFileSync(join(w.env.SKYGGN_GRAFANA_DATA, 'run', 'gpu.pid'), '999999999')
     const first = await dockerOfRun(w)
-    assert.equal(first.docker, 'its daemon does not answer: start Docker, or start --native to run the stack natively', first.out)
+    assert.equal(first.docker, 'its daemon does not answer: start Docker (its service), or start --native to run the stack natively', first.out)
     assert.match(first.summary, /\bdocker\b/)
     // a docker that is a link to a path that is not there, by the system's words: the link, to repair
-    // or reinstall Docker, on Linux outside Windows; Docker Desktop not running in Windows' Linux side
+    // or reinstall Docker, on Linux outside Windows; Docker Desktop not running in WSL
     rmSync(join(w.bin, 'docker'))
     fakeDocker(w.bin, { dangling: true })
     const gone = await dockerOfRun(w)
@@ -1584,7 +1842,7 @@ test('a whole run: no way remembered, no native data and a docker command that d
     rmSync(join(w.bin, 'docker'))
     fakeDocker(w.bin, { linked: true, info: 'nodaemon' })
     const linked = await dockerOfRun(w)
-    assert.equal(linked.docker, 'its daemon does not answer: start Docker, or start --native to run the stack natively', linked.out)
+    assert.equal(linked.docker, 'its daemon does not answer: start Docker (its service), or start --native to run the stack natively', linked.out)
     // with no docker command at all, the native stack, which needs none
     rmSync(join(w.bin, 'docker'))
     const absent = await dockerOfRun(w)

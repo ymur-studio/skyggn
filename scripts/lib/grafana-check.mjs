@@ -109,7 +109,7 @@ export function newest(records, key) {
 }
 
 // The uid of each store the local stack provisions, by its type (grafana/conf/provisioning/
-// datasources/datasources.yaml; grafana-stack.spec holds that file to these). The check asks its stack
+// datasources/datasources.yaml; grafana-check.spec holds the two equal). The check asks its stack
 // through them alone, and a dashboard's data source variable of a type resolves to its store here.
 export const LOCAL_UIDS = { prometheus: 'skyggn-prometheus', loki: 'skyggn-loki', tempo: 'skyggn-tempo' }
 

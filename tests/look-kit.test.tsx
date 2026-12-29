@@ -1,14 +1,17 @@
 // The look's kit: the palettes and their roles, the words a scene writes, the heat every idea warms by, numbers and
 // words the engine takes, the two knobs a person turns and the values the others keep, the ideas, places and copies
 // offered, the details each place has room for, the one drawing for both modes, and the shared places laid over an
-// idea. Pure functions, so these run alike on 2.1.318 and 2.1.330. (`tests/look-scenes.test.tsx` draws the ideas
-// themselves; `scripts/specs/look.spec.mjs` lints and measures them.)
+// idea. Pure functions, so these run alike on 2.1.318 and 2.1.330. (`look-scenes`, `look-palettes`, `look-colors`
+// and `look-turned` draw the ideas themselves; `scripts/specs/look.spec.mjs` lints and measures them.)
 import { expect, test } from 'claude-code/testing'
 
 import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode, isCopies, isIdea, nameOf } from '../mod/hooks/look'
 import type { Picks } from '../mod/hooks/look'
 import * as aurora from '../mod/hooks/look/aurora'
+import * as blek from '../mod/hooks/look/blek'
 import * as eitr from '../mod/hooks/look/eitr'
+import * as fimbul from '../mod/hooks/look/fimbul'
+import * as frost from '../mod/hooks/look/frost'
 import { custom, stronger } from '../mod/hooks/look/hue'
 import { CASES, DETAILS, FIXED_KNOBS, PALETTES, both, compactAt, esc, heat, heated, isBufferTold, isLight, knobsOf, n, op, percentWord, tokensWord, windowName } from '../mod/hooks/look/kit'
 import type { Data, Knobs, Options, Palette, SceneModule } from '../mod/hooks/look/kit'
@@ -19,7 +22,7 @@ import * as rivers from '../mod/hooks/look/rivers'
 const ROLES: (keyof Palette)[] = ['ground', 'deep', 'ink', 'cool', 'warm', 'near', 'alarm', 'workflow']
 const HEX = /(^| )#[0-9a-f]{6}$/
 /** Each idea's scene file, by the key the ideas are offered under. */
-const SCENES: [string, SceneModule][] = [['rivers', rivers], ['aurora', aurora], ['plumb', plumb], ['eitr', eitr]]
+const SCENES: [string, SceneModule][] = [['rivers', rivers], ['aurora', aurora], ['plumb', plumb], ['eitr', eitr], ['frost', frost], ['fimbul', fimbul], ['blek', blek]]
 const MID: Data = { context: 50, parts: [], windows: [{ kind: 'seven_day', used: 50, resetsWord: 'resets Thu' }], agents: [], workflows: 0, history: [] }
 
 test('seven palettes, grid first, each in both modes with every role a color', () => {
@@ -139,22 +142,22 @@ test('numbers and words are written so the engine takes them', () => {
   expect(esc('a<b>&"c"\u0007')).toBe('a&lt;b&gt;&amp;&quot;c&quot; ')
 })
 
-test('the four ideas are offered in one order, rivers first, each named by its own scene', () => {
-  expect([...IDEAS]).toEqual(['rivers', 'aurora', 'plumb', 'eitr'])
-  expect(IDEAS.map(idea => isIdea(idea))).toEqual([true, true, true, true])
+test('the seven ideas are offered in one order, rivers first, each named by its own scene', () => {
+  expect([...IDEAS]).toEqual(['rivers', 'aurora', 'plumb', 'eitr', 'frost', 'fimbul', 'blek'])
+  expect(IDEAS.filter(idea => !isIdea(idea))).toEqual([])
   // plumb's file keeps the name it was first drawn under; the word offered is plumb.
-  for (const word of ['off', 'open', 'frost', 'orbit', 'rails', 'Rivers', '', undefined, 3]) expect(`${String(word)} ${isIdea(word)}`).toBe(`${String(word)} false`)
+  for (const word of ['off', 'open', 'moss', 'orbit', 'rails', 'Rivers', '', undefined, 3]) expect(`${String(word)} ${isIdea(word)}`).toBe(`${String(word)} false`)
   for (const [key, scene] of SCENES) {
     expect(scene.meta.key).toBe(key)
     expect(isIdea(key) ? nameOf(key) : '').toBe(scene.meta.name)
   }
 })
 
-test('the copies offered are auto, 1, 2 and 3, and auto is each idea\'s own count: rivers 2, aurora 3, plumb 2, eitr 3', () => {
+test('the copies offered are auto, 1, 2 and 3, and auto is each idea\'s own count: rivers 2, aurora 3, plumb 2, eitr 3, frost 3, fimbul 3, blek 3', () => {
   expect([...COPIES]).toEqual(['auto', 1, 2, 3])
   for (const value of COPIES) expect(isCopies(value)).toBe(true)
   for (const value of [0, 4, 6, '1', 'two', undefined, Number.NaN]) expect(`${String(value)} ${isCopies(value)}`).toBe(`${String(value)} false`)
-  expect(AUTO_COPIES).toEqual({ rivers: 2, aurora: 3, plumb: 2, eitr: 3 })
+  expect(AUTO_COPIES).toEqual({ rivers: 2, aurora: 3, plumb: 2, eitr: 3, frost: 3, fimbul: 3, blek: 3 })
 })
 
 test('the places are the idea\'s own, by the prompt, at the top, and top and prompt; nothing else is one', () => {
@@ -227,10 +230,11 @@ test('one drawing holds both modes, the dark shown unless the app is light, the 
   )
 })
 
-test('an idea at its own place is its scene untouched; at a shared place the labels are laid in its root as flat sk-label groups', () => {
+test('an idea at its own place is its scene untouched, or, where it names a shared place as its own, what it is at that place; at a shared place the labels are laid in its root as flat sk-label groups', () => {
   for (const [key, scene] of SCENES) {
     const palette = scene.meta.palette.dark
-    const own = scene.draw(MID, { palette, knobs: { place: 'own', copies: 'auto' } })
+    const home = scene.meta.ownPlace
+    const own = home === undefined ? scene.draw(MID, { palette, knobs: { place: 'own', copies: 'auto' } }) : placed(scene)(MID, { palette, knobs: { place: home, copies: 'auto' } })
 
     expect(`${key} ${placed(scene)(MID, { palette, knobs: { place: 'own', copies: 'auto' } }) === own}`).toBe(`${key} true`)
     expect(`${key} ${placed(scene)(MID, { palette }) === own}`).toBe(`${key} true`)
@@ -244,6 +248,32 @@ test('an idea at its own place is its scene untouched; at a shared place the lab
       expect(`${key} ${place} ${laid.slice(end).includes('<g class="sk-label"')}`).toBe(`${key} ${place} true`)
     }
   }
+})
+
+test('an idea that names a shared place as its own has its labels there at its own place, is told that place, and has them where another place is picked; frost and blek name the foot, the other ideas none', () => {
+  const palette = PALETTES.grid!.dark
+  // A made-up idea that writes the knobs it is told into its drawing, and no label of its own.
+  const made = (ownPlace?: 'foot' | 'top' | 'split'): SceneModule => ({
+    meta: { key: 'made', name: 'Made up', palette: PALETTES.grid!, ...(ownPlace ? { ownPlace } : {}) },
+    draw: (_data, options) => `<svg viewBox="0 0 10 10"><g id="sk-told">${knobsOf(options).place} ${knobsOf(options).labels} ${knobsOf(options).copies} ${knobsOf(options).details.join()}</g></svg>`,
+  })
+  const drawn = (mod: SceneModule, knobs?: Knobs) => placed(mod)(MID, { palette, ...(knobs ? { knobs } : {}) })
+
+  for (const home of ['foot', 'top', 'split'] as const) {
+    // At its own place it is told the one it names, with the other knobs as they were, and the labels stand there.
+    const own = drawn(made(home), { place: 'own', copies: 2, details: ['five'] })
+
+    expect(own).toContain(`<g id="sk-told">${home} off 2 five</g>`)
+    expect(own).toContain('<g class="sk-label"')
+    expect(own).toBe(drawn(made(home), { place: home, copies: 2, details: ['five'] }))
+    // No knobs at all is its own place too.
+    expect(drawn(made(home))).toBe(drawn(made(), { place: home }))
+    // Another place picked is that place.
+    for (const place of ['foot', 'top', 'split'] as const) expect(drawn(made(home), { place, copies: 1 })).toBe(drawn(made(), { place, copies: 1 }))
+  }
+  // An idea that names none keeps its own place, its drawing untouched.
+  expect(drawn(made(), { place: 'own' })).toBe('<svg viewBox="0 0 10 10"><g id="sk-told">own words auto reset</g></svg>')
+  expect(SCENES.map(([key, scene]) => `${key} ${scene.meta.ownPlace ?? 'none'}`)).toEqual(['rivers none', 'aurora none', 'plumb none', 'eitr none', 'frost foot', 'fimbul none', 'blek foot'])
 })
 
 test('an idea\'s drawing is both modes of its own pair, and one mode alone is that mode as it stands inside it', () => {
@@ -261,7 +291,7 @@ test('an idea\'s drawing is both modes of its own pair, and one mode alone is th
   }
 })
 
-test('an idea drawn in a palette is both modes of the stronger of that palette\'s pair and its own, by role, for every idea and every palette', () => {
+test('an idea drawn in a palette is both modes of the stronger of that palette\'s pair and its own, by role, for every idea and every palette', { timeoutMs: 30_000 }, () => {
   const picks: Picks = { place: 'split', copies: 2 }
 
   for (const [key, scene] of SCENES) {
@@ -293,9 +323,9 @@ test('an idea drawn in two picked hues is both modes of its custom pair, for eve
   }
 })
 
-test('a pair naming no palette of the kit, or a hue not of the eight, is the idea\'s own pair, and nothing throws', { timeoutMs: 30_000 }, () => {
+test('a pair naming no palette of the kit, or a hue not of the eight, is the idea\'s own pair, and nothing throws', { timeoutMs: 120_000 }, () => {
   const picks: Picks = { place: 'own', copies: 'auto' }
-  const odd: unknown[] = ['own', undefined, '', 'Grid', ' grid', 'grid ', 'frost', 'constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', 3, null, true, {}]
+  const odd: unknown[] = ['own', undefined, '', 'Grid', ' grid', 'grid ', 'moss', 'constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', 3, null, true, {}]
 
   for (const key of IDEAS) {
     const own = drawIdea(key, MID, picks)

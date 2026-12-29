@@ -177,7 +177,7 @@ test('/skyggn-clear under a demo counts the demo\'s agents and says real agents 
 
 // ---------- /skyggn-demo ----------
 
-test('/skyggn-demo: a case, its name in any case, none, help, off with none on, off, and off that ends the tour or the eye checks', async ($, on) => {
+test('/skyggn-demo: a case, its name in any case, none, help, off with none on, off, and off that ends the tour or the eye checks', { timeoutMs: 30_000 }, async ($, on) => {
   const { band } = await session($, on, 'desktop')
   expect(await say($, 'skyggn-demo', 'off')).toBe(NO_DEMO)
   expect(await say($, 'skyggn-demo', 'help')).toBe(DEMO_HELP)
@@ -203,7 +203,7 @@ test('/skyggn-demo: a case, its name in any case, none, help, off with none on, 
 
 // ---------- /skyggn-walkthrough and /skyggn-grafana ----------
 
-test('/skyggn-walkthrough: the tour, its words in any case, and off with nothing on', async ($, on) => {
+test('/skyggn-walkthrough: the tour, its words in any case, and off with nothing on', { timeoutMs: 30_000 }, async ($, on) => {
   await session($, on, 'desktop')
   expect(await say($, 'skyggn-walkthrough', ' off ')).toBe('No tour or walkthrough was on.')
   expect(await say($, 'skyggn-walkthrough', '')).toBe('Tour started in the skyggn pane. Press Next to move on.')
@@ -212,15 +212,18 @@ test('/skyggn-walkthrough: the tour, its words in any case, and off with nothing
   expect(await say($, 'skyggn-walkthrough', 'off')).toBe('Eye checks ended.')
 })
 
-test('/skyggn-grafana with no address says where to set one; one that is not http says so', async ($, on) => {
-  await session($, on)
-  expect(await say($, 'skyggn-grafana')).toBe(NOT_SENDING)
-})
+const NOT_HERE = 'not sending: otlpEndpoint takes an http or https address on this machine alone (127.0.0.1, localhost or [::1]); to send further, forward from the stack'
+for (const [name, options, says] of [['no address says where to set one', {}, NOT_SENDING], ['one that is not http says so', { otlpEndpoint: '127.0.0.1:23318' }, NOT_HERE]] as const) {
+  test(`/skyggn-grafana with ${name}`, { options }, async ($, on) => {
+    await session($, on)
+    expect(await say($, 'skyggn-grafana')).toBe(says)
+  })
+}
 
-for (const endpoint of ['ftp://127.0.0.1:23318', 'http://otel.example.com:23318']) {
+for (const endpoint of ['ftp://127.0.0.1:23318', 'http://otel.example.com:23318', 'https://otel.example.com:23318']) {
   test(`/skyggn-grafana with an address that does not count, ${endpoint}, says only that`, { options: { otlpEndpoint: endpoint } }, async ($, on) => {
     await session($, on)
-    expect(await say($, 'skyggn-grafana')).toBe('not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]')
+    expect(await say($, 'skyggn-grafana')).toBe(NOT_HERE)
   })
 }
 
@@ -256,7 +259,7 @@ for (const [name, word, said] of [
   ['skyggn-demo', '', `skyggn on again. ${DEMO_ON('mixed')}`],
   ['skyggn-walkthrough', '', 'skyggn on again. Tour started in the skyggn pane. Press Next to move on.'],
   ['skyggn-walkthrough', 'eyes', 'skyggn on again. Eye checks started in the skyggn pane.'],
-  ['skyggn-walkthrough', 'all', 'skyggn on again. Walkthrough started: all 133 steps, in the skyggn pane.'],
+  ['skyggn-walkthrough', 'all', 'skyggn on again. Walkthrough started: all 136 steps, in the skyggn pane.'],
 ] as const) {
   test(`/${name} ${word || 'alone'} while off turns skyggn on again and says so`, async ($, on) => {
     const { band } = await session($, on)

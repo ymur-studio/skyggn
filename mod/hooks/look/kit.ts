@@ -72,9 +72,10 @@ export type Place = 'own' | 'foot' | 'top' | 'split'
 export type Copies = 'auto' | 1 | 2 | 3
 /**
  * The knobs a person turns: where the labels stand, how many copies, and the details a label shows beyond the mark, the
- * figure and the word. Each absent is its default: `own`, `auto`, the reset alone.
+ * figure and the word. Each absent is its default: `own`, `auto`, the reset alone. `withoutLabels` is no place: the
+ * figures then come from a layer over the drawing, and ./place draws them only where that layer cannot bring them.
  */
-export type Knobs = { place?: Place; copies?: Copies; details?: readonly Detail[] }
+export type Knobs = { place?: Place; copies?: Copies; details?: readonly Detail[]; withoutLabels?: boolean }
 
 export type Options = {
   palette: Palette
@@ -109,13 +110,15 @@ export const FIXED_KNOBS: { intensity: number; width: number; size: number; spac
  * The knobs as a drawing uses them, each unknown value read as its default, and whether the scene writes its own
  * labels: `words` at its own place, `off` at a shared one, where the shared layer of `./place` writes them instead.
  * The details are the ones named in the list handed in, in the order of `DETAILS`, a name the kit does not know left
- * out; with no list, the reset alone; an empty list, none.
+ * out; with no list, the reset alone; an empty list, none. A drawing asked for without labels is at its own place, with
+ * its labels off and no details, whatever place is named: so it yields to no label anywhere.
  */
 export function knobsOf(options: Options): { place: Place; copies: Copies; labels: 'words' | 'off'; details: Detail[] } {
   const asked = options.knobs?.place
   const place = asked === 'foot' || asked === 'top' || asked === 'split' ? asked : 'own'
   const wanted = options.knobs?.copies
   const copies = wanted === 1 || wanted === 2 || wanted === 3 ? wanted : 'auto'
+  if (options.knobs?.withoutLabels === true) return { place: 'own', copies, labels: 'off', details: [] }
   const listed: unknown = options.knobs?.details
   const details = Array.isArray(listed) ? DETAILS.filter(name => (listed as unknown[]).includes(name)) : DETAILS.filter(name => name === 'reset')
 
@@ -137,11 +140,15 @@ export type Marks = { context?: Mark; week?: Mark; five?: Mark }
 /**
  * What a scene says of itself: its key, its name, its own palette pair, the details its own labels can carry, and of
  * those the ones they hang under the week, drawn only while a week is told (`underWeek`); and whether its own labels
- * write the five-hour window's reset beside its 5h as well as the week's beside the week (`fiveResets`).
+ * write the five-hour window's reset beside its 5h as well as the week's beside the week (`fiveResets`). A scene that
+ * writes no labels of its own names the shared place that serves as its own (`ownPlace`).
  */
-export type SceneMeta<K extends string = string> = { key: K; name: string; palette: PalettePair; details?: readonly Detail[]; underWeek?: readonly Detail[]; fiveResets?: true }
+export type SceneMeta<K extends string = string> = { key: K; name: string; palette: PalettePair; details?: readonly Detail[]; underWeek?: readonly Detail[]; fiveResets?: true; ownPlace?: Exclude<Place, 'own'> }
 
-/** What a scene file exports: `meta`, its `marks` for the shared labels, and `draw`. */
+/**
+ * What the shared places and the index take from a scene file: `meta`, its `marks` for the shared labels, and `draw`.
+ * Each scene file also exports `levels`, the shares its two levels are drawn at.
+ */
 export type SceneModule<K extends string = string> = { meta: SceneMeta<K>; marks?: Marks; draw: Scene }
 
 

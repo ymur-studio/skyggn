@@ -136,7 +136,7 @@ export const build = (service, collector, system = HERE) => (service === 'otelco
 
 export const archiveName = v => v.url.slice(v.url.lastIndexOf('/') + 1)
 
-// Every port the stack listens on, each with the variable that moves it alone.
+// Every port the stack listens on but Alloy's own (ALLOY_PORT), each with the variable that moves it alone.
 export const PORTS = [
   { key: 'grafana', service: 'grafana', base: 3000, env: 'SKYGGN_GRAFANA_PORT' },
   { key: 'otlpGrpc', service: 'otelcol', base: 4317, env: 'SKYGGN_GRAFANA_OTLP_GRPC_PORT' },
@@ -152,7 +152,7 @@ export const PORTS = [
 ]
 
 function whole(text, name, min, max) {
-  if (!/^\d+$/.test(String(text).trim())) throw new Error(`${name} must be a whole number, not "${text}"`)
+  if (!/^\d+$/.test(String(text).trim())) throw new Error(`${name} must be a whole number, not "${hideSecrets(String(text))}"`)
   const n = Number(text)
   if (n < min || n > max) throw new Error(`${name} must be between ${min} and ${max}, not ${n}`)
   return n
@@ -223,7 +223,7 @@ export function anonymousRole(env = process.env) {
   const text = String(env.SKYGGN_GRAFANA_ANONYMOUS_ROLE ?? '').trim()
   if (!text) return ANONYMOUS_ROLE
   const role = ROLES.find(r => r.toLowerCase() === text.toLowerCase())
-  if (!role) throw new Error(`SKYGGN_GRAFANA_ANONYMOUS_ROLE must be ${ROLES.join(', ').replace(/, (\w+)$/, ' or $1')}, not "${text}"`)
+  if (!role) throw new Error(`SKYGGN_GRAFANA_ANONYMOUS_ROLE must be ${ROLES.join(', ').replace(/, (\w+)$/, ' or $1')}, not "${hideSecrets(text)}"`)
   return role
 }
 
@@ -246,7 +246,7 @@ export function config(env = process.env, home = homedir()) {
 // `--keep`'s value as a number of days, or a line that says what it must be.
 export function keepFlag(text) {
   if (text === undefined || String(text).trim() === '') throw new Error('--keep needs a number of days, such as --keep 30')
-  if (!/^\d+$/.test(String(text).trim()) || Number(text) < 1 || Number(text) > 3650) throw new Error(`--keep takes a whole number of days from 1 to 3650, not "${text}"`)
+  if (!/^\d+$/.test(String(text).trim()) || Number(text) < 1 || Number(text) > 3650) throw new Error(`--keep takes a whole number of days from 1 to 3650, not "${hideSecrets(String(text))}"`)
   return Number(text)
 }
 
@@ -276,7 +276,7 @@ export function readSaved(text, file, contract = ownContract()) {
   if (!isObject(data)) throw new Error(`${file} does not hold a JSON object: fix it or delete it`)
   const k = data.keepDays
   if (k !== undefined && !(Number.isInteger(k) && k >= 1 && k <= 3650)) {
-    throw new Error(`${file}: keepDays must be a whole number of days from 1 to 3650, not ${JSON.stringify(k)}`)
+    throw new Error(`${file}: keepDays must be a whole number of days from 1 to 3650, not ${JSON.stringify(hideSecrets(k))}`)
   }
   if (data.identity !== undefined && data.identity !== 'keep') {
     throw new Error(`${file}: identity must be "keep" or left out, not ${JSON.stringify(hideSecrets(data.identity))}`)
@@ -843,7 +843,20 @@ export function settingsOff(text, keys, { file } = {}) {
 
 // A value as it may be printed: everything an address holds from // to its last @ (a name and a password,
 // which may hold an @, a / or a \ themselves) becomes ***, and so do its query string and its fragment,
-// which may hold a token.
+// which may hold a token. An address with no scheme in front (name:word@host, or :word@host) is told by a colon with no
+// blank after it and an @ later on: all to that @ becomes ***. Its query string and its fragment are told by what stands
+// before the ? or the #: no blank, and a dot, a colon or a name hidden by then. `NO_NAME` is how a text begins that holds
+// these marks and is no such address: one with a scheme, which is hidden by then, or a path. The function is for a
+// value a person set, or a line that repeats one: a sentence or a program's own message may lose some of its text.
+const NO_NAME = String.raw`(?![^\s":]*:\/\/|\/(?!\/)|\.{1,2}\/|~\/|[a-z]:[\\/])`
+const BARE_WHOLE = new RegExp(String.raw`^(\s*)${NO_NAME}[^\s":]*:(?=\S).*@`, 'is')
+const BARE_INSIDE = new RegExp(String.raw`(?<![^\s"])${NO_NAME}[^\s":]*:[^\s"]*@`, 'gi')
+// what stands before the mark, which is one of `marks`
+const before = marks => String.raw`${NO_NAME}(?=[^\s"${marks}]*(?:[.:]|\*{3}@))[^\s"${marks}]*`
+const QUERY_WHOLE = new RegExp(String.raw`^(\s*${before('?#')})\?(?=\S)[^#]*`, 'i')
+const PART_WHOLE = new RegExp(String.raw`^(\s*${before('#')})#(?=\S).*`, 'is')
+const QUERY_INSIDE = new RegExp(String.raw`(?<![^\s"])(${before('?#')})\?[^#\s"]+`, 'gi')
+const PART_INSIDE = new RegExp(String.raw`(?<![^\s"])(${before('#')})#[^\s"]+`, 'gi')
 export function hideSecrets(value) {
   if (typeof value === 'string') {
     return value
@@ -855,6 +868,13 @@ export function hideSecrets(value) {
       .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s"]*@/gi, '$1***@')
       .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^?#\s"]*)\?[^#\s"]+/gi, '$1?***')
       .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^#\s"]*)#(?!\*\*\*)[^\s"]+/gi, '$1#***')
+      // with no scheme in front: the whole value, then inside other text
+      .replace(BARE_WHOLE, '$1***@')
+      .replace(BARE_INSIDE, '***@')
+      .replace(QUERY_WHOLE, '$1?***')
+      .replace(PART_WHOLE, '$1#***')
+      .replace(QUERY_INSIDE, '$1?***')
+      .replace(PART_INSIDE, '$1#***')
   }
   if (Array.isArray(value)) return value.map(hideSecrets)
   if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, hideSecrets(inner)]))
@@ -895,7 +915,7 @@ export function holdsOurs(text, keys) {
 // What /skyggn-grafana says while skyggn's otlpEndpoint holds an address it does not send to (grafanaSays in
 // mod/hooks/export.ts; grafana-stack.spec holds the two equal): NOT_SENDING_APART for a form a reader and a URL parser
 // read apart, NOT_SENDING for any other.
-export const NOT_SENDING = 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]'
+export const NOT_SENDING = 'not sending: otlpEndpoint takes an http or https address on this machine alone (127.0.0.1, localhost or [::1]); to send further, forward from the stack'
 export const NOT_SENDING_APART = 'not sending: otlpEndpoint holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 
 // Whether an option's value is an http or https address that holds a \, or an @ after the first / past //, as
@@ -910,7 +930,7 @@ export function readApart(value) {
 // Whether skyggn sends to its otlpEndpoint option, by the mod's own rule (endpointOf in mod/hooks/export.ts, which
 // grafana-stack.spec holds equal): http or https, plain visible ASCII with a host and nothing after the path, no
 // backslash and no @ after the first / past //, then the host a URL parser reads, as the engine's fetch reads
-// it: any host for https, this computer's own for http.
+// it: this computer's own, for http and https alike.
 export function skyggnSends(value) {
   if (typeof value !== 'string') return false
   const given = value.trim()
@@ -926,12 +946,68 @@ export function skyggnSends(value) {
   } catch {
     return false
   }
-  return u.protocol === 'https:' || LOOPBACK.has(u.hostname)
+  return LOOPBACK.has(u.hostname)
+}
+
+// Whether a web proxy could carry what goes to an address of skyggn's, by the values of the variables that set one
+// and of NO_PROXY and no_proxy, as the mod judges it (isProxied in mod/hooks/export.ts, which grafana-stack.spec
+// holds equal).
+export function isProxied(endpoint, proxies, spared) {
+  const { hostname } = new URL(endpoint)
+  const names = ['*', hostname, hostname.replace(/^\[|\]$/g, '')]
+  const isNamed = list => list.split(/[ ,]+/).some(entry => names.includes(entry.toLowerCase()))
+  const isSpared = spared.some(Boolean) && spared.every(list => list === undefined || isNamed(list))
+  return proxies.some(Boolean) && !isSpared
+}
+
+// What status, doctor, on and start add where the settings' env block sets a web proxy that could carry skyggn's
+// records, else none. This shell's own variables are not read: a session may have been started from another.
+export const PROXY_SAID = 'a web proxy is set in these settings, and skyggn sends nothing under one unless NO_PROXY names this machine: add localhost,127.0.0.1,::1 to it, and to no_proxy where it is set'
+export function proxySaid(data, { installed = false } = {}) {
+  const copies = copiesOf(data)
+  const at = ((installed ? copies.installedOptions : copies.cloneOptions) ?? {}).otlpEndpoint
+  const values = names => names.map(name => valueAt(data, ['env', name])).map(value => (typeof value === 'string' ? value : undefined))
+  // trimmed as skyggnSends trims it: a URL parser refuses some blanks that trim takes off
+  return skyggnSends(at) && isProxied(at.trim(), values(['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']), values(['NO_PROXY', 'no_proxy'])) ? [PROXY_SAID] : []
+}
+
+// Each signal of Claude Code's export that a key of its own sends past this stack, in a sentence: by Claude Code's
+// monitoring page that key wins over OTEL_EXPORTER_OTLP_ENDPOINT. None while the telemetry is off, and none for a
+// signal whose exporter key does not name otlp. The second switch traces need (CLAUDE_CODE_ENHANCED_TELEMETRY_BETA) is
+// not looked at: where in doubt, it is said. `port` and `grpc` are the stack's OTLP ports, over HTTP and gRPC: an
+// address at either is this stack's, whether that signal's protocol fits it or not.
+const SIGNAL_KEYS = [['logs', 'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT'], ['metrics', 'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT'], ['traces', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']]
+export function signalsElsewhere(data, port, grpc) {
+  const env = isObject(data.env) ? data.env : {}
+  if (env.CLAUDE_CODE_ENABLE_TELEMETRY !== '1') return []
+  const isSent = signal => String(env[`OTEL_${signal.toUpperCase()}_EXPORTER`] ?? '').split(',').some(x => x.trim() === 'otlp')
+  const isHere = at => {
+    try {
+      const u = new URL(at)
+      return u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname) && [port, grpc].map(String).includes(u.port)
+    } catch {
+      return false
+    }
+  }
+  // a value that is no http or https address is not shown: the sentence names its key
+  const where = key => (/^\s*https?:\/\//i.test(env[key]) ? `${hideSecrets(env[key])} by ${key}` : `the address in ${key}`)
+  return SIGNAL_KEYS.filter(([signal, key]) => isSent(signal) && typeof env[key] === 'string' && env[key].trim() && !isHere(env[key]))
+    .map(([signal, key]) => `Claude Code's ${signal} go to ${where(key)}, not to this stack`)
+}
+
+// The keys that hold an address skyggn does not send to, of the copy that loads: the one installed by
+// name's own (`installed`), else a clone's two, each of which on and start take for a clash.
+export function refusedAt(data, { installed = false } = {}) {
+  return (installed ? [INSTALLED_ID] : ['skyggn', CLONE_ID]).map(id => ['pluginConfigs', id, 'options', 'otlpEndpoint']).filter(path => {
+    const at = valueAt(data, path)
+    return typeof at === 'string' && at.trim() && !skyggnSends(at)
+  }).map(keyName)
 }
 
 // What the settings say about the export, for `status`. skyggn's half is read from the options of the
-// copy that loads: the one installed by name's own (`installed`), else a clone's (copiesOf).
-export function exportState(text, port, { installed = false } = {}) {
+// copy that loads: the one installed by name's own (`installed`), else a clone's (copiesOf). `port` and `grpc` are the
+// stack's OTLP ports, over HTTP and gRPC.
+export function exportState(text, port, { installed = false, grpc } = {}) {
   const data = parseSettings(text)
   const env = isObject(data.env) ? data.env : {}
   const mine = `http://127.0.0.1:${port}`
@@ -939,7 +1015,9 @@ export function exportState(text, port, { installed = false } = {}) {
   const copies = copiesOf(data)
   const options = (installed ? copies.installedOptions : copies.cloneOptions) ?? {}
   const option = options.otlpEndpoint
-  const where = url => (String(url).replace(/\/+$/, '').replace(/\/v1\/logs$/, '') === mine ? url : `${url} (not this stack)`)
+  // what is never printed is hidden in the address before these words stand behind it: a query string or a fragment
+  // would take them with it
+  const where = url => (String(url).replace(/\/+$/, '').replace(/\/v1\/logs$/, '') === mine ? hideSecrets(url) : `${hideSecrets(url)} (not this stack)`)
   // an option of blanks alone is empty, as /skyggn-grafana reads it (isGiven in mod/hooks/export.ts)
   const given = typeof option === 'string' && option.trim() !== ''
   const sending = given && skyggnSends(option)
@@ -947,11 +1025,11 @@ export function exportState(text, port, { installed = false } = {}) {
   // and Claude Code refuses to load the mod at all with an option of the wrong type
   const odd = options.otlpReports !== undefined && typeof options.otlpReports !== 'boolean'
   const reports = odd
-    ? `otlpReports is ${JSON.stringify(options.otlpReports)}, not true or false: Claude Code will not load skyggn with it`
+    ? `otlpReports is ${JSON.stringify(hideSecrets(options.otlpReports))}, not true or false: Claude Code will not load skyggn with it`
     : options.otlpReports === true ? (sending ? 'on' : given ? 'off (otlpReports is set, but skyggn sends nothing)' : 'off (otlpReports is set, but no otlpEndpoint)') : 'off'
   return {
-    claude: claudeOn ? `on, to ${hideSecrets(where(env.OTEL_EXPORTER_OTLP_ENDPOINT))}` : 'off',
-    skyggn: sending ? `on, to ${hideSecrets(where(option))}` : given ? (readApart(option) ? NOT_SENDING_APART : NOT_SENDING) : 'off',
+    claude: [claudeOn ? `on, to ${where(env.OTEL_EXPORTER_OTLP_ENDPOINT)}` : 'off', ...signalsElsewhere(data, port, grpc)].join('; '),
+    skyggn: sending ? [`on, to ${where(option)}`, ...proxySaid(data, { installed })].join('; ') : given ? (readApart(option) ? NOT_SENDING_APART : NOT_SENDING) : 'off',
     reports,
   }
 }
@@ -1028,7 +1106,7 @@ export function size(bytes) {
 export const ALLOY_PORT = { key: 'alloyHttp', service: 'otelcol', base: 12345, env: 'SKYGGN_GRAFANA_ALLOY_PORT' }
 export const ALLOY_CONF = 'conf-alloy'
 export const ALLOY_DATA = 'alloy'
-// the two names the one file in <data>/conf-alloy takes: nothing sent, or a copy to the remote
+// the two names the one file in <data>/conf-alloy takes with the stores on: nothing sent, or a copy to the remote
 export const ALLOY_TEMPLATES = ['local.alloy', 'forward.alloy']
 // the remote's queue, a cap per signal (logs, metrics, traces): 32 MiB of OTLP each, which takes
 // about 1.6 times that on disk: about 155 MB with all three full
@@ -1193,7 +1271,7 @@ export function storesRefusal(flags, saved, { platform = process.platform, arch 
   if (flags.keep !== undefined) return `--keep is how long the stores keep data, and they are off${typed ? '' : `: ${what} --stores on --keep <days>`}`
   if (flags.identity !== undefined && identityFlag(flags.identity) === 'keep') return `--identity keep gives the stores identity, and they are off; a remote never gets it${typed ? '' : `: ${what} --stores on --identity keep`}`
   if (flags.identity === undefined && saved.identity === 'keep') return `identity is kept in the stores (start --identity keep), and they are off: ${what} --identity drop --stores off`
-  if (flags.docker) return `--stores off runs natively, on ${NATIVE_ON}, and Windows in the Linux side: ${typed ? 'leave out --docker' : 'start --stores on --docker'}`
+  if (flags.docker) return `--stores off runs natively, on ${NATIVE_ON}, and on Windows in WSL: ${typed ? 'leave out --docker' : 'start --stores on --docker'}`
   if (what === 'start' && !flags.native && saved.way === 'docker') return '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'
   return null
 }
@@ -1371,15 +1449,18 @@ export const HELP_WORDS = ['--help', '-h']
 // --- the token's file ---
 
 // On Windows itself (a Windows shell, not WSL) every command of scripts/grafana.mjs but the help
-// refuses in this one line: the settings it writes are those of a Claude Code that runs in the
-// Linux side, the token file is kept there, and on Windows Node knows no owner and makes file modes
-// up, so nothing true can be said of a token file.
-export const WINDOWS_LINE = 'on Windows, run this in the Linux side (WSL): it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on the Windows side reads its own settings'
+// refuses in this one line: the settings it writes are those of a Claude Code that runs in WSL, the
+// token file is kept there, and on Windows Node knows no owner and makes file modes up, so nothing
+// true can be said of a token file.
+export const WINDOWS_LINE = 'on Windows, run this in WSL: it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on Windows itself reads its own settings'
 export const windowsRefusal = (platform = process.platform) => (platform === 'win32' ? WINDOWS_LINE : null)
 
-// A folder in the Linux side under /mnt/<drive>/ is a Windows drive: doctor and setup say so in
-// this one line, for a clone there.
-export const WINDOWS_SIDE = 'this folder is on the Windows side: clone it in the Linux home'
+// The system as doctor's system line and setup name it in WSL, before the Linux and its CPU.
+export const IN_WSL = 'Windows, in WSL'
+
+// A folder in WSL under /mnt/<drive>/ is on a Windows drive: doctor and setup say so in this one
+// line, for a clone there.
+export const WINDOWS_SIDE = 'this folder is on a Windows drive: clone it in your home in WSL'
 export const onWindowsSide = path => /^\/mnt\/[a-z]\//i.test(String(path ?? ''))
 
 // --- a command line a person is given ---
@@ -1398,16 +1479,16 @@ export const shellPath = p => (p === '~' ? p : String(p).startsWith('~/') ? `~/$
 // and the whole line `--docker` stops with. `kind` is absent, stopped, nocompose, refused or nodaemon.
 // `here`: `{ link, platform, wsl }`, `link` being dockerLink's answer for the PATH the command ran
 // with. Where no docker command could be run and a `docker` on the PATH is a link to a path that is
-// not there, the kind is `stopped`, a docker command that does not answer, not `absent`: Docker
-// Desktop's `docker` in Windows' Linux side is a link into a folder Docker Desktop provides, so it
-// is such a link wherever that folder is not there.
+// not there, the kind is `stopped`, a docker command that does not answer, not `absent`: a docker
+// link to a path that is not there is how Docker Desktop's link reads when Desktop is not running.
+// The fix for absent and nodaemon is dockerFix's, by `here`'s system.
 export function dockerVerdict(compose, info, here = {}) {
   const ended = r => r && !r.error && !r.timedOut && (r.status ?? r.code) === 0
   if (compose?.error?.code === 'ENOENT' && here.link) {
     const why = dockerStopped(here)
     return { kind: 'stopped', why, line: `${why}: ${dockerFix('stopped', here)}, then run this again` }
   }
-  if (compose?.error?.code === 'ENOENT') return { kind: 'absent', why: 'no Docker here', line: 'no Docker here (no docker command): install Docker, or leave out --docker' }
+  if (compose?.error?.code === 'ENOENT') return { kind: 'absent', why: 'no Docker here', line: `no Docker here (no docker command): ${dockerFix('absent', here)}, or leave out --docker` }
   if (!ended(compose)) return { kind: 'nocompose', why: 'no docker compose here', line: 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker' }
   const version = String(compose.stdout ?? '').trim().split('\n')[0]
   if (ended(info)) return { ok: true, kind: 'ok', compose: version }
@@ -1418,7 +1499,7 @@ export function dockerVerdict(compose, info, here = {}) {
       line: 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again',
     }
   }
-  return { kind: 'nodaemon', why: 'Docker\'s daemon does not answer', line: 'Docker\'s daemon does not answer: start Docker, then run this again' }
+  return { kind: 'nodaemon', why: 'Docker\'s daemon does not answer', line: `Docker's daemon does not answer: ${dockerFix('nodaemon', here)}, then run this again` }
 }
 // The first `docker` on a PATH that is a link to a path that is not there, as `{ path }`, or null.
 // A docker found before it that is not such a link ends the search: that one is what runs.
@@ -1433,26 +1514,29 @@ export function dockerLink(path, { lstat = lstatSync, stat = statSync } = {}) {
   }
   return null
 }
-// Where Docker is Docker Desktop: macOS, Windows and Windows' Linux side.
+// Where Docker is likely Docker Desktop: macOS, Windows and WSL. In WSL it cannot be told from
+// Docker Engine run there.
 export const dockerDesktop = ({ platform, wsl }) => platform === 'darwin' || platform === 'win32' || Boolean(wsl)
-// The few words for a docker command that is a link to a path that is not there. In Windows' Linux
-// side that is Docker Desktop not running, as its link goes into a folder Docker Desktop provides;
-// elsewhere the link itself is what is seen, and dockerFix says to repair or reinstall Docker.
+// The few words for a docker link to a path that is not there, which is how Docker Desktop's link
+// reads in WSL when Desktop is not running; elsewhere the link itself is what is said.
 const LINK_GONE = 'the docker command is a link to a path that is not there'
 const linuxSide = ({ platform, wsl }) => platform === 'linux' && Boolean(wsl)
 export const dockerStopped = system => (linuxSide(system) ? `Docker Desktop is not running (${LINK_GONE})` : LINK_GONE)
-// What gets Docker answering, by dockerVerdict's kind and the system: Docker Desktop on macOS,
-// Windows and Windows' Linux side, Docker or its own service on Linux. Setup's step 2, both of
-// start's stops on a docker that does not answer (no way remembered, and no stack that can run
-// here), dockerVerdict's `--docker` line and doctor's `stopped` docker line say it; doctor's other
-// docker lines word their own fix.
+// What gets Docker answering, by dockerVerdict's kind and the system. No docker command (absent)
+// or a daemon that does not answer (nodaemon): Docker Desktop's words on macOS and Windows, Docker's
+// in WSL (Docker Engine may run there), Docker or its service on Linux. A docker link to a path that
+// is not there (stopped): start Docker Desktop in WSL, else repair or reinstall Docker Desktop, or
+// Docker on Linux. dockerVerdict's `--docker` line and doctor's docker line take stopped, absent and
+// nodaemon from here; setup's step 2 and start's stops where Docker does not answer take every kind.
+// In WSL on x86_64 or arm64 only the no-way-remembered stop of setup and of start is met.
 export function dockerFix(kind, system) {
   const desktop = dockerDesktop(system)
+  const app = system.platform === 'darwin' || system.platform === 'win32'
   if (kind === 'nocompose') return 'install Docker\'s compose plugin'
   if (kind === 'refused') return 'log in again after joining the docker group'
-  if (kind === 'absent') return desktop ? 'install Docker Desktop' : 'install Docker'
+  if (kind === 'absent') return app ? 'install Docker Desktop' : 'install Docker'
   if (kind === 'stopped') return linuxSide(system) ? 'start Docker Desktop' : desktop ? 'repair or reinstall Docker Desktop' : 'repair or reinstall Docker'
-  return desktop ? 'start Docker Desktop' : 'start Docker (its service)'
+  return app ? 'start Docker Desktop' : linuxSide(system) ? 'start Docker' : 'start Docker (its service)'
 }
 
 // --- the way start takes ---
@@ -1564,17 +1648,17 @@ export const nodeLine = version => `${String(version).replace(/^v/, '')}: the st
 // Where no claude is on the PATH: what runs Claude Code here, as doctor's claude line and setup's
 // first step say it: `{ kind, here, text }`, `here` true where a Desktop app is there to run one
 // (`desktop`: one of desktopFolders is there). A Claude Code loads skyggn when its own settings name
-// this folder: setup writes the settings of the Claude Code that runs here, and one on the Windows
-// side reads its own settings.
+// this folder: setup writes the settings of the Claude Code that runs here, and one on Windows
+// itself reads its own settings.
 export function claudeAbsent({ platform, wsl, desktop }) {
   if (platform === 'darwin' && desktop) return { kind: 'none-mac', here: true, text: 'none on the PATH: the Desktop app brings its own, and the pane\'s foot says skyggn\'s version there' }
   if (platform === 'darwin') return { kind: 'none', here: false, text: 'none on the PATH: install Claude Code, or the Desktop app' }
   if (wsl && desktop) return { kind: 'none-desktop', here: true, text: 'none on the PATH: the Desktop app runs its own Claude Code here, and the pane\'s foot says skyggn\'s version there' }
-  if (wsl) return { kind: 'none-wsl', here: false, text: 'none in the Linux side: install Claude Code here as on Ubuntu and run node scripts/grafana.mjs setup, which writes the settings of the Claude Code that runs here, and one on the Windows side reads its own (docs/runbook.md, 1)' }
+  if (wsl) return { kind: 'none-wsl', here: false, text: 'none in WSL: install Claude Code here as on Ubuntu and run node scripts/grafana.mjs setup, which writes the settings of the Claude Code that runs here, and one on Windows itself reads its own (docs/runbook.md, 1)' }
   return { kind: 'none', here: false, text: 'none on the PATH: install Claude Code' }
 }
 // Where a Desktop app's Claude Code is looked for: the app in /Applications or ~/Applications on
-// macOS; in Windows' Linux side, the folder of the engine the Windows app runs there.
+// macOS; in WSL, the folder of the engine the Windows app runs there.
 export const desktopFolders = (platform, home) => (platform === 'darwin'
   ? ['/Applications/Claude.app', join(home, 'Applications', 'Claude.app')]
   : [join(home, '.claude', 'remote')])
@@ -1601,7 +1685,7 @@ export function managedSettingsFile(platform = process.platform, env = process.e
 // Gives `{ env: { name: { value, file } }, unread: [file] }`. Claude Code's other managed sources are
 // not read: server-managed settings, MDM profiles, the Windows registry, and the Windows file and its
 // `managed-settings.d` in `C:\Program Files\ClaudeCode\`. Once `wslInheritsWindowsSettings` is on, a
-// Claude Code in Windows' Linux side reads the Windows ones, and `/etc/claude-code/` only when no
+// Claude Code in WSL reads the Windows ones, and `/etc/claude-code/` only when no
 // Windows admin document is there (its managed settings page).
 export function managedRead(file, { read = f => readFileSync(f, 'utf8'), list = readdirSync } = {}) {
   const env = {}
@@ -1740,11 +1824,13 @@ export function installedAlone(text, isSkyggn, home, inside = false) {
   return !(typeof dirs === 'string' && dirs.split(delimiter).filter(Boolean).some(p => isSkyggn(resolve(expandHome(p, home)))))
 }
 
-// What on and start say while the copy installed by name is the one that loads: what they write is
-// a clone's options. INSTALLED_ALONE run from a clone, INSTALLED_INSIDE run from the installed copy.
-const INSTALLED_READS = `skyggn installed by name (${INSTALLED_ID}) reads its own options, so skyggn's own records reach Grafana only from a clone that loads`
-export const INSTALLED_ALONE = `${INSTALLED_READS}: node scripts/grafana.mjs setup adds this folder`
-export const INSTALLED_INSIDE = `${INSTALLED_READS}: ${CLONE_HOW}`
+// What on and start say while the copy installed by name is the one that loads: they write a clone's
+// options, and that copy sends where its own says. `port` is the collector's OTLP HTTP port, `inside` whether
+// the command runs from the installed copy, where setup refuses. `readsItsOwn` is in setup's last line too.
+export const readsItsOwn = port => `reads its own options, which on and start do not write: its records reach this stack while its otlpEndpoint, set in /config, is http://127.0.0.1:${port}`
+export const installedReads = (port, inside = false) => `skyggn installed by name (${INSTALLED_ID}) ${readsItsOwn(port)}; ${inside
+  ? `for a clone in its place, ${CLONE_HOW}`
+  : 'node scripts/grafana.mjs setup loads this folder in its place'}`
 
 // What on, start, setup and doctor say while the settings turn a clone off (enabledPlugins), which
 // setup does not change: `file` as shown, `installed` whether the copy installed by name is on,

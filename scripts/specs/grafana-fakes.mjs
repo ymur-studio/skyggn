@@ -427,6 +427,8 @@ export async function alloyCase(mode) {
 //   SKYGGN_SPEC_NO_BIND `EPERM` or `EACCES`: a listen on 127.0.0.1 fails so.
 //   SKYGGN_SPEC_AGAIN `<service>:<record>`: once a stop takes that service's record away, the record is
 //     written again, as a start that came meanwhile; every ps from then on does not answer.
+//   SKYGGN_SPEC_AGAIN_PID `<service>:<pid>`: once a stop takes that service's record away, a .pid naming
+//     that pid is written beside it, as an older clone's start that came meanwhile; ps goes on answering.
 const FAULTS = `import cp from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -454,6 +456,12 @@ if (/grafana\\.mjs$/.test(process.argv[1] ?? '')) {
     const [s, rec] = [env.SKYGGN_SPEC_AGAIN.slice(0, env.SKYGGN_SPEC_AGAIN.indexOf(':')), env.SKYGGN_SPEC_AGAIN.slice(env.SKYGGN_SPEC_AGAIN.indexOf(':') + 1)]
     const rm = fs.rmSync
     fs.rmSync = (path, ...rest) => { rm(path, ...rest); if (!again && String(path).endsWith('/run/' + s + '.process')) { fs.writeFileSync(path, rec + '\\n'); again = true } }
+  }
+  if (env.SKYGGN_SPEC_AGAIN_PID) {
+    const [s, pid] = env.SKYGGN_SPEC_AGAIN_PID.split(':')
+    const rm = fs.rmSync
+    let written = false
+    fs.rmSync = (path, ...rest) => { rm(path, ...rest); if (!written && String(path).endsWith('/run/' + s + '.process')) { fs.writeFileSync(String(path).replace(/\\.process$/, '.pid'), pid + '\\n'); written = true } }
   }
   if (env.SKYGGN_SPEC_NO_BIND) {
     const listen = net.Server.prototype.listen

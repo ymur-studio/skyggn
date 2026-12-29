@@ -8,19 +8,22 @@ import { custom, hueAt, isHue, nearestHue, stronger } from './hue'
 import type { Hue } from './hue'
 import { fits, placed } from './place'
 import * as aurora from './aurora'
+import * as blek from './blek'
 import * as eitr from './eitr'
+import * as fimbul from './fimbul'
+import * as frost from './frost'
 import * as plumb from './open'
 import * as rivers from './rivers'
 
 /** The ideas' keys, in the order offered. */
-export const IDEAS = ['rivers', 'aurora', 'plumb', 'eitr'] as const
+export const IDEAS = ['rivers', 'aurora', 'plumb', 'eitr', 'frost', 'fimbul', 'blek'] as const
 export type Idea = (typeof IDEAS)[number]
 
 /** Whether a word names an idea. */
 export const isIdea = (word: unknown): word is Idea => typeof word === 'string' && (IDEAS as readonly string[]).includes(word)
 
 // Each idea's scene, by its key; a scene whose `meta.key` is not its key here fails the type-check.
-const SCENES: { [K in Idea]: SceneModule<K> } = { rivers, aurora, plumb, eitr }
+const SCENES: { [K in Idea]: SceneModule<K> } = { rivers, aurora, plumb, eitr, frost, fimbul, blek }
 
 /** How many copies a person can ask for, in the order offered: the idea's own count, then one, two, three. */
 export const COPIES = ['auto', 1, 2, 3] as const satisfies readonly Copies[]
@@ -32,7 +35,7 @@ export type EveryCopiesListed = Listed<Exclude<Copies, (typeof COPIES)[number]>>
 export const isCopies = (value: unknown): value is Copies => (COPIES as readonly unknown[]).includes(value)
 
 /** How many copies of each figure `auto` draws in each idea at its own place, as the scene holds it. */
-export const AUTO_COPIES: Record<Idea, number> = { rivers: 2, aurora: 3, plumb: 2, eitr: 3 }
+export const AUTO_COPIES: Record<Idea, number> = { rivers: 2, aurora: 3, plumb: 2, eitr: 3, frost: 3, fimbul: 3, blek: 3 }
 
 /**
  * The pair an idea is drawn in: its own (`own`); a palette's at the stronger of the palette's colors and the idea's
@@ -43,9 +46,10 @@ export type Pair = 'own' | { stronger: string } | { custom: [string, string] }
 /**
  * The knobs a person turns, as the drawing takes them: where the labels stand, how many copies, and the details ticked
  * (absent, the reset alone; each drawn only where the place has room for it, `detailsAt`); and the pair the idea is
- * drawn in: absent, or naming no palette of the kit or no hue of the eight, the idea's own pair.
+ * drawn in: absent, or naming no palette of the kit or no hue of the eight, the idea's own pair. `withoutLabels` is no
+ * pick: it asks for the drawing that lies under a layer which brings the figures itself (`placed` in ./place).
  */
-export type Picks = { place: Place; copies: Copies; details?: readonly Detail[]; pair?: Pair }
+export type Picks = { place: Place; copies: Copies; details?: readonly Detail[]; pair?: Pair; withoutLabels?: boolean }
 
 /** An idea's name, as its scene gives it. */
 export const nameOf = (idea: Idea) => SCENES[idea].meta.name
@@ -127,7 +131,7 @@ export const ownDot = (idea: Idea, reading: 'context' | 'week', hue: Hue) => hue
 // copies `auto` and the reset alone by `knobsOf` in ./kit), and the data with its windows as a list of objects. Windows
 // absent or not a list are none, and a window that is not an object is left out, so a scene never reads a field of
 // nothing. Data already in that form is handed on as it came.
-const knobsFrom = (picks: Picks | undefined) => ({ place: picks?.place, copies: picks?.copies, details: picks?.details })
+const knobsFrom = (picks: Picks | undefined) => ({ place: picks?.place, copies: picks?.copies, details: picks?.details, withoutLabels: picks?.withoutLabels })
 // The pair an idea is drawn in, as the picks name it: a palette matched exactly and only among the kit's own names
 // (never a name every object answers, such as `constructor`), two hues among the eight, else the idea's own pair.
 // Each derived pair is made once for its idea and pick.

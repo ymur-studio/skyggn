@@ -6,8 +6,9 @@
 // with each picker's `current` set from that file, and prints the gcx line that pushes them; `push`
 // does both when needed, has the stack check the files, shows what goes where, and after a typed
 // yes pushes them with gcx. First the pure part, then the three runs (cloudLearn, cloudFiles,
-// cloudPush), each taking `io`, what scripts/grafana.mjs owns: its ask, its stop and Stop, its
-// clearStale, its SECRET_FS and its reader of the committed files. Nothing runs at import.
+// cloudPush), each taking `io`, what scripts/grafana.mjs hands it: its ask, the stop and Stop it
+// imports from scripts/lib/download.mjs, its clearStale, its SECRET_FS and its reader of the
+// committed files. Nothing runs at import.
 //
 //   contextRefusal(name, verb)  one line when a context name cannot name a target file, else null
 //   isSet(env, name)          whether a variable is set: a string, not empty
@@ -65,7 +66,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 import { boardOf } from './dashboard-files.mjs'
-import { agreed, isSet, writeSecret } from './grafana.mjs'
+import { agreed, hideSecrets, holdsSecret, isSet, writeSecret } from './grafana.mjs'
 
 // The dashboards' three data source pickers: the variable, the store's type, its label in the
 // dashboards, and the ending of Grafana Cloud's own name for the stack's source of that type.
@@ -100,7 +101,9 @@ export function gcxEnv(parentEnv) {
 
 // A context name names the target file and the push folder: one with a slash, a backslash or two
 // dots in a row, or one of dots alone (`.` names the folder of every context's push folder), could
-// name a file elsewhere, and a control character would reach the terminal. `verb` names the command
+// name a file elsewhere, and a control character would reach the terminal. One that holds what is
+// never printed (holdsSecret) would be repeated by the lines after this one: gcx's config can hold
+// such a name, so its line says to rename it. No refusal repeats the name. `verb` names the command
 // the line points to: push's own, else learn's.
 export function contextRefusal(name, verb = 'learn') {
   const how = `node scripts/grafana.mjs cloud ${verb === 'push' ? 'push' : 'learn'} <context>, with the name of a context in gcx's config`
@@ -109,6 +112,7 @@ export function contextRefusal(name, verb = 'learn') {
   if (/^\.+$/.test(name)) return `a context name of dots alone is refused: it names a folder (${how})`
   if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) return `a context name with a control character is refused: ${how}`
   if (name.startsWith('-')) return `a context name beginning with - is refused: ${how}`
+  if (holdsSecret(name)) return `a context name that reads as an address with a password, a query string or a fragment is refused: rename it in gcx, then run this again (${how})`
   return null
 }
 
@@ -159,7 +163,7 @@ export function gcxSecondsOf(text) {
   return { seconds: Number(text) }
 }
 
-// `<config>` is the folder of the config file (SKYGGN_GRAFANA_CONFIG's, else ~/.config/skyggn), and
+// `<config>` is the folder of the config file (SKYGGN_GRAFANA_CONFIG's, else skyggn/ under XDG_CONFIG_HOME or ~/.config), and
 // `<cache>` the folder above the stack's cache (SKYGGN_GRAFANA_CACHE's, else ~/.cache/skyggn).
 export const targetFile = (cfg, name) => join(dirname(cfg.configFile), 'targets', `${name}.json`)
 export const pushFolder = (cfg, name) => join(dirname(cfg.cache), 'push', name)
@@ -295,8 +299,9 @@ export const TOKEN_CONTEXT = 'gcx has a context whose name looks like a token (n
 // The context push takes: the one named, or with none named gcx's only context with a stack, never
 // gcx's current one. `{ name, server, only }`, or `{ refusal }`: one line naming what to do. A stack
 // whose name looks like a token is never taken without its name, and never named: a list counts it.
+// What is never printed is hidden in each name a list shows (hideSecrets).
 export function pickContext(stacks, names, given) {
-  const shown = stacks.filter(s => !tokenShaped(s.name)).map(s => plain(s.name))
+  const shown = stacks.filter(s => !tokenShaped(s.name)).map(s => plain(hideSecrets(s.name)))
   const hidden = stacks.length - shown.length
   const them = hidden ? [...shown, hidden > 1 ? `${hidden} whose names look like tokens (not shown)` : 'one whose name looks like a token (not shown)'] : shown
   if (given === undefined) {
@@ -1254,7 +1259,7 @@ async function pushFlow(io, cfg, given, run) {
   console.log(picked.only
     ? `gcx's only stack is ${ctx}, at ${shown}: asking it for its Grafana's version (gcx has ${seconds} s for each answer)`
     : `asking ${ctx}, at ${shown}, for its Grafana's version (gcx has ${seconds} s for each answer)`)
-  // how gcx signed in to a stack signed in by hand, for how long a stop of gcx waits (stopWaits)
+  // how gcx signed in, where this run did not just sign it in, for how long a stop of gcx waits (stopWaits)
   if (!picked.guided) {
     got = await runGcx(viewArgs(), run)
     stopGcx(io, got, seconds, none, "gcx's config", goneThen(none))

@@ -9,14 +9,12 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  accessSync, chmodSync, closeSync, constants, copyFileSync, createWriteStream, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
+  accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
   readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { constants as osConstants, homedir, release } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -31,11 +29,15 @@ import {
   aloneLines, aloneSending, gpuRuns, restartLine, servicesOf, storesOffLine, storesOnLine, ALONE_KEPT, ALONE_LOST, ALONE_SHOWN, GPU_UNSHARED,
   labelChangeLine, labelRefusal, ownFlagRefusal, removeRefusal, staleTemps, tokenCommand, tokenFrom, windowsRefusal, writeRefusal, writeSecret,
   HELP_WORDS, helpCommands, alloyOf, downloadOf, dockerVerdict, gb, runsNatively,
-  DATA_MARK, CLONE_ID, INTEL_NODE, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, isAlloy, translatedSays, volumesUnseen, keyName, INSIDE_INSTALLED, INSTALLED_ALONE, INSTALLED_INSIDE, bothLine, cloneOffLine, configDirRefusal, copiesOf, holdsInline, insideInstalled, installedAlone, parseSettings, dockerFix, dockerLink, holdsVolumes, managedRead, managedSaid, managedSettingsFile, nativeDataIn, startWay, wayNeedsVolumes,
+  DATA_MARK, CLONE_ID, INTEL_NODE, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, isAlloy, translatedSays, volumesUnseen, keyName, INSIDE_INSTALLED, installedReads, bothLine, cloneOffLine, configDirRefusal, copiesOf, holdsInline, insideInstalled, installedAlone, parseSettings, dockerFix, dockerLink, holdsVolumes, managedRead, managedSaid, managedSettingsFile, nativeDataIn, proxySaid, signalsElsewhere, startWay, wayNeedsVolumes,
 } from './lib/grafana.mjs'
+import { Stop, download, ending, stop, uncaught } from './lib/download.mjs'
 import { answering, driftAsks, driftDetails, driftLines, gather, heldNames, lastClaudeSelector } from './lib/grafana-drift.mjs'
 import { GPU_ARGS, GPU_TIMEOUT_MS, gpuTrouble } from './lib/grafana-gpu.mjs'
-import { cannotTellLine, free, judge, judgeBare, MACOS, noSuchPid, parseRecord, printable, recordFrom, seenOf, zombie } from './lib/process.mjs'
+import { awayWords, cannotTellLine, elsewhereLine, free, judge, judgeBare, MACOS, noSuchPid, parseRecord, printable, recordFrom, resetGuard, seenOf, zombie } from './lib/process.mjs'
+
+// A throw outside every promise ends with one line too (the comment at the end says how)
+process.on('uncaughtException', uncaught)
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const MARK = DATA_MARK
@@ -106,16 +108,6 @@ start and stop handle a stack run by Docker too; status, sample, on and off work
 const COMMANDS = helpCommands(HELP)
 const helpAsked = argv => HELP_WORDS.includes(argv[0]) || (COMMANDS.includes(argv[0]) && argv[0] !== 'note' && argv[0] !== 'label' && HELP_WORDS.includes(argv[1]))
 
-// A stop's line, and its exit code: 1, or 130 where the person stopped it with a Ctrl-C at a prompt
-// read key by key (where no SIGINT comes), as a shell gives a Ctrl-C.
-class Stop extends Error {
-  constructor(line, code = 1) {
-    super(line)
-    this.exitCode = code
-  }
-}
-const stop = (line, code) => { throw new Stop(line, code) }
-
 // --- processes ---
 
 const runDir = cfg => join(cfg.data, 'run')
@@ -168,32 +160,46 @@ function fromCache(cfg, s, exe) {
 // record was written in another pid namespace (its files are not cleared from here). The record
 // decides when its pid is the one in `.pid`, or when there is no `.pid`; else `.pid` and `.program`
 // answer, as before there was a record. A pid taken over after a reboot (an editor on tempo.yaml, say)
-// is never ours, and is never signaled.
+// is never ours, and is never signaled. `filed` is what this look read of the .pid and the .process
+// (readFiled), which reset's guard is handed, so the guard judges the very reads the answer came from.
 function look(cfg, s) {
-  const filed = Number(readText(pidFile(cfg, s)))
-  const pid = filed > 0 ? filed : 0
-  let text
-  try { text = readFileSync(processFile(cfg, s), 'utf8') } catch {}
+  const filed = readFiled(cfg, s)
+  const { pid, text } = filed
+  const answer = said => ({ ...said, filed })
   if (text !== undefined) {
     const rec = parseRecord(text)
     if (!rec) {
       // a record cut short: only a pid that is no more, or has ended, says anything
       const seen = pid ? seenOf(pid) : {}
-      if (seen.signal === 'ESRCH') return { ...noSuchPid(seen), pid }
-      if (zombie(seen.state)) return { answer: 'gone', why: 'it has ended', pid }
-      return { answer: 'unknown', why: `${s}.process is not a whole record`, pid }
+      if (seen.signal === 'ESRCH') return answer({ ...noSuchPid(seen), pid })
+      if (zombie(seen.state)) return answer({ answer: 'gone', why: 'it has ended', pid })
+      return answer({ answer: 'unknown', why: `${s}.process is not a whole record`, pid })
     }
     if (!pid || rec.pid === pid) {
       const seen = seenOf(rec.pid)
       const said = judge(rec, seen)
       // ps names no program apart from its arguments: one that is ours runs the program on record
-      return { ...said, pid: rec.pid, exe: seen.program ?? (said.answer === 'ours' ? rec.program : undefined) }
+      return answer({ ...said, pid: rec.pid, exe: seen.program ?? (said.answer === 'ours' ? rec.program : undefined) })
     }
   }
-  if (!pid) return { answer: 'gone', why: 'nothing on file' }
+  if (!pid) return answer({ answer: 'gone', why: 'nothing on file' })
   const seen = seenOf(pid)
   const recorded = readText(programFile(cfg, s))
-  return { ...judgeBare(seen, exe => (recorded ? exe === recorded : fromCache(cfg, s, exe))), pid, exe: seen.program }
+  return answer({ ...judgeBare(seen, exe => (recorded ? exe === recorded : fromCache(cfg, s, exe))), pid, exe: seen.program })
+}
+
+// A service's .pid and .process, each read once: whether each is there (any error but its absence
+// counts as there), the pid (0 where the .pid holds none or cannot be read), the .process's text
+// (undefined where it is not there or cannot be read) and, where either cannot be read, the error's code.
+function readFiled(cfg, s) {
+  const read = file => { try { return { there: true, text: readFileSync(file, 'utf8') } } catch (err) { return { there: !['ENOENT', 'ENOTDIR'].includes(err.code), error: err.code ?? 'an error' } } }
+  const p = read(pidFile(cfg, s))
+  const n = p.text === undefined ? 0 : Number(p.text.trim())
+  const r = read(processFile(cfg, s))
+  return {
+    pidThere: p.there, pid: n > 0 ? n : 0, ...(p.there && p.text === undefined ? { pidError: p.error } : {}),
+    processThere: r.there, text: r.text, ...(r.there && r.text === undefined ? { processError: r.error } : {}),
+  }
 }
 
 // Whether something of this command's may hold the service: ours, or one it cannot tell, or its build
@@ -241,14 +247,13 @@ const alive = (cfg, s) => { const p = look(cfg, s); return p.answer === 'ours' ?
 
 // A service that runs from a cache this environment does not name: no command here may signal
 // it, nor start it a second time.
-function elsewhere(cfg) {
+function elsewhere(cfg, services = SERVICES) {
   const by = new Map()
-  for (const s of SERVICES) {
+  for (const s of services) {
     const dir = look(cfg, s).elsewhere
     if (dir) by.set(dir, [...(by.get(dir) ?? []), s])
   }
-  return [...by].map(([dir, ss]) =>
-    `${ss.join(', ')} still ${ss.length > 1 ? 'run' : 'runs'} from ${dir}, not from ${cfg.cache}: run this again with SKYGGN_GRAFANA_CACHE=${dir}`)
+  return [...by].map(([dir, ss]) => elsewhereLine(ss, dir, cfg.cache))
 }
 
 // A non-empty folder without the marker is someone else's: the stack neither moves in nor
@@ -453,23 +458,25 @@ async function stopAll(cfg, services = SERVICES) {
 }
 
 // The line for services whose record was written in another pid namespace, or on the other system
-// (a data folder macOS and Linux share): from here they look gone, and their files stay where they
-// were written. The way out names the files that point at them, never a start: where they still run,
-// a start here would put a second stack on the data. Read again for the words alone.
+// (awayWords in scripts/lib/process.mjs words it). Read again for the words alone.
 function awayNsLine(cfg, away) {
-  const kind = Object.fromEntries(away.map(s => [s, look(cfg, s).away]))
-  // macOS has no pid namespace: there, every such record is the other system's
-  const other = s => kind[s] === 'system' || (kind[s] !== 'namespace' && process.platform === 'darwin')
-  return [true, false].map(sys => away.filter(s => other(s) === sys)).filter(ss => ss.length).map(ss => {
-    const files = ss.flatMap(s => [`${s}.pid`, `${s}.process`]).filter(f => existsSync(join(runDir(cfg), f)))
-    const many = ss.length > 1
-    const sys = other(ss[0])
-    const where = sys ? `on ${process.platform === 'darwin' ? 'Linux' : 'macOS'}` : 'in another pid namespace'
-    const again = sys ? '' : ` (${many ? 'their' : 'its'} container, or Windows' Linux side, was started again)`
-    return `${listed(ss)} ${many ? 'were' : 'was'} started ${where}, where ${many ? 'they' : 'it'} may still run: nothing sent, ${runDir(cfg)} kept; ` +
-      `if ${many ? 'they run' : 'it runs'} nowhere now${again}, delete ${listed(files)} in ${runDir(cfg)}`
-  }).join('; ')
+  const kinds = Object.fromEntries(away.map(s => [s, look(cfg, s).away]))
+  const onFile = away.flatMap(s => [`${s}.pid`, `${s}.process`]).filter(f => existsSync(join(runDir(cfg), f)))
+  return awayWords(away, kinds, runDir(cfg), onFile)
 }
+
+// What reset's guard (resetGuard in scripts/lib/process.mjs) is handed of one service, from look's
+// answer `p` and the reads it came from (`p.filed`; the files are not read again, so a file changed
+// since cannot pair one read's pid with another's answer): whether its .pid and .process are there, the
+// pid and the whole record they hold, the error of either that cannot be read, and, for a whole record
+// naming another pid than the .pid's, judge's answer of that record.
+function guardFiles(cfg, s, p) {
+  const { pidThere, pid, pidError, processThere, text, processError } = p.filed
+  const record = text === undefined ? null : parseRecord(text)
+  const other = record && pid && record.pid !== pid ? judge(record, seenOf(record.pid)) : undefined
+  return { service: s, name: nameOf(cfg, s), pidThere, pid, ...(pidError ? { pidError } : {}), processThere, record, ...(processError ? { processError } : {}), look: p, other }
+}
+const guardOf = (cfg, looks) => resetGuard(looks.map(([s, p]) => guardFiles(cfg, s, p)), { dir: runDir(cfg), cache: cfg.cache })
 
 // --- the graphics card's poller ---
 //
@@ -793,43 +800,9 @@ const forwardingLine = (fwd, alone = false) => (alone && fwd.share.length ? alon
 
 // --- binaries ---
 
-// fetch() says only "fetch failed"; the reason is in its cause.
-const why = err => {
-  const c = err?.cause
-  return c ? (c.code && !String(c.message).includes(c.code) ? `${c.code} ${c.message}` : c.message) : err?.message ?? String(err)
-}
-
 // The command as it was run, its words as a shell takes them and an address's secrets hidden: a
 // failed download names it, since start, up and share can each reach one.
 let ranAs = 'node scripts/grafana.mjs'
-
-// `alone`: Alloy is fetched to run alone, with no plain collector to weigh it against.
-async function download(v, file, alone = false) {
-  const part = `${file}.part`
-  // Alloy is much the larger: say by how much, before the wait
-  console.log(v === alloyOf() && !alone ? `fetching ${v.id} (${size(v.size)}; the plain collector is ${size(build('otelcol').size)})` : `fetching ${v.id} (${size(v.size)})`)
-  const again = `check the network and run ${ranAs} again`
-  let res
-  try {
-    res = await fetch(v.url, { signal: AbortSignal.timeout(30 * 60 * 1000) })
-  } catch (err) {
-    stop(`could not fetch ${v.url}: ${why(err)}; ${again}`)
-  }
-  if (!res.ok || !res.body) stop(`could not fetch ${v.url}: HTTP ${res.status}; ${again}`)
-  try {
-    await pipeline(Readable.fromWeb(res.body), createWriteStream(part))
-  } catch (err) {
-    rmSync(part, { force: true })
-    stop(`could not fetch ${v.url}: ${why(err)}; ${again}`)
-  }
-  try {
-    await checkArchive(part, v.sha256)
-  } catch (err) {
-    rmSync(part, { force: true })
-    stop(`${v.url} does not match its pinned sha256: nothing unpacked`)
-  }
-  renameSync(part, file)
-}
 
 // Fetches and unpacks what is missing. Each archive's sum is checked before it is unpacked, and
 // an unpack lands in a side folder first, so a half-done one never counts.
@@ -845,7 +818,7 @@ async function ensureBinaries(cfg, services) {
       } catch (err) {
         stop(`${err.message}: delete it and run ${ranAs} again`)
       }
-    } else await download(v, file, storesOff(cfg))
+    } else await download(v, file, { again: `check the network and run ${ranAs} again`, alone: storesOff(cfg) })
     console.log(`unpacking ${v.id}`)
     const side = join(cfg.cache, `.${v.id}.unpacking`)
     rmSync(side, { recursive: true, force: true })
@@ -1079,7 +1052,7 @@ function staleGrafana(cfg, settingsPath = cfg.settingsPath ?? cfg.settings) {
 
 // The one file Alloy runs, written into <data>/conf-alloy (750) as a file of 640, by a temporary file
 // and a rename: local.alloy as it is when nothing is sent, else forward.alloy rendered from the
-// contract for the saved list. Written first; every other file there is removed then (`later`
+// contract for the saved list, or alone.alloy with the stores off. Written first; every other file there is removed then (`later`
 // leaves that to the `tidy` it returns), so the folder holds that one. Natively up calls it as the
 // collector is about to start; under Docker start calls it right before compose runs, and the
 // override mounts the folder: there the other file goes only once compose has gone through, and
@@ -1328,7 +1301,7 @@ async function status(cfg, settingsPath, { json = false } = {}) {
   try {
     const text = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : undefined
     // skyggn's half by the options of the copy that loads
-    state = text !== undefined ? exportState(text, cfg.ports.otlpHttp, { installed: installedAlone(text, isSkyggn, homedir(), insideHere()) }) : { claude: 'off', skyggn: 'off' }
+    state = text !== undefined ? exportState(text, cfg.ports.otlpHttp, { installed: installedAlone(text, isSkyggn, homedir(), insideHere()), grpc: cfg.ports.otlpGrpc }) : { claude: 'off', skyggn: 'off' }
   } catch (err) {
     state = { claude: err.message, skyggn: err.message, reports: err.message }
   }
@@ -1553,21 +1526,28 @@ function planOn(cfg, flags, settingsPath) {
   const all = exportKeys(cfg.ports.otlpHttp, { grafana: alone ? undefined : cfg.ports.grafana, traces: !flags['no-traces'], details: flags.details, reports: flags.reports, identity: identityOf(cfg), inline, ...halves })
   // Grafana's address is only for the link the mod gives: one a person set themselves is theirs,
   // kept as it is and no clash, unless --force asks for this stack's (with the stores off there is
-  // none to ask for); read as a clone reads it
+  // none to ask for). It is read as a clone reads it: one under skyggn that an empty one under
+  // skyggn@inline stands over is not what the clone reads, and is a clash like any other value
   const own = cloneOption(text, 'grafanaUrl')
-  const isTheirs = (alone || !flags.force) && typeof own === 'string' && own !== ''
+  const isTheirs = (alone || !flags.force) && typeof own === 'string' && own.trim() !== ''
   // the account switch a person set themselves is theirs, whatever it says, even under --force
   const account = halves.claude ? ownAccount(text, beforeText(cfg, file, text)) : undefined
   const mine = account === undefined ? all : withoutAccount(all)
   const keys = isTheirs ? mine.filter(k => k.path[k.path.length - 1] !== 'grafanaUrl') : mine
-  // an otlpReports of false is the default, which Claude Code's options dialog saves for a clone with
-  // the rest: --reports puts true in its place, no clash, and nothing is lost
-  const reports = keys.filter(k => k.path[k.path.length - 1] === 'otlpReports').map(k => ({ ...k, value: false }))
+  // an otlpReports of false and an empty address are the defaults, which Claude Code's options dialog saves for a
+  // clone with the rest: --reports puts true, and on this stack's address, in their place, no clash, and nothing is lost
+  const defaults = { otlpReports: false, otlpEndpoint: '', grafanaUrl: '' }
+  // an address of blanks alone is empty too, as the mod reads it
+  const emptyAt = ({ path: [, id, , name] }) => {
+    const held = cloneOption(text, name, id)
+    return defaults[name] === '' && typeof held === 'string' && held.trim() === '' ? held : defaults[name]
+  }
+  const unset = keys.filter(k => k.path[0] === 'pluginConfigs' && k.path[k.path.length - 1] in defaults).map(k => ({ ...k, value: emptyAt(k) }))
   // with the stores off, the address of this stack's Grafana that on wrote goes, under skyggn and
   // skyggn@inline alike; one the person set is kept (`theirs` below)
   const local = alone && halves.skyggn ? exportKeys(cfg.ports.otlpHttp, { grafana: cfg.ports.grafana, claude: false, inline: true }).filter(k => k.path[k.path.length - 1] === 'grafanaUrl') : []
   const cut = local.length ? settingsOff(text, local, { file }) : { text, changed: [] }
-  const out = settingsOn(reports.length ? settingsOff(cut.text, reports, { file }).text : cut.text, keys, { force: flags.force, file })
+  const out = settingsOn(unset.length ? settingsOff(cut.text, unset, { file }).text : cut.text, keys, { force: flags.force, file })
   if (out.clashes.length && !flags.force) {
     // a value of skyggn's options alone is passed by --claude-only, which leaves them as they are;
     // not said with --skyggn-only or --reports, which --claude-only would undo or refuse
@@ -1629,17 +1609,26 @@ const changeLine = c => (c.removed ? `  - ${c.name}` : 'old' in c ? `  ~ ${c.nam
 // skyggn installed by name, the copy that loads, reads its own options, not the clone's that on
 // writes: on and start say so in one line, where they write skyggn's half.
 // Run from that copy, the line points to a clone; with a clone turned off, to the key that does it.
-function installedSays(plan, settings) {
+function installedSays(cfg, plan, settings) {
   if (!plan.halves.skyggn) return
   const inside = insideHere()
   if (inside) {
-    if (installedAlone(settings, isSkyggn, homedir(), true)) console.log(INSTALLED_INSIDE)
+    if (installedAlone(settings, isSkyggn, homedir(), true)) console.log(installedReads(cfg.ports.otlpHttp, true))
     return
   }
   let off
   try { off = copiesOf(parseSettings(settings || '')) } catch { return }
   if (off.cloneOff) console.log(cloneOffLine(plan.file, off.installed))
-  else if (installedAlone(settings, isSkyggn, homedir())) console.log(INSTALLED_ALONE)
+  else if (installedAlone(settings, isSkyggn, homedir())) console.log(installedReads(cfg.ports.otlpHttp))
+}
+
+// A signal of Claude Code's export that a key of its own in the file sends elsewhere, once on's keys are in:
+// on and start name it where they write that half, in one line, and leave the key as it is. In that line too, where
+// they write skyggn's half: that a web proxy in the file stops skyggn's records.
+function signalsSay(cfg, plan) {
+  const data = parseSettings(plan.out.text)
+  const said = [...(plan.halves.claude ? signalsElsewhere(data, cfg.ports.otlpHttp, cfg.ports.otlpGrpc) : []), ...(plan.halves.skyggn ? proxySaid(data) : [])]
+  if (said.length) console.log(said.join('; '))
 }
 
 // Whether a folder is a skyggn, by its manifest.
@@ -1677,7 +1666,7 @@ async function toggle(cfg, which, flags, settingsPath) {
       console.log(`already on in ${file}`)
       if (plan.account !== undefined) console.log(accountLine(plan))
       reportsStay(flags, plan, text)
-      installedSays(plan, text)
+      installedSays(cfg, plan, text)
       managedSays()
       return
     }
@@ -1690,8 +1679,9 @@ async function toggle(cfg, which, flags, settingsPath) {
     if (plan.account !== undefined) console.log(accountLine(plan))
     if (existsSync(copyOf(file))) console.log(`${beforeLine}: ${copyOf(file)}`)
     if (forced) console.log(forced)
+    signalsSay(cfg, plan)
     reportsStay(flags, plan, out.text)
-    installedSays(plan, out.text)
+    installedSays(cfg, plan, out.text)
     managedSays()
     // a collector run by Docker counts as up
     if (!alive(cfg, 'otelcol') && !(await answers(cfg, 'otelcol'))) console.log(`${storesOff(cfg) ? 'alloy alone is' : 'the stack is'} down: node scripts/grafana.mjs start`)
@@ -2124,7 +2114,10 @@ function volumesHere() {
   return r.status === 0 && holdsVolumes(r.stdout, composeProject())
 }
 
-// The system dockerFix words its fix for: Docker Desktop on macOS, Windows and Windows' Linux side.
+// The system dockerFix and dockerVerdict word Docker's fix for, in start's stops where Docker does
+// not answer and in the --docker line: Docker Desktop on macOS, Docker or its service on Linux; in
+// WSL, "start Docker Desktop" for a docker link to a path that is not there, and Docker's own words
+// where there is no docker command or its daemon does not answer.
 const systemHere = () => ({ platform: process.platform, wsl: /microsoft/i.test(release()) || Boolean(process.env.WSL_DISTRO_NAME) })
 // The line start stops with where the stack ran under Docker, by the way remembered, and Docker does
 // not answer.
@@ -2428,14 +2421,15 @@ async function start(cfg, flags, settingsPath, keep) {
     console.log(`already on in ${file}`)
     if (plan.account !== undefined) console.log(accountLine(plan))
     reportsStay(flags, plan, plan.text)
-    installedSays(plan, plan.text)
+    installedSays(cfg, plan, plan.text)
     managedSays()
   } else {
     console.log(`to write in ${file}:`)
     for (const c of out.changed) console.log(changeLine(c))
     if (plan.theirs) console.log(theirsLine(plan))
     if (plan.account !== undefined) console.log(accountLine(plan))
-    installedSays(plan, plan.text)
+    signalsSay(cfg, plan)
+    installedSays(cfg, plan, plan.text)
     let yes = Boolean(flags.yes)
     if (!yes && !process.stdin.isTTY) {
       console.log(`nothing written: no terminal to ask on. ${onCommand(flags)} writes it`)
@@ -2632,10 +2626,19 @@ async function reset(cfg, yes) {
     if (held !== null) return [verb ? `deleting what waited for ${q.who}: ${bytes(held)}` : `${bytes(held)} waits for ${q.who}: reset --yes deletes it`]
     return [verb ? `the queue for ${q.who} goes too: ${q.dir} (${size(folderSize(q.dir))} on disk)` : `the queue for ${q.who} is in ${q.dir} (${size(folderSize(q.dir))} on disk): reset --yes deletes it`]
   })
-  if (!yes) {
-    // what reset --yes would stop at, said first, in place of a promise it would not keep
+  // a pid file reset cannot vouch for refuses before anything is stopped: stopAll would clear one that
+  // reads gone, and the folder would go beside a stack that may still run elsewhere on it
+  const guard = guardOf(cfg, SERVICES.map(s => [s, look(cfg, s)]))
+  // what reset --yes would stop at, all of it reads: the guard's lines, then the services it does not
+  // hold that cannot be told, were started in another place or run from another cache; each service once
+  const blockers = () => {
     const away = SERVICES.filter(s => look(cfg, s).away)
-    const blocked = [...unknownLines(cfg), ...(away.length ? [awayNsLine(cfg, away)] : []), ...elsewhere(cfg)]
+    const rest = SERVICES.filter(s => !guard.held.includes(s))
+    return [...guard.lines, ...unknownLines(cfg, rest), ...(away.length ? [awayNsLine(cfg, away)] : []), ...elsewhere(cfg, rest)]
+  }
+  if (!yes) {
+    // said first, in place of a promise it would not keep
+    const blocked = blockers()
     if (blocked.length) {
       for (const line of blocked) console.log(line)
       console.log(`reset --yes deletes nothing while ${blocked.length > 1 ? 'these stand' : 'this stands'}`)
@@ -2647,6 +2650,8 @@ async function reset(cfg, yes) {
     console.log(`would stop ${storesOff(cfg) ? 'alloy' : 'the stack'} and delete in ${cfg.data}: ${ours.join(', ')} (${size(bytes)})${kept}; add --yes`)
     return
   }
+  // beside a file the guard holds, nothing is stopped: the dry run's blockers, all of them, in one line
+  if (guard.lines.length) stop(`${blockers().join('; ')}: nothing deleted`)
   const { left, away, names } = await stopAll(cfg)
   if (await stopGpu(cfg)) names.push('the GPU poller')
   if (names.length) console.log(`stopped ${names.join(', ')}`)
@@ -2655,15 +2660,18 @@ async function reset(cfg, yes) {
   if (away.length) left.push(awayNsLine(cfg, away))
   if (left.length) stop(`${left.join('; ')}: nothing deleted`)
   // read again, with nothing awaited between it and the deletion: those reads came before the waits;
-  // said by the answer
-  const again = SERVICES.map(s => [s, look(cfg, s)]).filter(([, p]) => p.answer !== 'gone' || p.away)
-  if (again.length) {
+  // said by the answer, and by the guard for a pid file that reads gone, written after stopAll's last read
+  const looks = SERVICES.map(s => [s, look(cfg, s)])
+  const again = looks.filter(([, p]) => p.answer !== 'gone' || p.away)
+  const late = guardOf(cfg, looks.filter(([, p]) => p.answer === 'gone' && !p.away)).lines
+  if (again.length || late.length) {
     const ran = again.filter(([, p]) => p.answer === 'ours' || p.answer === 'elsewhere').map(([s]) => nameOf(cfg, s))
     const away = again.filter(([, p]) => p.away).map(([s]) => s)
     stop(`${[
       ...(ran.length ? [`${listed(ran)} started again while this ran`] : []),
       ...again.filter(([, p]) => p.answer === 'unknown').map(([s, p]) => `cannot tell whether ${nameOf(cfg, s)} still runs (${p.why})`),
       ...(away.length ? [awayNsLine(cfg, away)] : []),
+      ...late,
     ].join('; ')}: nothing deleted`)
   }
   for (const line of queueLines(true)) console.log(line)
@@ -3103,7 +3111,7 @@ async function cloudCmd(words, flags) {
   const [verb, name, ...more] = words
   if (!['push', 'learn', 'files'].includes(verb)) stop('cloud takes push [<context>], learn <context> or files <context>: node scripts/grafana.mjs help')
   const lib = await cloudLib()
-  if (more.length) stop(`unexpected ${more.map(lib.plain).join(' ')} after cloud ${verb} <context>`)
+  if (more.length) stop(`unexpected ${more.map(hideSecrets).map(lib.plain).join(' ')} after cloud ${verb} <context>`)
   // push with no word takes gcx's only stack, whose name is checked once gcx has given it
   const refused = (verb === 'push' && name === undefined ? null : lib.contextRefusal(name, verb)) ?? lib.gcxVariableRefusal(process.env, verb)
   if (refused) stop(refused)
@@ -3140,6 +3148,20 @@ function firstWord(argv) {
   return undefined
 }
 
+// The parser's own words, which repeat a flag it does not know up to its first = (the whole flag where its only = stands
+// straight after the two dashes), as it is and as a JSON text: what is never printed is hidden in both, and a password
+// that = cuts, its @ gone with the rest, goes with the whole flag. A function puts the hidden text in, since in a plain
+// replacement text $& stands for what was found.
+function parserSaid(message, argv) {
+  let said = message
+  for (const a of argv.filter(a => a.startsWith('-') && holdsSecret(a))) {
+    const flag = a.includes('=', 3) ? a.slice(0, a.indexOf('=')) : a
+    const shown = flag.includes(':') && !holdsSecret(flag) ? '***' : hideSecrets(flag)
+    for (const form of [flag, JSON.stringify(flag).slice(1, -1)]) said = said.replaceAll(form, () => shown)
+  }
+  return said
+}
+
 async function main() {
   // parseArgs takes a negative number for another flag, and of two --keep keeps the last in silence
   const argv = process.argv.slice(2)
@@ -3158,7 +3180,7 @@ async function main() {
   // the help, before the parser (which takes --help and -h for options it does not know) and
   // before the config file or anything else is read
   if (helpAsked(argv)) return console.log(HELP)
-  // on Windows itself every command but the help refuses: it runs in the Linux side (WSL)
+  // on Windows itself every command but the help refuses: it runs in WSL
   if (windowsRefusal() && argv.length && argv[0] !== 'help') stop(windowsRefusal())
   // a label beginning with one dash would reach the parser as short flags: the label's rule instead
   const dashed = argv[0] === 'label' ? argv.slice(1).find(a => /^-[^-]/.test(a)) : undefined
@@ -3166,14 +3188,14 @@ async function main() {
   const keepAt = argv.flatMap((a, i) => (a === '--keep' || a.startsWith('--keep=') ? [i] : []))
   if (keepAt.length > 1) stop('--keep given twice: say it once')
   const after = keepAt.length === 1 && argv[keepAt[0]] === '--keep' ? argv[keepAt[0] + 1] ?? '' : ''
-  if (/^-\d/.test(after)) stop(`--keep takes a whole number of days from 1 to 3650, not "${after}"`)
+  if (/^-\d/.test(after)) stop(`--keep takes a whole number of days from 1 to 3650, not "${hideSecrets(after)}"`)
   let parsed
   try {
     parsed = parseArgs({ allowPositionals: true, options: OPTIONS })
   } catch (err) {
     // parseArgs's own words for a missing value are long and odd
     if (err.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' && /'--keep\b/.test(err.message)) keepFlag('')
-    stop(err.message)
+    stop(parserSaid(err.message, argv))
   }
   const [what = 'help', ...rest] = parsed.positionals
   // share takes a list as its word
@@ -3192,7 +3214,7 @@ async function main() {
   if (what === 'cloud') return cloudCmd(rest, parsed.values)
   if (parsed.values.at !== undefined) stop('--at is for note')
   // beside --to or --user a stray word may be the token: it is not printed
-  if (rest.length) stop(argv.some(a => /^--(to|user|token-file)(=|$)/.test(a)) ? `unexpected ${rest.length > 1 ? `${rest.length} words` : 'word'} after the command, not shown: a token is never given on the command line` : `unexpected ${rest.join(' ')}`)
+  if (rest.length) stop(argv.some(a => /^--(to|user|token-file)(=|$)/.test(a)) ? `unexpected ${rest.length > 1 ? `${rest.length} words` : 'word'} after the command, not shown: a token is never given on the command line` : `unexpected ${rest.map(hideSecrets).join(' ')}`)
   const flags = parsed.values
   if (what === 'help') return console.log(HELP)
   // start runs the stack from this folder's files: never from a copy installed by name, which
@@ -3302,13 +3324,17 @@ async function main() {
     case 'off': return toggle(cfg, what, flags, settingsPath)
     case 'sample': return sample(cfg)
     case 'reset': return reset(cfg, flags.yes)
-    default: stop(`no command "${what}": node scripts/grafana.mjs help`)
+    default: stop(`no command "${hideSecrets(what)}": node scripts/grafana.mjs help`)
   }
 }
 
-// One line for whatever went wrong; SKYGGN_GRAFANA_DEBUG=1 adds the stack of one not foreseen.
+// One line for an error that ends main, and for a throw outside every promise or a rejection nobody
+// handles once the handler is installed (the top of this file): `ending` and `uncaught` in
+// lib/download.mjs, whose head says what the handler does not cover. During a download, the
+// download's own could-not-fetch line, and its .part removed.
 // A reader that has left (| head) is no error: printing stops, and what is under way is finished
-// (a collector switched and its choice not saved would leave the config file wrong).
+// (a collector switched and its choice not saved would leave the config file wrong). Any other error
+// of stdout is thrown outside every promise, so it ends as above.
 let readerGone = false
 process.stdout.on('error', err => {
   if (err.code !== 'EPIPE' && !readerGone) throw err
@@ -3316,8 +3342,4 @@ process.stdout.on('error', err => {
   console.log = () => {}
 })
 
-main().catch(err => {
-  console.error(err?.message ?? String(err))
-  if (process.env.SKYGGN_GRAFANA_DEBUG && !(err instanceof Stop)) console.error(err?.stack)
-  process.exit(err instanceof Stop ? err.exitCode : 1)
-})
+main().catch(ending)

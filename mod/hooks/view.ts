@@ -331,7 +331,7 @@ function hasHue(hex: string): boolean {
   const c = [0, 2, 4].map(k => parseInt(h.slice(k, k + 2), 16))
   return Math.max(...c) - Math.min(...c) > 48
 }
-// Finished: done, stopped or ended. Running, quiet and failed are drawn as they are.
+// Finished: done or stopped. Running, quiet and failed are drawn as they are.
 function isFinished(state: string): boolean {
   return state !== 'running' && state !== 'quiet' && state !== 'failed'
 }
@@ -421,5 +421,15 @@ export function needsYou(v: View, now: number, quietMs: number): Alert[] {
   ]
 }
 
-export { atCall, bare, blank, clip, elapsed, esc, family, fmtDur, fmtTok, forest, hasHue, hue, isFinished, isKnownModel, isGoing, isStopping, KEEP, kept, keptBlock, matchesState, modelShort, own, REPORT_LINES, REPORTS_KEPT, revive, runColor, runLive, runProgress, runState, SAID_LINES, seen, shown, SORTERS, STATE_MARK, subtree, tidied, tidyCard, tidyReports, tidyRun, tidyTask, tokens, toolDetail, toolMix, whyEnded, without, workflowNameOf }
+// ---------- how much is at work ----------
+
+// How much is at work, for the backdrop's layer: a quarter while the main turn is, and a quarter for
+// each agent at work, 1 at most. A quiet agent, and one held on work of its own or on a plan's
+// approval, count for nothing. Pure, so a test can ask it directly.
+function busyOf(all: Record<string, Card>, at: { isMain: boolean; now: number; quietMs: number }): number {
+  const agents = seen(all).filter(c => shown(c, at.now, at.quietMs) === 'running' && !c.waiting).length
+  return Math.min(1, ((at.isMain ? 1 : 0) + agents) / 4)
+}
+
+export { atCall, bare, blank, busyOf, clip, elapsed, esc, family, fmtDur, fmtTok, forest, hasHue, hue, isFinished, isKnownModel, isGoing, isStopping, KEEP, kept, keptBlock, matchesState, modelShort, own, REPORT_LINES, REPORTS_KEPT, revive, runColor, runLive, runProgress, runState, SAID_LINES, seen, shown, SORTERS, STATE_MARK, subtree, tidied, tidyCard, tidyReports, tidyRun, tidyTask, tokens, toolDetail, toolMix, whyEnded, without, workflowNameOf }
 export type { Alert }

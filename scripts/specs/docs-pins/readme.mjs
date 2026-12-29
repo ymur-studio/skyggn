@@ -80,7 +80,7 @@ export const REACH = [
   { says: "It writes one file: Claude Code's plugin store", calls: ['$.store.get', '$.store.set'], hooks: [] },
 ]
 export const NO_REACH = {
-  '$.agent.list': "reads the session's agents", '$.clock.every': 'the poller', '$.clock.now': 'the time', '$.command.register': 'its commands',
+  '$.agent.list': "reads the session's agents", '$.clock.every': 'the poller', '$.clock.now': 'the time', '$.command.register': 'its commands', '$.env.get': 'whether a web proxy is set, and what NO_PROXY spares',
   '$.session.id': "the session's id", '$.session.root': "the session's folder", '$.session.usage': "the session's figures",
   '$.theme.clear': "Claude Code's theme, the backdrop", '$.theme.set': "Claude Code's theme, the backdrop",
   '$.ui.invalidate': 'a redraw', '$.ui.open': 'the pane', '$.ui.resolve': 'a confirmation', '$.ui.toast': 'a toast', '$.ui.view': 'what is drawn',
@@ -101,7 +101,7 @@ export const facts = [
   { fact: 'repository path', file: 'README.md', re: /--marketplace ([\w.-]+\/[\w.-]+)/g },
   { fact: 'groups', file: 'README.md', re: /\bnamed parts of the data; there are (\w+)\)/g },
   { fact: 'call types', file: 'README.md', re: /\bthe (\d+) call types of \[?`tests\/allowed-calls\.txt`/g },
-  { fact: 'hooks', file: 'README.md', re: /\bthe (\d+) events of \[?`tests\/allowed-hooks\.txt`/g },
+  { fact: 'hooks', file: 'README.md', re: /\bthe (\d+) hooks of \[?`tests\/allowed-hooks\.txt`/g },
   { fact: 'mod files', file: 'README.md', re: /\bcounts what an install by name loads: (\d+) files\b/g },
   { fact: 'fetch lines', file: 'README.md', re: /\bshows the only (\w+) places the mod reaches the network\b/g },
 ]

@@ -5,7 +5,9 @@
 // mode alone) is clean by the lint (each thing the 2.1.330 engine refuses, by its own words, and the stage's stricter
 // rules, no overflow among them) and under its size budget; the lint itself, the reader of a drawing's own width
 // rules (every other @media rule but motion and the color scheme counted as unread), and the picture of a whole
-// window; that a look folder that is not there, or a scene that does not load, fails and only a Node with no type
+// window; that the pool under the labels of a drawing without labels reaches past each quiet word, by its own numbers;
+// that each idea's `levels` gives the shares its drawing draws;
+// that a look folder that is not there, or a scene that does not load, fails and only a Node with no type
 // stripping skips; and that mod/hooks/look stays pure, keeps its order (the kit under the shared places under the
 // ideas under the index) and says nothing of where it came from. Every drawing with every extra label ticked is in
 // slow/look-extras.spec.mjs.
@@ -24,6 +26,7 @@ import {
   SOURCE_LIMIT,
   WINDOWS,
   appOver,
+  boxIn,
   casesOf,
   drawingsOf,
   hiddenIn,
@@ -177,6 +180,90 @@ test('every drawing of every idea lints clean and keeps under its size budget, s
   console.log(`look spec: ${count} drawings lint clean; the largest is ${largest.length} characters (${largest.label}), the budget ${SCENE_BUDGET}`)
 })
 
+test('a drawing without labels is clean, and shows a word only in the one group that is hidden', needs, () => {
+  const { index } = look
+  const bare = (idea, data, picks) => index.drawIdea(idea, data, { place: 'own', copies: 'auto', ...picks, withoutLabels: true })
+
+  for (const idea of index.IDEAS) {
+    for (const [name, data] of Object.entries(casesOf(look.kit))) {
+      const isTold = Number.isFinite(data.context) || data.windows?.some(each => each.kind === 'seven_day' && Number.isFinite(each.used)) === true
+
+      assert.deepEqual(lintScene(bare(idea, data), SCENE_BUDGET), [], `${idea} ${name}`)
+      for (const mode of ['dark', 'light']) {
+        // The group is the last thing in the drawing.
+        const [shown, ...hidden] = index.drawIdeaMode(idea, data, { place: 'own', copies: 'auto', withoutLabels: true }, mode).split('<style>.sk-asked{display:none}')
+
+        assert.equal(hidden.length, isTold ? 1 : 0, `the hidden group of ${idea} ${name} ${mode}`)
+        assert.doesNotMatch(shown, /<text/, `a word outside it in ${idea} ${name} ${mode}`)
+        // The two squares are there with the group and never without it, and the rule that shows the group takes them out.
+        assert.equal(shown.match(/<g class="sk-dyes">(?:<rect [^>]*\/>){2}<\/g>$/g)?.length ?? 0, isTold ? 1 : 0, `the squares of ${idea} ${name} ${mode}`)
+        if (isTold) assert.match(hidden[0], /^@media [^{]*\{\.sk-asked\{display:inline\}\.sk-dyes\{display:none\}\}<\/style><g class="sk-asked">.*<text.*<\/g><\/svg>$/s, `${idea} ${name} ${mode}`)
+      }
+    }
+    // By five from 5 to 90, and as told outside; neither the place, a reset word nor a ticked label changes it.
+    const at = (context, used, more = {}, picks = {}) => bare(idea, { ...levelsOf().mid, context, windows: [{ kind: 'seven_day', used, ...more }] }, picks)
+
+    assert.equal(at(43, 47), at(47, 43, { resetsWord: 'resets Thu' }, { place: 'top', details: ['reset', 'five'] }), idea)
+    assert.equal(at(43, 47), at(45, 45), `the sign for about at the step itself in ${idea}`)
+    for (const [one, other] of [[47, 48], [90, 91], [91, 92], [0, 1], [4, 5]]) assert.notEqual(at(one, 50), at(other, 50), `${idea} from ${one} to ${other}`)
+    assert.ok(at(50, 97).includes('>~50%') && at(50, 97).includes('>97%'), `the sign for about in ${idea}`)
+  }
+})
+
+// The pool's share of the ground at points 8 pixels off each quiet word's ink, reckoned from the drawing's own numbers. How the
+// word then reads over the picture is seen only where the drawing is played.
+test('the labels of a drawing without labels have one pool a copy, which reaches 8 pixels past each quiet word', needs, () => {
+  const { index } = look
+  const ATTRIBUTES = /<g class="sk-label" transform="translate\((\S+) (\S+)\)"><svg(?: class="([\w-]+)")? x="([\d.]+)%" y="([\d.]+)%" width="([\d.]+)%" height="([\d.]+)%" viewBox="(\S+) (\S+) (\S+) (\S+)" preserveAspectRatio="x(Min|Max)Y(Min|Mid|Max) meet">(.*?)<\/svg><\/g>/g
+  const told = { both: levelsOf().mid, week: { ...levelsOf().mid, context: undefined }, context: { ...levelsOf().mid, windows: [] } }
+  let words = 0
+  for (const mode of ['dark', 'light']) for (const [name, data] of Object.entries(told)) for (const [W, H] of [[700, 900], [960, 1080], [2234, 1106]]) {
+    const svg = index.drawIdeaMode('eitr', data, { place: 'own', copies: 'auto', withoutLabels: true }, mode)
+    const hidden = svg.slice(svg.indexOf('<g class="sk-asked">'))
+    const stops = [...hidden.matchAll(/<stop offset="([\d.]+)" stop-color="#[0-9a-f]{6}" stop-opacity="([\d.]+)"\/>/g)].map(found => found.slice(1).map(Number))
+    // Each box as the window has it: `at` gives a point of its own units in CSS pixels.
+    const boxes = [...hidden.matchAll(ATTRIBUTES)].map(([, dx, dy, middle, x, y, wide, tall, left, top, across, down, sideX, sideY, inside]) => {
+      const [w, h] = [(wide / 100) * W, (tall / 100) * H]
+      const scale = Math.min(w / across, h / down)
+      const [spareX, spareY] = [w - across * scale, h - down * scale]
+      const x0 = (x / 100) * W + Number(dx) + (sideX === 'Max' ? spareX : 0)
+      const y0 = (y / 100) * H + Number(dy) + { Min: 0, Mid: spareY / 2, Max: spareY }[sideY]
+      return { inside, middle, scale, from: (x / 100) * W + Number(dx), to: (x / 100) * W + Number(dx) + w, at: (u, v) => [x0 + (u - left) * scale, y0 + (v - top) * scale] }
+    })
+    assert.equal(boxes.length, hidden.split('<g class="sk-label"').length - 1, 'a box that is not read')
+    const pools = boxes.filter(box => box.inside.includes('<ellipse'))
+    assert.equal(pools.length, 3, `the pools, ${name}`)
+    for (const box of pools) assert.match(box.inside, /^<ellipse [^>]*fill="url\(#sk-place-pool\)"\/>$/)
+    let pool
+    for (const box of boxes) {
+      if (pools.includes(box)) {
+        const [cx, cy, rx, ry] = /cx="(\S+)" cy="(\S+)" rx="(\S+)" ry="(\S+)"/.exec(box.inside).slice(1).map(Number)
+        const [x, y] = box.at(cx, cy)
+        if (box.middle === undefined) assert.ok(box.from > -0.1 && box.to < W + 0.1, `a pool's box from ${box.from} to ${box.to} in ${W}`)
+        pool = (u, v) => {
+          const far = Math.hypot((u - x) / (rx * box.scale), (v - y) / (ry * box.scale))
+          const next = stops.findIndex(([offset]) => offset >= far)
+          if (next < 1) return next < 0 ? 0 : stops[0][1]
+          const [[from, a], [to, b]] = stops.slice(next - 1, next + 1)
+          return a + ((b - a) * (far - from)) / (to - from)
+        }
+        continue
+      }
+      const [, x, baseline, figure, size, word] = /<text x="(\S+)" y="(\S+)"[^>]*><tspan [^>]*font-size="15.5">([^<]+)<\/tspan><tspan font-size="(\d+)"[^>]*> (\w+)<\/tspan>/.exec(box.inside)
+      // A monospace letter is 0.6 of its size wide; the quiet word stands a letter after the figure.
+      const start = Number(x) + 0.6 * (15.5 * figure.length + Number(size))
+      const end = start + 0.6 * size * word.length
+      const off = 8 / box.scale
+      for (const [u, v] of [[(start + end) / 2, baseline - 0.76 * size - off], [(start + end) / 2, Number(baseline) + off], [end + off, baseline - 0.36 * size]]) {
+        const share = pool(...box.at(u, v))
+        assert.ok(share > 0.3, `${share.toFixed(2)} of the ground by "${word}", ${name}, ${mode}, in ${W} by ${H}`)
+      }
+      words++
+    }
+  }
+  assert.equal(words, 2 * 3 * (6 + 3 + 3))
+})
+
 test('a drawing over the budget is refused, and one at it is not', needs, () => {
   const { index } = look
   const drawn = index.drawIdea('eitr', levelsOf().mid, { place: 'own', copies: 'auto' })
@@ -221,15 +308,22 @@ test('the width rules the ideas and the shared places write are read at their ow
   const { index } = look
   const mid = levelsOf().mid
   const draw = (idea, place, copies) => index.drawIdea(idea, mid, { place, copies })
-  // Each form the ideas write, in a drawing of their own: where it starts to hide, and one CSS pixel the other side.
+  // Each form the ideas write, in a drawing of their own: the whole width it starts to hide at, and one CSS pixel the other side.
   const edges = [
     ['aurora own: its middle copies, max-width', draw('aurora', 'own', 'auto'), 'sk-place-auroragap', 2199, 2200],
     ['eitr own: its gap copy, max-width', draw('eitr', 'own', 'auto'), 'sk-eitr-gap', 2199, 2200],
     ['eitr own: its left copy, min-width', draw('eitr', 'own', 'auto'), 'sk-eitr-left', 2000, 1999],
+    ['frost own: its wide fades, max-width', draw('frost', 'own', 'auto'), 'sk-frost-wide', 2199, 2200],
+    ['frost own: its slim fades, min-width', draw('frost', 'own', 'auto'), 'sk-frost-slim', 2200, 2199],
+    ['fimbul own: its gap copies, max-width', draw('fimbul', 'own', 'auto'), 'sk-fimbul-gap', 2199, 2200],
+    ['fimbul own: its left copy, min-width', draw('fimbul', 'own', 'auto'), 'sk-fimbul-left', 2200, 2199],
     ['the foot place: its middle copy, max-width', draw('rivers', 'foot', 'auto'), 'sk-place-mid', 1519, 1520],
     ['the foot place, one copy: its stand-in, min-width', draw('rivers', 'foot', 1), 'sk-place-mid-instead', 1520, 1519],
     ['the top place: its wide copy, max-width', draw('plumb', 'top', 'auto'), 'sk-place-wide', 2199, 2200],
     ['the top place, one copy: its stand-in, min-width', draw('eitr', 'top', 1), 'sk-place-wide-instead', 2200, 2199],
+    ['blek: its widest paints, max-width', draw('blek', 'own', 'auto'), 'sk-blek-wide', 2199, 2200],
+    ['blek: its middle paints, max-width', draw('blek', 'own', 'auto'), 'sk-blek-mid', 1599, 1600],
+    ['blek: its middle paints, min-width', draw('blek', 'own', 'auto'), 'sk-blek-mid', 2200, 2199],
   ]
   const named = (rules, name) => new RegExp(`\\.${name}(?![\\w-])`).test(rules)
 
@@ -251,6 +345,36 @@ test('the width rules the ideas and the shared places write are read at their ow
     if (read !== all) unread.add(`${drawing.idea} ${drawing.place} ${drawing.copies} ${drawing.mode}: ${all} rules, ${read} read`)
   }
   assert.deepEqual([...unread], [])
+})
+
+test('no window width lies between two rules: half a pixel and three hundredths of one under each width a drawing parts at, the forms that stand are those a whole pixel under it', needs, () => {
+  const { index, place: places } = look
+  const mid = levelsOf().mid
+  // The rules of the drawing's own text a window `w` CSS pixels wide meets. A rule may name more conditions with a comma
+  // between: one is enough, and one about the color scheme or motion alone says nothing of a width.
+  const blocks = svg => [...svg.matchAll(/@media ([^{]+)\{((?:[^{}]+\{[^{}]*\})+)\}/g)].map(([, when, rules]) => ({ rules, any: when.split(',').map(each => [...each.matchAll(/\((min|max)-width: ?([\d.]+)px\)/g)]).filter(each => each.length > 0) }))
+  const metAt = (all, w) => all.filter(({ any }) => any.some(each => each.every(([, bound, at]) => (bound === 'min' ? w >= Number(at) : w <= Number(at))))).map(({ rules }) => rules)
+  // The width a drawing parts at: the first whole pixel past what a max-width takes, and where a min-width starts.
+  const partsAt = all => [...new Set(all.flatMap(({ any }) => any.flat()).map(([, bound, at]) => (bound === 'min' ? Number(at) : Math.floor(Number(at)) + 1)))]
+  const [faults, met] = [[], new Set()]
+
+  for (const idea of index.IDEAS) for (const place of places.PLACES) for (const copies of index.COPIES) for (const withoutLabels of [false, true]) {
+    const all = blocks(index.drawIdea(idea, mid, { place, copies, ...(withoutLabels ? { withoutLabels } : {}) }))
+
+    for (const width of partsAt(all)) {
+      met.add(width)
+      const whole = metAt(all, width - 1)
+
+      for (const under of [0.5, 0.03]) {
+        const part = metAt(all, width - under)
+
+        if (part.join() !== whole.join()) faults.push(`${idea} ${place} ${copies}${withoutLabels ? ' without labels' : ''} at ${width - under}: ${whole.filter(rule => !part.includes(rule)).join(' ')} is not met there`)
+      }
+    }
+  }
+  assert.deepEqual([...faults.slice(0, 20)], [], `${faults.length} faults`)
+  // Every width the drawings and the shared places part at was met above: the check read the rules.
+  assert.deepEqual([...met].sort((a, b) => a - b), [980, 1400, 1520, 1600, 2000, 2200])
 })
 
 test('each idea at mid draws a picture of a whole window in each mode, not blank and not like another idea', { ...needs, timeout: 120_000 }, async () => {
@@ -286,6 +410,261 @@ test('each idea at mid draws a picture of a whole window in each mode, not blank
   assert.ok(over.includes(APP.light.page) && over.includes('Type / for commands'))
   assert.ok(rootIn(ground, 2792, 1382).startsWith('<svg xmlns="http://www.w3.org/2000/svg" x="0" y="0" width="2792" height="1382" viewBox="0 0 2233.6 1105.6">'))
   assert.ok(rootIn('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>', 20, 20).endsWith('viewBox="0 0 10 10" x="0" y="0" width="20" height="20"><rect/></svg>'))
+})
+
+// How each idea's two levels are measured in its drawing at its own place (`read`: a level it does not draw is absent),
+// and what that measure is where a share is drawn (`at`).
+const numbers = text => (text.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
+const mean = list => list.reduce((sum, value) => sum + value, 0) / list.length
+// The spots a path of blek runs through: it is written `Mx y`, then curves as steps from the spot before, `qdx dy dx dy`.
+const spotsOf = d => {
+  const [x0, y0, ...steps] = numbers(d)
+  const spots = [[x0, y0]]
+
+  for (let i = 0; i + 3 < steps.length; i += 4) spots.push([spots.at(-1)[0] + steps[i + 2], spots.at(-1)[1] + steps[i + 3]])
+
+  return spots
+}
+const MEASURES = {
+  // The water's width against its bed's, past the first third of the window, where the beds have their full width. The
+  // amber water narrows as the week is spent, and from 0.55 on gathers in pools up to 1.6 times as wide: their widest.
+  rivers: {
+    read: svg => {
+      const groups = [...svg.matchAll(/<g filter="url\(#sk-(?:soft|wash)\)">(.*?)<\/g>/g)].map(([, inner]) => [...inner.matchAll(/points="([^"]+)"/g)].map(([, points]) => numbers(points)))
+      const [, beds, ...waters] = groups
+      // A body is its upper bank from left to right, then its lower bank back: x, y, x, y. An amber body holds twice as
+      // many points as its bed.
+      const widths = points => {
+        const many = points.length / 4
+        const all = Array.from({ length: many }, (_, i) => ({ x: points[2 * i], width: points[points.length - 1 - 2 * i] - points[2 * i + 1] }))
+
+        return all.filter(({ x }, i) => x > 300 && (many === 85 || i % 2 === 0)).map(({ width }) => width)
+      }
+      const cold = waters.find(([body]) => body.length === 340)
+      const amber = waters.find(([body]) => body.length === 676)
+
+      return {
+        ...(cold ? { context: mean(widths(cold[0])) / mean(widths(beds[0])) } : {}),
+        ...(amber ? { week: mean(widths(amber[0]).sort((a, b) => b - a).slice(0, 20)) / mean(widths(beds[1])) } : {}),
+      }
+    },
+    at: {
+      context: share => 0.1 + 0.9 * share,
+      week: share => {
+        const t = Math.max(0, Math.min(1, (share - 0.55) / 0.45))
+
+        return (0.1 + 0.9 * (1 - share)) * (1 + 0.6 * t * t * (3 - 2 * t))
+      },
+    },
+  },
+  // Each curtain's edge by the left side of the window, against its own notches there at a quarter and three quarters.
+  aurora: {
+    read: svg => {
+      const notches = [...svg.matchAll(/<path d="M0,(-?[\d.]+)H(?:9|15)M/g)].map(([, y]) => Number(y))
+      const measure = id => {
+        const edge = svg.match(new RegExp(`<path id="sk-${id}-edge" d="([^"]+)"`))
+        if (!edge) return undefined
+        const [quarter, , threeQuarters] = notches.splice(0, 3)
+        const points = numbers(edge[1])
+        const next = points.findIndex((x, i) => i % 2 === 0 && x > 5)
+        const [x0, y0, x1, y1] = points.slice(next - 2, next + 2)
+
+        return 0.25 + (0.5 * (y0 + ((y1 - y0) * (5 - x0)) / (x1 - x0) - quarter)) / (threeQuarters - quarter)
+      }
+      const context = measure('ctx')
+      const week = measure('week')
+
+      return { ...(context === undefined ? {} : { context }), ...(week === undefined ? {} : { week }) }
+    },
+    at: { context: share => share, week: share => share },
+  },
+  // The lit length of the thread at the left corner and of the pole at the right one, in percent of the height.
+  plumb: {
+    read: svg => {
+      const lit = (x, id) => svg.match(new RegExp(`<svg x="${x}%" y="[\\d.]+%" width="6%" height="([\\d.]+)%"[^>]*><rect[^>]*fill="url\\(#sk-thr-${id}\\)"`))?.[1]
+      const [context, week] = [lit(-1, 'c'), lit(95, 'w')]
+
+      return { ...(context === undefined ? {} : { context: Number(context) }), ...(week === undefined ? {} : { week: Number(week) }) }
+    },
+    at: { context: share => 4 + 87 * share, week: share => 4 + 87 * share },
+  },
+  // How high the pool stands, whose light starts 24 units over its surface, and how far the full-length thread at 66.4%
+  // of the width hangs down: its tip, the mean of the outlines laid one inside the next. In thousandths of the height.
+  eitr: {
+    read: svg => {
+      const pool = svg.match(/<linearGradient id="sk-pool-g" gradientUnits="userSpaceOnUse" x1="0" y1="(-?[\d.]+)"/)
+      const thread = svg.match(/<svg x="16\.4%" y="0"[^>]*>(.*?)<\/svg>/)
+      const tips = thread ? [...thread[1].matchAll(/ d="([^"]+)"/g)].map(([, d]) => Math.max(...numbers(d).filter((_, i) => i % 2 === 1))) : []
+
+      return { ...(pool ? { context: 1000 - (Number(pool[1]) + 24) } : {}), ...(tips.length ? { week: mean(tips) } : {}) }
+    },
+    at: { context: share => 60 + 440 * share, week: share => 60 + 440 * share },
+  },
+  // Where the shelf's top stands at the window's left edge, and the first point of the fire's crest, at the inner end of
+  // its lean. In thousandths of the height, from the top.
+  frost: {
+    read: svg => {
+      const shapeOf = side => svg.match(new RegExp(`<g id="sk-${side}-shape">(.*?)</g>`))?.[1] ?? ''
+      const shelf = shapeOf('l').match(/ d="M-60 1060L-60 (-?[\d.]+)L/)
+      const crest = shapeOf('r').match(/ d="M480 (-?[\d.]+)Q/)
+
+      return { ...(shelf ? { context: Number(shelf[1]) } : {}), ...(crest ? { week: Number(crest[1]) } : {}) }
+    },
+    at: { context: share => 906.6 - 835 * share, week: share => 957.5 - 835 * share },
+  },
+  // How deep the snow lies, whose light starts 40 units over its level, and how high over the window's foot the last glow
+  // of the full pillar at 7% of the width reaches: a little past the reading, which is counted up from the ridge at 465.
+  // In thousandths of the height.
+  fimbul: {
+    read: svg => {
+      const snow = svg.match(/<linearGradient id="sk-snow-g" gradientUnits="userSpaceOnUse" x1="0" y1="(-?[\d.]+)"/)
+      const pillar = svg.match(/<svg x="-43%"[^>]*>((?:<ellipse [^>]*fill="url\(#sk-fire-glow\)"[^>]*>)+)<\/svg>/)
+      const [cy, ry] = pillar ? [...pillar[1].matchAll(/ cy="(-?[\d.]+)"[^>]* ry="([\d.]+)"/g)].at(-1).slice(1).map(Number) : []
+
+      return { ...(snow ? { context: 1000 - (Number(snow[1]) + 40) } : {}), ...(pillar ? { week: 1000 - (cy - ry) } : {}) }
+    },
+    at: { context: share => 50 + 320 * share, week: share => 465 + 1.06 * (50 + 320 * share) },
+  },
+  // How far down the core of each ink's front lies, in units of 800: the mean over the outer fifth of the window. The
+  // water's slow lean there puts it a few units off the ink's depth, on each side by its own measure.
+  blek: {
+    read: svg => {
+      const down = side => {
+        const core = svg.match(new RegExp(`<path id="sk-blek-${side}-front-0" d="([^"]+)"`))
+        const spots = core ? spotsOf(core[1]).filter(([x]) => Math.min(x, 1600 - x) >= 0 && Math.min(x, 1600 - x) <= 320) : []
+
+        return spots.length ? mean(spots.map(([, y]) => y)) : undefined
+      }
+      const [context, week] = [down('left'), down('right')]
+
+      return { ...(context === undefined ? {} : { context }), ...(week === undefined ? {} : { week }) }
+    },
+    at: { context: share => 36.2 + 632 * share, week: share => 30.1 + 632 * share },
+  },
+}
+// What is wrong between the shares told and the drawing: a level told and not drawn, drawn and not told, no share of 0 to
+// 1, or a measure further from the share's own than half of what one whole percent moves it.
+const apartFrom = (idea, shares, svg) => {
+  const { read, at } = MEASURES[idea]
+  const drawn = read(svg)
+
+  return ['context', 'week'].flatMap(level => {
+    const [share, measured] = [shares[level], drawn[level]]
+    if (level in shares !== level in drawn) return [`${level}: ${level in shares ? 'told and not drawn' : 'drawn and not told'}`]
+    if (!(level in shares)) return []
+    if (!(share >= 0 && share <= 1)) return [`${level}: ${share} is no share`]
+    const off = (measured - at[level](share)) / ((at[level](share + 0.01) - at[level](share - 0.01)) / 2)
+
+    return Math.abs(off) < 0.5 ? [] : [`${level}: told ${share}, drawn ${off.toFixed(2)} percent past it`]
+  })
+}
+
+test('each idea\'s levels are the shares its drawing draws, measured in the drawing: every whole percent, a fraction, past both ends, the room kept free told or not, and a level not told', needs, () => {
+  const { index, scenes } = look
+  const told = (context, used, buffer) => ({ context, buffer, parts: [], windows: used === undefined ? [] : [{ kind: 'seven_day', used }], agents: [], workflows: 0, history: [] })
+  const values = [...Array.from({ length: 101 }, (_, i) => i), 0.5, 33.3, -5, 130]
+  const cases = [
+    ...values.flatMap(value => [undefined, 16.5].map(buffer => told(value, 100 - value, buffer))),
+    told(40, undefined),
+    told(undefined, 40),
+    ...Object.values(levelsOf()),
+  ]
+  const faults = []
+
+  assert.deepEqual(Object.keys(MEASURES), [...index.IDEAS])
+  for (const idea of index.IDEAS) {
+    for (const data of cases) {
+      for (const mode of ['dark', 'light']) {
+        const svg = index.drawIdeaMode(idea, data, { place: 'own', copies: 'auto' }, mode)
+
+        for (const fault of apartFrom(idea, scenes[idea].levels(data), svg)) faults.push(`${idea} ${mode} at context ${data.context}, week ${data.windows.find(found => found.kind === 'seven_day')?.used}: ${fault}`)
+      }
+    }
+  }
+  assert.deepEqual(faults.slice(0, 12), [], `${faults.length} faults`)
+  // plumb brings a share back to its percent whole: 55 comes back as 55, and a hair over it would lay the lit pole at 48.1.
+  assert.ok(index.drawIdeaMode('plumb', told(40, 55), { place: 'own', copies: 'auto' }, 'dark').includes('<svg x="95%" y="48.2%" width="6%"'), 'plumb at a week of 55')
+})
+
+test('fimbul: the fires stand on the far ridge, so a week has one height at every context and with none told, and another week another', needs, () => {
+  const { index } = look
+  const heightOf = (context, used, mode) => {
+    const data = { ...(context === undefined ? {} : { context }), parts: [], windows: [{ kind: 'seven_day', used }], agents: [], workflows: 0, history: [] }
+
+    return MEASURES.fimbul.read(index.drawIdeaMode('fimbul', data, { place: 'own', copies: 'auto' }, mode)).week
+  }
+  for (const mode of ['dark', 'light']) {
+    const heights = [0, 15, 50, 85, 100, undefined].map(context => heightOf(context, 50, mode))
+    assert.ok(Number.isFinite(heights[0]), `${mode}: a height is read`)
+    assert.deepEqual([...new Set(heights)], [heights[0]], `${mode}: a week of 50 at contexts of 0, 15, 50, 85, 100 and none`)
+    assert.notEqual(heightOf(50, 51, mode), heights[0], `${mode}: a week of 51`)
+  }
+})
+
+test('blek: its lines and its front\'s core are gone where the words begin, and its glow nearly; its context has no warm color; its front lies near its level', needs, () => {
+  const { index } = look
+  const sized = (w, h, panels = 'user') => ({ ...WINDOWS[panels], w: w * POINT, h: h * POINT })
+  const windows = {
+    ...WINDOWS,
+    ...Object.fromEntries([[960, 1080], [1200, 800], [1240, 800, 'sidebar'], [1600, 1040], [1600, 1040, 'sidebar'], [1700, 1000, 'pane'], [1512, 982, 'pane'], [1440, 900, 'pane'], [1366, 768, 'pane'], [2200, 1100, 'pane'], [2200, 1100, 'sidebar'], [1432, 900, 'pane'], [1432, 900, 'sidebar']].map(each => [each.join(' '), sized(...each)])),
+  }
+  const at = (level, mode = 'dark') => index.drawIdeaMode('blek', { context: level * 0.967, buffer: 3.3, parts: [], windows: [{ kind: 'seven_day', used: level }], agents: [], workflows: 0, history: [] }, { place: 'own', copies: 'auto' }, mode)
+  const svg = at(90)
+  // A paint as the share of the width from its own side to its strength there.
+  const paints = Object.fromEntries([...svg.matchAll(/<linearGradient id="([^"]+)"[^>]*>(.*?)<\/linearGradient>/g)].map(([, id, stops]) => [id, [...stops.matchAll(/offset="([\d.]+)"[^>]*stop-opacity="([\d.]+)"/g)].map(([, share, strength]) => [Number(share), Number(strength)])]))
+  const strengthOf = (paint, share) => {
+    const next = paint.findIndex(([from]) => from >= share)
+    if (next < 0) return paint.at(-1)[1]
+    if (next === 0) return paint[0][1]
+    const [[a, from], [b, to]] = [paint[next - 1], paint[next]]
+
+    return from + ((to - from) * (share - a)) / (b - a)
+  }
+  const isShown = (names, hidden) => names.split(' ').every(name => !new RegExp(`\\.${name}(?![\\w-])`).test(hidden))
+  const lined = new Set()
+  const faults = []
+
+  for (const [name, L] of Object.entries(windows)) {
+    const hidden = hiddenIn(svg, L)
+    const [from, to] = boxIn(L)
+    const begin = { left: from / L.w, right: 1 - to / L.w }
+    const glows = [...svg.matchAll(/<path class="([^"]*sk-blek-glow[^"]*)"[^>]*stroke="url\(#(sk-blek-(left|right)-[^)]+)\)"/g)].filter(([, names]) => isShown(names, hidden))
+
+    // A side has a glow where it has lines, and none where it has none. A window under 1600 has neither.
+    const fronts = []
+    for (const [, , id, side] of glows) if (strengthOf(paints[id], begin[side]) > 0.1) faults.push(`${name} ${side}: the glow at ${strengthOf(paints[id], begin[side]).toFixed(2)} where the words begin`)
+    for (const [, names, inner] of svg.matchAll(/<g class="([^"]*sk-blek-lines[^"]*)"[^>]*>(.*?)<\/g>/g)) {
+      if (!isShown(names, hidden)) continue
+      for (const [, id, side] of inner.matchAll(/stroke="url\(#(sk-blek-(left|right)-[^)]+)\)"/g)) {
+        lined.add(`${name} ${side}`)
+        if (strengthOf(paints[id], begin[side]) > 0.02) faults.push(`${name} ${side}: ${id} where the words begin`)
+      }
+      const [, side] = inner.match(/id="sk-blek-(left|right)-front-/)
+      fronts.push(side)
+      const drawn = inner.match(/<path /g).length
+      if (L.w / POINT < 1600 || drawn < 9) faults.push(`${name} ${side}: ${drawn} lines, the front among them`)
+    }
+    assert.deepEqual(glows.map(([, , , side]) => side), fronts, `${name}: one glow for each side with lines`)
+  }
+  assert.deepEqual(faults, [])
+  // Presence: a wide window and one of 1600 have their lines on both sides.
+  for (const each of ['user left', 'user right', '1600 1040 left', '1600 1040 right']) assert.ok(lined.has(each), each)
+
+  for (let level = 0; level <= 100; level += 5) {
+    for (const mode of ['dark', 'light']) {
+      const drawn = at(level, mode)
+      const colors = [...drawn.matchAll(/<linearGradient id="sk-blek-left[^>]*>(.*?)<\/linearGradient>/g)].flatMap(([, stops]) => [...stops.matchAll(/stop-color="#(..)..(..)"/g)])
+
+      assert.ok(colors.length > 0 && colors.every(([, red, blue]) => parseInt(blue, 16) > parseInt(red, 16)), `${level} ${mode}: a warm color on the context's side`)
+      // The first wash of each ink ends at its front; each over its own half of the window.
+      for (const side of ['left', 'right']) {
+        const [, edge] = drawn.match(new RegExp(`<path d="([^"L]+)L[^"]*" fill="url\\(#sk-blek-${side}-wash-0\\)"`))
+        const off = spotsOf(edge).filter(([x]) => x >= (side === 'left' ? 0 : 800) && x <= (side === 'left' ? 800 : 1600)).map(([, y]) => y / 8 - (4 + 0.79 * level))
+
+        assert.ok(Math.max(...off.map(Math.abs)) < 5 && Math.abs(mean(off)) < 1, `${level} ${side}: the front lies from ${Math.min(...off).toFixed(1)} to ${Math.max(...off).toFixed(1)} percent of the height off its level, ${mean(off).toFixed(1)} in the mean`)
+      }
+    }
+  }
 })
 
 test('the look is pure: nothing imported from outside it, no engine, no clock; and it says nothing of where it came from', () => {

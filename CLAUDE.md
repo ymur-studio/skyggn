@@ -21,7 +21,7 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 
 ## Rules for a change
 
-- Keep the mod's outside access as narrow as it is. `tests/allowed-calls.txt` lists the 21 call types and `tests/allowed-hooks.txt` the 16 events it listens to (`command.run{command=skyggn-grafana}` answers `/skyggn-grafana`). A spec holds both files to validate's own lists. A new call type or hook widens what the mod reaches: list it in `tests/allowed-*.txt` and name it in the change.
+- Keep the mod's outside access as narrow as it is. `tests/allowed-calls.txt` lists the 22 call types and `tests/allowed-hooks.txt` the 16 hooks it registers (`command.run{command=skyggn-grafana}` answers `/skyggn-grafana`). A spec holds both files to validate's own lists. A new call type or hook widens what the mod reaches: list it in `tests/allowed-*.txt` and name it in the change.
 - Stop and ask before committing. Approval for one commit does not cover the next. A push is the maintainer's act.
 - Update the README or the doc it links and add tests for each piece. A person approves each new or changed reference image before `--approve` runs on it.
 - Say plainly which steps still need real agents or human eyes. A skip is never a pass. Keep the UI short and obvious, with little text.
@@ -29,6 +29,7 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 ## Privacy, identity and a person's own stack
 
 - Never send `task`, `said`, tool lines or command lines, whatever the options. An ended agent's report goes only with `otlpReports` exactly `true` beside an `otlpEndpoint`, and of the session's folder only its last segment leaves (`askRoot`): the rules are in `docs/agents/telemetry.md`, and the access spec pins each call site.
+- The mod sends to an address on this machine alone, http or https: an `otlpEndpoint` counts only where a URL parser reads its host as `127.0.0.1`, `localhost` or `[::1]` (`endpointOf` in `mod/hooks/export.ts`, copied as `skyggnSends` in `scripts/lib/grafana.mjs`). Nothing goes while a web proxy could carry it (`isProxied`, in both). What goes further is forwarded, in the groups a person picks.
 - Identity (the email, account, organization and install id keys Claude Code sends) is held back at the stack's door unless the person starts it with `--identity keep` (on `start` or `up`), and goes to a remote in no list of groups (`scripts/specs/grafana-groups.spec.mjs` renders each one): `docs/agents/collector.md`.
 - A remote's token is only ever in its file: never in a variable, an argument, a config, a rendered config or a printed line (`docs/agents/collector.md`); `token` puts it there, asked for unseen.
 - A machine's label (`label <name>`) is the person's own choice: never guessed, sent as `service.instance.id` to a remote alone, never to the stores. Never sign in a made-up account where the network can leave the machine (`docs/agents/telemetry.md`).
@@ -48,11 +49,11 @@ Known limits: `docs/guide.md` for the mod and `docs/grafana.md` for the stack, e
 - The Grafana check needs the stack's programs in its cache: `~/.cache/skyggn/grafana` once `node scripts/grafana.mjs up` has run, or another that `SKYGGN_GRAFANA_CACHE` names. Without them it shows as skipped. It never downloads, and never touches the default data folder, which is a person's own stack's.
 - It uses offset 12000 unless `SKYGGN_GRAFANA_OFFSET` is set. `SKYGGN_CI_LANES=1`, which runs lanes side by side (`docs/agents/testing.md`), uses `SKYGGN_CI_GRAFANA_OFFSET` (12000) and `SKYGGN_CI_ALLOY_OFFSET` (13000) instead. Never set one to the offset of a person's own stack (0 by default).
 - After an intended change to what the mod draws: `node scripts/update-snapshots.mjs`, `node scripts/visual.mjs .ci/test.log --update`, `node scripts/visual.mjs --approve <names>` and `node scripts/terminal-check.mjs --update`. Read every regenerated file. Run `--approve` only after a person has looked at each image.
-- `scripts/update-snapshots.mjs` runs every test file in one `claude plugin test` of this folder: run it as one heavy job, under the cap of the Memory rules and with a throwaway `CLAUDE_CONFIG_DIR`.
+- `scripts/update-snapshots.mjs` runs `tests/snapshots.test.tsx`, the one test file that prints `SKYGGN-SNAPSHOT` lines, through `scripts/run-tests.sh`, with that script's memory cap and throwaway `CLAUDE_CONFIG_DIR`. When the run does not start or does not end whole, it writes nothing, says so and exits with an error (spec `update-snapshots`).
 - A dashboard is changed in its Go file under `internal/dashboards`, then `go generate ./...` and `go test ./...`: `grafana/dashboards/*.json` and `grafana/folders/skyggn.json` are generated, never edited by hand. Commit the Go and the JSON together.
 - A panel with a target is also keyed by its title in `PANEL_NEEDS` (`scripts/lib/what-leaves.mjs`), and a panel the Grafana check needs filled is named by its id, title and targets' letters in `MUST_HAVE_DATA` (`scripts/lib/grafana-check.mjs`): a change to one of those changes its entry there too, and `grafana-dashboards` or `grafana-check` fails, naming the panel, while they differ.
 - Then the quick set of the specs that read the files, one at a time: `grafana-dashboards`, `grafana-groups`, `grafana-usage`, `grafana-check`, `grafana-identity`, `grafana-alloy-check`, `what-leaves`, `docs`, `dashboard-files`, `doc-tables`, `grafana-cloud`; `scripts/ci.sh` runs the whole.
-- The real-engine checks start a real `claude` in tmux against a scripted fake model, never a real one: what they need is in `docs/agents/testing.md`.
+- The real-engine checks start a real `claude` in tmux against a scripted fake model or a local recorder, never a real model: what they need is in `docs/agents/testing.md`.
 
 ## The map
 
@@ -68,12 +69,12 @@ The files under `mod/hooks/` share state by these rules; the whole set is in `do
 The areas:
 
 - **State and the hooks**, read first `docs/agents/engine.md`:
-  - `mod/hooks/register.tsx`: the file the manifest names. `register` sets the options and the look, registers the event hooks and every command, and handles `/skyggn`, `/skyggn-clear` and `/skyggn-grafana`, and starts the poller.
+  - `mod/hooks/register.tsx`: the file the manifest names. `register` sets the options and the look, registers the event hooks, and handles `/skyggn`, `/skyggn-clear` and `/skyggn-grafana`; its `session.start` hook starts the poller and registers every command.
   - `mod/hooks/hooks.json`: the hooks module's manifest, which names `register.tsx` as its one module.
   - `mod/hooks/changes.ts`: what a clear forgets and its undo, notes on presses, the second tries of workflow agents, stops and how each ended, and the sweep.
   - `mod/hooks/constants.ts`: the fixed numbers and words the rest reads.
   - `mod/hooks/state.ts`: what is on show and its writes, the cards' one queue (`writeCards`), and the look a thread draws (`drawnLook`).
-  - `mod/hooks/defaults.ts`: the atoms' defaults with a name, and `UNDO_MS`, written once.
+  - `mod/hooks/defaults.ts`: the atoms' defaults with a name, and `UNDO_MS`, written once; `mod/hooks/gathered.ts`: how long a thread has been open and its turns, counted for the backdrop, which the poller keeps.
   - `mod/hooks/options.ts`: the options the module runs by (`limits`), and how each is read.
   - `mod/hooks/acts.ts`: what a press does in the pane, the band and the walkthrough (`perform`), skyggn turned off or on in a thread (`turnSkyggn`), and the bounded waits (`holdTurns`, `picksRead`, `within`).
   - Tests: `state`, `liveness`, `runs`, `failures`, `undo`, `controls`, `skyggn`, `regressions`, `off`, `commands`.
@@ -84,10 +85,10 @@ The areas:
   - Tests: `runs`, `tasks`, `words`, `refresh`.
 - **The pane**, read first `docs/agents/pane.md`, and `docs/agents/pictures.md` for its colors (each a role of `look`):
   - `mod/hooks/rows.ts`: only the tables' math (facts packed into lines, the columns a table takes).
-  - `mod/hooks/pane.tsx`: the pane's rows and what an opened row unfolds, its `Pane` hook (`paneHooks`: rows, folds and foot, the look fold by group), its demo menu and banner.
+  - `mod/hooks/pane.tsx`: the pane's rows and what an opened row unfolds, its `Pane` hook (`paneHooks`: rows, folds and foot), its demo menu and banner; `mod/hooks/fold.tsx`: the look fold's rows by group (`foldRows`).
   - `mod/hooks/legend.ts`: the legend's rows, the menus' options, every word of the look fold (`LOOK_WORDS`), and the one reply of every command to a word it does not take (`noSuchWord`).
   - `mod/hooks/palette.ts`: the palettes and `look`, the hue dots, the extra labels, the fold's choices (`tidyChosen`, `inForce`) and each surface's colors.
-  - Tests: `pane`, `rows`, `tasks`, `fold`, `rows-picture`, `pane-layers`, `palette`, `picture`, `tour`, `snapshots`; for a color, also `look-kit`, `look-scenes` and spec `look`.
+  - Tests: `pane`, `rows`, `tasks`, `fold`, `rows-picture`, `pane-layers`, `palette`, `picture`, `tour`, `snapshots`; for a color, also `look-kit`, `look-palettes`, `look-palettes-blek`, `look-colors`, `look-turned` and spec `look`.
 - **The band**, read first `docs/agents/pane.md`, `docs/agents/pictures.md` for its Svg, its colors and its hollow bars, and `docs/agents/engine.md` for the clear and the `undo` atom:
   - `mod/hooks/band.tsx`: the band as data, its row in its own look, the open button alone while the band is hidden, and its `AbovePrompt` hook (`bandHooks`).
   - Tests: `band`, `undo`, `usage`, `snapshots`.
@@ -97,8 +98,9 @@ The areas:
 - **The backdrop and its kit**, read first `docs/agents/pictures.md`, `docs/agents/pane.md` for the look fold's rows and what is kept, and `docs/agents/engine.md` for when the theme is set, cleared and kept:
   - `mod/hooks/backdrop.tsx`: its `Backdrop` render hook (`backdropHooks`), the theme set at a pick, set again, put back and cleared, the pair an idea is handed, and the figures it draws.
   - `mod/hooks/picks.ts`: the one file that names `$.store`: the look fold's presses and off kept for each thread, the default for new threads, and every ask of it bounded at `PICKS_WAIT_MS` (`inTime`).
-  - `mod/hooks/look/`: the kit, the shared places of the labels and the four ideas (rivers, aurora, plumb, eitr) the backdrop draws, pure; every file of it is named in `docs/agents/pictures.md`.
-  - Tests: `backdrop`, `backdrop-set`, `backdrop-steps`, `off-theme` (2.1.330 and later), `backdrop-older` (builds before it), `fold`, `look-kit`, `look-scenes`, and `scripts/specs/look.spec.mjs`; specs `access` for the theme and the store, `presses` for two presses at once, and `backdrop-check` for the pure part of `scripts/backdrop-check.mjs` (the put-back on a real engine).
+  - `mod/hooks/look/`: the kit, the shared places of the labels and the ideas (rivers, aurora, plumb, eitr, frost, fimbul, blek) the backdrop draws, pure; every file of it is named in `docs/agents/pictures.md`.
+  - `mod/hooks/shade/`: the backdrop's layers, each a shader the app plays over a drawing: the one list of them, the values each is told, and a drawing at rest; every file of it is named in `docs/agents/pictures.md`.
+  - Tests: `backdrop`, `backdrop-offers`, `backdrop-older` (builds before 2.1.330), `backdrop-live`, `backdrop-set`, `backdrop-steps`, `backdrop-walk`, `off-theme` (2.1.330 and later), `fold`, the six named for the look in `docs/agents/testing.md`; specs `look`, `shade`, `access`, `presses`, and `backdrop-check` for the pure part of `scripts/backdrop-check.mjs`.
 - **Usage**, read first `docs/agents/usage.md`:
   - `mod/hooks/usage.ts`: the context and the usage windows asked (`askUsage`), kept when one moved, what the foot and the band draw of them, what the extra labels need beyond them (`usageExtra`), and what the figures drawn tell the look fold (`toldOf`).
   - Tests: `usage`.
@@ -114,9 +116,10 @@ The areas:
 - **The state contract**, read first `docs/agents/engine.md`: `mod/types/index.d.ts`; spec `typecheck`.
 - **The stack**, read first `docs/agents/stack.md`: `scripts/grafana.mjs` (the command; `package.json`'s `bin`), `scripts/lib/grafana.mjs` (its pure part), `grafana/` (configs, the dashboards' and the Folder's generated files, compose), `scripts/grafana-gpu.mjs`, `scripts/grafana-check.mjs`. The pages quote lines the command prints: after a change to a printed line, run spec `docs` too.
   - `scripts/lib/grafana-cloud.mjs`: the cloud commands, `cloud push`, `cloud learn` and `cloud files`, with their pure part: the dashboards pushed to a Grafana Cloud stack with gcx, and gcx's guided sign-in; `scripts/lib/dashboard-files.mjs`: the reader of the dashboard files' panels, queries and variables, by v2's keys.
-  - `scripts/lib/doctor.mjs` and `scripts/lib/setup.mjs` (`doctor` and `setup`), `scripts/lib/child.mjs` (doctor's children, setup's waits, and both commands' stop at a signal).
-  - `scripts/lib/process.mjs`: whose process a pid is, the stack's own, gone or cannot be told, from the record `up` writes at each start, by `/proc` on Linux and `ps` on macOS; and whether a port is free (`free`), for the command and the checks (spec `grafana-process`).
-  - Specs: `grafana-stack`, `grafana-start`, `grafana-keep`, `grafana-collector`, `grafana`, `grafana-token` (with `scripts/specs/grafana-fakes.mjs`), `grafana-dashboards`, `grafana-demo`, `grafana-machine`, `grafana-check`, `grafana-cloud`, `dashboard-files`, `doctor`, `setup` (with `scripts/specs/setup-fakes.mjs`), `status-json`, `start-way`, `child` (with `scripts/specs/fakes.mjs`).
+  - `scripts/lib/doctor.mjs` and `scripts/lib/setup.mjs` (`doctor` and `setup`), `scripts/lib/child.mjs` (the children of doctor, setup and the snapshot script, and their stop at a signal).
+  - `scripts/lib/download.mjs`: the command's download, its stop (`Stop`), and the one way it ends with an error, main's catch and the uncaughtException handler alike, which during a download removes the .part (spec `download`).
+  - `scripts/lib/process.mjs`: whose process a pid is, the stack's own, gone or cannot be told, from the record `up` writes at each start, by `/proc` on Linux and `ps` on macOS; reset's guard against a pid file it cannot vouch for (`resetGuard`); and whether a port is free (`free`), for the command and the checks (spec `grafana-process`).
+  - Specs: `grafana-stack`, `grafana-start`, `grafana-keep`, `grafana-collector`, `grafana`, `download`, `grafana-token` (with `scripts/specs/grafana-fakes.mjs`), `grafana-dashboards`, `grafana-demo`, `grafana-machine`, `grafana-check`, `grafana-cloud`, `dashboard-files`, `doctor`, `setup` (with `scripts/specs/setup-fakes.mjs`), `status-json`, `start-way`, `child` (with `scripts/specs/fakes.mjs`).
 - **The dashboards as code**, read first `docs/agents/stack.md`: the four dashboards in Go with Grafana's Foundation SDK, as Grafana's v2 dashboard resources; `grafana/dashboards/*.json` and `grafana/folders/skyggn.json` (the Folder they are filed in) are their output.
   - `go.mod`, `go.sum` and `.gitattributes`; `cmd/skyggn-dashboards/main.go`, which `go generate ./...` runs to write the JSON; `internal/dashboards/` (one file a dashboard, and what they share); `internal/queries/queries.go` (the query texts more than one dashboard asks, and the usage command's).
   - Tests: `internal/dashboards/files_test.go`, `internal/dashboards/write_test.go`, `internal/dashboards/links_test.go`; specs `go-check`, `grafana-dashboards`, `dashboard-files`, `grafana-usage`, `docs`.
@@ -139,7 +142,7 @@ No file under `mod/hooks/` is over 1,200 lines unless it is listed here with its
 
 - `docs/agents/engine.md`: the engine's rules for loading and state, what it tells a mod, how the mod keeps a thread's picks and its theme through a reset, and how the files under mod/hooks/ share state.
 - `docs/agents/pane.md`: the pane and the band in the terminal and on Desktop, and the look fold's state.
-- `docs/agents/pictures.md`: the Svg pictures, the colors, the backdrop's ideas and kit, and the reference pictures.
+- `docs/agents/pictures.md`: the Svg pictures, the colors, the backdrop's ideas, kit and layers, and the reference pictures.
 - `docs/agents/usage.md`: the session's context and usage figures.
 - `docs/agents/telemetry.md`: what Claude Code exports and what skyggn sends.
 - `docs/agents/stack.md`: the local stack, its command, its stores and dashboards (and the Go that writes them), and the Grafana check.

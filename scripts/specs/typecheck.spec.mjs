@@ -61,7 +61,7 @@ test('the tsconfig names mod/hooks, mod/types and tests for tsc to read', () => 
 // With that list, a type error in a file under mod/hooks or tests that nothing imports fails tsc.
 // tsc does not check a .d.ts file itself (the engine's tsconfig sets skipLibCheck), so the types
 // are planted by a View key that change() in mod/hooks/state.ts has no arm for. Run on a copy.
-test('the type-check finds an error in a file under mod/hooks or tests that nothing imports, and a View key with no arm', { skip }, () => {
+test('the tree itself has no type error, and the type-check finds one in a file under mod/hooks or tests that nothing imports, and a View key with no arm', { skip }, () => {
   const copy = mkdtempSync(join(tmpdir(), 'skyggn-typecheck-tree-'))
   try {
     for (const d of ['.claude-plugin', 'mod', 'tests']) cpSync(join(ROOT, d), join(copy, d), { recursive: true })

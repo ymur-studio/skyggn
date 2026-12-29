@@ -4,7 +4,7 @@
 // takers at once, are in slow/ci-lock-waits.spec.mjs.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,6 +63,24 @@ test('held puts the run\'s settings back when it can make no lock folder, and th
     assert.equal(lib.split(back).length, 2)
     writeFileSync(join(m.dir, 'scripts/ci/lib.sh'), lib.replace(back, '    return 1\n'))
     assert.match(run().stdout, /\nrc 1\n0\n$/)
+  } finally {
+    m.done()
+  }
+})
+
+test('a step that waits for a lock ends when the lock folder is removed: it does not run, and the run\'s settings are back', () => {
+  const m = madeUp()
+  try {
+    // the taker's look each second removes the folder: it waits by then, for this spec's own live process
+    writeFileSync(join(m.top, 'bin/sleep'), '#!/bin/sh\nrm -rf -- "$STUB_LOCKS"\n')
+    chmodSync(join(m.top, 'bin/sleep'), 0o755)
+    const lock = join(m.top, 'lock')
+    mkdirSync(lock)
+    writeFileSync(join(lock, 'heavy'), `${process.pid} 1\n`)
+    // a taker that goes round for good is killed, and fails the case
+    const r = spawnSync('bash', ['-c', 'set -u\n. scripts/ci/lib.sh\nexport SKYGGN_CI_LANES=1\nheld heavy echo ran; echo "rc $?"; trap -p TERM EXIT; env | grep -c "^SKYGGN_CI_"'], { cwd: m.dir, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', env: m.env({ SKYGGN_CI_LOCK: lock, STUB_LOCKS: lock }) })
+    assert.equal(r.error, undefined, `the taker never ended: ${r.stdout}`)
+    assert.equal(r.stdout, `waiting for the heavy lock, held by pid ${process.pid}\nno lock folder at ${lock}: the step did not run\nrc 1\n2\n`, r.stderr)
   } finally {
     m.done()
   }

@@ -11,7 +11,7 @@ const SECOND = 1000
 const MINUTE = 60 * SECOND
 
 // Shown in the pane, so anyone can tell which build is running. Keep in step with plugin.json.
-export const VERSION = '0.21.0'
+export const VERSION = '0.24.0'
 
 export const DEMO_PREFIX = 'demo-'
 
@@ -369,18 +369,26 @@ export type Act =
   | { do: 'undo-clear'; via?: 'band' }
   // A switch in the look fold, on or off for this thread: a picture above the prompt (`band`) or
   // in the pane (`pane`); the pane picture's token scale (`scale`), its pillars counted without
-  // cache reads (`fresh`), and its floor's motion (`motion`). A press is the thread's, kept for it
-  // in the store; a default made in the look fold, else the option, is what a thread with no press
-  // starts with.
-  | { do: 'switch'; what: 'band' | 'pane' | 'scale' | 'fresh' | 'motion'; on: boolean }
+  // cache reads (`fresh`), and its floor's motion (`motion`); whether the backdrop's layer keeps
+  // moving between turns (`idle`). A press is the thread's, kept for it in the store; a default made
+  // in the look fold, else the option, is what a thread with no press starts with.
+  | { do: 'switch'; what: 'band' | 'pane' | 'scale' | 'fresh' | 'motion' | 'idle'; on: boolean }
   // The look fold's pane colors, a palette's name or `custom`, for this thread.
   | { do: 'palette'; value: string }
   // The backdrop's menu in the look fold: an idea, or off.
   | { do: 'backdrop'; scene: string }
-  // Where the backdrop's labels stand: a place's key.
+  // Where the backdrop's labels stand: a place's key, or `pointer`, for the figures that come to a resting
+  // pointer.
   | { do: 'labels'; place: string }
+  // How long the pointer rests before they come, as the menu says it: `quick`, `normal` or `slow`.
+  | { do: 'dwell'; value: string }
   // How many copies the backdrop draws: auto or a count, as the menu says it.
   | { do: 'copies'; value: string }
+  // The layer over the backdrop's picture, as it is kept: `own`, the idea's own; `snowfall`, `ring`,
+  // `breath` or `gather`; or `off`.
+  | { do: 'layer'; value: string }
+  // How much the layer moves by itself: auto or a number, as the menu says it.
+  | { do: 'life'; value: string }
   // One of the backdrop's extra labels turned on or off: `reset`, `five` (said 5h), `tokens`,
   // `breakdown` or `compact`.
   | { do: 'extra'; word: string }
@@ -1441,7 +1449,7 @@ export const STEPS: Step[] = [
   {
     id: 'eyes-backdrop-colors', title: 'Backdrop: colors', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
     why: 'Only the app paints the backdrop in a palette or in hues you pick. The tests read which colors the drawing is handed, not how they look behind the words.',
-    explain: 'backdrop colors draws an idea in its own colors, as pane (the pane\'s colors), in a palette by name, or custom: a context color and a week color, each picked from eight dots. A palette is taken at the stronger of its colors and the idea\'s own. Each draws its dark half in dark mode and its light half in light mode. Needs Claude Code 2.1.330 or later.',
+    explain: 'backdrop colors draws an idea in its own colors, as pane (the pane\'s colors), in a palette by name, or custom: a context color and a week color, each picked from a row of dots. A palette is taken at the stronger of its colors and the idea\'s own. Each draws its dark half in dark mode and its light half in light mode. Needs Claude Code 2.1.330 or later.',
     willDo: 'Turns any demo off, so the backdrop draws your own figures.',
     run: [{ do: 'demo-off' }],
     check: [],
@@ -1450,7 +1458,7 @@ export const STEPS: Step[] = [
   {
     id: 'eyes-backdrop-places', title: 'Backdrop: where the labels stand', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
     why: 'Where a label lands beside the words depends on the window, the sidebar and the app\'s own layout, which the test kit does not paint.',
-    explain: 'The labels stand in the picture, by the prompt, at the top, or top and prompt. With the pane open, the shared places can come near the words. Needs Claude Code 2.1.330 or later.',
+    explain: 'The labels stand in the picture, by the prompt, at the top, or top and prompt. At the pointer they come to a pointer that rests beside the words, which a later check looks at. With the pane open, the shared places can come near the words. Needs Claude Code 2.1.330 or later.',
     willDo: 'Turns any demo off, so the backdrop draws your own figures.',
     run: [{ do: 'demo-off' }],
     check: [],
@@ -1477,11 +1485,38 @@ export const STEPS: Step[] = [
   {
     id: 'eyes-backdrop-motion', title: 'Backdrop: motion', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
     why: 'Motion, a stutter and the system\'s reduce motion are the app\'s to paint. The tests see the rule that asks for stillness, not the motion.',
-    explain: 'aurora, plumb and eitr move gently, and rivers is still. Where the system asks for less motion, nothing moves. Needs Claude Code 2.1.330 or later.',
+    explain: 'The backdrop rests while nothing is at work. Its own layer moves while Claude or an agent works and near the pointer, and shows a steady light, or in blek a still band of its ink, while Claude waits for your answer to a question. movement sets how much it moves by itself, and keep moving lets a little go on between turns. With the layer off, the picture stands alone. Where the system asks for less motion, nothing moves. Needs Claude Code 2.1.330 or later, and usage on.',
     willDo: 'Turns any demo off, so the backdrop draws your own figures.',
     run: [{ do: 'demo-off' }],
     check: [],
-    lookFor: 'Pick aurora: it moves gently. Type a line and scroll the conversation: nothing stutters. Turn on reduce motion in the system\'s settings: aurora stands still. Then pick plumb and eitr in turn: each stands still.',
+    lookFor: 'With labels anywhere but at the pointer, pick aurora, then off in the layer menu: it moves gently by itself and does not answer the pointer. Type a line and scroll the conversation: nothing stutters. Pick its own again. Then pick rivers and turn keep moving on: with the pointer away, a little movement goes on in its water. Pick 0 in movement: within about ten seconds it is still. Set movement back to auto and keep moving to off. Turn on reduce motion in the system\'s settings: each idea in the backdrop menu stands still. Turn it off again. How the backdrop moves while Claude works, and what stands while Claude waits for your answer, are for the next turn you send.',
+  },
+  {
+    id: 'eyes-backdrop-pointer', title: 'Backdrop: under the pointer', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
+    why: 'Only the app plays a layer and tells it where the pointer is. The tests read what a layer is told, not how it answers.',
+    explain: 'With its own in the layer menu, each idea answers the pointer in its own way and then comes to rest. Nothing answers where the system asks for less motion. Needs Claude Code 2.1.330 or later, and usage on.',
+    willDo: 'Turns any demo off, so the backdrop draws your own figures.',
+    run: [{ do: 'demo-off' }],
+    check: [],
+    lookFor: 'With labels anywhere but at the pointer and its own in the layer menu, pick rivers and move the pointer through its water: the water answers, and about ten seconds after the pointer has left it is still. Pick aurora and move the pointer along its upper edge, beside the words: the folds open and close again. Pick plumb and move the pointer past a bob that has no figure: it swings, and within about ten seconds of the pointer leaving it hangs still. Pick eitr and move the pointer along its drips and through its pool: the drips lean away, and the pointer draws a wake in the pool. Pick frost and move the pointer along the edge of the ice at the left: the rime melts where it went, and grows back. Pick fimbul and move the pointer through the snow at the window\'s foot, beside the words: it leaves a furrow, which closes again. Pick blek, in a window at least 1,600 pixels wide, and move the pointer through the ink at the left, beside the words: its lines fold and come back, and in the clear water under it nothing moves.',
+  },
+  {
+    id: 'eyes-backdrop-figures', title: 'Backdrop: the figures at the pointer', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
+    why: 'Only the app plays the layer that brings the figures, and where there is room for them beside the words depends on the window.',
+    explain: 'With labels at the pointer the picture carries no figure. Both percents come up beside a pointer that rests on bare ground beside the words, and go when it moves on. Over fimbul, snow that gathers in the layer menu brings them too, wherever the labels stand. Needs Claude Code 2.1.330 or later, and usage on.',
+    willDo: 'Turns any demo off, so the backdrop draws your own figures.',
+    run: [{ do: 'demo-off' }],
+    check: [],
+    lookFor: 'Pick rivers and at the pointer in labels, and rest the pointer on bare ground, in a window wide enough that bare ground shows beside the words: both percents come up next to it. If none comes, make the window wider. Pick slow in figures come, wait half a minute and rest the pointer there again: they take longer. Set figures come back to normal. Pick frost, and rest the pointer on the ice at the left, beside the words: the rime melts and both percents come up. Pick in the picture again in labels. Then pick fimbul, and snow that gathers in the layer menu, and rest the pointer on bare ground beside the words: both percents come up there too. Pick its own again in the layer menu.',
+  },
+  {
+    id: 'eyes-backdrop-small', title: 'Backdrop: snowfall, a ring and a breath', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
+    why: 'Only the app plays a layer and hands it a press. The tests read which layer is drawn and what it is told, not how it looks.',
+    explain: 'Over some ideas the layer menu offers more layers, each in place of the idea\'s own movement: snowfall, a ring at a press and a breath while Claude works. A ring answers a press on the backdrop, and the other two show that Claude works. Needs Claude Code 2.1.330 or later, and usage on.',
+    willDo: 'Turns any demo off, so the backdrop draws your own figures.',
+    run: [{ do: 'demo-off' }],
+    check: [],
+    lookFor: 'With labels anywhere but at the pointer, pick rivers and a ring at a press in the layer menu, and press on bare ground, in a window wide enough that bare ground shows beside the words: a ring runs out from the press and is gone within a second. Pick snowfall there and turn keep moving on: watch for a few seconds, and flakes fall. Turn it off: within about ten seconds none is left. Pick its own again. How a breath while Claude works in the layer menu looks, over aurora or eitr, is for the next turn you send.',
   },
   {
     id: 'eyes-backdrop-kept', title: 'Backdrop: a pick is kept', needs: 'human-eyes', surfaces: ['desktop'], lookFold: true,
@@ -1748,7 +1783,10 @@ export function uiAct(act: Act): UiAct {
     case 'palette': return { select: 'look-palette', value: act.value }
     case 'backdrop': return { select: 'look-idea', value: act.scene }
     case 'labels': return { select: 'look-labels', value: act.place }
+    case 'dwell': return { select: 'look-dwell-pick', value: act.value }
     case 'copies': return { select: 'look-copies-pick', value: act.value }
+    case 'layer': return { select: 'look-layer-pick', value: act.value }
+    case 'life': return { select: 'look-life-pick', value: act.value }
     case 'extra': return { press: `look-extra-${act.word}` }
     case 'colors': return { select: 'look-tint-pick', value: act.value }
     case 'band-colors': return { select: 'look-band-palette', value: act.value }

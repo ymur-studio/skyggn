@@ -3,7 +3,9 @@
 // signal they get: what start writes down, a pid that cannot be told (stop, down and reset send
 // nothing, keep its files and end with 1; start and up refuse), a pid taken over after a reboot, a
 // zombie, a record cut short, a stack with no record, an empty /proc, another pid namespace and
-// another boot, a record that cannot be written and a program that cannot be run. The fakes are in
+// another boot, a record that cannot be written and a program that cannot be run; and reset's guard
+// against a pid file it cannot vouch for, pure from real judgments and at the command (the dry run,
+// --yes before anything is stopped, and the read again before the deletion). The fakes are in
 // grafana-fakes.mjs; nothing here reaches the network.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -15,7 +17,7 @@ import { pathToFileURL } from 'node:url'
 import { after, test } from 'node:test'
 
 import { SERVICES } from '../lib/grafana.mjs'
-import { CONNECT_MS, PS, PS_ENV, cannotTellLine, free, freeRead, judge, judgeBare, parseRecord, psArgs, recordOf, seenOf } from '../lib/process.mjs'
+import { CONNECT_MS, PS, PS_ENV, awayWords, cannotTellLine, elsewhereLine, free, freeRead, judge, judgeBare, noSuchPid, parseRecord, psArgs, recordOf, resetGuard, seenOf, zombie } from '../lib/process.mjs'
 import { CLI, callerEnv, endAll as killAll, fakeCache, pause, resolveIn } from './fakes.mjs'
 import { MAC_BUILDS, NO_CONFIG, asMac, binOf, cliAsync, faults, lines, running, scratch, servedStack, startAs, startCase, stopServed, taken } from './grafana-fakes.mjs'
 
@@ -68,6 +70,31 @@ test('the rule: each row of the table, read from a made-up /proc', () => {
   const away = answer(reader({ procs: { 7: live() }, self: 'pid:[2]' }))
   assert.deepEqual([away.answer, away.away], ['gone', 'namespace'])
   assert.equal(answer(reader({ procs: { 7: live() } })).away, undefined)
+})
+
+test('the rule: a process that ends while it is read is gone, whichever two reads it ends between', () => {
+  const live = { signal: 'ok', stat: stat('S', '500'), exe: '/c/loki-3/loki' }
+  const ended = { ...live, stat: stat('Z', '500'), exe: undefined }
+  const other = { ...live, stat: stat('S', '900'), exe: '/usr/bin/vim' }
+  const collected = {}
+  // a made-up /proc whose pid 7 is `before` until `n` of its own reads are done, and `after` from then on
+  const turning = (before, after, n) => {
+    let done = 0
+    const now = () => reader({ procs: { 7: done++ < n ? before : after } })
+    const own = path => path.startsWith('/proc/7/')
+    const still = reader()
+    return { kill: pid => now().kill(pid), read: path => (own(path) ? now() : still).read(path), link: path => (own(path) ? now() : still).link(path) }
+  }
+  // 0 is before the first read, and a live process is read three times: kill, its program, its state
+  for (let n = 0; n < 3; n++) {
+    assert.equal(answer(turning(live, collected, n)).answer, 'gone', `collected after ${n} reads`)
+    assert.equal(answer(turning(ended, collected, n)).answer, 'gone', `ended, and collected after ${n} reads`)
+    assert.equal(answer(turning(live, ended, n)).answer, 'gone', `ended after ${n} reads, not collected`)
+    assert.equal(answer(turning(live, other, n)).answer, 'gone', `its number another process's after ${n} reads`)
+  }
+  assert.equal(answer(turning(live, collected, 3)).answer, 'ours', 'read whole before it ended')
+  // one that kill still finds after its state could not be read cannot be told, as before
+  assert.equal(answer(turning({ signal: 'ok' }, { signal: 'ok' }, 0)).answer, 'unknown')
 })
 
 test('the rule: no process outlives its boot, so another boot is gone and never away, whatever the namespace, kill 0 or /proc says', () => {
@@ -136,6 +163,248 @@ test('the line for a pid that cannot be told names the service, why and how to s
   // where ps cannot run: the way out is to run the command outside, and no file is offered for deletion
   const boxed = cannotTellLine('loki', 4242, 'ps cannot run here (a sandbox?)', '/d/run', ['loki.pid', 'loki.process'], { sandbox: true })
   assert.equal(boxed, 'cannot tell whether pid 4242 is loki (ps cannot run here (a sandbox?)): nothing sent to it; run this command outside the sandbox')
+  // every command but reset's guard hands no place: its line is as it was
+  assert.equal(line, 'cannot tell whether pid 4242 is loki (it runs as another user): nothing sent to it; ps -o pid,lstart,args -p 4242 shows what it is; if it is not this stack\'s, delete loki.pid and loki.process in /d/run')
+})
+
+// --- reset's guard, from real judgments over a made-up /proc or ps ---
+
+// A service's files as reset gathers them, its look answer reached as the command's look reaches it:
+// a .process that does not parse decides by its pid's end alone; a whole record decides when its pid is
+// the .pid's or there is no pid; else judgeBare. `record` is an object (whole), a string (cut short) or
+// 'unreadable' (there, but it cannot be read, with EISDIR: look reads it as absent); `pid` a number, ''
+// (a .pid holding none), 'unreadable' (there, but it cannot be read, with EACCES: no pid) or undefined
+// (no .pid).
+function filed({ service = 'loki', pid, record, io, platform = 'linux', owns = () => false }) {
+  const rec = typeof record === 'object' ? record : null
+  const n = typeof pid === 'number' ? pid : 0
+  const seen = p => seenOf(p, io, platform)
+  let look
+  if (typeof record === 'string' && record !== 'unreadable') {
+    const s = n ? seen(n) : {}
+    look = s.signal === 'ESRCH' ? noSuchPid(s) : zombie(s.state) ? { answer: 'gone', why: 'it has ended' } : { answer: 'unknown', why: `${service}.process is not a whole record` }
+    look.pid = n
+  } else if (rec && (!n || rec.pid === n)) look = { ...judge(rec, seen(rec.pid)), pid: rec.pid }
+  else if (!n) look = { answer: 'gone', why: 'nothing on file' }
+  else look = { ...judgeBare(seen(n), owns), pid: n }
+  const other = rec && n && rec.pid !== n ? judge(rec, seen(rec.pid)) : undefined
+  return { service, name: service, pidThere: pid !== undefined, pid: n, ...(pid === 'unreadable' ? { pidError: 'EACCES' } : {}), processThere: record !== undefined, record: rec, ...(record === 'unreadable' ? { processError: 'EISDIR' } : {}), look, other }
+}
+const GUARD = { dir: '/d/run', cache: '/c' }
+// Linux: 7 this cache's loki, 8 another program, 9 a zombie, 10 another user's, 11 loki from another
+// cache, 13 a second loki of this stack's record; 12 is no such pid.
+const LIVE = (exe, state = 'S') => ({ signal: 'ok', stat: stat(state, '500'), exe })
+const LINUX = reader({ procs: { 7: LIVE('/c/loki-3/loki'), 8: LIVE('/usr/bin/vim'), 9: { signal: 'ok', stat: stat('Z', '500') }, 10: { signal: 'EPERM' }, 11: LIVE('/other/loki-3/loki'), 13: LIVE('/c/loki-3/loki') } })
+const OWNS = p => (p === '/c/loki-3/loki' ? true : p.startsWith('/other/') ? { elsewhere: '/other' } : false)
+const onLinux = more => filed({ io: LINUX, owns: OWNS, ...more })
+const guard = (files, more = {}) => resetGuard([files].flat(), { ...GUARD, ...more })
+// what a refusal never offers, as each of those clears a pid file with no check
+const OFFERS = /\b(start|stop|down)\b/
+const LINUX_PLACE = 'a second WSL distro, a container, another pid namespace'
+
+test('reset\'s guard goes on where no pid file is bare: none at all, a whole record running, stopped or that cannot be told, this folder\'s own stack, and a bare .pid of this cache\'s build', () => {
+  const goOn = [
+    ['no files at all', [onLinux({})]],
+    ['a whole record, running', [onLinux({ pid: 7, record: REC })]],
+    ['a whole record whose service reads gone: a stopped stack', [onLinux({ pid: 12, record: { ...REC, pid: 12 } })]],
+    ['this folder\'s own running stack', SERVICES.map(service => onLinux({ service, pid: 7, record: REC }))],
+    ['a whole .process alone, with no .pid', [onLinux({ record: { ...REC, pid: 12 } })]],
+    ['a whole record that cannot be told: the refusal after stopAll stands', [onLinux({ pid: 10, record: { ...REC, pid: 10 } })]],
+    ['an away whole record', [filed({ pid: 7, record: REC, io: reader({ procs: { 7: LIVE('/c/loki-3/loki') }, self: 'pid:[2]' }) })]],
+    ['a .pid holding no pid beside a whole .process: the record decides', [onLinux({ pid: '', record: { ...REC, pid: 12 } })]],
+    ['a .pid holding no pid beside a running whole .process', [onLinux({ pid: '', record: REC })]],
+    ['an unreadable .pid beside a whole .process: the record decides', [onLinux({ pid: 'unreadable', record: { ...REC, pid: 12 } })]],
+    ['a bare .pid whose program is the .program on file', [filed({ pid: 8, io: LINUX, owns: p => p === '/usr/bin/vim' })]],
+    ['a bare .pid of this cache\'s build', [onLinux({ pid: 7 })]],
+    ['a bare .pid of this cache\'s build beside the gone record of another pid', [onLinux({ pid: 7, record: { ...REC, pid: 12 } })]],
+  ]
+  for (const [name, files] of goOn) assert.deepEqual(guard(files), { held: [], lines: [] }, name)
+  // the look answers the cases rest on are the real ones
+  assert.equal(onLinux({ pid: 12, record: { ...REC, pid: 12 } }).look.answer, 'gone')
+  assert.equal(onLinux({ pid: 7 }).look.answer, 'ours')
+  assert.equal(onLinux({ pid: 10, record: { ...REC, pid: 10 } }).look.answer, 'unknown')
+})
+
+test('reset\'s guard refuses a bare pid file it cannot vouch for, on Linux: another program, no such pid, a zombie, a .pid holding no pid or unreadable, a .process cut short or unreadable; naming its files, one unreadable with its error, offering no start, stop or down', () => {
+  // each condition rests on the pid it concerns; a file whose pid is not known, on no stack running anywhere
+  const refused = [
+    ['another program', { pid: 8 }, 'loki.pid names pid 8, with no record of it: pid 8 reads as gone here (it runs /usr/bin/vim)', 'pid 8 runs nowhere, in any place', 'loki.pid'],
+    ['no such pid', { pid: 12 }, 'loki.pid names pid 12, with no record of it: pid 12 reads as gone here (no such process)', 'pid 12 runs nowhere, in any place', 'loki.pid'],
+    ['a zombie', { pid: 9 }, 'pid 9 reads as gone here (it has ended, and waits for its parent)', 'pid 9 runs nowhere, in any place', 'loki.pid'],
+    ['a .pid holding no pid', { pid: '' }, 'loki.pid holds no pid, with no record beside it', 'none runs anywhere', 'loki.pid'],
+    ['a .process cut short beside a .pid of no such pid', { pid: 12, record: '{"pid": 1' }, 'loki.process is not a whole record, beside loki.pid naming pid 12: pid 12 reads as gone here', 'none runs anywhere', 'loki.pid and loki.process'],
+    ['an unreadable .process alone', { record: 'unreadable' }, 'loki.process cannot be read (EISDIR)', 'none runs anywhere', 'loki.process'],
+    ['an unreadable .pid alone', { pid: 'unreadable' }, 'loki.pid cannot be read (EACCES), with no record beside it', 'none runs anywhere', 'loki.pid'],
+    ['an unreadable .process beside an unreadable .pid', { pid: 'unreadable', record: 'unreadable' }, 'loki.process cannot be read (EISDIR), beside loki.pid that cannot be read (EACCES)', 'none runs anywhere', 'loki.pid and loki.process'],
+  ]
+  for (const [name, more, says, when, del] of refused) {
+    const got = guard(onLinux(more))
+    assert.deepEqual(got.held, ['loki'], name)
+    assert.equal(got.lines.length, 1, name)
+    const [line] = got.lines
+    assert.ok(line.includes(says), `${name}: ${line}`)
+    assert.ok(line.endsWith(`a stack started from this folder may still run in another place (${LINUX_PLACE}): once ${when}, delete ${del} in /d/run, then run reset again`), `${name}: ${line}`)
+    assert.doesNotMatch(line, OFFERS, name)
+    assert.doesNotMatch(line, /\bkill\b/, name)
+  }
+  // an unreadable .process beside a .pid of this cache's build: look reads it ours, the guard refuses,
+  // naming the .process as unreadable with its error, and offers both files only once that pid no
+  // longer runs and no stack started from this folder runs in another place
+  const unread = onLinux({ pid: 7, record: 'unreadable' })
+  assert.equal(unread.look.answer, 'ours')
+  const [line] = guard(unread).lines
+  assert.equal(line, `loki.process cannot be read (EISDIR), beside loki.pid naming pid 7: pid 7 runs this stack's build here; ps -o pid,lstart,args -p 7 shows what it is; a stack started from this folder may still run in another place (${LINUX_PLACE}): once pid 7 no longer runs and none runs anywhere, delete loki.pid and loki.process in /d/run, then run reset again`)
+  assert.doesNotMatch(line, OFFERS)
+})
+
+test('reset\'s guard: a bare pid file that cannot be told, or that runs from another cache, gets the line every command says of it, once; one that cannot be told is offered for deletion only once no stack started from this folder runs in another place either', () => {
+  const unknown = onLinux({ pid: 10 })
+  const place = { place: LINUX_PLACE }
+  assert.deepEqual(guard(unknown), { held: ['loki'], lines: [cannotTellLine('loki', 10, 'it runs as another user', '/d/run', ['loki.pid'], place)] })
+  // ps here cannot see another pid namespace: the guard's condition, never ps alone
+  assert.equal(guard(unknown).lines[0], `cannot tell whether pid 10 is loki (it runs as another user): nothing sent to it; ps -o pid,lstart,args -p 10 shows what it is; if it is not this stack's and no stack started from this folder runs in another place (${LINUX_PLACE}), delete loki.pid in /d/run, then run reset again`)
+  // a .process cut short beside a pid that lives: the pid cannot be told, and both files are named
+  assert.deepEqual(guard(onLinux({ pid: 7, record: '{"pid": 1' })).lines, [cannotTellLine('loki', 7, 'loki.process is not a whole record', '/d/run', ['loki.pid', 'loki.process'], place)])
+  // and with no pid to read at all, alone or beside a .pid holding none
+  assert.deepEqual(guard(onLinux({ record: '{"pid": 1' })).lines, [cannotTellLine('loki', 0, 'loki.process is not a whole record', '/d/run', ['loki.process'], place)])
+  assert.deepEqual(guard(onLinux({ pid: '', record: '{"pid": 1' })).lines, [cannotTellLine('loki', 0, 'loki.process is not a whole record', '/d/run', ['loki.pid', 'loki.process'], place)])
+  // beside a .pid that cannot be read, which is named with its error
+  assert.deepEqual(guard(onLinux({ pid: 'unreadable', record: '{"pid": 1' })).lines, [cannotTellLine('loki', 0, 'loki.process is not a whole record', '/d/run', ['loki.pid', 'loki.process'], { ...place, more: ['loki.pid cannot be read (EACCES)'] })])
+  for (const more of [{ pid: 10 }, { pid: 7, record: '{"pid": 1' }, { record: '{"pid": 1' }]) assert.doesNotMatch(guard(onLinux(more)).lines[0], /if it is not this stack's, delete/)
+  // on macOS, the place is the other system
+  const mac = filed({ pid: 1476, io: macIo('ok', macRow(1476, 'S<s', MAC_START, MAC_REC.program)), platform: 'darwin', owns: () => false })
+  assert.match(resetGuard([mac], { ...GUARD, platform: 'darwin' }).lines[0], /if it is not this stack's and no stack started from this folder runs in another place \(another system that shares this folder\), delete loki\.pid in \/d\/run, then run reset again$/)
+  // another cache: one line for every service of it, as elsewhere() groups them
+  const two = ['loki', 'tempo'].map(service => onLinux({ service, pid: 11 }))
+  assert.deepEqual(guard(two), { held: ['loki', 'tempo'], lines: [elsewhereLine(['loki', 'tempo'], '/other', '/c')] })
+  assert.equal(elsewhereLine(['loki'], '/other', '/c'), 'loki still runs from /other, not from /c: run this again with SKYGGN_GRAFANA_CACHE=/other')
+})
+
+test('reset\'s guard beside a whole record naming another pid: this cache\'s build on the .pid goes on only while that record reads gone and not away; else both pids are named, and no file of a pid that runs here is offered for deletion', () => {
+  const ours = onLinux({ pid: 7, record: { ...REC, pid: 13 } })
+  const away = filed({ pid: 7, record: { ...REC, pid: 13, ns: 'pid:[2]' }, io: LINUX, owns: OWNS })
+  const unknown = onLinux({ pid: 7, record: { ...REC, pid: 10 } })
+  assert.deepEqual([ours.other.answer, away.other.away, unknown.other.answer], ['ours', 'namespace', 'unknown'])
+  for (const [name, f] of [['ours', ours], ['away', away], ['unknown', unknown]]) {
+    const got = guard(f)
+    assert.deepEqual(got.held, ['loki'], name)
+    const [line] = got.lines
+    assert.ok(line.startsWith(`loki.pid names pid 7 and loki.process pid ${f.record.pid}: pid 7 runs this stack's build here, `), `${name}: ${line}`)
+    assert.ok(line.includes('ps -o pid,lstart,args -p 7'), `${name}: ${line}`)
+    assert.doesNotMatch(line, /delete [^;]*loki\.pid/, name)
+    assert.doesNotMatch(line, OFFERS, name)
+  }
+  for (const f of [ours, unknown]) {
+    const [line] = guard(f).lines
+    assert.ok(line.includes(`ps -o pid,lstart,args -p ${f.record.pid}`), line)
+    assert.doesNotMatch(line, /delete|another place/, line)
+  }
+  // the away record alone may go, once its own pid runs nowhere: the .pid left then is this stack's,
+  // which reset stops; the condition is tied to that pid, never to "none" beside a pid that runs here
+  assert.ok(guard(away).lines[0].endsWith(`(${LINUX_PLACE}): once pid 13 runs nowhere, in any place, delete loki.process in /d/run, then run reset again`), guard(away).lines[0])
+  assert.doesNotMatch(guard(away).lines[0], /none runs anywhere/)
+  // a .pid that reads gone beside another pid's record of this stack's that runs: the .pid alone may go, once its own pid runs nowhere
+  const [left] = guard(onLinux({ pid: 12, record: { ...REC, pid: 13 } })).lines
+  assert.ok(left.endsWith(`(${LINUX_PLACE}): once pid 12 runs nowhere, in any place, delete loki.pid in /d/run, then run reset again`), left)
+  assert.doesNotMatch(left, /none runs anywhere/)
+  // a .pid that reads gone beside an away record: both may go, once both pids run nowhere
+  const both = guard(filed({ pid: 12, record: { ...REC, pid: 13, ns: 'pid:[2]' }, io: LINUX, owns: OWNS })).lines[0]
+  assert.ok(both.endsWith('once pids 12 and 13 run nowhere, in any place, delete loki.pid and loki.process in /d/run, then run reset again'), both)
+})
+
+test('reset\'s guard: a .pid that cannot be told, or runs from another cache, beside a whole record of another pid names that pid too, with ps where it reads ours or cannot be told, and offers no file of a pid that reads ours or cannot be told', () => {
+  const place = { place: LINUX_PLACE }
+  const ours13 = ['loki.process names another pid: pid 13 runs this stack\'s build here', 'ps -o pid,lstart,args -p 13 shows what it is']
+  // cannot be told (10), beside the record of a pid that runs this stack's build (13): only loki.pid is offered
+  const unknown = onLinux({ pid: 10, record: { ...REC, pid: 13 } })
+  assert.deepEqual([unknown.look.answer, unknown.other.answer], ['unknown', 'ours'])
+  const [line] = guard(unknown).lines
+  assert.equal(line, cannotTellLine('loki', 10, 'it runs as another user', '/d/run', ['loki.pid'], { ...place, more: ours13 }))
+  assert.doesNotMatch(line, /loki\.process in/, line)
+  // beside the record of a pid that reads gone: that record may go too
+  const [gone] = guard(onLinux({ pid: 10, record: { ...REC, pid: 12 } })).lines
+  assert.ok(gone.includes('loki.process names another pid: pid 12 reads as gone here (no such process)'), gone)
+  assert.ok(gone.endsWith(`(${LINUX_PLACE}), delete loki.pid and loki.process in /d/run, then run reset again`), gone)
+  // another cache (11), beside the record of a pid that runs this stack's build (13): the grouped line, then that pid
+  const elsewhere = onLinux({ pid: 11, record: { ...REC, pid: 13 } })
+  assert.deepEqual([elsewhere.look.answer, elsewhere.other.answer], ['elsewhere', 'ours'])
+  assert.deepEqual(guard(elsewhere), { held: ['loki'], lines: [[elsewhereLine(['loki'], '/other', '/c'), ...ours13].join('; ')] })
+  // an unreadable .process beside a .pid that cannot be told, or that runs from another cache: named, with its error
+  assert.match(guard(onLinux({ pid: 10, record: 'unreadable' })).lines[0], /; loki\.process cannot be read \(EISDIR\); if it is not this stack's and no stack started from this folder runs in another place \(.*\), delete loki\.pid and loki\.process in \/d\/run, then run reset again$/)
+  assert.equal(guard(onLinux({ pid: 11, record: 'unreadable' })).lines[0], `${elsewhereLine(['loki'], '/other', '/c')}; loki.process cannot be read (EISDIR)`)
+})
+
+test('reset\'s guard: a .pid that cannot be told beside a whole record of another pid that cannot be told names that pid with its ps line, and never offers its .process', () => {
+  const io = reader({ procs: { 10: { signal: 'EPERM' }, 14: { signal: 'EPERM' } } })
+  const f = filed({ pid: 10, record: { ...REC, pid: 14 }, io, owns: OWNS })
+  assert.deepEqual([f.look.answer, f.other.answer], ['unknown', 'unknown'])
+  const [line] = guard(f).lines
+  assert.match(line, /ps -o pid,lstart,args -p 14/)
+  assert.doesNotMatch(line, /loki\.process in/, line)
+})
+
+test('reset\'s guard gives no ps line for the pid of a record started in another pid namespace, beside a .pid of this stack\'s build, of a pid that is no more, that cannot be told or that runs from another cache: ps here would show another process', () => {
+  for (const pid of [7, 12, 10, 11]) {
+    const [line] = guard(filed({ pid, record: { ...REC, pid: 13, ns: 'pid:[2]' }, io: LINUX, owns: OWNS })).lines
+    assert.doesNotMatch(line, /-p 13\b/, line)
+  }
+})
+
+test('reset\'s guard: the grouped line of two services that run from another cache names what else was read of each one', () => {
+  const loki = onLinux({ service: 'loki', pid: 11, record: { ...REC, pid: 13 } })
+  const tempo = onLinux({ service: 'tempo', pid: 11, record: { ...REC, pid: 12 } })
+  assert.deepEqual([loki.look.answer, tempo.look.answer], ['elsewhere', 'elsewhere'])
+  assert.deepEqual(guard([loki, tempo]), {
+    held: ['loki', 'tempo'],
+    lines: [[elsewhereLine(['loki', 'tempo'], '/other', '/c'), 'loki.process names another pid: pid 13 runs this stack\'s build here', 'ps -o pid,lstart,args -p 13 shows what it is', 'tempo.process names another pid: pid 12 reads as gone here (no such process)'].join('; ')],
+  })
+})
+
+test('reset\'s guard on macOS where ps cannot run: a pid that cannot be told for it gets the way out, never a ps line', () => {
+  // the .pid's pid no more (kill says so); the other record's pid alive, and ps cannot be run
+  const f = filed({ pid: 1476, record: { ...MAC_REC, pid: 1478 }, io: macIo(['ESRCH', 'ok'], failed('ENOENT')), platform: 'darwin', owns: () => false })
+  assert.deepEqual([f.look.answer, f.other.answer, f.other.sandbox], ['gone', 'unknown', true])
+  const [line] = resetGuard([f], { ...GUARD, platform: 'darwin' }).lines
+  assert.doesNotMatch(line, /ps -o/, line)
+  assert.ok(line.includes('pid 1478 cannot be told (ps cannot run here (a sandbox?)); run this command outside the sandbox; '), line)
+  assert.ok(line.endsWith('(another system that shares this folder): once pid 1476 runs nowhere, in any place, delete loki.pid in /d/run, then run reset again'), line)
+  // a .pid that cannot be told for it, beside that record: the way out once, and no file offered
+  const g = filed({ pid: 1478, record: { ...MAC_REC, pid: 1476 }, io: macIo(['ok', 'ok', 'ESRCH'], failed('ENOENT')), platform: 'darwin', owns: () => false })
+  assert.deepEqual([g.look.answer, g.look.sandbox, g.other.answer], ['unknown', true, 'gone'])
+  const [boxed] = resetGuard([g], { ...GUARD, platform: 'darwin' }).lines
+  assert.equal(boxed.match(/outside the sandbox/g).length, 1, boxed)
+  assert.doesNotMatch(boxed, /ps -o|delete/, boxed)
+})
+
+test('reset\'s guard across services: one bare file refuses the whole reset, and only it is named', () => {
+  const got = guard([onLinux({ service: 'loki', pid: 12 }), onLinux({ service: 'tempo', pid: 7 }), onLinux({ service: 'grafana', pid: 7, record: REC })])
+  assert.deepEqual(got.held, ['loki'])
+  assert.equal(got.lines.length, 1)
+  assert.match(got.lines[0], /^loki\.pid names pid 12/)
+})
+
+test('reset\'s guard on macOS, on rows as ps prints them: a bare .pid of no such pid or of a zombie, or a live one, refuses, and no line names /proc, a namespace, a container, WSL, Windows or kill; a .pid holding no pid beside a whole record goes on', () => {
+  const MAC_PLACE = /\/proc|namespace|container|WSL|Windows|\bkill\b/
+  const mac = (kill, ps, more = {}) => filed({ pid: 1476, io: macIo(kill, ps), platform: 'darwin', owns: () => { throw new Error('no program is read on a Mac') }, ...more })
+  const row = state => macRow(1476, state, MAC_START, MAC_REC.program)
+  for (const [name, f, want] of [['no such pid', mac('ESRCH', ''), 'gone'], ['a zombie', mac('ok', row('Z<')), 'gone'], ['a live pid', mac('ok', row('S<s')), 'unknown']]) {
+    assert.equal(f.look.answer, want, name)
+    const got = resetGuard([f], { ...GUARD, platform: 'darwin' })
+    assert.deepEqual(got.held, ['loki'], name)
+    assert.doesNotMatch(got.lines[0], MAC_PLACE, `${name}: ${got.lines[0]}`)
+    if (want === 'gone') assert.match(got.lines[0], /\(another system that shares this folder\): once pid 1476 runs nowhere, in any place, delete loki\.pid in \/d\/run/, name)
+  }
+  // the same file on Linux names the places there
+  assert.ok(guard(onLinux({ pid: 12 })).lines[0].includes(LINUX_PLACE))
+  // form (b) beside a whole record of a Mac is no bare file
+  assert.deepEqual(resetGuard([mac('ESRCH', '', { pid: '', record: MAC_REC })], { ...GUARD, platform: 'darwin' }), { held: [], lines: [] })
+})
+
+test('the away line names WSL for another pid namespace, and the other system by name', () => {
+  const one = awayWords(['loki'], { loki: 'namespace' }, '/d/run', ['loki.pid', 'loki.process'], 'linux')
+  assert.equal(one, 'loki was started in another pid namespace, where it may still run: nothing sent, /d/run kept; if it runs nowhere now (its container, or WSL, was started again), delete loki.pid and loki.process in /d/run')
+  assert.match(awayWords(['loki', 'tempo'], { loki: 'namespace', tempo: 'namespace' }, '/d/run', ['loki.pid'], 'linux'), /\(their container, or WSL, was started again\), delete loki\.pid in \/d\/run$/)
+  assert.equal(awayWords(['tempo'], { tempo: 'system' }, '/d/run', ['tempo.process'], 'darwin'), 'tempo was started on Linux, where it may still run: nothing sent, /d/run kept; if it runs nowhere now, delete tempo.process in /d/run')
 })
 
 // --- the command, against real small programs ---
@@ -260,10 +529,11 @@ test('a pid that cannot be told: stop, down and reset send it nothing, keep its 
 })
 
 // A process of another user's, with its pid above 1, for the case of the same start and EPERM, or
-// undefined where none is to be found.
+// undefined where none is to be found. The lowest pid is taken: it is of a process that began with the machine and stays,
+// where the first one /proc lists may be gone before a case reads it.
 function anothers() {
   const me = process.getuid?.()
-  for (const d of readdirSync('/proc').filter(x => /^\d+$/.test(x) && Number(x) > 1)) {
+  for (const d of readdirSync('/proc').filter(x => /^\d+$/.test(x) && Number(x) > 1).sort((a, b) => a - b)) {
     try { if (statSync(`/proc/${d}`).uid !== me) process.kill(Number(d), 0) } catch (err) { if (err.code === 'EPERM') return Number(d) }
   }
   return undefined
@@ -440,6 +710,424 @@ test('this clone\'s stack stopped by an older clone: the record left alone, with
     assert.equal(d.out.trim(), 'nothing was running')
     assert.ok(running(pid))
     assert.deepEqual(files(c), [])
+  } finally {
+    c.end()
+  }
+})
+
+// --- reset's guard, the command ---
+
+// A pid that was this machine's and is no more: a child already reaped.
+const reaped = () => spawnSync('/bin/true').pid
+// The case's own data folder, marked, before any reset may run in it: with the stub docker, nothing
+// before the guard refuses, so a reset that went on would delete what the variable names.
+function ownData(c) {
+  assert.ok(c.env.SKYGGN_GRAFANA_DATA.startsWith(`${c.dir}/`), c.env.SKYGGN_GRAFANA_DATA)
+  // and ports of its own: reset asks each service's port before the guard
+  assert.match(c.env.SKYGGN_GRAFANA_OFFSET ?? '', /^[1-9]\d*$/, 'the case\'s own port offset, a whole number above 0')
+  assert.ok(existsSync(join(c.env.SKYGGN_GRAFANA_DATA, '.skyggn-grafana')))
+  mkdirSync(join(c.data, 'loki'))
+  writeFileSync(join(c.data, 'loki', 'kept.txt'), 'the data')
+}
+const withFaults = (c, more) => ({ ...c.env, ...more, NODE_OPTIONS: [process.env.NODE_OPTIONS, faults(c.dir)].filter(Boolean).join(' ') })
+
+test('reset beside a .pid with no record whose pid is gone: the dry run and --yes name loki.pid, end 1 and delete nothing; with loki.pid deleted, reset --yes deletes', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    const pid = reaped()
+    writeFileSync(c.run('loki.pid'), `${pid}\n`)
+    assert.ok(existsSync(c.run('loki.pid')) && existsSync(join(c.data, 'loki', 'kept.txt')))
+    const run = join(c.data, 'run')
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    assert.match(lines(dry.out)[0], new RegExp(`^loki\\.pid names pid ${pid}, with no record of it: pid ${pid} reads as gone here \\(no such process\\); .*: once pid ${pid} runs nowhere, in any place, delete loki\\.pid in ${run}, then run reset again$`))
+    assert.equal(lines(dry.out).at(-1), 'reset --yes deletes nothing while this stands')
+    assert.doesNotMatch(dry.out, /add --yes/)
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.out, '')
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid names pid ${pid}, .*delete loki\\.pid in ${run}, then run reset again: nothing deleted$`))
+    for (const r of [dry, z]) assert.doesNotMatch(r.out + r.err, /\b(start|stop|down)\b/)
+    assert.ok(existsSync(join(c.data, 'loki', 'kept.txt')) && existsSync(c.run('loki.pid')))
+    rmSync(c.run('loki.pid'))
+    const after = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(after.code, 0, after.err)
+    assert.equal(after.out.trim(), `deleted ${c.data}`)
+  } finally {
+    c.end()
+  }
+})
+
+// Decision 4: this stack's loki running with its whole record, beside a bare tempo.pid that runs from
+// another cache (`elsewhere`) or names another user's pid (`unknown`): reset --yes refuses before
+// anything is stopped.
+async function beforeAnythingStops(kind) {
+  const tmp = scratch()
+  const other = fakeCache(tmp)
+  const c = await processCase()
+  try {
+    ownData(c)
+    const loki = await c.logger('loki', binOf(c.env.SKYGGN_GRAFANA_CACHE, 'loki'), recordFor(c, 'loki'))
+    if (kind === 'elsewhere') {
+      c.pids.push(startAs(c.data, 'tempo', binOf(other, 'tempo'), 'while :; do sleep 0.1; done'))
+      await pause(150)
+    } else writeFileSync(c.run('tempo.pid'), `${OTHER}\n`)
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, `${kind}: ${z.out}${z.err}`)
+    assert.equal(z.out, '', kind)
+    assert.equal(lines(z.err).length, 1, `${kind}: ${z.err}`)
+    assert.match(z.err.trim(), kind === 'elsewhere' ? /^tempo still runs from .*: nothing deleted$/ : new RegExp(`^cannot tell whether pid ${OTHER} is tempo .*: nothing deleted$`), kind)
+    assert.ok(running(loki), kind)
+    assert.equal(c.signals(), '', kind)
+    assert.ok(existsSync(join(c.data, 'loki', 'kept.txt')), kind)
+  } finally {
+    c.end()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+test('reset --yes beside a bare .pid that runs from another cache refuses before anything is stopped: this stack\'s running service is sent nothing', { timeout: 60_000 }, () => beforeAnythingStops('elsewhere'))
+
+test('reset --yes beside a bare .pid that cannot be told (another user\'s pid) refuses before anything is stopped: this stack\'s running service is sent nothing', { timeout: 60_000, skip: OTHER ? false : 'no process of another user\'s here' }, () => beforeAnythingStops('unknown'))
+
+test('reset beside a bare .pid of this cache\'s build: the dry run says add --yes, and --yes stops it and deletes', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    const pid = startAs(c.data, 'loki', binOf(c.env.SKYGGN_GRAFANA_CACHE, 'loki'), 'trap "exit 0" TERM; while :; do sleep 0.1; done')
+    c.pids.push(pid)
+    await pause(150)
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 0, dry.out + dry.err)
+    assert.match(dry.out, /; add --yes$/m)
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 0, z.out + z.err)
+    assert.match(z.out, /^stopped loki$/m)
+    assert.equal(lines(z.out).at(-1), `deleted ${c.data}`)
+    assert.ok(!running(pid))
+  } finally {
+    c.end()
+  }
+})
+
+test('reset --yes reads again before it deletes: a .pid with no record written once stopAll has cleared the stack\'s files is refused, and the folder kept', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    // a stopped stack's whole record, which stopAll clears
+    const gone = reaped()
+    writeFileSync(c.run('loki.pid'), `${gone}\n`)
+    writeFileSync(c.run('loki.process'), `${JSON.stringify({ pid: gone, program: own(c, 'loki'), start: '1', boot: BOOT, ns: NS })}\n`)
+    const late = reaped()
+    const z = await cliAsync(['reset', '--yes'], withFaults(c, { SKYGGN_SPEC_AGAIN_PID: `loki:${late}` }))
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid names pid ${late}, with no record of it: .*: nothing deleted$`))
+    assert.ok(existsSync(join(c.data, 'loki', 'kept.txt')))
+    assert.equal(readFileSync(c.run('loki.pid'), 'utf8').trim(), String(late))
+  } finally {
+    c.end()
+  }
+})
+
+test('the guard reads the five services alone: gpu.pid of a pid that is no more, or of a live pid that is not the poller, and a .program, .conf, otelcol.kind or ports.json with no .pid, do not keep reset --yes from deleting', { timeout: 30_000 }, async () => {
+  for (const live of [false, true]) {
+    const c = await processCase()
+    try {
+      ownData(c)
+      const pid = live ? await c.logger('gpu', '/bin/sh') : reaped()
+      writeFileSync(c.run('gpu.pid'), `${pid}\n`)
+      writeFileSync(c.run('loki.program'), `${own(c, 'loki')}\n`)
+      writeFileSync(c.run('loki.conf'), 'a sum\n')
+      writeFileSync(c.run('otelcol.kind'), '{}\n')
+      writeFileSync(c.run('ports.json'), '{}\n')
+      const z = await cliAsync(['reset', '--yes'], c.env)
+      assert.equal(z.code, 0, `${live}: ${z.out}${z.err}`)
+      assert.equal(z.out.trim(), `deleted ${c.data}`, String(live))
+      if (live) assert.ok(running(pid), 'nothing sent to a pid that is not the poller')
+      assert.equal(c.signals(), '')
+    } finally {
+      c.end()
+    }
+  }
+})
+
+// This cache's loki run bare (a .pid and no .process), ended by TERM.
+const ENDS_ON_TERM = 'trap "exit 0" TERM; while :; do sleep 0.1; done'
+const bareOurs = async c => { const n = startAs(c.data, 'loki', binOf(c.env.SKYGGN_GRAFANA_CACHE, 'loki'), ENDS_ON_TERM); c.pids.push(n); await pause(150); return n }
+const kept = c => existsSync(join(c.data, 'loki', 'kept.txt'))
+// A whole record of this stack's loki whose pid is no more.
+const reapedRecord = c => { const m = reaped(); writeFileSync(c.run('loki.process'), `${JSON.stringify({ pid: m, program: own(c, 'loki'), start: '1', boot: BOOT, ns: NS })}\n`); return m }
+
+test('reset beside a bare .pid of this cache\'s build and a whole .process naming another pid: while that pid runs this stack\'s loki, --yes refuses before anything is stopped and names both pids; with that pid reaped, --yes stops the bare one and deletes', { timeout: 60_000 }, async () => {
+  for (const otherRuns of [true, false]) {
+    const c = await processCase()
+    try {
+      ownData(c)
+      const m = otherRuns ? await c.logger('loki', binOf(c.env.SKYGGN_GRAFANA_CACHE, 'loki'), recordFor(c, 'loki')) : reapedRecord(c)
+      const n = await bareOurs(c)
+      assert.equal(readFileSync(c.run('loki.pid'), 'utf8').trim(), String(n))
+      const z = await cliAsync(['reset', '--yes'], c.env)
+      if (otherRuns) {
+        assert.equal(z.code, 1, z.out + z.err)
+        assert.equal(z.out, '')
+        assert.equal(z.err.trim(), `loki.pid names pid ${n} and loki.process pid ${m}: pid ${n} runs this stack's build here, pid ${m} runs this stack's build here; ps -o pid,lstart,args -p ${n} and ps -o pid,lstart,args -p ${m} show what each is: nothing deleted`)
+        assert.ok(running(n) && running(m))
+        assert.equal(c.signals(), '')
+        assert.ok(kept(c))
+      } else {
+        assert.equal(z.code, 0, z.out + z.err)
+        assert.match(z.out, /^stopped loki$/m)
+        assert.equal(lines(z.out).at(-1), `deleted ${c.data}`)
+        assert.ok(!running(n))
+      }
+    } finally {
+      c.end()
+    }
+  }
+})
+
+test('reset --yes reads again before it deletes, from a running stack: this stack\'s loki, with its whole record, is stopped; a .pid with no record written once stopAll cleared its files is refused, and the folder kept', { timeout: 60_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    const n = await bareOurs(c)
+    writeFileSync(c.run('loki.process'), `${JSON.stringify(recordFor(c, 'loki')(n))}\n`)
+    const late = reaped()
+    const z = await cliAsync(['reset', '--yes'], withFaults(c, { SKYGGN_SPEC_AGAIN_PID: `loki:${late}` }))
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.match(z.out, /^stopped loki$/m)
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid names pid ${late}, with no record of it: pid ${late} reads as gone here \\(no such process\\); .*: nothing deleted$`))
+    assert.ok(!running(n))
+    assert.ok(kept(c))
+  } finally {
+    c.end()
+  }
+})
+
+test('reset --yes reads again before it deletes, and says each service once: a .pid of another cache\'s loki written once stopAll cleared loki\'s files is the one line "loki started again while this ran"', { timeout: 60_000 }, async () => {
+  const tmp = scratch()
+  const other = fakeCache(tmp)
+  const c = await processCase()
+  try {
+    ownData(c)
+    const n = await bareOurs(c)
+    writeFileSync(c.run('loki.process'), `${JSON.stringify(recordFor(c, 'loki')(n))}\n`)
+    mkdirSync(join(tmp, 'd', 'run'), { recursive: true })
+    const e = startAs(join(tmp, 'd'), 'loki', binOf(other, 'loki'), ENDS_ON_TERM)
+    c.pids.push(e)
+    await pause(150)
+    const z = await cliAsync(['reset', '--yes'], withFaults(c, { SKYGGN_SPEC_AGAIN_PID: `loki:${e}` }))
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.err.trim(), 'loki started again while this ran: nothing deleted')
+    assert.ok(kept(c))
+    assert.ok(running(e))
+  } finally {
+    c.end()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('reset beside a .pid that holds no pid: alone, --yes refuses and names it; beside a whole record of a reaped pid, the record decides and --yes deletes', { timeout: 60_000 }, async () => {
+  for (const beside of [false, true]) {
+    const c = await processCase()
+    try {
+      ownData(c)
+      writeFileSync(c.run('loki.pid'), '\n')
+      if (beside) reapedRecord(c)
+      const z = await cliAsync(['reset', '--yes'], c.env)
+      if (!beside) {
+        assert.equal(z.code, 1, z.out + z.err)
+        assert.equal(lines(z.err).length, 1, z.err)
+        assert.match(z.err.trim(), new RegExp(`^loki\\.pid holds no pid, with no record beside it; .*: once none runs anywhere, delete loki\\.pid in ${join(c.data, 'run')}, then run reset again: nothing deleted$`))
+        assert.ok(kept(c) && existsSync(c.run('loki.pid')))
+      } else {
+        assert.equal(z.code, 0, z.out + z.err)
+        assert.equal(z.out.trim(), `deleted ${c.data}`)
+      }
+    } finally {
+      c.end()
+    }
+  }
+})
+
+test('reset beside a .process that is a folder, with a bare .pid of this cache\'s build: --yes refuses before anything is stopped, names the .process with its error and offers both files once that pid no longer runs; the program still runs', { timeout: 60_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    mkdirSync(c.run('loki.process'))
+    const n = await bareOurs(c)
+    const run = join(c.data, 'run')
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.out, '')
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.process cannot be read \\(EISDIR\\), beside loki\\.pid naming pid ${n}: pid ${n} runs this stack's build here; ps -o pid,lstart,args -p ${n} shows what it is; .*: once pid ${n} no longer runs and none runs anywhere, delete loki\\.pid and loki\\.process in ${run}, then run reset again: nothing deleted$`))
+    assert.doesNotMatch(z.err, /\b(start|stop|down)\b/)
+    assert.ok(running(n))
+    assert.ok(kept(c))
+  } finally {
+    c.end()
+  }
+})
+
+test('reset beside a .process that cannot be read (mode 000), alone: --yes refuses, names it with its error, and deletes nothing', { timeout: 30_000, skip: process.getuid?.() === 0 ? 'root reads a file of mode 000' : false }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    writeFileSync(c.run('loki.process'), '{}\n')
+    chmodSync(c.run('loki.process'), 0o000)
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), /^loki\.process cannot be read \(EACCES\); .*: once none runs anywhere, delete loki\.process in .*, then run reset again: nothing deleted$/)
+    assert.ok(kept(c))
+  } finally {
+    try { chmodSync(c.run('loki.process'), 0o600) } catch {}
+    c.end()
+  }
+})
+
+test('reset beside a loki.pid that cannot be read (mode 000), alone: --yes refuses in one line naming it with its error, and deletes nothing', { timeout: 30_000, skip: process.getuid?.() === 0 ? 'root reads a file of mode 000' : false }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    writeFileSync(c.run('loki.pid'), `${reaped()}\n`)
+    chmodSync(c.run('loki.pid'), 0o000)
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid cannot be read \\(EACCES\\), with no record beside it; .*: once none runs anywhere, delete loki\\.pid in ${join(c.data, 'run')}, then run reset again: nothing deleted$`))
+    assert.ok(kept(c) && existsSync(c.run('loki.pid')))
+  } finally {
+    try { chmodSync(c.run('loki.pid'), 0o600) } catch {}
+    c.end()
+  }
+})
+
+test('reset beside a loki.pid that is a folder, alone: --yes refuses in one line naming it with its own error, and deletes nothing', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    mkdirSync(c.run('loki.pid'))
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(lines(z.err).length, 1, z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid cannot be read \\(EISDIR\\), with no record beside it; .*: once none runs anywhere, delete loki\\.pid in ${join(c.data, 'run')}, then run reset again: nothing deleted$`))
+    assert.ok(kept(c) && existsSync(c.run('loki.pid')))
+  } finally {
+    c.end()
+  }
+})
+
+test('reset without --yes beside this stack\'s running loki and a bare tempo.pid of a pid that is no more: names tempo.pid, says this stands, never add --yes, and sends loki nothing; --yes names the same blockers, a grafana of another cache the guard does not hold too', { timeout: 30_000 }, async () => {
+  const tmp = scratch()
+  const c = await processCase()
+  try {
+    ownData(c)
+    const loki = await c.logger('loki', binOf(c.env.SKYGGN_GRAFANA_CACHE, 'loki'), recordFor(c, 'loki'))
+    writeFileSync(c.run('tempo.pid'), `${reaped()}\n`)
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    assert.match(lines(dry.out)[0], /^tempo\.pid names pid \d+, with no record of it/)
+    assert.equal(lines(dry.out).at(-1), 'reset --yes deletes nothing while this stands')
+    assert.doesNotMatch(dry.out, /add --yes/)
+    // grafana runs from another cache, its .pid seen by elsewhere's reads alone, as one written after the
+    // guard read it: the guard holds no other-cache service but one written since
+    c.pids.push(startAs(c.data, 'grafana', binOf(fakeCache(tmp), 'grafana'), 'while :; do sleep 0.1; done'))
+    await pause(150)
+    const hide = join(c.dir, 'hide.mjs')
+    writeFileSync(hide, `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const real = fs.readFileSync
+fs.readFileSync = (path, ...rest) => {
+  if (String(path).endsWith('/run/grafana.pid') && !/at elsewhere /.test(new Error().stack)) throw Object.assign(new Error('hidden'), { code: 'ENOENT' })
+  return real(path, ...rest)
+}
+syncBuiltinESMExports()
+`)
+    const env = { ...c.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(hide).href}`].filter(Boolean).join(' ') }
+    const both = lines((await cliAsync(['reset'], env)).out)
+    assert.match(both[1], /^grafana still runs from /, both.join('\n'))
+    const z = await cliAsync(['reset', '--yes'], env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.err.trim(), `${both.slice(0, -1).join('; ')}: nothing deleted`)
+    assert.ok(running(loki))
+    assert.equal(c.signals(), '')
+  } finally {
+    c.end()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('reset without --yes says a bare file that cannot be told once: a .process cut short, alone, is the guard\'s line and "this stands"', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    writeFileSync(c.run('loki.process'), '{"pid": 1')
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    assert.deepEqual(lines(dry.out), [cannotTellLine('loki', 0, 'loki.process is not a whole record', join(c.data, 'run'), ['loki.process'], { place: LINUX_PLACE }), 'reset --yes deletes nothing while this stands'])
+  } finally {
+    c.end()
+  }
+})
+
+test('reset --yes beside a file the guard holds names every blocker its dry run names, in one line, and stops nothing: a bare loki.pid, and tempo started in another pid namespace', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    writeFileSync(c.run('loki.pid'), `${reaped()}\n`)
+    writeFileSync(c.run('tempo.process'), `${JSON.stringify({ pid: reaped(), program: own(c, 'tempo'), start: '1', boot: BOOT, ns: 'pid:[2]' })}\n`)
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    const blocked = lines(dry.out)
+    assert.equal(blocked.length, 3, dry.out)
+    assert.match(blocked[0], /^loki\.pid names pid/)
+    assert.match(blocked[1], /^tempo was started in another pid namespace/)
+    assert.equal(blocked[2], 'reset --yes deletes nothing while these stand')
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.out, '')
+    assert.equal(z.err.trim(), `${blocked.slice(0, -1).join('; ')}: nothing deleted`)
+    assert.ok(kept(c) && existsSync(c.run('tempo.process')) && existsSync(c.run('loki.pid')))
+  } finally {
+    c.end()
+  }
+})
+
+test('reset\'s guard judges the reads look made: a loki.pid or loki.process rewritten at any read the guard would make of its own is never read, so the refusal names the pid look read', { timeout: 30_000 }, async () => {
+  const c = await processCase()
+  try {
+    ownData(c)
+    const m = reaped()
+    const swapped = reaped()
+    writeFileSync(c.run('loki.pid'), `${m}\n`)
+    // a read made under guardOf writes first: another pid into loki.pid, or into loki.process a whole
+    // record of the pid look read, which would vouch for it
+    const vouch = JSON.stringify({ pid: m, program: own(c, 'loki'), start: '1', boot: BOOT, ns: NS })
+    const swap = join(c.dir, 'swap.mjs')
+    writeFileSync(swap, `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const real = fs.readFileSync
+fs.readFileSync = (path, ...rest) => {
+  if (/at guardOf /.test(new Error().stack)) {
+    if (String(path).endsWith('/run/loki.pid')) fs.writeFileSync(path, '${swapped}\\n')
+    if (String(path).endsWith('/run/loki.process')) fs.writeFileSync(path, ${JSON.stringify(`${vouch}\n`)})
+  }
+  return real(path, ...rest)
+}
+syncBuiltinESMExports()
+`)
+    const z = await cliAsync(['reset', '--yes'], { ...c.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(swap).href}`].filter(Boolean).join(' ') })
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.match(z.err.trim(), new RegExp(`^loki\\.pid names pid ${m}, with no record of it: pid ${m} reads as gone here \\(no such process\\); .*: once pid ${m} runs nowhere, in any place, delete loki\\.pid in .*: nothing deleted$`))
+    assert.equal(readFileSync(c.run('loki.pid'), 'utf8').trim(), String(m), 'the guard read loki.pid of its own')
+    assert.ok(!existsSync(c.run('loki.process')), 'the guard read loki.process of its own')
+    assert.ok(kept(c))
   } finally {
     c.end()
   }
@@ -637,7 +1325,7 @@ test('records of this boot from another pid namespace: down and reset name the f
     mkdirSync(join(c.data, 'loki'))
     writeFileSync(join(c.data, 'loki', 'kept.txt'), 'the data')
     const run = join(c.data, 'run')
-    const wayOut = new RegExp(`started in another pid namespace.*; if it runs nowhere now \\(its container, or Windows' Linux side, was started again\\), delete loki\\.pid and loki\\.process in ${run}$`)
+    const wayOut = new RegExp(`started in another pid namespace.*; if it runs nowhere now \\(its container, or WSL, was started again\\), delete loki\\.pid and loki\\.process in ${run}$`)
     const d = await cliAsync(['down'], c.env)
     assert.equal(d.code, 0, d.err)
     assert.match(d.out.trim(), wayOut)
@@ -850,6 +1538,56 @@ async function macCase() {
   return { ...c, mac, psStart, named, record, heard }
 }
 const MAC_WORDS = /\/proc|namespace|container|Windows|\bkill\b/
+
+test('on macOS, reset beside a .pid with no record whose pid is gone: the dry run and --yes end 1, name loki.pid, keep the folder, and name no /proc, namespace, container, WSL or Windows', { timeout: 30_000 }, async () => {
+  const c = await macCase()
+  try {
+    ownData(c)
+    const pid = reaped()
+    writeFileSync(c.run('loki.pid'), `${pid}\n`)
+    const dry = await cliAsync(['reset'], c.env)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    assert.match(lines(dry.out)[0], new RegExp(`^loki\\.pid names pid ${pid}, with no record of it: .*delete loki\\.pid in `))
+    assert.equal(lines(dry.out).at(-1), 'reset --yes deletes nothing while this stands')
+    const z = await cliAsync(['reset', '--yes'], c.env)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.match(z.err.trim(), /^loki\.pid names pid \d+.*: nothing deleted$/)
+    for (const r of [dry, z]) assert.doesNotMatch(r.out + r.err, new RegExp(`${MAC_WORDS.source}|WSL`))
+    assert.ok(existsSync(join(c.data, 'loki', 'kept.txt')) && existsSync(c.run('loki.pid')))
+  } finally {
+    c.end()
+  }
+})
+
+test('on macOS where ps cannot run, reset beside a bare loki.pid of a pid that is no more and this stack\'s tempo, which cannot be told: the dry run gives the guard\'s line first, then tempo\'s; --yes names both in one line and stops nothing', { timeout: 30_000 }, async () => {
+  const c = await macCase()
+  try {
+    ownData(c)
+    const pid = reaped()
+    writeFileSync(c.run('loki.pid'), `${pid}\n`)
+    const tempo = c.named('tempo')
+    await pause(150)
+    c.record('tempo', tempo)
+    const boxed = { ...c.env, SKYGGN_SPEC_NO_PS: '1' }
+    const dry = await cliAsync(['reset'], boxed)
+    assert.equal(dry.code, 1, dry.out + dry.err)
+    const blocked = lines(dry.out)
+    assert.equal(blocked.length, 3, dry.out)
+    assert.match(blocked[0], new RegExp(`^loki\\.pid names pid ${pid}, with no record of it`))
+    assert.equal(blocked[1], `cannot tell whether pid ${tempo} is tempo (ps cannot run here (a sandbox?)): nothing sent to it; run this command outside the sandbox`)
+    assert.equal(blocked[2], 'reset --yes deletes nothing while these stand')
+    const z = await cliAsync(['reset', '--yes'], boxed)
+    assert.equal(z.code, 1, z.out + z.err)
+    assert.equal(z.out, '')
+    assert.equal(z.err.trim(), `${blocked.slice(0, -1).join('; ')}: nothing deleted`)
+    for (const r of [dry, z]) assert.doesNotMatch(r.out + r.err, new RegExp(`${MAC_WORDS.source}|WSL`))
+    assert.ok(running(tempo))
+    assert.equal(c.heard('tempo'), '')
+    assert.ok(kept(c) && existsSync(c.run('loki.pid')) && existsSync(c.run('tempo.process')))
+  } finally {
+    c.end()
+  }
+})
 
 test('on macOS, read by ps: ours is stopped; a dead pid, a pid taken over by another run of the same program and a zombie are gone, sent nothing, their files cleared', { timeout: 60_000 }, async () => {
   const c = await macCase()

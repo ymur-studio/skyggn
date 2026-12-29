@@ -34,17 +34,24 @@ The pane and the band in the terminal and on Desktop: read before you change a r
   - a press of `pane colors` (the act `palette`) while `backdrop colors` is `as pane` (the value `palette`);
   - a dot (the act `hue`) that moved a hue the backdrop's pair is drawn in (`hueKeysOf`): `context` or `week` at `custom`, or `paneAccent` or `paneUsage` while `backdrop colors` is `as pane` and the pane is custom.
 - `setAgain` sets nothing unless an idea of skyggn's stands and no pick's set is in flight; its comment says why.
-- Every other press sets nothing (test `backdrop-set`; spec `presses`, one press at a time): among them a `pane colors` press with `backdrop colors` not `as pane`, a dot not in the backdrop's pair or already in force, `prompt colors`, `extra labels`, `labels` and `text copies`.
+- Every other press sets nothing (test `backdrop-set`; spec `presses`, one press at a time): among them a `pane colors` press with `backdrop colors` not `as pane`, a dot not in the backdrop's pair or already in force, `prompt colors`, `layer`, `movement`, `keep moving`, `extra labels`, `labels`, `figures come` and `text copies`.
 - A dot's press writes its row, and a row of the same surface that held the hue takes the pressed row's old one, both as the thread's own (`huesMoved`; tests `palette`, `fold`). A press of the hue the row already has moves nothing (tests `palette`, `backdrop-set`; spec `presses`).
 - An `extra labels` press writes the whole list the thread draws with that word turned, so the list is then the thread's own whole (test `backdrop-set`).
 
 ### The fold's rows
 
-- The fold's own open state is `LOOK_FOLD` in the open list. Its rows, in order and by surface, are in the comment above the look fold in `paneHooks` (`mod/hooks/pane.tsx`); test `fold` and the snapshots hold them.
+- The fold's own open state is `LOOK_FOLD` in the open list. Its rows, in order and by surface, are in the comment above `foldRows` (`mod/hooks/fold.tsx`), which `paneHooks` places above the foot; test `fold` and the snapshots hold them.
 - That comment stops at the pane's colors. Under them come the pane's picture rows, `look-scale` and `look-fresh` on every surface and `look-motion` on Desktop while the pane's picture is drawn (test `rows-picture`); then `look-default-make` and `look-default-forget` when they stand, `look-turn-off`, and `look-config` last.
+- The rows `layer`, `movement` and `keep moving` stand only for an idea with a layer (`hasLayer` in `mod/hooks/shade/index.ts`; tests `fold`, `palette`, `backdrop-set`):
+  - `layer` offers a layer by its name only over an idea of its `over` (`layerPicksOver`), and shows what plays: a kept pick that does not go with the idea shows as `its own` (`layerPickOver`). It stays kept as it was picked, and make default saves it so.
+  - `movement` stands while the layer that plays has a dial, which an idea's own and `gather` have, and `keep moving` while its entry has an `idle`, which those and `snowfall` have (`layerTakes`). A pick under a row that does not stand is kept, and make default does not save it.
+- While the figures come to the pointer (`figuresCome` in `mod/hooks/palette.ts`: `labels` at `pointer`, over an idea the list lets them play over), `look-dwell` stands under `labels` with a dim note of what brings the figures (`dwellNote`). `layer`, `movement`, `keep moving`, `extra labels` and `text copies` give way to the dim `look-pointer-note`.
+  - Over an idea with a second layer there (`hasPointerLayer`: frost) `layer` stays above that line. The line is then `pointerMovesNote`, or `pointerNote` with the layer at `off`, as over every other idea.
+- While the layer picked brings the figures itself (`pickBringsFigures`: `gather` over fimbul), at every pick of `labels`, its rows stay as any layer's do, and `labels`, `extra labels` and `text copies` give way to `look-pointer-note` with `figuresNote`, `look-dwell` under it.
+- The picks under the rows that give way are kept, and make default does not save them, since it saves the rows shown (`shownKeys`; tests `fold`, `backdrop-set`).
 - Every row is a Box of its own stable key, so a press never leaves the focus on nothing (Focus and presses, below).
-- Every word of the fold is in `mod/hooks/legend.ts`: `LOOK_WORDS`, `HUE_WORDS`, `EXTRA_WORDS`, `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`, and the extra labels' boxes come from `extraDrawn`.
-- A dot row's eight Buttons are `look-hue-<key>-<hue>`, each one `●` in the color that hue gives the row, the hue in force `variant="primary"` (tests `fold`, `backdrop-set`).
+- Every word of the fold is in `mod/hooks/legend.ts`: `LOOK_WORDS`, `LAYER_WORDS` (the name and the dim note of each pick of the layer), `HUE_WORDS`, `EXTRA_WORDS`, `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`, and the extra labels' boxes come from `extraDrawn`.
+- A dot row's Buttons are `look-hue-<key>-<hue>`, each one `●` in the color that hue gives the row, the hue in force `variant="primary"` (tests `fold`, `backdrop-set`).
 - In the terminal a dot row, and `look-fresh` where its values do not fit beside the name, is a column Box with its Buttons or values set in under the name (test `fold`).
 
 ### The extra labels row
@@ -52,7 +59,7 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 - The row offers the words the drawing writes for the idea drawn, in the order of `EXTRAS` (`extrasOffered` in `mod/hooks/palette.ts`, from `detailsDrawn`), so a press reaches exactly the words the drawing then writes.
 - What the session tells is `toldOf` at the pane's shown clock, over `usageShown`, which the fold reads only with `usage` on and no demo on show (`usage.md`, "The extra labels").
 - A word offered is a Button `look-extra-<word>`; every other word is dim italic Text under the same key, which no press reaches.
-- The dim `look-extras-note` (`extrasNote`) names each word not offered under the first reason `whyNotDrawn` finds. The reasons and their order are in `pictures.md`, "The backdrop's kit" (tests `backdrop`, `backdrop-set`).
+- The dim `look-extras-note` (`extrasNote`) names each word not offered under the first reason `whyNotDrawn` finds. The reasons and their order are in `pictures.md`, "The backdrop's kit" (tests `backdrop-offers`, `backdrop-set`).
 - The row is never drawn in the terminal, on the phone or in the editor, nor while the backdrop is off (test `backdrop-set`).
 
 ### The menu, and presses that overlap
@@ -125,7 +132,8 @@ The pane and the band in the terminal and on Desktop: read before you change a r
 
 - A `ui.render` hook is drawn again on each write of an atom it read and on each `$.ui.invalidate`, and on Desktop on a scroll of the pane.
 - A redraw that changes a frame's `source` loads it again (`pictures.md`, "Drawing on each surface"), and a redraw may reset Box `hover` lighting. So the pictures hold no time that moves and change only with what they show (tests `still`, `pane-layers`).
-- The poller ticks every second and asks for a redraw only where `clockSays` (`mod/hooks/clock.ts`) differs from the last tick: each time it tells goes by the shown clock, and each state (quiet, hidden) by the true clock (test `refresh`). With nothing running it redraws only to hide the band on time and to drop an undo.
+- The poller ticks every second. For the clock's sake it asks for a redraw only where `clockSays` (`mod/hooks/clock.ts`) differs from the last tick: each time it tells goes by the shown clock, and each state (quiet, hidden) by the true clock (test `refresh`). With nothing running it asks for a redraw only to hide the band on time, to drop an undo, and once a reset's picks are loaded again.
+- Its write of `pulse`, for the backdrop's layer, draws the Backdrop alone: neither the pane nor the band reads it (test `backdrop-live`).
 - Every draw tells time by `shownTime(now)` in `mod/hooks/options.ts` (its comment says why): the true clock rounded down to `refreshSeconds`, so the Svg sources of draws between two refreshes are byte-identical.
 - What each thing is (quiet, stale, hidden, the undo's `UNDO_MS`) and every time written goes by the true clock. A demo's clock stands still, so nothing redraws it by the clock.
 - No `ui.render` gets a prop about the pointer, hover or the window's focus, on Pane or AbovePrompt, and a Pane's `isFocused` is the keyboard only. So a redraw cannot wait for the pointer to leave, and a `Client` cannot help, since it cannot hold the Svg.

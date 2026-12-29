@@ -1,5 +1,5 @@
-// The children doctor and setup wait on (scripts/lib/child.mjs), the clean environment their specs
-// run in (scripts/specs/fakes.mjs), and the command as a program: its bin entry, its line ends, the
+// The children doctor, setup and the snapshot script wait on (scripts/lib/child.mjs), the clean
+// environment doctor's and setup's specs run in (scripts/specs/fakes.mjs), and the command as a program: its bin entry, its line ends, the
 // imports it needs, the Node it runs on, its help, and Windows itself, where every command but the
 // help refuses.
 import assert from 'node:assert/strict'
@@ -509,7 +509,7 @@ test('--help and -h keep their place: a token on the line is refused first, note
   }
 })
 
-test('on Windows itself every command but the help refuses in one line, doctor and setup too, and writes nothing: run it in the Linux side (WSL), whose Claude Code\'s settings it writes', () => {
+test('on Windows itself every command but the help refuses in one line, doctor and setup too, and writes nothing: run it in WSL, whose Claude Code\'s settings it writes', () => {
   const dir = scratch()
   try {
     const stub = join(dir, 'win32.mjs')

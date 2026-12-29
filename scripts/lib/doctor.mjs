@@ -28,8 +28,8 @@ import { fileURLToPath } from 'node:url'
 import { atEnd, cleanGcxEnv, run, stopOnSignals } from './child.mjs'
 import { GCX_VARIABLES, GRAFANA_OVERRIDES, gcxUserFiles, gcxVariableRefusal, isSet, targetFile } from './grafana-cloud.mjs'
 import {
-  ALONE_KEPT, ALONE_SHOWN, INTEL_NODE, NATIVE_ON, TRANSLATED, asksTranslated, macNative, translatedSays, alloyOf, downloadOf, runsNatively, systemOf, versionsOf, CLONE_HOW, INSTALLED_ID, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
-  listWords, managedRead, managedSaid, managedUnreadLine, managedSettingsFile, mb, nativeDataIn, nodeLine, nodeOld, onWindowsSide, othersCan, parseSettings, readSaved, shellPath, startWay, tokenCommand,
+  ALONE_KEPT, ALONE_SHOWN, INTEL_NODE, NATIVE_ON, TRANSLATED, asksTranslated, macNative, translatedSays, alloyOf, downloadOf, runsNatively, systemOf, versionsOf, CLONE_HOW, INSTALLED_ID, IN_WSL, WINDOWS_SIDE, ago, bothLine, claudeAbsent, cloneOffLine, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerStopped, dockerVerdict, exportState, forwardLines, hideSecrets, holdsVolumes,
+  listWords, managedRead, managedSaid, managedUnreadLine, managedSettingsFile, mb, nativeDataIn, nodeLine, nodeOld, onWindowsSide, othersCan, parseSettings, proxySaid, readSaved, refusedAt, shellPath, signalsElsewhere, startWay, tokenCommand,
   storesOf, tokenFileOf, tokenFileRefusal, valueAt, wayNeedsVolumes,
 } from './grafana.mjs'
 
@@ -37,17 +37,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CLI = join(ROOT, 'scripts', 'grafana.mjs')
 
 // The builds the mod's calls are run on before a release, and the first whose engine draws a backdrop.
-export const TESTED = ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']
+export const TESTED = ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351', '2.1.358']
 export const BACKDROP_FROM = '2.1.330'
 
 // The lines, in the order they print.
 export const LINES = ['node', 'system', 'native', 'docker', 'claude', 'mod', 'options', 'stack', 'export', 'records', 'remote', 'token file', 'bin', 'gcx', 'gcx config', 'gcx env', 'cloud']
 // Every kind of value each line can give, and those of them that are to fix: something here keeps
-// skyggn, or what the person set up, from working. A Node before NODE_LEAST, a clone on the Windows
-// side, no Claude Code here, a mod that does not load or an option it cannot take, Docker or tar
+// skyggn, or what the person set up, from working. A Node before NODE_LEAST, a clone on a Windows
+// drive, no Claude Code here, a mod that does not load or an option it cannot take, Docker or tar
 // where start needs them, a stack whose data is in both places, a stack, remote, token file or gcx
 // config set up that does not work, managed settings over the export, a variable the cloud commands
-// refuse, or target files others can read, change or run. Something optional, and this command's
+// refuse, or target files others can read, change or run. An export line of another kind is to fix too, by its own
+// word (`fix`), where the copy that loads reads an address skyggn does not send to. Something optional, and this command's
 // stack down after a reboot (the next start brings it back), is never one.
 export const VALUES = {
   node: ['ok', 'old'],
@@ -165,15 +166,20 @@ function skyggnAt(fs, dir) {
 }
 
 // What the settings file says of the mod, and of its options. Its text never leaves this function.
-function modFacts(io, paths) {
+function modFacts(io, paths, { otlpHttp, otlpGrpc } = {}) {
   const { fs, env, home } = io
   const file = paths.settings
   const rootReal = realOf(fs, io.root)
   // `configDir`: the line every command that writes the settings refuses with, or null; `inside`:
-  // this folder is a copy installed by name; `installed`, `cloneOff`: what enabledPlugins says
+  // this folder is a copy installed by name; `installed`, `cloneOff`: what enabledPlugins says; `refused`:
+  // the keys that hold an address skyggn does not send to, of the copy that loads; `beside`: a clone's, where the
+  // installed copy loads; `elsewhere`: Claude Code's own address is set and is not this stack's, with its telemetry on or
+  // off; `signals`: what of Claude Code's export goes past the stack, and that a web proxy in the settings could carry
+  // skyggn's records
   const out = {
     file, configDir: configDirRefusal(env), exists: false, error: null, entries: [], options: undefined, installedOptions: undefined, text: '',
     inside: insideInstalled(rootReal, env, home, p => realOf(fs, p)), installed: false, cloneOff: false,
+    refused: [], beside: [], elsewhere: false, signals: [],
   }
   const expand = p => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p)
   // `own`: this clone's own plugin folder, mod/, which loads the same mod and is no other copy
@@ -207,6 +213,11 @@ function modFacts(io, paths) {
   // the options of each copy: a clone's (`options`) and the one installed by name's
   const copies = copiesOf(data)
   Object.assign(out, { options: copies.cloneOptions, installedOptions: copies.installedOptions, installed: copies.installed, cloneOff: copies.cloneOff })
+  out.refused = refusedAt(data, { installed: installedLoads(out) })
+  out.beside = installedLoads(out) ? refusedAt(data) : []
+  const own = valueAt(data, ['env', 'OTEL_EXPORTER_OTLP_ENDPOINT'])
+  out.elsewhere = typeof own === 'string' && own.trim() !== '' && own.replace(/\/+$/, '').replace(/\/v1\/logs$/, '') !== `http://127.0.0.1:${otlpHttp}`
+  out.signals = [...signalsElsewhere(data, otlpHttp, otlpGrpc), ...proxySaid(data, { installed: installedLoads(out) })]
   return out
 }
 
@@ -300,7 +311,7 @@ async function gcxFacts(io, path) {
 // The folder temporary folders are made under: the environment's TMPDIR, else the system's.
 const tempRoot = env => (isSet(env, 'TMPDIR') ? env.TMPDIR : tmpdir())
 
-// Windows' Linux side: Linux whose kernel release names Microsoft, or a WSL distribution's variable.
+// WSL: Linux whose kernel release names Microsoft, or a WSL distribution's variable.
 const wslOf = io => io.platform === 'linux' && (/microsoft/i.test(io.release ?? '') || Boolean(io.env?.WSL_DISTRO_NAME))
 
 // Docker as this shell can use it: compose first, then the daemon only when compose answered.
@@ -351,12 +362,12 @@ export function gather(io) {
   if (saved.exists) {
     try { saved.data = readSaved(fs.readFileSync(paths.configFile, 'utf8'), paths.configFile) } catch (err) { saved.error = err.message }
   }
-  const mod = modFacts(io, paths)
+  const mod = modFacts(io, paths, cfg?.ports)
   let exportToThis = false
   if (cfg && mod.text) {
     try {
       const s = exportState(mod.text, cfg.ports.otlpHttp, { installed: installedLoads(mod) })
-      exportToThis = [s.claude, s.skyggn].some(x => x.startsWith('on, to ') && !x.endsWith('(not this stack)'))
+      exportToThis = [s.claude, s.skyggn].some(x => x.startsWith('on, to ') && !x.includes('(not this stack)'))
     } catch {}
   }
   const nativeHere = runsNatively(io)
@@ -409,6 +420,8 @@ export function gather(io) {
       : Promise.resolve({ path: null, desktop: desktopFolders(io.platform, home).some(d => Boolean(statOf(fs, d)?.isDirectory())) }),
     mod: { ...mod, text: undefined, leftover: leftoverHooks(fs, io.root) },
     optionTypes: optionTypes(fs, io.root),
+    // the address the stack's collector takes records at
+    endpoint: cfg ? `http://127.0.0.1:${cfg.ports.otlpHttp}` : null,
     wanted: saved.exists || exportToThis,
     way: saved.data.way,
     // 'off' when the config file keeps the stores off: Alloy alone, natively
@@ -504,20 +517,39 @@ const OTHERS_CAN = ['can be read and changed by others', 'can be read by others'
 function exportOf(s, f) {
   if (!s.json) return { kind: 'unknown', text: 'unknown: status gave no answer' }
   const st = s.json.settings
-  // skyggn's line says `not sending: ...` where its address is one the mod does not send to: off, as it sends
-  const of = x => (x === 'off' || x.startsWith('not sending: ') ? 'off' : x.startsWith('on, to ') ? (x.endsWith('(not this stack)') ? 'other' : 'this') : null)
+  // skyggn's line says `not sending: ...` where its address is one the mod does not send to: off, as it sends. Claude
+  // Code's may end with the signals that go elsewhere, and skyggn's with a proxy in the settings, after a `; `
+  const of = x => (/^off(;|$)/.test(x) || x.startsWith('not sending: ') ? 'off' : x.startsWith('on, to ') ? (x.includes('(not this stack)') ? 'other' : 'this') : null)
   const [c, k] = [of(st.claude), of(st.skyggn)]
   if (c === null || k === null) return { kind: 'unknown', text: 'unknown: the settings file cannot be read, as the mod line says' }
   // alone, what takes the export here is alloy
   const [here, stack] = aloneNow(s) ? ['alloy here', 'alloy'] : ['this stack', 'the stack']
-  if (c === 'this' && k === 'this') return { kind: 'on', text: `Claude Code's and skyggn's, to ${here}` }
-  const on = inClone(f, 'node scripts/grafana.mjs on')
-  // skyggn's half off while the copy installed by name loads, which reads its own options alone
-  const own = k === 'off' && !f.mod?.inside && installedLoads(f.mod) ? '; skyggn\'s own records need this folder loaded, as the mod line says' : ''
-  if (c === 'off' && k === 'off') return allUp(s) ? { kind: 'off-up', text: `off: ${on}${own}` } : { kind: 'off-down', text: `off: ${inClone(f, withArm(f, START))} turns it on with ${stack}${own}` }
+  const { refused = [], signals = [] } = f.mod
+  const byName = installedLoads(f.mod)
+  // where a clone's key holds an address skyggn does not send to, on and start refuse without --force: the command named works
+  const force = refused.length && !byName ? ' --force' : ''
+  // ... a clone's key beside the installed copy, where on has Claude Code's half alone to turn on: --claude-only leaves
+  // that key as it is
+  const beside = byName && c === 'off' ? f.mod.beside ?? [] : []
+  const flag = beside.length ? ' --claude-only' : force
+  const on = inClone(f, `node scripts/grafana.mjs on${flag}`)
+  // a key that holds an address skyggn does not send to: the installed copy's own, which on and start do not write, is
+  // set by hand; a clone's, either of its two, is one they take for a clash, and --force then replaces Claude Code's own
+  // address too, with its telemetry on or off. Else the installed copy's half off, whose option is set by hand wherever doctor
+  // runs from
+  const holds = keys => `${keys.join(' and ')} ${keys.length > 1 ? 'hold' : 'holds'} an address skyggn does not send to`
+  const clash = keys => `${holds(keys)}: on and start replace ${keys.length > 1 ? 'them' : 'it'} only with --force, and then say where the old ${keys.length > 1 ? 'ones are' : 'one is'}${c === 'other' || f.mod.elsewhere ? ', and --skyggn-only beside it leaves Claude Code\'s own address as it is' : ''}`
+  let own = ''
+  if (refused.length) own = byName ? `${holds(refused)}: set it in /config to ${f.endpoint}, the stack's, or empty it` : clash(refused)
+  else if (byName && k === 'off') own = `skyggn installed by name reads its own otlpEndpoint, which on and start do not write: set it in /config to ${f.endpoint}`
+  // to fix where the copy that loads reads such an address: a key it does not read is named and no more
+  const line = (kind, text) => ({ kind, text: [text, own, beside.length ? clash(beside) : '', ...signals].filter(Boolean).join('; '), fix: st.skyggn.startsWith('not sending: ') })
+  if (c === 'this' && k === 'this') return line('on', `Claude Code's and skyggn's, to ${here}`)
+  if (c === 'off' && k === 'off') return allUp(s) ? line('off-up', `off: ${on}`) : line('off-down', `off: ${inClone(f, withArm(f, `${START}${flag}`))} turns it on with ${stack}`)
   const say = (who, x) => `${who} ${x === 'this' ? `to ${here}` : x === 'other' ? 'to another address' : 'off'}`
   const kind = c === 'other' || k === 'other' ? 'elsewhere' : 'part'
-  return { kind, text: `${say('Claude Code\'s', c)}, ${say('skyggn\'s', k)}${kind === 'part' ? `: ${on}` : ''}${own}` }
+  // on turns on Claude Code's half and a clone's: it has nothing to turn on where the installed copy's alone is off
+  return line(kind, `${say('Claude Code\'s', c)}, ${say('skyggn\'s', k)}${kind === 'part' && !(byName && k === 'off') ? `: ${on}` : ''}`)
 }
 
 // Whether the copy installed by name is the one that loads: doctor runs from it, or the settings turn
@@ -535,7 +567,7 @@ const JUDGE = {
   system(f) {
     const here = `${systemName(f)} ${archName(f.arch)}`
     if (f.wsl) {
-      const text = `Windows, in the Linux side (WSL): ${here}`
+      const text = `${IN_WSL} (${here})`
       return onWindowsSide(f.rootReal) ? { kind: 'windows-side', text: `${text}; ${WINDOWS_SIDE}` } : { kind: 'wsl', text }
     }
     // an Intel Node on Apple silicon says x64: the Mac is named as it is
@@ -572,11 +604,11 @@ const JUDGE = {
     const v = f.docker
     const words = {
       ok: () => `answers: ${v.compose}`,
-      absent: () => ['no docker command', 'install Docker'],
+      absent: () => ['no docker command', dockerFix('absent', f)],
       stopped: () => [dockerStopped(f), dockerFix('stopped', f)],
       nocompose: () => ['docker compose does not answer', 'install Docker\'s compose plugin'],
       refused: () => ['refuses this shell', 'log in again after joining the docker group'],
-      nodaemon: () => ['its daemon does not answer', 'start Docker'],
+      nodaemon: () => ['its daemon does not answer', dockerFix('nodaemon', f)],
     }[v.kind]()
     // alone, start runs natively whatever Docker says
     if (aloneSaved(f) && f.native.here) return v.kind === 'ok' ? { kind: 'ok', text: words } : { kind: v.kind, fix: false, text: `${words[0]}: ${ALONE_SHOWN} needs none` }
@@ -661,7 +693,7 @@ const JUDGE = {
       const instead = m.installed ? ` in place of skyggn installed by name (${INSTALLED_ID})` : ''
       return { kind: m.installed ? 'both' : 'loads', text: `${file} names this clone's own plugin folder, ${tilde(own.path, f.home)}, which loads${instead}; ${SETUP} names this folder, the clone's root, in its place` }
     }
-    if (m.installed) return { kind: 'installed', text: `skyggn installed by name (${INSTALLED_ID}) loads, by ${file}; ${SETUP} loads this folder in its place, which the stack needs` }
+    if (m.installed) return { kind: 'installed', text: `skyggn installed by name (${INSTALLED_ID}) loads, by ${file}; ${SETUP} loads this folder in its place, and on and start write this folder's options` }
     const project = 'an install by name for one project is in that project\'s settings, which doctor does not read'
     if (!m.exists) return { kind: 'absent', text: `${file} is not there: ${SETUP} writes it; ${project}` }
     return { kind: 'absent', text: `${file} does not name this folder: ${SETUP} adds it; ${project}` }
@@ -958,7 +990,7 @@ export function ioOf(env = process.env) {
 export async function doctorCmd(words, flags) {
   const given = Object.keys(flags ?? {}).filter(k => flags[k] !== undefined)
   if (given.length) throw new Error('doctor takes no flags')
-  if (words.length) throw new Error(`unexpected ${words.join(' ')}`)
+  if (words.length) throw new Error(`unexpected ${words.map(hideSecrets).join(' ')}`)
   // a Ctrl-C ends every child doctor waits on, and removes gcx's temporary folder, before it stops
   // and once it stops, no line of what it was doing prints after its stop line
   let stopped = false

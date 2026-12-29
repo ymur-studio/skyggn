@@ -1,8 +1,8 @@
 # Grafana
 
-skyggn shows what is happening now; Grafana keeps the history. A small stack runs on your machine: Claude Code's export and skyggn's records come in over OTLP on ports 4317 and 4318, to the OpenTelemetry Collector or to Grafana Alloy, which hand them to Prometheus, Loki and Tempo, and Grafana 13 draws four dashboards written as code. Or, on Linux (x86_64 or arm64) and macOS (Apple silicon), [Alloy alone](#alloy-alone) sends them to a remote such as Grafana Cloud, and nothing else runs here.
+skyggn shows what is happening now; Grafana keeps the history. A small stack runs on your machine: Claude Code's export and skyggn's records come in over OTLP on port 4318, to the OpenTelemetry Collector or to Grafana Alloy, which hand them to Prometheus, Loki and Tempo, and Grafana 13 draws four dashboards written as code. Or, on Linux (x86_64 or arm64) and macOS (Apple silicon), [Alloy alone](#alloy-alone) sends them to a remote such as Grafana Cloud, and nothing else runs here.
 
-Here *export* is Claude Code's own telemetry, and *sending* is skyggn's. A *record* is what skyggn sends of a session, an agent, a workflow run or a task. A *remote* is a second place that gets a copy, and a *group* is a named part of the data a remote can be sent.
+Here *export* is Claude Code's own telemetry, and *sending* is skyggn's. A *record* is what skyggn sends of a session, an agent, a workflow run or a task. A *remote* is a second place that gets a copy, or, with Alloy alone, the one place that keeps the history, and a *group* is a named part of the data a remote can be sent.
 
 The steps in order are in [the runbook](runbook.md#4-the-local-stack); this page is the reference. Every command runs from a clone of skyggn, and `node scripts/grafana.mjs help` lists them all.
 
@@ -16,7 +16,7 @@ From a clone of skyggn:
 node scripts/grafana.mjs start
 ```
 
-`start` runs the stack natively on Linux (x86_64 or arm64) and macOS (Apple silicon), or under Docker, with the same configs, ports and dashboards either way. It takes the way you name, `--native` or `--docker`; without one, the way it last ran, else the way that already holds the stack's data, else Docker where Docker answers, else the native stack where there is no `docker` command. On a Mac with Apple silicon, with no way remembered, the native stack comes first: Docker only where it answers and its volumes hold this stack; while Docker does not answer, the native stack runs and is not remembered. Where it cannot choose, or Docker does not answer, it stops and says what to run.
+`start` runs the stack natively on Linux (x86_64 or arm64) and macOS (Apple silicon), or under Docker, with the same configs, ports and dashboards either way. It takes the way you name, `--native` or `--docker`; without one, the way it last ran, else the way that already holds the stack's data, else Docker where Docker answers, else the native stack where there is no `docker` command. On a Mac with Apple silicon, with no way remembered, the native stack comes first: Docker only where it answers and its volumes hold this stack; while Docker does not answer, the native stack runs and is not remembered. Where it cannot choose, or needs Docker and Docker does not answer, it stops and says what to run.
 
 When the stack is ready, it lists each key it would add to `~/.claude/settings.json` and asks `write these? [y/N]` (`--yes` writes without asking), and prints Grafana's address, `http://127.0.0.1:3000`. A stack already up is used as it is, and one it did not start is left alone. `node scripts/grafana.mjs stop` takes out of the settings what `start` put in, keeping a value you changed, and stops the stack, keeping the data.
 
@@ -50,9 +50,9 @@ SKYGGN_GRAFANA_ANONYMOUS_ROLE=Admin node scripts/grafana.mjs start
 
 ### What `on` and `off` change
 
-`on` writes into `~/.claude/settings.json`, or the file `--settings <file>` names. It writes an `env` block that turns on Claude Code's export to the stack. Under `pluginConfigs.skyggn.options`, and a clone's `skyggn@inline` options where the file holds them, it writes skyggn's `otlpEndpoint` and, with the stores on, `grafanaUrl`. skyggn installed by name reads `pluginConfigs."skyggn@skyggn"` alone, so its records reach the stack only from a clone that loads, and `on` and `start` say so.
+`on` writes into `~/.claude/settings.json`, or the file `--settings <file>` names. It writes an `env` block that turns on Claude Code's export to the stack. Under `pluginConfigs.skyggn.options`, and a clone's `skyggn@inline` options where the file holds them, it writes skyggn's `otlpEndpoint` and, with the stores on, `grafanaUrl`. skyggn installed by name reads `pluginConfigs."skyggn@skyggn"` alone, which `on` and `start` do not write, and they say so: its records reach the stack while its `otlpEndpoint`, set in `/config`, is the stack's address, `http://127.0.0.1:4318`.
 
-The command's first write to the file copies it to `settings.json.before-skyggn-grafana`. A key that holds another value is named and left; `--force` replaces it, showing a name and password in an address, and its query string, as `***`. It refuses to replace a value holding a name and password or a query string that the copy does not keep. `off` removes each key `on` wrote while it still holds `on`'s value. A file you made read-only is not written. `start` and `stop` do the same.
+The command's first write to the file copies it to `settings.json.before-skyggn-grafana`. A key that holds another value is named and left; `--force` replaces it, showing a name and password in an address, and its query string, as `***`. An empty `otlpEndpoint` or `grafanaUrl` is replaced without it. `--force` refuses to replace a value holding a name and password or a query string that the copy does not keep. `off` removes each key `on` wrote while it still holds `on`'s value. A file you made read-only is not written. `start` and `stop` do the same.
 
 Claude Code reads these settings when a session starts. `/reload-plugins` brings in skyggn's records, but Claude Code's export starts only in an engine process started after `on` (in the Desktop app, open the app again); until then that thread's requests and tool results read `No engine export`.
 
@@ -69,7 +69,7 @@ not sending: otlpEndpoint is empty
 
 Then it gives the link to this session on the session dashboard, or says why there is none.
 
-A name and password in an address are hidden: `https://user:secret@otel.example.com/v1/logs` shows as `https://***@otel.example.com/v1/logs`, and `https://user:pa%2Fss@otel.example.com/v1/logs` shows as `https://***@otel.example.com/v1/logs`. `https://user:pa\ss@otel.example.com` and `https://user:pa/ss@otel.example.com` count for neither option: write a `/`, `\` or `@` in a name or password as `%2F`, `%5C` or `%40`.
+A name and password in an address are hidden: `http://user:secret@127.0.0.1:4318/v1/logs` shows as `http://***@127.0.0.1:4318/v1/logs`, and `http://user:pa%2Fss@127.0.0.1:4318/v1/logs` shows as `http://***@127.0.0.1:4318/v1/logs`. `http://user:pa\ss@127.0.0.1:4318` and `http://user:pa/ss@127.0.0.1:4318` count for neither option: write a `/`, `\` or `@` in a name or password as `%2F`, `%5C` or `%40`.
 
 ### The dashboards
 
@@ -89,16 +89,16 @@ The four dashboards are written in Go, and the files in `grafana/dashboards/` ar
 An empty panel says why in a word of its own:
 
 - `No engine export`: Claude Code's export sent nothing for it, as when the export is off or the session's engine started before `on`.
-- `No skyggn records`: skyggn sent nothing for it, as when `otlpEndpoint` is empty or the thread has not reloaded since `on`.
+- `No skyggn records`: skyggn sent nothing for it, as when `otlpEndpoint` is empty, the thread has not reloaded since `on`, or a web proxy stops the sending, as `/skyggn-grafana` then says.
 - `0`, `None seen`, `No machine figures` and the other words of that form: nothing of that kind in the range, or figures or traces turned off (for **Asked you**, `None seen` also when the session sent no trace); at a remote, also a group not shared.
 
 ### What is sent, and where it is kept
 
 - **Claude Code's export:** token and cost counters, and events for each prompt, request, tool decision and result, with ids, tokens, times, the tool's name, the first word of each shell command (such as `curl`) and error messages. Prompts and replies go as `<REDACTED>`. Who you are does not reach the stores. Traces go too, unless `on --no-traces`. `--details` adds `OTEL_LOG_TOOL_DETAILS=1`, which sends what each tool was given (whole commands, an agent's prompt, a workflow's script).
-- **skyggn's records:** on each, the session's id, its start, and the name of the folder it was opened in (the last part of the path alone). For each agent, workflow run and background task: its name, state (with why it failed), counts, tokens and times; for an agent, also its model and type. Once a minute, `skyggn.session.info` for each session at work.
+- **skyggn's records:** on each, the session's id, its start, and the name of the folder it was opened in (the last part of the path alone). For each agent, workflow run and background task: its name, state and times; for an agent or a workflow, also its counts and tokens; for an agent, also its model and type, and why it failed. Once a minute, `skyggn.session.info` for each session at work.
 - **Never sent by skyggn:** what an agent was asked or said, a tool's input, a command line. A workflow agent given no label, which Claude Code names by how its prompt starts, goes by its type, and a task with no description by its kind.
 - **An agent's report**, only with `on --reports` (the `otlpReports` setting): once an agent has ended, as the pane keeps it, up to 2,000 characters (it keeps the newest 50).
-- Everything goes to `127.0.0.1` unless you change the address. Prometheus, Loki and Tempo keep it 7 days, or as many as `start --keep` last said.
+- The mod sends skyggn's records to an address on this machine alone ([the guide's Known limits](guide.md#known-limits) say what a redirect on Claude Code 2.1.318 does to that). Claude Code's export goes to `127.0.0.1` unless a key of its own names another address, and a signal's own key wins over the general one ([One address](#beside-grafanas-own-claude-code-tools)). Prometheus, Loki and Tempo keep it 7 days, or as many as `start --keep` last said. The stack sends a copy further only if you forward one.
 
 ### The machine's own figures
 
@@ -122,13 +122,13 @@ The collector adds counters of one resource and scope that only identity kept ap
 
 **All tokens** and **Tokens by type** jump once in any range that holds the minute identity is first held back: each counter then starts a new series at its running total, which Prometheus counts from zero only for a counter first used within about an hour of the newest sample it holds. It happens on each start that changes `--identity` while such sessions are at work; a start that does not change it adds nothing.
 
-`start --identity keep` keeps identity in the stores (several machines sharing one stack, say), until `start --identity drop`; by hand, `SKYGGN_GRAFANA_IDENTITY=keep`. A remote never gets it: forwarding holds identity back again, whatever `--identity` says. What the stores took before stays until it ages out (7 days, or what `--keep` said) or `reset --yes` deletes the stack's data (under Docker, `down -v`).
+`start --identity keep` keeps identity in the stores until `start --identity drop`; by hand, `SKYGGN_GRAFANA_IDENTITY=keep`. A remote never gets it: forwarding holds identity back again, whatever `--identity` says. What the stores took before stays until it ages out (7 days, or what `--keep` said) or `reset --yes` deletes the stack's data (under Docker, `down -v`).
 
 Exemplars and span links carry attributes the stack does not clean, so while identity is held back a span with a link is not stored, and Prometheus keeps no exemplar. skyggn sends neither.
 
 ### While sending fails
 
-When the stack is down, or a send fails for any reason but a redirect (which stops the sending until the mod is loaded again), skyggn's records wait in order and go oldest first once a send works again. About 2,000 wait; past that the oldest are dropped and counted. A toast says `skyggn: sending fails`, and the foot reads `sending ✕` meanwhile.
+When the stack is down, or a send fails for any reason but a redirect (which stops the sending until the mod is loaded again), skyggn's records wait in order and go oldest first once a send works again. About 2,000 wait; past that the oldest are dropped and counted. A toast says `skyggn: sending fails`, and the foot reads `sending ✕` meanwhile. Once an `otlpEndpoint` that did not count is mended, a thread with nothing to send shows `sending ✕` until it is at work again.
 
 What waits is kept in the mod's memory, so a reload loses it. Claude Code's export drops what it cannot send, and Prometheus refuses samples half an hour to an hour behind the newest it holds. Loki refuses, silently, a record more than 24 hours behind the newest of its stream.
 
@@ -148,23 +148,29 @@ The plain collector stays the default. Alloy is Grafana's own collector: a 181 M
 
 Alloy's usage report to Grafana Labs is off (`--disable-reporting`), and it takes OTLP on `127.0.0.1` only. Its own UI is on `127.0.0.1:12345` (`SKYGGN_GRAFANA_ALLOY_PORT` moves it), with no login, for anyone on this machine. Under Docker it is the image `grafana/alloy:v1.22.0`.
 
-`--to <address>` forwards a copy of the groups you pick, and nothing until you pick ([What a remote is sent](#what-a-remote-is-sent)). The address is `https`, or, natively, a loopback one for a test remote. It is remembered with your id, the groups and where the token file is, never the token. `--user <id>` is needed once; your id is not a secret.
+`--to <address>` forwards a copy of the groups you pick, and nothing until you pick ([What a remote is sent](#what-a-remote-is-sent)). The address is `https`, or, natively, a loopback one for a test remote. It is remembered with your id, the groups and where the token file is, never the token. `--user <id>` is needed once; your id is not a secret. The copy goes with a name and a password (HTTP basic), which for Grafana Cloud are the instance id and the token; a remote that wants another kind of login does not take it.
 
-The token file is `~/.config/skyggn/remote.token`, or the one `--token-file` names. Alloy reads it itself, so the token is in no argument, no variable, no config and no printed line. Under Docker a file renamed over it, as editors do, waits for the next `start`.
+The token file is `~/.config/skyggn/remote.token` (`$XDG_CONFIG_HOME/skyggn/remote.token` where your shell sets that), or the one `--token-file` names. Alloy reads it itself, so the token is in no argument, no variable, no config and no printed line. Under Docker a file renamed over it, as editors do, waits for the next `start`.
 
 `start` refuses a token on the command line (such as `--token`, or an address holding a name and password), a `--user` that looks like a token, and a token file that is not a plain file of yours that no one else can read. No refusal repeats the address, your id or a word that looks like a token.
 
-It asks first: the first time, and whenever the address or your id changes, `start` shows where the copy goes and asks which groups to send. Unattended, it saves nothing. `start --local` stops forwarding and keeps Alloy.
+It asks first: the first time, and whenever the address or your id changes, `start` shows where the copy goes and asks which groups to send. With no terminal and no `--yes`, a new remote is not saved. With `--yes` and no `--share`, it is saved with no groups, and nothing goes to it; where the stores are off as well, nothing is saved and nothing starts. `start --local` stops forwarding and keeps Alloy.
 
-Each remote has a queue of its own on disk. While the remote is away, its copy waits there and goes once the remote is back, never to another remote; the stores never wait for it. The queue holds up to 32 MiB of OTLP per signal. `reset --yes` deletes the queues; under Docker, `down -v` with both compose files does.
+Each remote has queues of its own on disk, one for each list of groups you send it. While the remote is away, its copy waits there and goes once the remote is back, never to another remote; what waited under another list goes once that list is sent again. The stores never wait for a remote. Each queue holds up to 32 MiB of OTLP per signal. `reset --yes` deletes the queues; under Docker, `down -v` with both compose files does.
 
 **The token.** `node scripts/grafana.mjs token` asks for it with nothing shown and writes the token file, readable by you alone; it never prints it. Paste the token alone at its prompt. What comes with it in a moment (200 ms) after the Enter is refused, with nothing written; a line that comes later goes to the shell. `token --stdin` takes it from a pipe, and `token --remove` deletes it.
 
-**On Windows**, clone skyggn and run every command of the stack in WSL ([the runbook](runbook.md#1-before-you-start)), and keep the clone and the token file in your home there, not on a Windows drive.
+**On Windows**, clone skyggn and run every command of the stack in WSL ([the runbook](runbook.md#1-before-you-start)), and keep the clone and the token file in your home there, not on a Windows drive. The mod in Claude Code on Windows itself sends to that stack too: set its `otlpEndpoint` in `/config` there to the stack's address, `http://127.0.0.1:4318`, since `start` writes the settings of the Claude Code in WSL. `start` does not turn on Claude Code's own export in Claude Code on Windows itself, and while it is off there, the panels that read that export stay empty for those threads. The stack forwards the groups you pick.
+
+**On Windows without WSL** the stack's command does not run, so skyggn's forwarding is not built there. The mod does send to any collector at an address on that machine, and [Grafana's own pages give a Windows installer for Alloy](https://grafana.com/docs/alloy/latest/set-up/install/windows/). Such a collector's config has to take OTLP over HTTP at the address `otlpEndpoint` names, and it alone decides what goes further. skyggn's groups do not apply: names go along, and who you are with Claude Code's export, unless that config takes them out. Alloy there is still to try with skyggn ([Known limits](#known-limits) links the list).
+
+**Without a clone.** skyggn's forwarding runs from a clone. With skyggn installed by name alone, make a clone: its stack forwards, and takes the installed copy's records while that copy's `otlpEndpoint` is `http://127.0.0.1:4318`. Or use a collector of your own as above.
+
+**In a container** with a network of its own, `127.0.0.1` is the container itself. Alloy alone there, from a clone, beside Claude Code, is still to try, and so is a collector of your own there or in a container that shares its network ([Known limits](#known-limits) links the list). On a short-lived remote machine, Alloy alone on that machine is still to try too: what still waits when the machine goes is lost.
 
 **This machine's label.** `node scripts/grafana.mjs label <name>` (or `--label <name>` on `start`) names this machine at the remote; `label --none` takes it off. Everyone who reads the remote sees it: pick a name that says nothing about you, one for each machine. It is never guessed. It goes as `service.instance.id` to the remote alone, never to the local stores: `instance="desk"` in a metrics query, `service_instance_id="desk"` in Loki and `resource.service.instance.id = "desk"` in Tempo.
 
-What is lost: what Alloy forwards, and what waited, when the remote answers 400, 401, 403, 404 or 413 (a wrong or expired token among them); the newest while the queue is full; the order, after an outage; and records the remote refuses as too old, such as metric samples some hours old. `status` counts what was refused and dropped.
+What is lost: what Alloy forwards, and what waited, when the remote answers with an error Alloy takes as final, such as 400, 401, 403, 404 or 413 (a wrong or expired token among them); the newest while the queue is full; the order, after an outage; and records the remote refuses as too old, such as metric samples some hours old. `status` counts what was refused and dropped.
 
 For Grafana Cloud, the address, the id and the token come from [the runbook's step 1](runbook.md#6-a-remote-grafana-cloud). Two checks of CI run the stack's own programs end to end on stacks of their own, the second with Alloy forwarding and with Alloy alone ([The stages](development.md#the-stages)).
 
@@ -318,8 +324,9 @@ The dashboards are written in Go with Grafana's Foundation SDK, in `internal/das
 
 Another tool can send the same shape, so that its sessions, agents and workflows show beside skyggn's. A sender POSTs OTLP/HTTP (JSON or protobuf) to `http://127.0.0.1:4318/v1/logs` and `/v1/metrics`, under the resource `service.name` = `skyggn`, one log record per change of a session, agent, workflow or task, its body `skyggn.<kind>`, with these attributes (the contract's `logs skyggn …` records give their types and meanings):
 
+- beside its attributes, each record's `timeUnixNano`, `observedTimeUnixNano` and `severityNumber` (9; 13 for a quiet agent; 17 for a failure), which panels read;
 - on every record: `event.name` (`session`, `agent`, `workflow` or `task`), `session.id`, `session.started_at` (ms), `project`, `session.pick` (`YYYY-MM-DD HH:MM <project> | <session id>`);
-- `agent`: `agent_id`, `state` (`running`, `quiet`, `waiting`, `stopping`, `done`, `failed`, `stopped`), `agent.name`, `started_at`, `ended_at`, `duration_ms`, `tokens`, `steps`, `tool_calls`, `model`, `agent_type`, `workflow.run_id` and `workflow.name`, `why` and `found`;
+- `agent`: `agent_id`, `state` (`running`, `quiet`, `waiting`, `stopping`, `done`, `failed`, `stopped`), `agent.name`, `started_at`, `ended_at`, `duration_ms`, `tokens`, `output_tokens`, `cache_read_tokens`, `steps`, `tool_calls`, `model`, `agent_type`, `workflow.run_id` and `workflow.name`, `why` and `found`;
 - `workflow`: `workflow.run_id`, `workflow.name`, `state`, `agents`, `agents_ended`, `agents_failed`, `tokens`, `started_at`, `ended_at`, `duration_ms`;
 - `task`: `task_id`, `task.name`, `task_kind`, `state`, `started_at`, `ended_at`, `duration_ms`;
 - once a minute while a session is at work, the gauge `skyggn.session.info` (value 1) with `session.id`, `session.pick`, `project` and `session.started_at`, which the session menu lists.
@@ -338,7 +345,7 @@ With the stack down, sessions are not slower; leaving one takes about two second
 
 ### reset, ports and logs
 
-`node scripts/grafana.mjs reset` says what it would delete, or first what keeps `reset --yes` from deleting anything (a service it cannot tell is the stack's, one started in another pid namespace or on the other system, or one that runs from another cache); `reset --yes` stops the stack and deletes only what the stack made. `up` and `reset` refuse a folder that holds other things and was never the stack's. `up` and a native `start` also refuse while a service on file was started on the other system (a data folder macOS and Linux share), since nothing here can tell whether it still runs there. `down`, `status` and `reset` know each service by the program it runs, so a process that only took over an old pid is left alone.
+`node scripts/grafana.mjs reset` says what it would delete, or first what keeps `reset --yes` from deleting anything (a service it cannot tell is the stack's, one started in another pid namespace or on the other system, one that runs from another cache, or a pid file in `run/` it cannot vouch for); `reset --yes` stops the stack and deletes only what the stack made. `up` and `reset` refuse a folder that holds other things and was never the stack's. `up` and a native `start` also refuse while a service on file was started on the other system (a data folder macOS and Linux share), since nothing here can tell whether it still runs there. `down`, `status` and `reset` know each service by the program it runs, so a process that only took over an old pid is left alone.
 
 Ports start at 3000 for Grafana and 4318 for OTLP; `SKYGGN_GRAFANA_OFFSET` moves them all, and each has its own variable. Each service's log is in `run/` in the data folder. Tempo's log shows a warning and an error reading `no jobs found` about every 30 seconds while it has no work: they are not a fault.
 

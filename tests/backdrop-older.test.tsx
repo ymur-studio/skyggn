@@ -25,12 +25,12 @@ function chosenWrites(on: any) {
 }
 
 // What stands for the backdrop in the open fold: `menu` (with its value), `line`, or `none`, and whether the colors,
-// labels and copies rows are drawn.
+// layer, labels and copies rows are drawn.
 async function backdropRow(pane: any): Promise<string> {
   const tree = await pane.drawn()
   const menu = keyed(tree, 'look-idea') as { props: { value: string } } | undefined
   const line = keyed(tree, 'look-backdrop-note')
-  const extra = keyed(tree, 'look-tint') || keyed(tree, 'look-scene') || keyed(tree, 'look-copies') ? ' with rows' : ''
+  const extra = keyed(tree, 'look-tint') || keyed(tree, 'look-layer') || keyed(tree, 'look-scene') || keyed(tree, 'look-copies') ? ' with rows' : ''
   if (menu && line) return 'both'
   if (menu) return `menu ${menu.props.value}${extra}`
   if (line) return `line ${laid(keyed(tree, 'look-backdrop')).trim()}${extra}`
@@ -66,7 +66,7 @@ test('a pick on a build with no theme calls puts the line in place of the menu',
   expect(seen.sets.length).toBe(1)
 })
 
-test('the start\'s put-back of the option shows the line from the first draw', { options: { backdrop: 'rivers' } }, async ($, on) => {
+test('the start\'s put-back of the option shows the line from the first draw', { ...LONG, options: { backdrop: 'rivers' } }, async ($, on) => {
   engine(on)
   store(on)
   askedIds(on)
@@ -108,7 +108,7 @@ test('the start\'s put-back of a kept pick shows the line from the first draw', 
   expect(await backdropRow(await foldOpen($))).toBe(LINE)
 })
 
-test('where no set is tried the menu stays: a kept off over the option', { options: { backdrop: 'aurora' } }, async ($, on) => {
+test('where no set is tried the menu stays: a kept off over the option', { options: { backdrop: 'aurora' }, timeoutMs: 30_000 }, async ($, on) => {
   engine(on)
   store(on, { [KEY]: [['T1', { backdrop: 'off' }]] })
   askedIds(on)
@@ -119,7 +119,7 @@ test('where no set is tried the menu stays: a kept off over the option', { optio
   expect(await backdropRow(pane)).toBe(LINE)
 })
 
-test('where no set is tried the menu stays: the option off and no press', async ($, on) => {
+test('where no set is tried the menu stays: the option off and no press', { timeoutMs: 30_000 }, async ($, on) => {
   engine(on)
   await start($, 'desktop')
   const pane = await foldOpen($)

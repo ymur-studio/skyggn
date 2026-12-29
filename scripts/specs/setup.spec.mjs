@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { DASHBOARDS_ALONE, HERE, downloadOf, systemOf, INSIDE_INSTALLED, LABEL_RULE, NODE_NEEDS, WINDOWS_SIDE, claudeAbsent, configDirRefusal, desktopFolders, dockerVerdict, gb, labelRefusal, mb, nodeLine as libNodeLine, storesRefusal, toRefusal, userRefusal } from '../lib/grafana.mjs'
 import {
-  aloneLine, noTerminal, ALONE_NOT_STARTED, ALONE_SENDS, COLLECTOR_TAKEN, CLOUD_HEADING, CLOUD_ONCE, COPY_SUFFIX, INSTEAD_LINE, MENU_LATER, NO_LABEL, NO_TERMINAL_ALONE, aloneStopped, doneLine, gate, nodeLine, plan, promptWords, remoteHeading, remoteStep, settingsFacts, settingsStep, setupIo, stackOf, stackStep, writeKey,
+  aloneLine, noTerminal, ALONE_NOT_STARTED, ALONE_SENDS, COLLECTOR_TAKEN, CLOUD_HEADING, CLOUD_ONCE, COPY_SUFFIX, INSTEAD_LINE, MENU_LATER, NO_LABEL, NO_TERMINAL_ALONE, aloneStopped, doneLine, gate, nodeLine, plan, promptWords, remoteHeading, remoteStep, settingsFacts, settingsStep, setupIo, stackOf, stackStep, systemName, writeKey,
 } from '../lib/setup.mjs'
 import { NO_DAEMON, cleanEnv, cli, endAll, endHangs, fakeCache, fakeClaude, fakeDocker, freeOffset, resolveIn, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
 import { COMPOSE_OK, CTRL_C, DOCKER_ABSENT, DOCKER_OK, EOF, childCase, harness, kept, linux, runCase, scratch, statusFacts, statusProgram, underCtrlC } from './setup-fakes.mjs'
@@ -27,7 +27,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 // Docker's answers, as dockerVerdict judges them.
 const DOCKER_DOWN = dockerVerdict(COMPOSE_OK, { status: 1, stderr: NO_DAEMON })
-// a docker command that is a link to a path that is not there, in Windows' Linux side
+// a docker command that is a link to a path that is not there, in WSL
 const DOCKER_STOPPED = dockerVerdict({ error: { code: 'ENOENT' } }, undefined, { link: { path: '/made-up/bin/docker' }, platform: 'linux', wsl: true })
 // The stack as status says it: down, up natively with the export on, and so on.
 const DOWN = { up: false, way: null, ours: 0, exportOn: false, remote: false }
@@ -171,13 +171,13 @@ test('step 1 replaces this clone\'s own mod/ with this folder, never as another 
   assert.equal(plain.own, undefined)
 })
 
-test('step 1 on the Windows side: said, asked in a terminal, refused under --yes; a Linux folder or a Linux machine says nothing', () => {
+test('step 1 on a Windows drive: said, asked in a terminal, refused under --yes; a Linux folder or a Linux machine says nothing', () => {
   const mnt = '/mnt/c/Users/you/skyggn'
   const f = settingsOf(undefined, { root: mnt, wsl: true })
   assert.equal(f.windowsSide, true)
   assert.equal(settingsStep(f, {}, mnt).ask, 'write it? [y/N] ')
-  assert.deepEqual(settingsStep(f, { yes: true }, mnt), { refuse: 'setup --yes does not write a folder on the Windows side: setup in a terminal asks first', fatal: true })
-  // a link in the Linux home to a Windows drive is on the Windows side
+  assert.deepEqual(settingsStep(f, { yes: true }, mnt), { refuse: 'setup --yes does not write a folder on a Windows drive: setup in a terminal asks first', fatal: true })
+  // a link in the home in WSL to a Windows drive is on that drive
   assert.equal(settingsOf(undefined, { root: '/home/you/skyggn', links: { '/home/you/skyggn': '/mnt/d/src/skyggn' }, wsl: true }).windowsSide, true)
   // the same path off WSL, a Linux folder, a folder named mnt elsewhere: not
   assert.equal(settingsOf(undefined, { root: mnt, wsl: false }).windowsSide, false)
@@ -186,7 +186,9 @@ test('step 1 on the Windows side: said, asked in a terminal, refused under --yes
   const there = settingsOf(JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: mnt } }), { root: mnt, wsl: true })
   assert.match(settingsStep(there, { yes: true }, mnt).skip, /already names this folder$/)
   // the words are doctor's
-  assert.equal(WINDOWS_SIDE, 'this folder is on the Windows side: clone it in the Linux home')
+  assert.equal(WINDOWS_SIDE, 'this folder is on a Windows drive: clone it in your home in WSL')
+  // and so is the system's name in WSL
+  assert.equal(systemName({ platform: 'linux', arch: 'x64', wsl: true }), 'Windows, in WSL (Linux x86_64)')
 })
 
 test('the last line follows what step 1 left and whether a Claude Code runs here', () => {
@@ -360,8 +362,12 @@ test('step 2 with no way remembered, no native data and a docker command that do
     // the flags still win
     assert.deepEqual(stackStep({ ...linux, stack: DOWN, docker }, { native: true, yes: true }).run, ['start', '--native', '--yes'])
   }
-  // on Windows' Linux side, Docker Desktop
-  assert.match(stackStep({ ...linux, wsl: true, stack: DOWN, docker: DOCKER_DOWN }, {}).lines[0], /: start Docker Desktop and run setup again, or native /)
+  // in WSL, Docker, which may be Docker Desktop or Docker Engine there: the step's line, the line
+  // after a skip, and the refusal under --yes
+  const inWsl = stackStep({ ...linux, wsl: true, stack: DOWN, docker: DOCKER_DOWN }, {})
+  assert.deepEqual(inWsl.lines, ['Docker\'s daemon does not answer: start Docker and run setup again, or native to run the stack natively (which is then remembered)', ALONE_LINE])
+  assert.equal(inWsl.notStarted, 'the stack is not started, and node scripts/grafana.mjs start stops here too: start Docker and run it again, or node scripts/grafana.mjs start --native to run the stack natively (which is then remembered)')
+  assert.deepEqual(stackStep({ ...linux, wsl: true, stack: DOWN, docker: DOCKER_DOWN }, { yes: true }), { refuse: 'Docker\'s daemon does not answer: start Docker and run setup again, or setup --native to run the stack natively (which is then remembered)', fatal: true })
   // with no docker command at all: the native stack, said plainly
   const absent = stackStep({ ...linux, stack: DOWN, docker: DOCKER_ABSENT }, {})
   assert.deepEqual([absent.default, absent.lines], ['native', [`Docker is not offered: ${DOCKER_ABSENT.why}`, ALONE_LINE]])
@@ -450,6 +456,17 @@ test('step 2 where the native stack has no build: Docker alone, never native, an
     assert.equal(stackStep({ ...sys, stack: DOWN, docker: DOCKER_ABSENT }, { yes: true }).fatal, true)
     assert.deepEqual(stackStep({ ...sys, stack: DOWN, docker: DOCKER_OK }, { native: true }), { refuse: 'the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: leave out --native to use Docker', fatal: false })
   }
+  // in WSL on such a CPU: Docker's own words, and Docker Desktop's for its link to a path that is not there
+  const wsl = { ...nowhere, wsl: true }
+  const gone = dockerVerdict({ error: { code: 'ENOENT' } }, undefined, { link: { path: '/made-up/bin/docker' }, ...wsl })
+  for (const [docker, line] of [
+    [DOCKER_ABSENT, 'on Windows, in WSL (Linux riscv64), the stack runs under Docker: no Docker here; install Docker, then run setup again'],
+    [DOCKER_DOWN, 'on Windows, in WSL (Linux riscv64), the stack runs under Docker: Docker\'s daemon does not answer; start Docker, then run setup again'],
+    [gone, 'on Windows, in WSL (Linux riscv64), the stack runs under Docker: Docker Desktop is not running (the docker command is a link to a path that is not there); start Docker Desktop, then run setup again'],
+  ]) {
+    assert.deepEqual(stackStep({ ...wsl, stack: DOWN, docker }, {}), { refuse: line, fatal: false }, docker.kind)
+    assert.deepEqual(stackStep({ ...wsl, stack: DOWN, docker }, { yes: true }), { refuse: line, fatal: true }, docker.kind)
+  }
 })
 
 // --- step 2: alloy alone ---
@@ -522,7 +539,7 @@ test('step 2 on a machine that runs alloy alone: what is, and only what the mode
   // no way to pick: no Docker, no native stack, no second alloy alone
   for (const s of [ALONE_UP, ALONE_DOWN, { ...ALONE_UP, exportOn: false }]) assert.equal(step(s).choices, undefined)
   // what the mode refuses is refused in start's words: --docker, identity kept in the stores
-  const docker = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'
+  const docker = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL: start --stores on --docker'
   assert.deepEqual(step(ALONE_DOWN, { docker: true }), { refuse: docker, fatal: false })
   assert.deepEqual(step(ALONE_DOWN, { docker: true, yes: true }), { refuse: docker, fatal: true })
   assert.deepEqual(step(ALONE_DOWN, {}, { ...SAVED_ALONE, identity: 'keep' }), { refuse: 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off', fatal: false })
@@ -770,7 +787,7 @@ test('setup --yes --docker starts under Docker; Docker that answers is the defau
   assert.deepEqual([absent.code(), absent.spawned()], [0, [['start', '--native', '--yes']]])
 })
 
-test('setup --yes in Windows\' Linux side with a docker that is a link to a path that is not there and nothing kept: no start is run, and it exits 1 on start\'s stop', async () => {
+test('setup --yes in WSL with a docker that is a link to a path that is not there and nothing kept: no start is run, and it exits 1 on start\'s stop', async () => {
   const c = await kept({ flags: { yes: true }, system: { ...linux, wsl: true }, docker: DOCKER_STOPPED })
   assert.equal(c.code(), 1, out(c))
   assert.deepEqual(c.spawned(), [])
@@ -861,9 +878,13 @@ test('step 1 says doctor\'s claude line before its question where no claude is o
   assert.match(y.printed().at(-1), /^done, but no Claude Code runs here yet/)
 })
 
-test('step 1 on the Windows side says doctor\'s line and asks before writing; --yes writes nothing and stops', async () => {
+test('step 1 on a Windows drive says doctor\'s line and asks before writing; --yes writes nothing and stops', async () => {
   const wsl = { ...linux, wsl: true }
   const t = await kept({ answers: ['y', 'skip'], system: wsl, windowsSide: true })
+  // the step's heading names WSL there, and nothing outside it
+  assert.ok(t.printed().includes('1 of 4  load skyggn in every Claude Code session run in WSL'), out(t))
+  const outside = await kept({ answers: ['y', 'skip'] })
+  assert.ok(outside.printed().includes('1 of 4  load skyggn in every Claude Code session'), out(outside))
   const at = t.seen().indexOf(`        ${WINDOWS_SIDE}`)
   assert.ok(at > 0 && at < t.seen().findIndex(l => l.startsWith('? ')), t.seen().join('\n'))
   assert.equal(keyIn(t.text), ROOT)
@@ -871,8 +892,8 @@ test('step 1 on the Windows side says doctor\'s line and asks before writing; --
   assert.equal(n.text, undefined)
   const y = await kept({ flags: { yes: true }, system: wsl, windowsSide: true })
   assert.deepEqual([y.code(), y.text, y.spawned()], [1, undefined, []])
-  assert.ok(y.printed().includes('        setup --yes does not write a folder on the Windows side: setup in a terminal asks first'), out(y))
-  // in the Linux home: no such line
+  assert.ok(y.printed().includes('        setup --yes does not write a folder on a Windows drive: setup in a terminal asks first'), out(y))
+  // in the home in WSL: no such line
   const home = await kept({ answers: ['y', 'skip'], system: wsl })
   assert.equal(out(home).includes(WINDOWS_SIDE), false)
 })
@@ -1027,7 +1048,7 @@ test('with skyggn installed by name on, step 1 says this folder takes its place 
   const no = await kept({ answers: ['n', 'skip'], settingsText })
   assert.ok(no.printed().includes(`        ${INSTEAD_LINE}`))
   assert.equal(keyIn(no.text), undefined)
-  assert.equal(no.printed().at(-1), 'done: skyggn installed by name (skyggn@skyggn) loads in new threads and reads its own options, so skyggn\'s own records reach Grafana only from a clone that loads: node scripts/grafana.mjs setup again asks at step 1. node scripts/grafana.mjs doctor says what is here.')
+  assert.equal(no.printed().at(-1), 'done: skyggn installed by name (skyggn@skyggn) loads in new threads and reads its own options, which on and start do not write: its records reach this stack while its otlpEndpoint, set in /config, is http://127.0.0.1:4318; to load this folder in its place, node scripts/grafana.mjs setup again asks at step 1. node scripts/grafana.mjs doctor says what is here.')
 })
 
 test('with skyggn@inline turned off, setup says so at step 1 and in its last line, written or named already, and leaves the key', async () => {
@@ -1429,10 +1450,10 @@ test('setup again on a machine that runs alloy alone: what is, nothing the mode 
   // setup --docker: refused in start's words, and under --yes setup stops on it
   const docker = await kept({ flags: { docker: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] })
   assert.deepEqual(docker.spawned(), [])
-  assert.ok(docker.printed().includes('        --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'), out(docker))
+  assert.ok(docker.printed().includes('        --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL: start --stores on --docker'), out(docker))
   const dockerYes = await kept({ flags: { yes: true, docker: true }, settingsText: loaded, saved: SAVED_ALONE, status: [statusFacts({ up: false, alone: true })] })
   assert.equal(dockerYes.code(), 1)
-  assert.equal(dockerYes.printed().at(-1), 'setup stopped: no stack: --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker')
+  assert.equal(dockerYes.printed().at(-1), 'setup stopped: no stack: --stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL: start --stores on --docker')
 })
 
 test('setup --yes never picks alloy alone, wherever the stack would start', async () => {
@@ -1532,7 +1553,7 @@ test('a Ctrl-C that start answers as a no, exiting 0, still stops setup: step 3 
   }
 })
 
-test('the Desktop app is looked for where it lives: ~/Applications or /Applications on macOS, its engine\'s folder in Windows\' Linux side', () => {
+test('the Desktop app is looked for where it lives: ~/Applications or /Applications on macOS, its engine\'s folder in WSL', () => {
   const dir = scratch()
   try {
     const env = cleanEnv(dir)
@@ -1553,6 +1574,8 @@ test('Docker\'s verdict and the volume call, answered, and docker info asked onl
   try {
     const env = cleanEnv(dir)
     const io = setupIo({ env, root: ROOT })
+    // the port its last line names is the stack's, at its offset
+    assert.equal(setupIo({ env: { ...env, SKYGGN_GRAFANA_OFFSET: '21000' }, root: ROOT }).port(), 25318)
     const none = await io.dockerVerdict()
     assert.equal(none.kind, 'absent')
     const d = fakeDocker(env.PATH, { volumes: ['skyggn-grafana_prometheus', 'other_thing'] })
@@ -1566,8 +1589,8 @@ test('Docker\'s verdict and the volume call, answered, and docker info asked onl
     assert.deepEqual(d.calls().slice(before).map(c => c.args.slice(0, 2)), [['compose', 'version']])
     fakeDocker(env.PATH, { info: 'Refuse' })
     assert.equal((await io.dockerVerdict()).kind, 'refused')
-    // a docker that is a link to a path that is not there is Docker Desktop not running in Windows'
-    // Linux side and the link alone elsewhere, and one that resolves is asked as before
+    // a docker that is a link to a path that is not there is Docker Desktop not running in WSL and
+    // the link alone elsewhere, and one that resolves is asked as before
     rmSync(join(env.PATH, 'docker'))
     fakeDocker(env.PATH, { dangling: true })
     const gone = await setupIo({ env, root: ROOT, platform: 'linux', wsl: true }).dockerVerdict()

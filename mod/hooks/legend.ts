@@ -2,13 +2,14 @@
 // hologram, the names of the palettes, the backdrop's menus with the words its options take, and
 // the look fold's words.
 import { CASES } from './scenarios'
-import { EXTRA_REASONS, EXTRAS, PALETTE_NAMES } from './palette'
-import type { Extra, ExtraReason, HueKey } from './palette'
+import { EXTRA_REASONS, EXTRAS, LABEL_PICKS, PALETTE_NAMES } from './palette'
+import type { Extra, ExtraReason, HueKey, LabelPick } from './palette'
 import { COPIES, IDEAS, isCopies } from './look'
 import type { Idea, Told } from './look'
-import { PLACES } from './look/place'
 import { KEEP, kept } from './view'
-import type { Copies, Place } from './look/kit'
+import type { Copies } from './look/kit'
+import { LAYER_PICKS, LIVES, WAITS } from './shade'
+import type { LayerPick } from './shade'
 
 // Every mark a row can carry: its state first, then what its name can start with. The states
 // are listed by the legend's rows, and the three ends said in one word share a row. That holds
@@ -70,17 +71,32 @@ const BAND_COLORS_OPTIONS = [{ value: 'pane', label: 'as pane' }, ...PALETTE_NAM
 const LOOK_NAME = 15
 
 // The look fold's words, each said once: the heads of its three groups, each row's name, the notes
-// beside the open button, the prompt's colors, the pane's picture rows (each note as the surface
-// draws: the picture, or the bar line), the default rows and the press that turns skyggn off in this
-// thread, and its last line. The rows of hue dots have theirs in `HUE_WORDS`, the extra labels' words
-// theirs in `EXTRA_WORDS` and their note's in `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`.
+// beside how much the backdrop's layer moves and whether it keeps moving, the line in place of those
+// rows while the figures come to the pointer (`pointerNote`, and `pointerMovesNote` while the idea's
+// second layer there plays), the line in place of the labels' rows while a picked layer brings the
+// figures itself (`figuresNote`), what brings them there (`dwellNote`), the open button, the
+// prompt's colors, the pane's picture rows (each note as the surface draws: the picture, or the bar
+// line), the default rows and the press that turns skyggn off in this thread, and its last line. The
+// backdrop's layer has the words of each pick and its note in `LAYER_WORDS`, the rows of hue dots
+// have theirs in `HUE_WORDS`, the extra labels' words theirs in `EXTRA_WORDS` and their note's in
+// `EXTRA_REASON_WORDS` and `EXTRA_QUIET_WORDS`.
 const LOOK_WORDS = {
   backdropGroup: 'the backdrop',
   promptGroup: 'above the prompt',
   paneGroup: 'the pane',
   backdrop: 'backdrop',
   colors: 'backdrop colors',
+  layer: 'layer',
+  life: 'movement',
+  lifeNote: 'at 0 it still answers the pointer and shows a wait',
+  idle: 'keep moving',
+  idleNote: 'between turns too; the graphics card then goes on working',
   labels: 'labels',
+  dwell: 'figures come',
+  dwellNote: 'once the pointer rests beside the words',
+  pointerNote: 'with labels at the pointer the picture stands still; your other picks are kept',
+  pointerMovesNote: 'with labels at the pointer movement and keep moving have no say; your picks are kept',
+  figuresNote: 'labels and extra labels have no say with this layer; your picks, text copies too, are kept',
   extras: 'extra labels',
   copies: 'text copies',
   openButton: 'open button',
@@ -112,11 +128,28 @@ const LOOK_WORDS = {
   last: 'more settings are in /config',
 } as const
 
-// The backdrop's menus: off then each idea; where its labels stand, said in words; how many copies.
-// The `backdropLabels` option takes the same words as the menu shows.
-const LABEL_WORDS: Record<Place, string> = { own: 'in the picture', foot: 'by the prompt', top: 'at the top', split: 'top and prompt' }
+// Each pick of the backdrop's layer: what the menu calls it, and the dim note beside the menu while it
+// stands, which says what the name leaves out. `off` has none.
+const LAYER_WORDS: Record<LayerPick, { name: string; note: string }> = {
+  own: { name: 'its own', note: 'moves while Claude works and near the pointer' },
+  snowfall: { name: 'snowfall', note: 'falls while Claude works, and hangs still while it waits for your answer' },
+  ring: { name: 'a ring at a press', note: 'the picture stands still but for that' },
+  breath: { name: 'a breath while Claude works', note: 'with a still light by the prompt box while it waits for your answer' },
+  gather: { name: 'snow that gathers', note: 'stones and tracks come with the hours and turns' },
+  off: { name: 'off', note: '' },
+}
+
+// The backdrop's menus: off then each idea; what plays over it, every pick there is, of which the fold
+// offers those that go with the idea drawn (`layerPicksOver`); how much the layer moves; where its labels
+// stand, said in words; how long a hand rests before they come to it; how many copies. The
+// `backdropLabels` option takes the same words as the menu shows, and `backdropLayer` the picks as they
+// are kept, with `its own` for `own`.
+const LABEL_WORDS: Record<LabelPick, string> = { own: 'in the picture', foot: 'by the prompt', top: 'at the top', split: 'top and prompt', pointer: 'at the pointer' }
 const IDEA_OPTIONS = [{ value: 'off' }, ...IDEAS.map((value: Idea) => ({ value }))]
-const LABEL_OPTIONS = PLACES.map(value => ({ value, label: LABEL_WORDS[value] }))
+const LAYER_OPTIONS = LAYER_PICKS.map(value => (LAYER_WORDS[value].name === value ? { value } : { value, label: LAYER_WORDS[value].name }))
+const LIFE_OPTIONS = LIVES.map(value => ({ value: String(value) }))
+const LABEL_OPTIONS = LABEL_PICKS.map(value => ({ value, label: LABEL_WORDS[value] }))
+const DWELL_OPTIONS = Object.keys(WAITS).map(value => ({ value }))
 const COPIES_OPTIONS = COPIES.map(value => ({ value: String(value) }))
 // Each row of hue dots: its name, and a dim note of what it colors where the name alone does not say.
 const HUE_WORDS: Record<HueKey, { name: string; note: string }> = {
@@ -169,9 +202,9 @@ function extrasNote(apart: Record<ExtraReason, readonly Extra[]>, quiet?: Told['
 // The backdrop's colors: its own, the colors the pane is drawn in, a palette by its name, or picked hues.
 const COLORS_OPTIONS = [{ value: 'own', label: 'its own' }, { value: 'palette', label: 'as pane' }, ...PALETTE_NAMES.map(value => ({ value })), { value: 'custom' }]
 
-// The `backdropLabels` option's words as a place: `own` for any word the menu does not show.
-function placeOfWord(word: unknown): Place {
-  return PLACES.find(place => LABEL_WORDS[place] === word) ?? 'own'
+// The `backdropLabels` option's words as a pick of the labels: `own` for any word the menu does not show.
+function placeOfWord(word: unknown): LabelPick {
+  return LABEL_PICKS.find(place => LABEL_WORDS[place] === word) ?? 'own'
 }
 
 // The `backdropCopies` option as a count: `auto` for anything the menu does not offer.
@@ -187,4 +220,4 @@ function noSuchWord(command: string, word: string, words: string): string {
   return `No /${command} ${kept(word, KEEP.line)}. Try: ${words}. /skyggn help lists the commands.`
 }
 
-export { BAND_COLORS_OPTIONS, COLORS_OPTIONS, COPIES_OPTIONS, copiesOfWord, DEMO_OPTIONS, EXTRA_WORDS, extraDrawn, extrasNote, hologramLegend, HUE_WORDS, IDEA_OPTIONS, LABEL_OPTIONS, LEGEND_BARS, LEGEND_FIGURES, LEGEND_HOLOGRAM, LEGEND_KEY, LEGEND_MARKS, LEGEND_SIGNS, LEGEND_TOP, LOOK_NAME, LOOK_WORDS, noSuchWord, PALETTE_OPTIONS, placeOfWord, SORT_OPTIONS, STATE_OPTIONS }
+export { BAND_COLORS_OPTIONS, COLORS_OPTIONS, COPIES_OPTIONS, copiesOfWord, DEMO_OPTIONS, DWELL_OPTIONS, EXTRA_WORDS, extraDrawn, extrasNote, hologramLegend, HUE_WORDS, IDEA_OPTIONS, LABEL_OPTIONS, LAYER_OPTIONS, LAYER_WORDS, LEGEND_BARS, LEGEND_FIGURES, LEGEND_HOLOGRAM, LEGEND_KEY, LEGEND_MARKS, LEGEND_SIGNS, LEGEND_TOP, LIFE_OPTIONS, LOOK_NAME, LOOK_WORDS, noSuchWord, PALETTE_OPTIONS, placeOfWord, SORT_OPTIONS, STATE_OPTIONS }

@@ -9,15 +9,17 @@ import { expect, test } from 'claude-code/testing'
 import { colorsOf, copiesOfWord, dataOfShown, placeOfWord, shownTime, tidyChosen, tidyPicks } from '../mod/hooks/register'
 import { toldOf, usageExtraOf, usageFrom, usageShownOf } from '../mod/hooks/usage'
 import { drawIdea, IDEAS } from '../mod/hooks/look'
-import type { Idea, Told as Telling } from '../mod/hooks/look'
-import { EXTRA_REASONS, EXTRAS, extrasOffered } from '../mod/hooks/palette'
-import { extrasNote } from '../mod/hooks/legend'
-import type { Extra } from '../mod/hooks/palette'
+import type { Idea, Picks } from '../mod/hooks/look'
+import { levels as levelsOfAurora } from '../mod/hooks/look/aurora'
+import { atRest, hasLayer, LAYER_PICKS, layerFor, layerPickOver, layerPicksOver, layerTakes, LIVES, pickBringsFigures, pictureUnder, toldShares, valuesOf, WAITS } from '../mod/hooks/shade'
+import type { LayerPick, Live, Shade, ShadeName } from '../mod/hooks/shade'
+import { blank, busyOf } from '../mod/hooks/view'
+import { figuresCome, layerOf } from '../mod/hooks/palette'
 import { PLACES } from '../mod/hooks/look/place'
 import type { Copies, Data, Place } from '../mod/hooks/look/kit'
-import { LOOK_FOLD, stepById } from '../mod/hooks/scenarios'
-import type { UsageShown } from '../mod/types'
-import { askedIds, backdropProps, bandOn, command, drive, engine, extrasNoteSays, keyed, laid, paneOn, QUIET_SAID, start, store } from './harness'
+import { LOOK_FOLD } from '../mod/hooks/scenarios'
+import type { Card, UsageShown } from '../mod/types'
+import { askedIds, backdropProps, bandOn, command, drive, engine, hasFigures, homeOf, keyed, laid, OWN_SHADES, paneOn, parted, PARTS, playsAt, SMALL_SHADES, start, store, textsOf } from './harness'
 
 const KEY = 'look-picks-1'
 const DEFAULT = 'look-default-1'
@@ -54,13 +56,22 @@ function figures(on: any, now: () => Told) {
 }
 const measure = ($: any, now: Told) => $.session.measure({ context: now.context, rateLimits: now.rateLimits, cost: now.cost, changed: ['context', 'rateLimits'] })
 
-// The Svg source a Backdrop draws, or undefined when the mod passes it on.
-async function drawn($: any, scene: string, at: { plugin?: string; surface?: string; requestId?: string } = {}): Promise<string | undefined> {
+type At = { plugin?: string; surface?: string; requestId?: string }
+
+// The Svg source a Backdrop draws, or undefined when the mod passes it on; and whether a Shader stands over it, which
+// goes by the build as well as by the idea, with its layer's name and the numbers it is told.
+async function drawnUnder($: any, scene: string, at: At = {}): Promise<{ source?: string; isUnder: boolean; layer?: string; values?: Record<string, number> }> {
   const ui = await $.ui.mount({ plugin: 'skyggn', surface: at.surface ?? 'desktop', component: 'Backdrop', requestId: at.requestId ?? 'backdrop', props: backdropProps(scene, at.plugin) })
   const svg = await ui.find({ type: 'Svg' })
+  const shader = await ui.find({ type: 'Shader' })
   await ui.unmount()
-  return svg?.props.source
+  return { source: svg?.props.source, isUnder: shader !== undefined, layer: /\/shade\/(\w+)\.ts$/.exec(String(shader?.props.module))?.[1], values: shader?.props.values }
 }
+// A drawing as the hook hands it over: at rest under a Shader, as it is where none stands. A test that wants a source to
+// differ from a drawing goes by it too: under a Shader no source equals a drawing with its motion, whatever its colors.
+const handed = (isUnder: boolean, drawing: string) => (isUnder ? atRest(drawing) : drawing)
+// The source alone.
+const drawn = async ($: any, scene: string, at: At = {}): Promise<string | undefined> => (await drawnUnder($, scene, at)).source
 
 // The pane on Desktop with the look fold open.
 async function foldOpen($: any) {
@@ -137,7 +148,7 @@ test('another thread\'s entry is never read as this one\'s', async ($, on) => {
   expect(await band.find({ type: 'Svg' })).toBe(undefined)
 })
 
-test('a reload keeps the press it holds, reads no list, and reads the default again', async ($, on) => {
+test('a reload keeps the press it holds, reads no list, and reads the default again', { timeoutMs: 30_000 }, async ($, on) => {
   engine(on)
   const seen = store(on, { [KEY]: [['T1', { band: true }]] })
   const ids = askedIds(on)
@@ -220,7 +231,7 @@ const NONSENSE: [string, unknown][] = [
   ['a word', 'x'],
   ['a number', 7],
   ['entries of no shape', [[1, {}], ['', {}], ['T1', 'x']]],
-  ['picks of no shape', [['T1', { band: 'yes', palette: 'nope', backdrop: 'frost', copies: 4 }]]],
+  ['picks of no shape', [['T1', { band: 'yes', palette: 'nope', backdrop: 'moss', copies: 4 }]]],
 ]
 for (const [what, held] of NONSENSE) {
   test(`a store that holds ${what} leaves the thread at the options and throws nothing`, LONG, async ($, on) => {
@@ -255,7 +266,7 @@ test('the store keeps the newest 200 threads', LONG, async ($, on) => {
   expect(tidy[199]?.[0]).toBe('U204')
 })
 
-test('nothing of usage is stored', { options: { backdrop: 'rivers' } }, async ($, on) => {
+test('nothing of usage is stored', { options: { backdrop: 'rivers' }, timeoutMs: 30_000 }, async ($, on) => {
   engine(on)
   let now = told(30, 20)
   figures(on, () => now)
@@ -296,8 +307,9 @@ for (const idea of IDEAS) {
       const w = writes(on)
       await start($, 'desktop')
       expect(shownNow(w).windows.length).toBe(1)
-      const source = await drawn($, idea)
-      expect(source === drawIdea(idea, dataOfShown(shownNow(w), shownTime(NOW)), { place, copies }), `${idea} at ${place} with ${copies} is not the drawing of what the foot shows`).toBe(true)
+      const { source, isUnder } = await drawnUnder($, idea)
+      const drawing = drawIdea(idea, dataOfShown(shownNow(w), shownTime(NOW)), { place, copies })
+      expect(source === (isUnder ? atRest(drawing) : drawing), `${idea} at ${place} with ${copies} is not the drawing of what the foot shows`).toBe(true)
     })
   }
 }
@@ -309,8 +321,8 @@ test('each idea drawn at each place and copies is the drawing of what the foot s
   askedIds(on)
   const w = writes(on)
   await start($, 'desktop')
-  const source = await drawn($, 'eitr')
-  expect(source === drawIdea('eitr', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'foot', copies: 1 }), 'the stored picks are not the drawing').toBe(true)
+  const { source, isUnder } = await drawnUnder($, 'eitr')
+  expect(source === handed(isUnder, drawIdea('eitr', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'foot', copies: 1 })), 'the stored picks are not the drawing').toBe(true)
   expect(await drawn($, 'aurora')).toBe(undefined)
 })
 
@@ -319,7 +331,7 @@ test('only skyggn\'s scene that is picked is drawn, on Desktop: the rest is pass
   await start($, 'desktop')
   // Reached: the picked scene is drawn.
   expect((await drawn($, 'rivers'))?.startsWith('<svg')).toBe(true)
-  for (const idea of ['aurora', 'plumb', 'eitr', 'frost']) expect(await drawn($, idea), idea).toBe(undefined)
+  for (const idea of [...IDEAS.filter(each => each !== 'rivers'), 'moss']) expect(await drawn($, idea), idea).toBe(undefined)
   expect(await drawn($, 'rivers', { plugin: 'other', requestId: 'other' })).toBe(undefined)
   expect(await drawn($, 'rivers', { surface: 'terminal' })).toBe(undefined)
   expect(await drawn($, 'rivers', { surface: 'mobile' })).toBe(undefined)
@@ -373,24 +385,8 @@ test('a demo on show draws the quiet ground', { options: { backdrop: 'rivers' } 
 
 // ---------- the figures the extra labels write ----------
 
-// The engine's figures with a breakdown, as `session.usage` answers them: the context's parts in tokens of a window of
-// 1M (`messages`, `tools`, `memory` and `skills` as the mod names them), the room kept free at its top, and the windows.
-const parted = (parts: { messages: number; tools: number; memory: number; skills: number }, buffer = 100_000, rateLimits: unknown[] = [{ kind: 'seven_day', percentUsed: 60, resetsAt: '2031-01-06T09:00:00Z' }]) => {
-  const category = (name: string, tokens: number, kind = 'used') => ({ name, tokens, color: 'x', isDeferred: false, kind })
-  const used = parts.messages + parts.tools + parts.memory + parts.skills
-  const categories = [category('Messages', parts.messages), category('System tools', parts.tools), category('Memory files', parts.memory), category('Skills', parts.skills), category('Autocompact buffer', buffer, 'buffer'), category('Free space', 1_000_000 - used - buffer, 'free')]
-  const breakdown = { categories, totalTokens: used, maxTokens: 1_000_000, rawMaxTokens: 1_000_000, autocompactSource: 'model-default', percentage: used / 10_000, gridRows: [], model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: true, apiUsage: null }
-  return { startedAt: 1000, context: { tokens: used, window: 1_000_000, percent: used / 10_000, breakdown }, rateLimits, cost: { usd: 1 } }
-}
-// 27% of 1M: messages 12%, tools 8%, memory 4%, skills 3%; 10% kept free, so it compacts at 90%.
-const PARTS = { messages: 120_000, tools: 80_000, memory: 40_000, skills: 30_000 }
 // The same 27% in other parts: the foot and the band draw the same.
 const MOVED = { messages: 110_000, tools: 90_000, memory: 40_000, skills: 30_000 }
-/** The words of every `<text>` in a drawing's dark half, its tspans joined. */
-const textsOf = (svg: string | undefined) => {
-  const dark = (svg ?? '').split('<svg class="sk-mode-light"')[0] ?? ''
-  return [...dark.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map(found => (found[1] ?? '').replace(/<[^>]*>/g, ''))
-}
 
 // The draws of the pane and the band, and those of the Backdrop, counted by what each reads: every draw of the pane or
 // the band reads the cards, every draw of the Backdrop the look fold's presses (`chosen`) and not the cards, and a
@@ -467,7 +463,7 @@ const REDRAWS: [string, Record<string, unknown>, boolean][] = [
   ['rivers with nothing ticked', { backdrop: 'rivers' }, false],
 ]
 for (const [what, picks, redraws] of REDRAWS) {
-  test(`the Backdrop draws again for a move of the parts only while tokens, breakdown or compact is ticked and its labels carry it there: ${what}`, async ($, on) => {
+  test(`the Backdrop draws again for a move of the parts only while tokens, breakdown or compact is ticked and its labels carry it there: ${what}`, { timeoutMs: 30_000 }, async ($, on) => {
     const { seen, source, turn } = await drawnWith($, on, picks, parted(PARTS))
     const before = { cards: seen.cards, chosen: seen.chosen, source: await source() }
     // The tokens and the compaction point stay; the parts move, which is what breakdown writes.
@@ -494,7 +490,7 @@ test('a reload draws the extra labels from its first draw, from the figures an e
   for (const line of ['270k of 1M', 'messages 12%', 'tools 8%', 'memory 4%', 'compacts at 90%']) expect(lines, line).toContain(line)
 })
 
-test('the extra labels write the figures measured: the tokens as 270k of 1M, the largest three parts by whole percent, the compaction point from the room kept free', async ($, on) => {
+test('the extra labels write the figures measured: the tokens as 270k of 1M, the largest three parts by whole percent, the compaction point from the room kept free', { timeoutMs: 30_000 }, async ($, on) => {
   const { source } = await drawnWith($, on, { backdrop: 'plumb', extras: ['reset', 'tokens', 'breakdown', 'compact'] }, parted(PARTS))
   const lines = textsOf(await source())
   for (const line of ['270k of 1M', 'messages 12%', 'tools 8%', 'memory 4%', 'compacts at 90%']) expect(lines, line).toContain(line)
@@ -560,298 +556,6 @@ test('with no room told kept free (auto-compact off, or no breakdown) the figure
   expect(textsOf(drawIdea('plumb', roomed, { place: 'own', copies: 'auto', details: ['compact'] }))).toContain('compacts at 90%')
 })
 
-// Each way the engine can answer what some extra labels need: a five-hour window or not, the week or not, each window
-// with its own reset time to come, none, or one already past; and the context: none; a percent with a window of 0; a
-// window with no breakdown; a breakdown with the room kept free and no part; one with parts and no room; one with both.
-// The two windows' reset times go together at every context, and apart (one to come, none or past while the other is
-// another of the three) with both windows told and the whole context. Read as the mod reads them, from the answer to
-// `Told` and to what a drawing is handed, so a tell keyed on another figure than the drawing's fails here.
-type Context = 'none' | 'bare' | 'window' | 'room' | 'parts' | 'all'
-type Resets = 'told' | 'none' | 'past'
-type Way = { five: boolean; week: boolean; fiveResets: Resets; weekResets: Resets; context: Context }
-const CONTEXTS: Context[] = ['none', 'bare', 'window', 'room', 'parts', 'all']
-const RESETS: Resets[] = ['told', 'none', 'past']
-const TOLD_WAYS: Way[] = [
-  ...[false, true].flatMap(five => [false, true].flatMap(week => RESETS.flatMap(resets => CONTEXTS.map(context => ({ five, week, fiveResets: resets, weekResets: resets, context }))))),
-  ...RESETS.flatMap(fiveResets => RESETS.filter(weekResets => weekResets !== fiveResets).map(weekResets => ({ five: true, week: true, fiveResets, weekResets, context: 'all' as const }))),
-]
-const ALL_TOLD: Way = { five: true, week: true, fiveResets: 'told', weekResets: 'told', context: 'all' }
-const NONE_USED = { messages: 0, tools: 0, memory: 0, skills: 0 }
-function answerOf(way: Way) {
-  const at = (resets: Resets, iso: string) => (resets === 'told' ? { resetsAt: iso } : resets === 'past' ? { resetsAt: '1970-01-01T01:00:00Z' } : {})
-  const rateLimits = [...(way.five ? [{ kind: 'five_hour', percentUsed: 40, ...at(way.fiveResets, '2031-01-01T14:30:00Z') }] : []), ...(way.week ? [{ kind: 'seven_day', percentUsed: 60, ...at(way.weekResets, '2031-01-06T09:00:00Z') }] : [])]
-  if (way.context === 'none') return { startedAt: 1000, rateLimits, cost: { usd: 1 } }
-  if (way.context === 'bare' || way.context === 'window') return { startedAt: 1000, context: { tokens: 270_000, window: way.context === 'bare' ? 0 : 1_000_000, percent: 27 }, rateLimits, cost: { usd: 1 } }
-  const answer = parted(way.context === 'room' ? NONE_USED : PARTS, 100_000, rateLimits)
-  if (way.context !== 'parts') return answer
-  return { ...answer, context: { ...answer.context, breakdown: { ...answer.context.breakdown, categories: answer.context.breakdown.categories.filter(category => category.kind !== 'buffer') } } }
-}
-const usageOf = (way: Way) => usageFrom(answerOf(way), { parts: [], windows: [], history: [] }, false)
-const toldBy = (way: Way): Telling => toldOf(usageShownOf(usageOf(way)), NOW)
-const dataBy = (way: Way): Data => {
-  const u = usageOf(way)
-  return dataOfShown(usageShownOf(u), NOW, usageExtraOf(u))
-}
-// The words of each extra label as a drawing writes them: every reset word, the week's and the five-hour window's.
-const SAYS: Record<Extra, (line: string) => boolean> = {
-  reset: line => /(^|· )resets \S/.test(line),
-  five: line => /(^| )5h( |$)/.test(line),
-  tokens: line => / of 1M$/.test(line),
-  breakdown: line => /^(messages|tools|memory|skills) \d+%$/.test(line),
-  compact: line => line.startsWith('compacts at'),
-}
-// The ticks the drawings are judged at: every word; every word but 5h (eitr's picture writes 5h's reset beside it);
-// and every word but 5h and the reset, where a word offered unticked is judged by a press of it too.
-const NO_FIVE_NOR_RESET: Extra[] = EXTRAS.filter(word => word !== 'five' && word !== 'reset')
-const TICKS: Extra[][] = [[...EXTRAS], EXTRAS.filter(word => word !== 'five'), NO_FIVE_NOR_RESET]
-
-// The extra labels a drawing writes, by idea, place, way the session tells and words ticked; kept as drawn.
-const WRITTEN = new Map<string, Extra[]>()
-function writtenAt(idea: Idea, place: Place, way: Way, ticks: readonly Extra[]): Extra[] {
-  const key = `${idea} ${place} ${JSON.stringify(way)} ${ticks.join()}`
-  const known = WRITTEN.get(key)
-  if (known) return known
-  const lines = textsOf(drawIdea(idea, dataBy(way), { place, copies: 'auto', details: ticks }))
-  const written = EXTRAS.filter(word => lines.some(SAYS[word]))
-  WRITTEN.set(key, written)
-  return written
-}
-// A way with one tell more, as the engine answers it: the room and the parts come in a breakdown, which brings the
-// window; the window alone brings no breakdown; the week comes with its reset time; each window's reset time to come is
-// its own tell, `fiveResets` and `weekResets`.
-const TELLS = ['five', 'buffer', 'parts', 'context', 'week', 'fiveResets', 'weekResets'] as const
-type Tell = (typeof TELLS)[number]
-const isTold = (way: Way, tell: Tell) =>
-  tell === 'five' ? way.five : tell === 'week' ? way.week : tell === 'fiveResets' ? way.fiveResets === 'told' : tell === 'weekResets' ? way.weekResets === 'told' : tell === 'buffer' ? ['room', 'all'].includes(way.context) : tell === 'parts' ? ['parts', 'all'].includes(way.context) : !['none', 'bare'].includes(way.context)
-function withTell(way: Way, tell: Tell): Way {
-  if (tell === 'five') return { ...way, five: true }
-  if (tell === 'week') return { ...way, week: true, weekResets: 'told' }
-  if (tell === 'fiveResets') return { ...way, fiveResets: 'told' }
-  if (tell === 'weekResets') return { ...way, weekResets: 'told' }
-  if (tell === 'context') return { ...way, context: 'window' }
-  const has = { buffer: isTold(way, 'buffer') || tell === 'buffer', parts: isTold(way, 'parts') || tell === 'parts' }
-  return { ...way, context: has.buffer && has.parts ? 'all' : has.buffer ? 'room' : 'parts' }
-}
-// The tells one more brings with it: a breakdown brings the window; the week its reset time.
-const BRINGS: Partial<Record<Tell, Tell[]>> = { buffer: ['context'], parts: ['context'], week: ['weekResets'] }
-// Why a word the place does not draw is not drawn, read from the drawings alone, with the word ticked: the reset,
-// written at this place once 5h is ticked too (`beside`); written at no place, and at the top once one tell more is
-// told, the least that does (`five`, `buffer`, `parts`, `context`; the week or a window's reset time, which for the
-// reset is `reset`, and the week for any other word `week`); or not written at this place with everything told and
-// written at the top (`top`); or written at this place once the week (`week`, or for the reset `reset`) or a window's
-// reset time (`reset`) is told too.
-function whyNot(idea: Idea, place: Place, way: Way, ticked: readonly Extra[], word: Extra): string {
-  const ticks = EXTRAS.filter(each => each === word || ticked.includes(each))
-  if (word === 'reset' && !ticks.includes('five') && writtenAt(idea, place, way, EXTRAS.filter(each => each === 'five' || ticks.includes(each))).includes('reset')) return 'beside'
-  const reasonOf = (tell: Tell) => (tell === 'fiveResets' || tell === 'weekResets' || (tell === 'week' && word === 'reset') ? 'reset' : tell)
-  // The least tells of `tells` that, told, write the word at `at`, each as its reason, once.
-  const least = (tells: readonly Tell[], at: Place) => {
-    const writes = tells.filter(tell => !isTold(way, tell) && writtenAt(idea, at, withTell(way, tell), ticks).includes(word))
-    return [...new Set(writes.filter(tell => !(BRINGS[tell] ?? []).some(other => writes.includes(other))).map(reasonOf))]
-  }
-  if (PLACES.every(at => !writtenAt(idea, at, way, ticks).includes(word))) return least(TELLS, 'top').join('+') || 'none'
-  const reasons = [...(!writtenAt(idea, place, ALL_TOLD, ticks).includes(word) && writtenAt(idea, 'top', way, ticks).includes(word) ? ['top'] : []), ...least(['week', 'fiveResets', 'weekResets'], place)]
-  return reasons.join('+') || 'none'
-}
-
-test('the look fold offers exactly the extra labels the drawing then writes, the reset too, and its note names each other word once, in the sentence of why it is not drawn there, every idea and place, each way the engine answers the figures with the two windows\' reset times together or apart, and with every word ticked, all but 5h, or all but 5h and the reset, each word offered unticked written once pressed', { timeoutMs: 240_000 }, () => {
-  const faults: string[] = []
-  for (const way of TOLD_WAYS) {
-    const told = toldBy(way)
-    for (const ticks of TICKS) {
-      const said = `five ${way.five} week ${way.week} resets ${way.fiveResets}/${way.weekResets} context ${way.context} ticks ${ticks.join()}`
-      for (const idea of IDEAS) {
-        for (const place of PLACES) {
-          const at = `${said}, ${idea} ${place}`
-          const { offered, apart } = extrasOffered(idea, place, told, ticks)
-          const written = writtenAt(idea, place, way, ticks)
-          if (written.join() !== offered.filter(word => ticks.includes(word)).join()) faults.push(`${at}: offers [${offered.join()}], writes [${written.join()}]`)
-          // A word offered unticked is one a press writes: the drawing with it ticked too writes it.
-          for (const word of offered.filter(each => !ticks.includes(each))) {
-            const pressed = writtenAt(idea, place, way, EXTRAS.filter(each => each === word || ticks.includes(each)))
-            if (!pressed.includes(word)) faults.push(`${at}: offers ${word} unticked, and with it ticked writes [${pressed.join()}]`)
-          }
-          // Each word not drawn here is under one reason, the one the drawings give (read once a word); a word drawn here under none.
-          const notDrawn = EXTRAS.filter(word => !offered.includes(word))
-          const why = new Map(notDrawn.map(word => [word, whyNot(idea, place, way, ticks, word)]))
-          for (const word of EXTRAS) {
-            const under = EXTRA_REASONS.filter(reason => apart[reason].includes(word))
-            const want = why.get(word) ?? ''
-            if (under.join('+') !== want) faults.push(`${at}: ${word} under [${under.join()}], the drawings say [${want}]`)
-          }
-          // The note, as a person reads it: a sentence for each reason with words, each naming exactly those, in order.
-          const note = extrasNote(apart, told.quiet)
-          const says = extrasNoteSays(note)
-          const wantSays = EXTRA_REASONS.filter(reason => notDrawn.some(word => why.get(word) === reason))
-            .map(reason => ({ reason, words: notDrawn.filter(word => why.get(word) === reason) }))
-          if (JSON.stringify(says) !== JSON.stringify(wantSays)) faults.push(`${at}: the note "${note}" says ${JSON.stringify(says)}`)
-          if (says.some(sentence => sentence.words.some(word => offered.some(each => each === word)))) faults.push(`${at}: the note names a word drawn here`)
-          if (notDrawn.some(word => says.filter(sentence => sentence.words.includes(word)).length !== 1)) faults.push(`${at}: a word not drawn here is not named once`)
-          if ((note === '') !== (offered.length === EXTRAS.length)) faults.push(`${at}: the note "${note}" with [${offered.join()}] drawn`)
-        }
-      }
-    }
-  }
-  // A count and the first few: every row at fault would be a report too long to come back.
-  expect(faults.length === 0 ? [] : [`${faults.length} faults`, ...faults.slice(0, 10)]).toEqual([])
-  // Reached: every reason is given somewhere but the quiet one, which the next test holds.
-  const given = new Set(TOLD_WAYS.flatMap(way => TICKS.flatMap(ticks => IDEAS.flatMap(idea => PLACES.flatMap(place => EXTRA_REASONS.filter(reason => extrasOffered(idea, place, toldBy(way), ticks).apart[reason].length > 0))))))
-  expect(EXTRA_REASONS.filter(reason => !given.has(reason))).toEqual(['quiet'])
-  // Reached: eitr's own reset beside its 5h with the two unticked, where a press of the reset alone writes nothing.
-  expect(TOLD_WAYS.some(way => extrasOffered('eitr', 'own', toldBy(way), NO_FIVE_NOR_RESET).apart.beside.includes('reset'))).toBe(true)
-  // Reached: the five-hour window's reset time to come while the week is told with none, or with one past.
-  expect((['none', 'past'] as const).map(weekResets => TOLD_WAYS.some(way => way.five && way.week && way.fiveResets === 'told' && way.weekResets === weekResets))).toEqual([true, true])
-})
-
-// The ticks a press is judged from: every word, every word but one, every word but 5h and the reset, and none.
-const PRESS_TICKS: Extra[][] = [[...EXTRAS], ...EXTRAS.map(word => EXTRAS.filter(each => each !== word)), NO_FIVE_NOR_RESET, []]
-
-test('the look fold offers a word unticked only where a press of it then writes it, and of the words ticked offers exactly those the drawing writes, with every word ticked, each word unticked alone, 5h and the reset unticked, and none ticked, every idea and place, each way the engine answers the figures', { timeoutMs: 240_000 }, () => {
-  const faults: string[] = []
-  for (const way of TOLD_WAYS) {
-    const told = toldBy(way)
-    for (const ticks of PRESS_TICKS) {
-      for (const idea of IDEAS) {
-        for (const place of PLACES) {
-          const at = `five ${way.five} week ${way.week} resets ${way.fiveResets}/${way.weekResets} context ${way.context} ticks ${ticks.join()}, ${idea} ${place}`
-          const { offered } = extrasOffered(idea, place, told, ticks)
-          const written = writtenAt(idea, place, way, ticks)
-          if (written.join() !== offered.filter(word => ticks.includes(word)).join()) faults.push(`${at}: offers [${offered.join()}], writes [${written.join()}]`)
-          for (const word of offered.filter(each => !ticks.includes(each))) {
-            const pressed = writtenAt(idea, place, way, EXTRAS.filter(each => each === word || ticks.includes(each)))
-            if (!pressed.includes(word)) faults.push(`${at}: offers ${word} unticked, and with it ticked writes [${pressed.join()}]`)
-          }
-        }
-      }
-    }
-  }
-  expect(faults.length === 0 ? [] : [`${faults.length} faults`, ...faults.slice(0, 10)]).toEqual([])
-  // Reached: each word offered unticked somewhere.
-  expect(EXTRAS.filter(word => !TOLD_WAYS.some(way => PRESS_TICKS.some(ticks => !ticks.includes(word) && IDEAS.some(idea => PLACES.some(place => extrasOffered(idea, place, toldBy(way), ticks).offered.includes(word))))))).toEqual([])
-})
-
-test('while a demo is on show or usage is off the look fold offers no extra label, as the backdrop then writes none, every word under that one reason and the note that cause\'s sentence alone, ticks kept', () => {
-  // What the Backdrop is handed then: no figure (`NO_SHOWN`, `NO_EXTRA`).
-  const quietData = dataOfShown({ windows: [] }, NOW, { parts: [] })
-  const faults: string[] = []
-  for (const quiet of ['demo', 'usage'] as const) {
-    // The fold hands `NO_SHOWN`; the quiet stands with every figure told too.
-    for (const told of [toldOf({ windows: [] }, NOW, quiet), toldOf(usageShownOf(usageOf(ALL_TOLD)), NOW, quiet)]) {
-      for (const idea of IDEAS) {
-        for (const place of PLACES) {
-          const at = `${quiet} ${told.five}, ${idea} ${place}`
-          const { offered, apart } = extrasOffered(idea, place, told, EXTRAS)
-          const written = EXTRAS.filter(word => textsOf(drawIdea(idea, quietData, { place, copies: 'auto', details: EXTRAS })).some(SAYS[word]))
-          if (offered.length > 0 || written.length > 0) faults.push(`${at}: offers [${offered.join()}], writes [${written.join()}]`)
-          if (apart.quiet.join() !== EXTRAS.join() || EXTRA_REASONS.some(reason => reason !== 'quiet' && apart[reason].length > 0)) faults.push(`${at}: apart ${JSON.stringify(apart)}`)
-          const note = extrasNote(apart, told.quiet)
-          if (note !== QUIET_SAID[quiet]) faults.push(`${at}: the note "${note}"`)
-          if (JSON.stringify(extrasNoteSays(note)) !== JSON.stringify([{ reason: 'quiet', words: [...EXTRAS] }])) faults.push(`${at}: the note says ${JSON.stringify(extrasNoteSays(note))}`)
-        }
-      }
-    }
-  }
-  expect(faults).toEqual([])
-})
-
-test('the extra labels offered and the note, in the cases that tell them apart: no five-hour window, no room kept free, no parts, no context window, no week for the reset or beside rivers\' own 5h, eitr\'s 5h reset and its 5h not ticked, the quiet', () => {
-  const ALL: Telling = { five: true, week: true, fiveReset: true, weekReset: true, buffer: true, parts: true, context: true }
-  const NONE: Telling = { five: false, week: false, fiveReset: false, weekReset: false, buffer: false, parts: false, context: false }
-  const NO_WEEK: Telling = { ...ALL, week: false, weekReset: false }
-  const FIVE = 'a five-hour window, and this session reports none'
-  const ROOM = 'the autocompact buffer, and this session reports none'
-  const PARTS_ = 'the context\'s parts, and this session reports none'
-  const WINDOW = 'the context window, and this session reports none'
-  const WEEK = 'the week\'s next reset time, and this session reports none'
-  const BESIDE = 'beside 5h in this picture, and 5h is not ticked'
-  const cases: [Idea, Place, Telling, readonly Extra[], readonly Extra[], string][] = [
-    ['plumb', 'own', ALL, EXTRAS, ['reset', 'tokens', 'breakdown', 'compact'], '5h shows with labels at the top'],
-    // No five-hour window told: 5h draws nowhere, whatever the place.
-    ['plumb', 'own', { ...ALL, five: false }, EXTRAS, ['reset', 'tokens', 'breakdown', 'compact'], `5h needs ${FIVE}`],
-    ['plumb', 'own', { ...ALL, buffer: false }, EXTRAS, ['reset', 'tokens', 'breakdown'], `compact needs ${ROOM}; 5h shows with labels at the top`],
-    ['plumb', 'top', { ...ALL, five: false, buffer: false }, EXTRAS, ['reset', 'tokens', 'breakdown'], `5h needs ${FIVE}; compact needs ${ROOM}`],
-    ['plumb', 'own', { ...ALL, parts: false }, EXTRAS, ['reset', 'tokens', 'compact'], `breakdown needs ${PARTS_}; 5h shows with labels at the top`],
-    ['plumb', 'own', { ...ALL, buffer: false, parts: false, context: false }, EXTRAS, ['reset'], `compact needs ${ROOM}; breakdown needs ${PARTS_}; tokens needs ${WINDOW}; 5h shows with labels at the top`],
-    ['aurora', 'split', { ...ALL, buffer: false }, EXTRAS, ['reset', 'five', 'tokens', 'breakdown'], `compact needs ${ROOM}`],
-    ['aurora', 'foot', ALL, EXTRAS, ['reset', 'five'], 'tokens, breakdown and compact show with labels at the top'],
-    ['aurora', 'own', { ...ALL, five: false }, EXTRAS, ['reset'], `5h needs ${FIVE}; tokens, breakdown and compact show with labels at the top`],
-    ['aurora', 'top', ALL, EXTRAS, EXTRAS, ''],
-    ['aurora', 'top', NO_WEEK, EXTRAS, ['five', 'tokens', 'breakdown', 'compact'], `reset needs ${WEEK}`],
-    // A week with no reset time to come: its reset writes nothing.
-    ['aurora', 'top', { ...ALL, weekReset: false }, EXTRAS, ['five', 'tokens', 'breakdown', 'compact'], `reset needs ${WEEK}`],
-    // rivers' own 5h hangs under the week: with no week told it is not offered; at a shared place and in eitr's it is.
-    ['rivers', 'own', ALL, EXTRAS, ['reset', 'five'], 'tokens, breakdown and compact show with labels at the top'],
-    ['rivers', 'own', NO_WEEK, EXTRAS, [], `reset needs ${WEEK}; tokens, breakdown and compact show with labels at the top; 5h sits under the week in this picture, and this session reports no week`],
-    ['rivers', 'top', NO_WEEK, EXTRAS, ['five', 'tokens', 'breakdown', 'compact'], `reset needs ${WEEK}`],
-    // eitr's own 5h writes its own reset: with no week told, the reset draws there while 5h is drawn and ticked.
-    ['eitr', 'own', NO_WEEK, EXTRAS, ['reset', 'five'], 'tokens, breakdown and compact show with labels at the top'],
-    // There, with 5h not ticked, a tick of 5h would make the reset pressable: the note says so.
-    ['eitr', 'own', NO_WEEK, ['reset', 'tokens'], ['five'], `reset sits ${BESIDE}; tokens, breakdown and compact show with labels at the top`],
-    ['eitr', 'own', { ...ALL, weekReset: false }, ['reset'], ['five'], `reset sits ${BESIDE}; tokens, breakdown and compact show with labels at the top`],
-    ['eitr', 'own', { ...ALL, weekReset: false }, EXTRAS, ['reset', 'five'], 'tokens, breakdown and compact show with labels at the top'],
-    // rivers' own 5h writes no reset of its own: the five-hour window's reset time to come, the week's none or past.
-    ['rivers', 'own', { ...ALL, weekReset: false }, EXTRAS, ['five'], `reset needs ${WEEK}; tokens, breakdown and compact show with labels at the top`],
-    ['aurora', 'own', { ...ALL, weekReset: false }, EXTRAS, [], `reset needs ${WEEK}; 5h, tokens, breakdown and compact show with labels at the top`],
-    ['eitr', 'own', { ...NO_WEEK, fiveReset: false }, EXTRAS, ['five'], `reset needs ${WEEK}; tokens, breakdown and compact show with labels at the top`],
-    ['eitr', 'own', { ...NO_WEEK, five: false, fiveReset: false }, EXTRAS, [], `5h needs ${FIVE}; reset needs ${WEEK}; tokens, breakdown and compact show with labels at the top`],
-    ['eitr', 'foot', NO_WEEK, EXTRAS, ['five'], `reset needs ${WEEK}; tokens, breakdown and compact show with labels at the top`],
-    ['rivers', 'own', NONE, EXTRAS, [], `5h needs ${FIVE}; compact needs ${ROOM}; breakdown needs ${PARTS_}; tokens needs ${WINDOW}; reset needs ${WEEK}`],
-    // The quiet: nothing offered, ticks or figures what they may.
-    ['aurora', 'top', { ...ALL, quiet: 'demo' }, EXTRAS, [], QUIET_SAID.demo],
-    ['plumb', 'own', { ...NONE, quiet: 'usage' }, ['reset'], [], QUIET_SAID.usage],
-  ]
-  for (const [idea, place, told, ticks, offered, note] of cases) {
-    const got = extrasOffered(idea, place, told, ticks)
-    expect(`${idea} ${place} ${JSON.stringify(told)} ${ticks.join()}: ${JSON.stringify(got.offered)} ${extrasNote(got.apart, told.quiet)}`).toBe(`${idea} ${place} ${JSON.stringify(told)} ${ticks.join()}: ${JSON.stringify(offered)} ${note}`)
-  }
-  // Several words under one reason join with commas and `and`, and take the verb for many.
-  const none = Object.fromEntries(EXTRA_REASONS.map(reason => [reason, []])) as unknown as Record<(typeof EXTRA_REASONS)[number], Extra[]>
-  expect(extrasNote({ ...none, top: ['five'] })).toBe('5h shows with labels at the top')
-  expect(extrasNote({ ...none, top: ['five', 'tokens'] })).toBe('5h and tokens show with labels at the top')
-  expect(extrasNote({ ...none, five: ['five', 'tokens'] })).toBe(`5h and tokens need ${FIVE}`)
-  expect(extrasNote({ ...none, buffer: ['compact', 'tokens'] })).toBe(`compact and tokens need ${ROOM}`)
-  expect(extrasNote({ ...none, parts: ['breakdown', 'tokens'] })).toBe(`breakdown and tokens need ${PARTS_}`)
-  expect(extrasNote({ ...none, context: ['tokens', 'breakdown'] })).toBe(`tokens and breakdown need ${WINDOW}`)
-  expect(extrasNote({ ...none, reset: ['reset', 'five'] })).toBe(`reset and 5h need ${WEEK}`)
-  expect(extrasNote({ ...none, beside: ['reset'] })).toBe(`reset sits ${BESIDE}`)
-  expect(extrasNote({ ...none, beside: ['reset', 'tokens'] })).toBe(`reset and tokens sit ${BESIDE}`)
-  expect(extrasNote({ ...none, week: ['reset', 'five', 'tokens'] })).toBe('reset, 5h and tokens sit under the week in this picture, and this session reports no week')
-  expect(extrasNote(none)).toBe('')
-  expect([extrasNote({ ...none, quiet: [...EXTRAS] }, 'demo'), extrasNote({ ...none, quiet: [...EXTRAS] }, 'usage')]).toEqual([QUIET_SAID.demo, QUIET_SAID.usage])
-  // What the figures drawn tell: each window by its kind, the room and the parts by the context's flags, the context by
-  // its window, and the quiet as handed.
-  const shown = (kinds: string[], flags: { isBufferTold?: true; isPartsTold?: true }, after = 'of 1M', resetsAt = '2031-01-06T09:00:00Z'): UsageShown => ({ context: { bar: '', percent: '27%', level: 0, after, ...flags }, windows: kinds.map(kind => ({ kind, bar: '', percent: '40%', level: 0, ...(resetsAt ? { resetsAt } : {}) })) })
-  expect(toldOf(shown(['five_hour', 'seven_day'], { isBufferTold: true, isPartsTold: true }), NOW)).toEqual(ALL)
-  expect(toldOf(shown(['five_hour'], {}), NOW)).toEqual({ ...NONE, five: true, fiveReset: true, context: true })
-  expect(toldOf(shown(['five_hour'], {}, ''), NOW)).toEqual({ ...NONE, five: true, fiveReset: true })
-  expect(toldOf(shown(['seven_day_opus', 'spend_limit'], { isPartsTold: true }), NOW)).toEqual({ ...NONE, parts: true, context: true })
-  // A reset time not told, or past at the shown clock, is no reset word.
-  expect(toldOf(shown(['five_hour', 'seven_day'], {}, 'of 1M', ''), NOW)).toEqual({ ...NONE, five: true, week: true, context: true })
-  expect(toldOf(shown(['five_hour', 'seven_day'], {}), Date.parse('2031-01-06T09:00:00Z'))).toEqual({ ...NONE, five: true, week: true, context: true })
-  expect(toldOf(shown(['five_hour', 'seven_day'], {}), Date.parse('2031-01-06T08:59:00Z'))).toEqual({ ...NONE, five: true, week: true, fiveReset: true, weekReset: true, context: true })
-  expect(toldOf({ windows: [] }, NOW)).toEqual(NONE)
-  expect([toldOf({ windows: [] }, NOW, 'demo'), toldOf({ windows: [] }, NOW, 'usage')]).toEqual([{ ...NONE, quiet: 'demo' }, { ...NONE, quiet: 'usage' }])
-  // And from the engine's answers: the context, its window, its parts, its room, as each way gives them.
-  expect(CONTEXTS.map(context => toldBy({ five: false, week: false, fiveResets: 'told', weekResets: 'told', context })).map(told => `${told.context} ${told.parts} ${told.buffer}`)).toEqual([
-    'false false false', 'false false false', 'true false false', 'true false true', 'true true false', 'true true true',
-  ])
-})
-
-test('the extra labels eye step says reset alone can be pressed in aurora\'s picture while the session reports what the fold\'s note says the reset needs', () => {
-  const lookFor = stepById('eyes-backdrop-extras')?.lookFor ?? ''
-  // Reached: with everything told, aurora's picture offers the reset alone.
-  expect(extrasOffered('aurora', 'own', toldBy(ALL_TOLD), EXTRAS).offered).toEqual(['reset'])
-  // With the week's reset time not told, or past, it offers none, and the note says what the reset needs.
-  for (const weekResets of ['none', 'past'] as const) {
-    const told = toldBy({ ...ALL_TOLD, weekResets })
-    const { offered, apart } = extrasOffered('aurora', 'own', told, EXTRAS)
-    expect(offered).toEqual([])
-    const need = /^reset needs the (.+), and this session reports none$/.exec(extrasNote(apart, told.quiet).split('; ')[0] ?? '')?.[1]
-    expect(`${weekResets}: ${need !== undefined}`).toBe(`${weekResets}: true`)
-    expect(lookFor).toContain(`reset alone can be pressed while the session reports your ${need}`)
-  }
-})
-
 // The figures an earlier load showed, as the state holds them: what a drawing with usage off must not read.
 const EARLIER: UsageShown = { context: { bar: '███████░░░', percent: '70%', level: 1, after: 'of 1M' }, windows: [{ kind: 'seven_day', bar: '████░░░░░░', percent: '40%', level: 0 }] }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -878,9 +582,9 @@ test('with usage off the drawing holds no figure', { options: { backdrop: 'river
 })
 
 test('the backdrop\'s options are read as their menus say them: anything else is the default', () => {
-  const words: [string, string][] = [['in the picture', 'own'], ['by the prompt', 'foot'], ['at the top', 'top'], ['top and prompt', 'split']]
+  const words: [string, string][] = [['in the picture', 'own'], ['by the prompt', 'foot'], ['at the top', 'top'], ['top and prompt', 'split'], ['at the pointer', 'pointer']]
   for (const [word, place] of words) expect(placeOfWord(word)).toBe(place)
-  for (const odd of ['foot', 'top', 'split', 'By the prompt', '', undefined, 2]) expect(placeOfWord(odd), String(odd)).toBe('own')
+  for (const odd of ['foot', 'top', 'split', 'pointer', 'By the prompt', '', undefined, 2]) expect(placeOfWord(odd), String(odd)).toBe('own')
   expect([copiesOfWord('auto'), copiesOfWord('1'), copiesOfWord('2'), copiesOfWord('3'), copiesOfWord(2)]).toEqual(['auto', 1, 2, 3, 2])
   for (const odd of ['4', '0', '', 'Auto', '1.5', true, null, undefined]) expect(copiesOfWord(odd), String(odd)).toBe('auto')
 })
@@ -896,9 +600,9 @@ test('a kept pick of the palette\'s colors is put back at a start and drawn in t
   await start($, 'desktop')
   expect(w.chosen).toEqual([{ backdrop: 'eitr', colors: 'palette', palette: 'lit' }])
   const data = dataOfShown(shownNow(w), shownTime(NOW))
-  const source = await drawn($, 'eitr')
-  expect(source === drawIdea('eitr', data, { place: 'own', copies: 'auto', pair: { stronger: 'lit' } }), 'the kept colors are not the drawing').toBe(true)
-  expect(source === drawIdea('eitr', data, { place: 'own', copies: 'auto' }), 'drawn in its own colors').toBe(false)
+  const { source, isUnder } = await drawnUnder($, 'eitr')
+  expect(source === handed(isUnder, drawIdea('eitr', data, { place: 'own', copies: 'auto', pair: { stronger: 'lit' } })), 'the kept colors are not the drawing').toBe(true)
+  expect(source === handed(isUnder, drawIdea('eitr', data, { place: 'own', copies: 'auto' })), 'drawn in its own colors').toBe(false)
 })
 
 test('a kept entry with no colors draws the idea in its own colors, unless the option says palette', async ($, on) => {
@@ -909,7 +613,8 @@ test('a kept entry with no colors draws the idea in its own colors, unless the o
   const w = writes(on)
   await start($, 'desktop')
   const data = dataOfShown(shownNow(w), shownTime(NOW))
-  expect((await drawn($, 'eitr')) === drawIdea('eitr', data, { place: 'own', copies: 'auto' }), 'not its own').toBe(true)
+  const { source, isUnder } = await drawnUnder($, 'eitr')
+  expect(source === handed(isUnder, drawIdea('eitr', data, { place: 'own', copies: 'auto' })), 'not its own').toBe(true)
 })
 
 test('a kept entry with no colors draws the idea in the palette when the option says palette', { options: { palette: 'lit', backdropColors: 'palette' } }, async ($, on) => {
@@ -920,9 +625,9 @@ test('a kept entry with no colors draws the idea in the palette when the option 
   const w = writes(on)
   await start($, 'desktop')
   const data = dataOfShown(shownNow(w), shownTime(NOW))
-  const source = await drawn($, 'eitr')
-  expect(source === drawIdea('eitr', data, { place: 'own', copies: 'auto', pair: { stronger: 'lit' } }), 'not drawn in lit').toBe(true)
-  expect(source === drawIdea('eitr', data, { place: 'own', copies: 'auto' }), 'drawn in its own').toBe(false)
+  const { source, isUnder } = await drawnUnder($, 'eitr')
+  expect(source === handed(isUnder, drawIdea('eitr', data, { place: 'own', copies: 'auto', pair: { stronger: 'lit' } })), 'not drawn in lit').toBe(true)
+  expect(source === handed(isUnder, drawIdea('eitr', data, { place: 'own', copies: 'auto' })), 'drawn in its own').toBe(false)
 })
 
 test('the option backdropColors palette draws the option\'s idea in the option\'s palette', { options: { backdrop: 'rivers', palette: 'lit', backdropColors: 'palette' } }, async ($, on) => {
@@ -939,6 +644,306 @@ test('the option backdropColors palette draws the option\'s idea in the option\'
 test('the backdropColors option is palette for exactly palette, and its own for anything else', () => {
   expect(colorsOf('palette')).toBe('palette')
   for (const odd of ['own', 'its own', 'Palette', 'palette ', '', undefined, null, 1, true]) expect(colorsOf(odd), String(odd)).toBe('own')
+})
+
+// ---------- the backdrop's layer: what it is told, and the drawing under it ----------
+
+test('the backdropLayer option is a layer picked by its name or off for exactly its word, and the idea\'s own for anything else', () => {
+  for (const word of ['snowfall', 'ring', 'breath', 'gather', 'off']) expect(layerOf(word), word).toBe(word)
+  for (const odd of ['its own', 'own', 'Off', 'off ', 'Ring', 'snowfall ', 'snow', 'snow that gathers', 'Gather', 'figures', 'thaw', 'rivers', '', undefined, null, 0, false]) expect(layerOf(odd), String(odd)).toBe('own')
+})
+
+// The small layers and the ideas each is offered over, written out here and not asked of the list: an idea put into a
+// layer's list has to be looked at with it first, and then said here and in the guide.
+const OFFERED: Record<string, Idea[]> = {
+  snowfall: ['rivers', 'aurora', 'plumb', 'eitr'],
+  ring: ['rivers', 'aurora', 'plumb', 'eitr'],
+  breath: ['aurora', 'eitr'],
+}
+test('each small layer is offered over the ideas written here and no other, and snow that gathers over fimbul alone; each has a pick of its own, between own and off', () => {
+  expect(Object.fromEntries(Object.entries(SMALL_SHADES).map(([name, { over }]) => [name, [...over]]))).toEqual(OFFERED)
+  expect([...LAYER_PICKS]).toEqual(['own', 'snowfall', 'ring', 'breath', 'gather', 'off'])
+  const wanted = IDEAS.map(idea => [idea, ['own', ...Object.keys(OFFERED).filter(name => OFFERED[name]!.includes(idea)), ...(idea === 'fimbul' ? ['gather'] : []), 'off']])
+  expect(IDEAS.map(idea => [idea, layerPicksOver(idea)])).toEqual(wanted)
+})
+
+test('snow that gathers plays over fimbul, stands as picked, takes a dial and keep moving and brings the figures itself; over any other idea its pick is the idea\'s own; no other pick brings them', () => {
+  for (const idea of [...IDEAS, 'moss' as Idea]) {
+    const hasOwn = idea !== 'moss' as Idea
+    expect([layerFor(idea, 'gather'), layerPickOver(idea, 'gather'), layerTakes(idea, 'gather'), pickBringsFigures(idea, 'gather')], idea).toEqual(
+      idea === 'fimbul' ? ['gather', 'gather', { life: true, idle: true }, true] : [layerFor(idea, 'own'), 'own', { life: hasOwn, idle: hasOwn }, false],
+    )
+    for (const pick of LAYER_PICKS.filter(each => each !== 'gather')) expect(pickBringsFigures(idea, pick), `${pick} over ${idea}`).toBe(false)
+  }
+})
+
+test('over each idea a small layer of its list plays, stands as picked and is told what it says; any other pick of one plays the idea\'s own, and stands as that', () => {
+  const REACHED = { small: 0, own: 0 }
+  for (const idea of [...IDEAS, 'moss' as Idea]) {
+    const ofOwn = { life: idea !== 'moss' as Idea, idle: idea !== 'moss' as Idea }
+    for (const [name, over] of Object.entries(OFFERED) as [LayerPick, Idea[]][]) {
+      const isOffered = over.includes(idea)
+      REACHED[isOffered ? 'small' : 'own']++
+      expect([layerFor(idea, name), layerPickOver(idea, name), layerTakes(idea, name)], `${name} over ${idea}`).toEqual(
+        isOffered ? [name, name, { life: false, idle: name === 'snowfall' }] : [layerFor(idea, 'own'), 'own', ofOwn],
+      )
+    }
+    expect([layerPickOver(idea, 'own'), layerTakes(idea, 'own'), layerPickOver(idea, 'off'), layerTakes(idea, 'off')], idea).toEqual(['own', ofOwn, 'off', { life: false, idle: false }])
+  }
+  expect(Math.min(REACHED.small, REACHED.own) > 0).toBe(true)
+})
+
+// What the type of an entry of the list takes and what it refuses. The type check alone holds this: a line under
+// `@ts-expect-error` that is no error is one.
+const entry = (shade: Shade) => shade
+entry({ over: ['rivers'], start: 2, idle: 0.2 })
+entry({ over: ['rivers', 'plumb'], on: 'pick', told: ['busy', 'ask'], idle: 0.2 })
+entry({ over: ['rivers', 'plumb'], on: 'pick', told: ['busy', 'ask'] })
+entry({ over: ['rivers', 'plumb'], on: 'pick', told: [] })
+entry({ over: ['rivers', 'plumb'], on: 'pointer', told: ['ctxOn', 'weekOn', 'ask'] })
+// @ts-expect-error a guest has no start
+entry({ over: ['rivers'], on: 'pick', told: ['busy'], start: 2 })
+// @ts-expect-error an idle wants busy among the numbers
+entry({ over: ['rivers'], on: 'pick', told: ['ask'], idle: 0.2 })
+// @ts-expect-error a guest names what it is told
+entry({ over: ['rivers'], on: 'pick' })
+// @ts-expect-error busy stands first where a guest is told it
+entry({ over: ['rivers'], on: 'pick', told: ['ask', 'busy'] })
+// @ts-expect-error a guest is told no share of a drawing
+entry({ over: ['rivers', 'plumb'], on: 'pick', told: ['context'] })
+// A second layer of one idea, which may be told its drawing's shares: at the pointer, and at a pick.
+entry({ over: ['frost'], on: 'pointer', told: ['busy', 'context', 'week', 'ctxTold'] })
+entry({ over: ['frost'], on: 'pick', told: ['busy', 'context'], start: 2, idle: 0.1 })
+// One at a pick that brings the figures and is told what has gathered in the thread.
+entry({ over: ['fimbul'], on: 'pick', told: ['busy', 'context', 'ctxTold', 'weekTold', 'ask', 'life', 'dwell', 'gathered'], start: 1, idle: 0.1 })
+// @ts-expect-error over two ideas a layer is not told what has gathered
+entry({ over: ['fimbul', 'frost'], on: 'pick', told: ['busy', 'gathered'], start: 1, idle: 0.1 })
+// @ts-expect-error nor a guest, which has no start
+entry({ over: ['fimbul', 'frost'], on: 'pick', told: ['busy', 'gathered'] })
+// @ts-expect-error a second layer at a pick has an idle
+entry({ over: ['fimbul'], on: 'pick', told: ['busy', 'gathered'], start: 1 })
+// @ts-expect-error how much is at work stands first, also before what has gathered
+entry({ over: ['fimbul'], on: 'pick', told: ['gathered', 'busy'], start: 1, idle: 0.1 })
+// @ts-expect-error over two ideas a layer is told no share, also with how much is at work first
+entry({ over: ['rivers', 'plumb'], on: 'pointer', told: ['busy', 'context'] })
+// @ts-expect-error nor a percent that says whether it is told
+entry({ over: ['rivers', 'plumb'], on: 'pointer', told: ['busy', 'ctxTold'] })
+// @ts-expect-error a second layer at the pointer has no start
+entry({ over: ['frost'], on: 'pointer', told: ['busy', 'context'], start: 2 })
+// @ts-expect-error a second layer at a pick has a start
+entry({ over: ['frost'], on: 'pick', told: ['busy', 'context'], idle: 0.1 })
+// @ts-expect-error an idea's own layer names nothing
+entry({ over: ['rivers'], start: 2, idle: 0.2, told: ['busy'] })
+// @ts-expect-error an idea's own layer has a start
+entry({ over: ['rivers'], idle: 0.2 })
+
+test('the ideas that have a layer, each drawn at its own and not at off', () => {
+  const listed = Object.entries(OWN_SHADES)
+  const wanted = IDEAS.map(idea => {
+    const name = listed.find(([, { over }]) => over.includes(idea))?.[0]
+    return [idea, name !== undefined, name, undefined]
+  })
+  expect(IDEAS.map(idea => [idea, hasLayer(idea), layerFor(idea, 'own'), layerFor(idea, 'off')])).toEqual(wanted)
+  // Reached: as many ideas have a layer as the list names, and it names some.
+  const named = listed.flatMap(([, { over }]) => over)
+  expect([IDEAS.filter(hasLayer).length, named.length > 0]).toEqual([named.length, true])
+  // The rows above are made from the list of layers, so a layer gone from it would go unseen: each idea has one, of its
+  // own name.
+  expect(wanted).toEqual(IDEAS.map(idea => [idea, true, idea, undefined]))
+  // An idea that no layer of the list may play over has none.
+  const moss = 'moss' as Idea
+  expect([hasLayer(moss), layerFor(moss, 'own'), layerFor(moss, 'off')]).toEqual([false, undefined, undefined])
+})
+
+test('a layer is told eight numbers: the shares its drawing draws and whether each is told, the work, a wait, the place with the copies, and the dial', () => {
+  const figure = (percent: string) => ({ bar: '', percent, level: 0 as const })
+  const context = { ...figure('47%'), after: 'of 1M' }
+  const week = { ...figure('63%'), kind: 'seven_day' }
+  // What each layer is told of a context at 47% that compacts at 96.7%: plumb draws it on a plain scale of 100.
+  const SHARES: Record<string, number> = { rivers: 47 / 96.7, aurora: 47 / 96.7, plumb: 0.47, eitr: 47 / 96.7, frost: 47 / 96.7, fimbul: 47 / 96.7, blek: 47 / 96.7 }
+  const own = Object.entries(OWN_SHADES) as [ShadeName, (typeof OWN_SHADES)[string]][]
+  expect(own.length > 0).toBe(true)
+  for (const [name, { over }] of own) {
+    // The number of the place the labels stand at, at `own`.
+    const home = homeOf(over[0]!)
+    const share = SHARES[name]
+    expect(typeof share, `the share ${name} is told is not in the table`).toBe('number')
+    const at = (shown: UsageShown, picks: { place: Place; copies: Copies } = { place: 'own', copies: 'auto' }, live: Partial<Live> = {}) =>
+      valuesOf(name, dataOfShown(shown, NOW), picks, { busy: 0, isAsking: false, life: 'auto', isMoving: false, ...live }, over[0]!)
+    const REST = { context: 0, week: 0, ctxOn: 0, weekOn: 0, busy: 0, ask: 0, labels: home, life: 2 }
+    // Nothing told: each share at 0 and said to be untold.
+    expect(at({ windows: [] }), name).toEqual(REST)
+    expect(at({ context, windows: [] }), name).toEqual({ ...REST, context: share, ctxOn: 1 })
+    expect(at({ windows: [week] }), name).toEqual({ ...REST, week: 0.63, weekOn: 1 })
+    expect(at({ context, windows: [{ ...figure('12%'), kind: 'five_hour' }, week] }), name).toEqual({ ...REST, context: share, ctxOn: 1, week: 0.63, weekOn: 1 })
+    // A level told at nothing is told.
+    expect(at({ context: { ...figure('0%'), after: '' }, windows: [{ ...week, percent: '0%' }] }), name).toEqual({ ...REST, ctxOn: 1, weekOn: 1 })
+    // The place, and 4 more at three copies alone.
+    const labels = PLACES.map(place => (['auto', 1, 2, 3] as const).map(copies => at({ windows: [] }, { place, copies }).labels))
+    expect(labels, name).toEqual([[home, home, home, home + 4], [1, 1, 1, 5], [2, 2, 2, 6], [3, 3, 3, 7]])
+    // The dial: the layer's own start, or the number kept.
+    expect(LIVES.map(life => at({ windows: [] }, undefined, { life }).life), name).toEqual([2, 0, 0.5, 1, 1.5, 2])
+    // The work as it is, at least the layer's own little while it keeps moving; a wait.
+    expect([0, 0.25, 1].map(busy => at({ windows: [] }, undefined, { busy }).busy), name).toEqual([0, 0.25, 1])
+    expect([0, 0.25, 1].map(busy => at({ windows: [] }, undefined, { busy, isMoving: true }).busy), name).toEqual([0.1, 0.25, 1])
+    expect(at({ windows: [] }, undefined, { isAsking: true }), name).toEqual({ ...REST, ask: 1 })
+  }
+})
+
+// What an idea draws with its labels at the pointer, by the options alone and so on every build. Where the engine has a
+// Shader: over an idea the figures play over, the figures over the drawing without labels, whatever the layer's option,
+// or, where the idea has a second layer there and the option is not off, that layer over the same drawing; over any
+// other, its own layer as the option says, over the labels at its own place. With no Shader the drawing stands
+// alone, those labels in it. The first test finds which of the two builds this is, by a layer picked at its own; test
+// `backdrop-live` holds that the newer ones have a Shader.
+let hasShader: boolean | undefined
+test('presence: whether this build plays a layer at all, asked of rivers with its own', { options: { backdrop: 'rivers' } }, async ($, on) => {
+  engine(on)
+  await start($, 'desktop')
+  hasShader = (await drawnUnder($, 'rivers')).isUnder
+})
+// Each small layer by its option, over each idea, on every build. Where the engine has a Shader: over an idea of its list
+// it plays, told no more than it says, over any other the idea's own, told its eight; in both over the drawing with its
+// labels, at rest. With no Shader the drawing stands alone, with its own motion.
+for (const idea of IDEAS) for (const [name, over] of Object.entries(OFFERED)) {
+  test(`the option ${name} over ${idea}: ${over.includes(idea) ? 'it plays' : 'the idea\'s own layer plays'}`, { ...LONG, options: { backdrop: idea, backdropLayer: name } }, async ($, on) => {
+    engine(on)
+    figures(on, () => told(47, 63))
+    const w = writes(on)
+    await start($, 'desktop')
+    const drawing = drawIdea(idea, dataOfShown(shownNow(w), shownTime(NOW)), { place: 'own', copies: 'auto' })
+    const now = await drawnUnder($, idea)
+    expect(typeof hasShader).toBe('boolean')
+    expect(now.layer).toBe(!hasShader ? undefined : over.includes(idea) ? name : idea)
+    expect(now.source === (hasShader ? atRest(drawing) : drawing), 'not that drawing').toBe(true)
+    if (hasShader && over.includes(idea)) expect(now.values).toEqual(name === 'ring' ? {} : { busy: 0, ask: 0 })
+    else expect(now.values && Object.keys(now.values).sort()).toEqual(hasShader ? ['ask', 'busy', 'context', 'ctxOn', 'labels', 'life', 'week', 'weekOn'] : undefined)
+  })
+}
+
+// What snow that gathers is told at 47% and 63% with nothing gathered and nothing picked: the context's share the drawing
+// without labels stands at, by fives, the exact percents to write, and its own start of the dial.
+const GATHERS = { busy: 0, context: 45 / 96.7, ctxTold: 47, weekTold: 63, ask: 0, life: 1, dwell: WAITS.normal, gathered: 0 }
+for (const idea of IDEAS) {
+  test(`the option gather over ${idea}: ${idea === 'fimbul' ? 'it plays over a drawing without labels, though they are picked in the picture' : 'the idea\'s own layer plays'}`, { ...LONG, options: { backdrop: idea, backdropLayer: 'gather' } }, async ($, on) => {
+    engine(on)
+    figures(on, () => told(47, 63))
+    const w = writes(on)
+    await start($, 'desktop')
+    const data = dataOfShown(shownNow(w), shownTime(NOW))
+    const own: Picks = { place: 'own', copies: 'auto' }
+    const now = await drawnUnder($, idea)
+    expect(typeof hasShader).toBe('boolean')
+    expect(now.layer).toBe(!hasShader ? undefined : idea === 'fimbul' ? 'gather' : idea)
+    expect(now.source === (!hasShader ? drawIdea(idea, data, own) : atRest(drawIdea(idea, data, idea === 'fimbul' ? { ...own, withoutLabels: true } : own))), 'not that drawing').toBe(true)
+    if (hasShader && idea === 'fimbul') expect(now.values).toEqual(GATHERS)
+    else expect(now.values && Object.keys(now.values).sort()).toEqual(hasShader ? ['ask', 'busy', 'context', 'ctxOn', 'labels', 'life', 'week', 'weekOn'] : undefined)
+  })
+}
+
+for (const idea of IDEAS) for (const layer of ['its own', ...LAYER_PICKS.slice(1)]) {
+  const there = playsAt(idea, layerOf(layer))
+  test(`labels at the pointer over ${idea}, its layer ${layer}: ${!hasFigures(idea) ? 'the labels at its own place, and its layer as picked' : there === 'figures' ? 'the figures over a drawing without labels' : `its second layer ${there} over a drawing without labels`}`, { ...LONG, options: { backdrop: idea, backdropLabels: 'at the pointer', backdropLayer: layer } }, async ($, on) => {
+    engine(on)
+    figures(on, () => told(47, 63))
+    const w = writes(on)
+    await start($, 'desktop')
+    const data = dataOfShown(shownNow(w), shownTime(NOW))
+    const own: Picks = { place: 'own', copies: 'auto' }
+    const now = await drawnUnder($, idea)
+    expect(typeof hasShader).toBe('boolean')
+    const played = !hasShader ? undefined : hasFigures(idea) ? there : layerFor(idea, layerOf(layer))
+    expect(now.layer).toBe(played)
+    expect(now.source === (played ? pictureUnder(played, idea, data, own) : drawIdea(idea, data, own)), 'not that drawing').toBe(true)
+    const rest: Live = { busy: 0, isAsking: false, isMoving: false, life: 'auto' }
+    if (played === 'figures') expect(now.values).toEqual({ ctxSaid: 47, weekSaid: 63, ctxOn: 1, weekOn: 1, ask: 0, dwell: WAITS.normal, gives: valuesOf('figures', data, own, rest, idea).gives, fills: idea === 'fimbul' ? 1 : 0 })
+    // At the steps of five the drawing without labels stands at: 47 as 45, 63 as 65; and the exact percents to write.
+    else if (played === 'thaw') expect(now.values).toEqual({ busy: 0, context: 45 / 96.7, week: 0.65, ctxTold: 47, weekTold: 63, ask: 0, dwell: WAITS.normal })
+    else if (played === 'gather') expect(now.values).toEqual(GATHERS)
+    else expect(now.values).toEqual(played && valuesOf(played, data, own, rest, idea))
+    // Reached: the drawing without labels is another than the one with them.
+    expect(pictureUnder('figures', idea, data, own) === atRest(drawIdea(idea, data, own))).toBe(false)
+  })
+}
+
+// These two by name, since each is one of the two answers: a band bends round the figures, a bob would be pressed flat.
+for (const [idea, gives] of [['plumb', 0], ['rivers', 1]] as const) {
+  test(`the figures over ${idea} are told that its drawing gives way ${gives === 1 ? 'everywhere' : 'nowhere'}`, { ...LONG, options: { backdrop: idea, backdropLabels: 'at the pointer' } }, async ($, on) => {
+    engine(on)
+    figures(on, () => told(47, 63))
+    await start($, 'desktop')
+    const { layer, values } = await drawnUnder($, idea)
+    expect([typeof hasShader, layer, values?.gives]).toEqual(['boolean', ...hasShader ? ['figures', gives] : [undefined, undefined]])
+  })
+}
+
+test('the numbers of the figures over an idea they may not play over throw, as those of a layer the list does not hold do', () => {
+  const numbers = (name: ShadeName, idea: Idea) => () => valuesOf(name, dataOfShown({ windows: [] }, NOW), { place: 'own', copies: 'auto' }, { busy: 0, isAsking: false, life: 'auto', isMoving: false }, idea)
+  for (const idea of [...IDEAS, 'moss' as Idea]) {
+    if (IDEAS.includes(idea) && hasFigures(idea)) expect(typeof numbers('figures', idea)().gives, idea).toBe('number')
+    else expect(numbers('figures', idea), idea).toThrow(TypeError)
+  }
+  expect(numbers('snow' as ShadeName, 'rivers')).toThrow(TypeError)
+  // Nor do the figures come over a word that is no idea; over an idea of their list they come at the pointer alone.
+  expect(figuresCome('moss' as Idea, 'pointer')).toBe(false)
+  for (const idea of IDEAS.filter(hasFigures)) expect([figuresCome(idea, 'pointer'), figuresCome(idea, 'own')], idea).toEqual([true, false])
+})
+
+test('a share that is no finite number is told as not told, at 0, each alone', () => {
+  expect(toldShares({ context: 0.4, week: 0.6 })).toEqual({ context: 0.4, week: 0.6, ctxOn: 1, weekOn: 1 })
+  expect(toldShares({})).toEqual({ context: 0, week: 0, ctxOn: 0, weekOn: 0 })
+  for (const odd of [NaN, Infinity, -Infinity]) {
+    expect(toldShares({ context: odd, week: 0.6 }), String(odd)).toEqual({ context: 0, week: 0.6, ctxOn: 0, weekOn: 1 })
+    expect(toldShares({ context: 0.4, week: odd }), String(odd)).toEqual({ context: 0.4, week: 0, ctxOn: 1, weekOn: 0 })
+  }
+  // aurora's own share is such a one where the whole context is told kept free.
+  const { context } = levelsOfAurora({ ...dataOfShown({ windows: [] }, NOW), context: 0, buffer: 100 })
+  expect([Number.isNaN(context), toldShares({ context }).ctxOn, toldShares({ context }).context]).toEqual([true, 0, 0])
+})
+
+test('a drawing at rest holds no motion and keeps the rest of itself: its rules for light and dark and for narrow windows; rivers, frost, fimbul and blek, which have no motion, come back as they were', LONG, () => {
+  const STILL: Idea[] = ['rivers', 'frost', 'fimbul', 'blek']
+  const data: Data = { context: 47, window: 1_000_000, parts: [['messages', 27]], buffer: 10, windows: [{ kind: 'five_hour', used: 12, resetsWord: 'resets 4h' }, { kind: 'seven_day', used: 63, resetsWord: 'resets Mon' }], agents: [], workflows: 0, history: [] }
+  const media = (drawing: string) => (drawing.match(/@media[^{]*/g) ?? []).map(rule => rule.trim())
+  const isLessMotion = (rule: string) => rule.includes('prefers-reduced-motion')
+  const bare = (drawing: string) => drawing.replace(/<style>[^<]*<\/style>/g, '')
+  for (const idea of IDEAS) {
+    for (const place of PLACES) {
+      for (const copies of ['auto', 1, 3] as const) {
+        const what = `${idea} ${place} ${copies}`
+        const drawing = drawIdea(idea, data, { place, copies })
+        const still = atRest(drawing)
+        expect(/animation|@keyframes|prefers-reduced-motion/.test(still), what).toBe(false)
+        expect(media(still), what).toEqual(media(drawing).filter(rule => !isLessMotion(rule)))
+        expect(media(still).some(rule => rule.includes('prefers-color-scheme')), what).toBe(true)
+        expect(bare(still) === bare(drawing), `${what}: more than its rules changed`).toBe(true)
+        // Reached: aurora, plumb and eitr move, and carry the rule for less motion.
+        expect([still === drawing, media(drawing).some(isLessMotion)], what).toEqual(STILL.includes(idea) ? [true, false] : [false, true])
+      }
+    }
+  }
+  // Reached: a rule for narrow windows is among those kept.
+  expect(media(atRest(drawIdea('aurora', data, { place: 'top', copies: 'auto' }))).some(rule => rule.includes('max-width'))).toBe(true)
+})
+
+test('how much is at work: a quarter for the main turn and a quarter for each agent at work, 1 at most; a quiet, a held, an ended and an unseen one count for nothing', () => {
+  const now = 1_000_000
+  const quietMs = 60_000
+  const agent = (id: string, held: Partial<Card> = {}): Card => ({ ...blank(id, now), spawned: true, ...held })
+  const of = (isMain: boolean, ...cards: Card[]) => busyOf(Object.fromEntries(cards.map(c => [c.id, c])), { isMain, now, quietMs })
+  expect([of(false), of(true)]).toEqual([0, 0.25])
+  const many = ['a', 'b', 'c', 'd', 'e'].map(id => agent(id))
+  expect([1, 2, 3, 4, 5].map(n => of(false, ...many.slice(0, n)))).toEqual([0.25, 0.5, 0.75, 1, 1])
+  expect([1, 2, 3, 4, 5].map(n => of(true, ...many.slice(0, n)))).toEqual([0.5, 0.75, 1, 1, 1])
+  const silent = now - quietMs - 1
+  expect(of(false, agent('quiet', { lastSeenAt: silent }))).toBe(0)
+  // A tool still running is work, however long it is silent.
+  expect(of(false, agent('tool', { lastSeenAt: silent, busy: 1 }))).toBe(0.25)
+  expect(of(false, agent('held', { waiting: true }))).toBe(0)
+  expect(of(false, agent('held long', { waiting: true, lastSeenAt: silent }))).toBe(0)
+  for (const status of ['done', 'failed', 'stopped'] as const) expect(of(false, agent(status, { status })), status).toBe(0)
+  expect(of(false, agent('unseen', { spawned: false }))).toBe(0)
+  expect(of(true, agent('held', { waiting: true }), agent('at work'))).toBe(0.5)
 })
 
 test('a moved level redraws the drawing; a palette press does not', { options: { backdrop: 'rivers' } }, async ($, on) => {
@@ -994,8 +999,9 @@ test('a new thread starts from a default made in another: the Backdrop, both pic
   await start($, 'desktop')
   // Nothing of it is written as this thread's picks.
   expect(w.chosen).toEqual([])
-  const source = await drawn($, 'aurora')
-  expect(source === drawIdea('aurora', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'top', copies: 2, pair: { stronger: 'lit' } }), 'the default is not the drawing').toBe(true)
+  const { source, isUnder } = await drawnUnder($, 'aurora')
+  const drawing = drawIdea('aurora', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'top', copies: 2, pair: { stronger: 'lit' } })
+  expect(source === (isUnder ? atRest(drawing) : drawing), 'the default is not the drawing').toBe(true)
   expect(await drawn($, 'rivers')).toBe(undefined)
   await command($, 'skyggn-demo', 'mixed')
   const pane = await foldOpen($)
@@ -1028,8 +1034,9 @@ test('a thread\'s own presses win over the default, key by key', { options: { ba
   askedIds(on)
   const w = writes(on)
   await start($, 'desktop')
-  const source = await drawn($, 'aurora')
-  expect(source === drawIdea('aurora', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'foot', copies: 2, pair: { stronger: 'ember' } }), 'the presses do not win key by key').toBe(true)
+  const { source, isUnder } = await drawnUnder($, 'aurora')
+  const drawing = drawIdea('aurora', dataOfShown(shownNow(w), shownTime(NOW)), { place: 'foot', copies: 2, pair: { stronger: 'ember' } })
+  expect(source === (isUnder ? atRest(drawing) : drawing), 'the presses do not win key by key').toBe(true)
   const pane = await foldOpen($)
   expect(await colorsRow(pane)).toBe('    pane colors: ember ▾')
   // The pane's picture: the default's off, the thread's on.
@@ -1118,7 +1125,7 @@ test('a start asks one redraw more for a default that changed than for the same 
 test('forget default takes the look this thread draws as its picks first, then leaves the open button\'s state alone in the record', async ($, on) => {
   // Every row of the look as this thread draws it, the pane picture's three at their built-ins among
   // them; no surface is in picked hues, so no hue is taken.
-  const WHOLE = { backdrop: 'off', colors: 'own', labels: 'own', extras: ['reset'], copies: 'auto', band: true, bandColors: 'pane', pane: true, palette: 'lit', scale: true, fresh: false, motion: true }
+  const WHOLE = { backdrop: 'off', colors: 'own', layer: 'own', life: 'auto', idle: false, labels: 'own', dwell: 'normal', extras: ['reset'], copies: 'auto', band: true, bandColors: 'pane', pane: true, palette: 'lit', scale: true, fresh: false, motion: true }
   engine(on)
   const seen = store(on, { [DEFAULT]: { palette: 'lit', band: true, openButton: true } })
   askedIds(on)

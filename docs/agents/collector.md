@@ -28,7 +28,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 
 *The collector* is the stack's OTLP door, whichever program plays it (its key in the code is `otelcol`). *The plain collector* is OpenTelemetry's standard `otelcol` build, the default. *Alloy* is Grafana Alloy in its place.
 
-*Forwarding* is Alloy sending a copy of what the stack receives to a *remote*; a *group* is one of the contract's ten; *the list* is the groups a remote is sent (`--share`, `share`, saved as `forward.share`); *the mark* is `skyggn.share`; *the contract* is `grafana/contract/records.v1.json`. Never "export" (Claude Code's) or "sending" (skyggn's) for forwarding.
+*Forwarding* is Alloy sending a copy of what the stack receives to a *remote*; a *group* is one of the contract's ten; *the list* is the groups a remote is sent (`--share`, `share`, saved as `forward.share`); *the mark* is `skyggn.share`; *the contract* is `grafana/contract/records.v1.json`. Never "export" (Claude Code's) or "sending" (skyggn's) for forwarding. With the stores off no history is kept here, so what goes is no copy: Alloy *sends* it. Some printed lines (`status`'s among them), `SECURITY.md` and the runbook's take-down say forward for it all the same.
 
 ### What a change leaves alone
 
@@ -109,7 +109,7 @@ A person's reference is [Forwarding to a remote](../grafana.md#forwarding-to-a-r
 
 - What Alloy runs is rendered at start, and is not kept in the checkout.
 - `writeAlloyConf` (`scripts/grafana.mjs`) writes one file into `<data>/conf-alloy`: the folder 750, the file 640, by a temporary file and a rename. It removes the other entry once compose has gone through (natively at once). A data folder that is not the stack's is refused.
-- The file is `local.alloy`, a copy of `grafana/alloy/local.alloy`, when nothing is sent (`sends(cfg)`: a remote saved and its list not empty). Otherwise it is `forward.alloy`, `forwardText(base, contract, list)`: `forward.base.alloy` with a note on the groups sent, and the branch between `BRANCH_START` and `BRANCH_END`.
+- The file is `local.alloy`, a copy of `grafana/alloy/local.alloy`, when nothing is sent (`sends(cfg)`: a remote saved and its list not empty). Otherwise it is `forward.alloy`, `forwardText(base, contract, list)`: `forward.base.alloy` with a note on the groups sent, and the branch between `BRANCH_START` and `BRANCH_END`. With the stores off it is `alone.alloy` ("Alloy alone" below).
 - `grafana-groups.spec.mjs` holds the base to `local.alloy` but for its header, the fan-out to `BRANCH_ENTRY`, the branch's place and the remote's exporter.
 - A remote kept with the empty list runs `local.alloy` byte for byte, makes no queue, needs no token file and gets no forward variable.
 - Under Docker `startStack` writes the file right before each compose run, and the override mounts the folder read-only, never one file: a single-file mount keeps the file it was given, and the file is written by a rename.

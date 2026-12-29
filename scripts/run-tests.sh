@@ -85,7 +85,7 @@ for f in "${FILES[@]}"; do
   remove "$W"; mkdir -p "$W/tests"
   # the mod, the harness and what the tests read beside them, then the one file
   cp -a "$SRC/.claude-plugin" "$SRC/mod" "$SRC/tsconfig.json" "$SRC/package.json" "$W/"
-  cp -a "$SRC/tests/harness.tsx" "$SRC/tests/picture-layers.ts" "$SRC/tests/snapshots" "$SRC/tests/allowed-calls.txt" "$SRC/tests/allowed-hooks.txt" "$W/tests/"
+  cp -a "$SRC/tests/harness.tsx" "$SRC/tests/picture-layers.ts" "$SRC/tests/look-told.ts" "$SRC/tests/snapshots" "$SRC/tests/allowed-calls.txt" "$SRC/tests/allowed-hooks.txt" "$W/tests/"
   [ -d "$SRC/tests/terminal" ] && cp -a "$SRC/tests/terminal" "$W/tests/"
   cp -a "$TESTS/$f" "$W/tests/"
   CFG=$(mktemp -d "$WORK/cfg/XXXX")

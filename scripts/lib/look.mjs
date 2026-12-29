@@ -27,10 +27,10 @@ export const SOURCE_LIMIT = 131_072
  * case, place, copies value and mode, both with the reset alone (the extra labels as they start) and with every extra
  * label ticked and its figures at their longest (part names cut to the frame, three windows, the reset word
  * `resets Wed 23:59`, room kept free told); and well under SOURCE_LIMIT, so that the engine never refuses a scene for
- * its length. The largest is eitr at `split` with 2 copies, both modes in one drawing: about 90,800 characters with the
- * reset alone and about 98,200 with every extra label. So the budget leaves about a tenth over the first and under a
- * fiftieth over the second, and the engine's limit is a third again above it. scripts/look.mjs prints the largest
- * drawing beside the budget.
+ * its length. Measured with both modes in one drawing, the largest has about 91,000 characters with the reset alone and
+ * about 98,200 with every extra label. So the budget leaves about a tenth over the first and under a fiftieth over the
+ * second, and the engine's limit is a third again above it. scripts/look.mjs prints the largest drawing beside the
+ * budget.
  */
 export const SCENE_BUDGET = 100_000
 
@@ -52,9 +52,9 @@ export async function settle() {
 /**
  * Loads mod/hooks/look/ as the mod ships it: each `.ts` file with its types taken out by Node itself (a scene keeps to
  * syntax that can simply be erased), imported from a scratch folder that is removed at once. Answers
- * `{ kit, place, index }`, or `{ skipped }` when this Node has no `module.stripTypeScriptTypes`: the one reason it
- * skips. A folder that is not there throws, whatever the Node; a scene that does not load throws, naming the folder.
- * `strip` stands in for Node's own, for the spec.
+ * `{ kit, place, index, scenes }` (`scenes`: each scene file by the key its `meta` names), or `{ skipped }` when this
+ * Node has no `module.stripTypeScriptTypes`: the one reason it skips. A folder that is not there throws, whatever the
+ * Node; a scene that does not load throws, naming the folder. `strip` stands in for Node's own, for the spec.
  */
 export async function loadLook(lookDir, { strip = nodeModule.stripTypeScriptTypes } = {}) {
   const files = readdirSync(lookDir).filter(name => name.endsWith('.ts'))
@@ -73,8 +73,14 @@ export async function loadLook(lookDir, { strip = nodeModule.stripTypeScriptType
     const kit = await import(pathToFileURL(join(scratch, 'kit.mjs')).href)
     const place = await import(pathToFileURL(join(scratch, 'place.mjs')).href)
     const index = await import(pathToFileURL(join(scratch, 'index.mjs')).href)
+    const scenes = {}
+    for (const file of files) {
+      const module = await import(pathToFileURL(join(scratch, file.replace(/\.ts$/, '.mjs'))).href)
 
-    return { kit, place, index }
+      if (module.meta?.key) scenes[module.meta.key] = module
+    }
+
+    return { kit, place, index, scenes }
   } catch (error) {
     throw new Error(`the scenes in ${lookDir} did not load in Node ${process.version}: ${String(error?.message ?? error)}`)
   } finally {

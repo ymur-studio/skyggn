@@ -117,6 +117,23 @@ type Spot = { x: number; at: Side; isGap: boolean; span: [number, number] }
 /** One figure of one copy, as it is laid and then drawn. */
 type Figure = Spot & { edge: Edge; y: number; kind: 'ctx' | 'week'; text: string; color: string; reset?: string }
 
+/**
+ * The shares, 0 to 1, this picture draws its two levels at: how far the context's hem hangs down, against the line where
+ * the conversation compacts, and how high the week's crest stands, against the whole week. A level not told is left out.
+ * `draw` reads them here and works out none of its own. Windows absent, no list, or holding what is no window tell no
+ * week, so it can be asked with data as it came.
+ */
+export function levels(data: Data): { context?: number; week?: number } {
+  const limitAt = compactAt(data)
+  const windows: readonly (Data['windows'][number] | null | undefined)[] = Array.isArray(data.windows) ? data.windows : []
+  const week = windows.find(w => w?.kind === 'seven_day' && Number.isFinite(w.used))
+
+  return {
+    ...(data.context !== undefined && Number.isFinite(data.context) ? { context: clamp(data.context, 0, limitAt) / limitAt } : {}),
+    ...(week ? { week: clamp(week.used) / 100 } : {}),
+  }
+}
+
 export function draw(data: Data, options: Options): string {
   const { place: asked, copies, labels, details } = knobsOf(options)
   const p = options.palette
@@ -133,6 +150,7 @@ export function draw(data: Data, options: Options): string {
   // A context not told (absent, or not a finite number) draws no curtain, notch or figure for it: the empty night.
   const ctx = data.context !== undefined && Number.isFinite(data.context) ? data.context : undefined
   const limitAt = compactAt(data)
+  const shares = levels(data)
   // The details shown, of those this idea declares in meta.details: the reset, told at the two edge copies by a quiet
   // line over the week's figure. Unshown, no line is written.
   const isShown = (name: Detail) => (meta.details ?? []).includes(name) && details.includes(name)
@@ -356,7 +374,7 @@ export function draw(data: Data, options: Options): string {
   }
 
   if (ctx !== undefined) {
-    const share = clamp(ctx, 0, limitAt) / limitAt
+    const share = shares.context ?? 0
     const base = ctxBase(share)
     const f = hemOf(base, fold)
     const h = heat(ctx, limitAt)
@@ -373,14 +391,15 @@ export function draw(data: Data, options: Options): string {
   }
   if (week) {
     const used = clamp(week.used)
-    const base = weekBase(used / 100)
+    const share = shares.week ?? 0
+    const base = weekBase(share)
     const f = crestOf(base, fold)
     const h = heat(used, 100)
     const crest = heated(p, p.warm, h)
     // past 70% the week's body draws back to the outer parts, and only its rim crosses the column: a nearly spent
     // week, which lasts days, is a red line across the newest reply, not a red fog under it
     const midCap = 0.9 * smooth(65, 85, used)
-    curtain({ id: 'week', f, back: crestBackOf(base, fold), dir: -1, len: 1070 - base, tau: 40 + 0.1 * (1000 - base), bodyColor: light ? p.warm : mix(p.warm, crest, 0.4), farColor: mix(p.warm, p.deep, light ? 0.5 : 0.65), edgeColor: light ? crest : mix(crest, p.ink, 0.15), bodyShare: 0.68 + 0.32 * (used / 100), edgeShare: 0.82 + 0.18 * (used / 100), seed: 5, rayDepth: light ? 0.7 : 0.75, count: 5 / S, blurY: light ? 4 : 7, midCap })
+    curtain({ id: 'week', f, back: crestBackOf(base, fold), dir: -1, len: 1070 - base, tau: 40 + 0.1 * (1000 - base), bodyColor: light ? p.warm : mix(p.warm, crest, 0.4), farColor: mix(p.warm, p.deep, light ? 0.5 : 0.65), edgeColor: light ? crest : mix(crest, p.ink, 0.15), bodyShare: 0.68 + 0.32 * share, edgeShare: 0.82 + 0.18 * share, seed: 5, rayDepth: light ? 0.7 : 0.75, count: 5 / S, blurY: light ? 4 : 7, midCap })
     notches += notch(q => crestOf(weekBase(q), fold), light ? p.warm : mix(p.warm, p.ink, 0.15), tickOpacity)
     const hasReset = isShown('reset')
     // the reset as the word handed in, written as it stands, never worked out from the minutes left: no word, no line
@@ -513,7 +532,8 @@ export function draw(data: Data, options: Options): string {
       drawn += `<g class="sk-label"${faded < 1 ? ` opacity="${op(faded)}"` : ''}><svg${l.isGap ? ` class="${GAP_CLASS}"` : ''} ${box}>${inner}</svg></g>`
     })
   }
-  const gapRule = hasGap ? `<style>@media (max-width: ${GAP_FROM - 1}px){.${GAP_CLASS}{display:none}}</style>` : ''
+  // a window can be a part of a pixel wide, so the rule reaches to just under the width the copy shows from
+  const gapRule = hasGap ? `<style>@media (max-width: ${GAP_FROM - 0.02}px){.${GAP_CLASS}{display:none}}</style>` : ''
 
   const sky = light
     ? `<linearGradient id="sk-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p.deep}" stop-opacity="0.5"/><stop offset="0.5" stop-color="${p.ground}" stop-opacity="0"/><stop offset="1" stop-color="${p.deep}" stop-opacity="0.35"/></linearGradient>`

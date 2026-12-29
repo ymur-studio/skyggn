@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude: ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351']
+        claude: ['2.1.318', '2.1.341', '2.1.345', '2.1.346', '2.1.347', '2.1.351', '2.1.358']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -175,7 +175,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       matrix:
-        claude: ['2.1.351']
+        claude: ['2.1.358']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -222,7 +222,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        claude: ['2.1.351']
+        claude: ['2.1.358']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

@@ -56,13 +56,13 @@ export function givenAs(value: unknown): boolean | 'apart' {
 // /skyggn-grafana's words, and status's (scripts/lib/grafana.mjs; grafana-stack.spec holds the two equal).
 const READ_APART = 'holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 
-// The hosts an http address may name for records, as `--to` takes them (scripts/lib/grafana.mjs): this
-// computer's own. Anywhere else, records cross a network, so only https counts there.
+// The hosts an address may name for records, over http and https alike: this computer's own. What goes further
+// goes through forwarding, where a person picks the groups, so no key or option can take a record past this list.
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]']
 
 // The address records go to, from `otlpEndpoint`: '' is off. The host is the one a URL parser reads, as the
-// engine's fetch reads it: an address it cannot read is off, an https one counts with any host, and an http
-// one only where its host reads as 127.0.0.1, localhost or [::1]. The logs path is added unless it is there already.
+// engine's fetch reads it: an address it cannot read is off, and one it can counts only where its host reads as
+// 127.0.0.1, localhost or [::1]. The logs path is added unless it is there already.
 export function endpointOf(value: unknown): string {
   const base = addressOf(value)
   if (!base) return ''
@@ -73,8 +73,23 @@ export function endpointOf(value: unknown): string {
   } catch {
     return ''
   }
-  if (url.protocol === 'http:' && !LOOPBACK.includes(url.hostname)) return ''
+  if (!LOOPBACK.includes(url.hostname)) return ''
   return endpoint
+}
+
+// Whether a web proxy could carry what goes to `endpoint` (from endpointOf), by what the environment holds of the
+// variables that set one (`proxies`) and of NO_PROXY and no_proxy (`spared`), undefined where one is not set. Any
+// that holds something is a proxy, whatever the address's scheme. It is spared only where each of `spared` that is
+// set has an entry that is the address's host, in any case, [::1] with its brackets or without, or one that is *
+// alone. Entries stand apart by commas and spaces, one or many, and by nothing else. A port, a suffix or a network
+// names more or less than the host and does not count, since a stop is mended in one line and a record at a proxy
+// cannot be taken back. The values stay here: what is handed back is yes or no.
+export function isProxied(endpoint: string, proxies: (string | undefined)[], spared: (string | undefined)[]): boolean {
+  const { hostname } = new URL(endpoint)
+  const names = ['*', hostname, hostname.replace(/^\[|\]$/g, '')]
+  const isNamed = (list: string) => list.split(/[ ,]+/).some(entry => names.includes(entry.toLowerCase()))
+  const isSpared = spared.some(Boolean) && spared.every(list => list === undefined || isNamed(list))
+  return proxies.some(Boolean) && !isSpared
 }
 
 // The address a session's point goes to, beside the records' (from endpointOf): the same base,
@@ -586,13 +601,15 @@ export function pointBody(sessionId: string, named: Named, at: { now: number; ve
 // without a user and password it holds: they would stay in the transcript.
 // `waiting`: how many records wait to go; `dropped`: how many this load dropped while sending
 // failed. Each is said after the first line's own words only when there are any. `redirected`: the address answered
-// with a redirect, so nothing more is sent to it; the first line says so in place of how sending goes.
-export function grafanaSays(at: { endpoint: string; given?: boolean | 'apart'; reports: boolean; grafana: string; grafanaGiven?: boolean | 'apart'; sent: { ok: boolean; at: number }; sessionId: string; waiting?: number; dropped?: number; redirected?: boolean }): string {
-  if (!at.endpoint) return at.given === 'apart' ? `not sending: otlpEndpoint ${READ_APART}` : at.given ? 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]' : 'not sending: otlpEndpoint is empty'
+// with a redirect, so nothing more is sent to it; `proxied`: a web proxy could carry what goes there (isProxied), so
+// nothing goes. The first line says either in place of how sending goes.
+export function grafanaSays(at: { endpoint: string; given?: boolean | 'apart'; reports: boolean; grafana: string; grafanaGiven?: boolean | 'apart'; sent: { ok: boolean; at: number }; sessionId: string; waiting?: number; dropped?: number; redirected?: boolean; proxied?: boolean }): string {
+  if (!at.endpoint) return at.given === 'apart' ? `not sending: otlpEndpoint ${READ_APART}` : at.given ? 'not sending: otlpEndpoint takes an http or https address on this machine alone (127.0.0.1, localhost or [::1]); to send further, forward from the stack' : 'not sending: otlpEndpoint is empty'
   const endpoint = shownAddress(at.endpoint)
   const counts = [(at.waiting ?? 0) > 0 ? `${at.waiting} waiting` : '', (at.dropped ?? 0) > 0 ? `${at.dropped} dropped` : ''].filter(Boolean).join(', ')
   const lines = [
     at.redirected ? 'not sending: otlpEndpoint answered with a redirect, which skyggn does not follow'
+    : at.proxied ? "not sending: a web proxy is set for Claude Code and could carry skyggn's records; add localhost,127.0.0.1,::1 to NO_PROXY, and to no_proxy where it is set, then start Claude Code again"
     : at.sent.at === 0 ? `sending to ${endpoint}, no answer yet${counts ? `, ${counts}` : ''}`
     : at.sent.ok ? `sending to ${endpoint} ✓${counts ? `  ${counts}` : ''}`
     : `sending to ${endpoint} ✕  the last send failed${counts ? `, ${counts}` : ''}`,

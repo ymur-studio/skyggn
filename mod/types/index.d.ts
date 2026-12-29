@@ -113,7 +113,9 @@ export type Undo = {
 // the same.
 export type Told = Record<string, { sig: string; figs: string; at: number; found?: string; project?: string; startedAt?: number }>
 
-// How the last answer to a POST of those records went, and when. `at` 0: none has answered yet.
+// How the last answer to a POST of those records went, and when. `at` 0: none has answered yet. A load whose
+// `otlpEndpoint` holds an address that does not count, or whose records a web proxy could carry, writes it as not ok,
+// for the next load of the thread, and a good answer to a session's point, with no record to go, writes it as ok again.
 export type Exported = { ok: boolean; at: number }
 
 // One usage window of the account as the engine last told it: its kind (`five_hour`,
@@ -157,7 +159,10 @@ export type UsageExtra = { window?: number; parts: [string, number][]; buffer?: 
 // labels ticked (`extras`: a list of `reset`, `five`, `tokens`, `breakdown` and `compact`, each once,
 // an empty list ticking none); and the pane's picture rows, each on or off: the token scale
 // (`scale`), a pillar's height counting its tokens without cache reads (`fresh`, the `tokens counted`
-// row) and the floor's motion (`motion`). Unset, a default made in the look fold decides, else the option, else the
+// row) and the floor's motion (`motion`); and of the backdrop's layer, what plays over the idea
+// (`layer`: `own`, `snowfall`, `ring`, `breath`, `gather` or `off`), how much it moves (`life`: `auto` or a number from 0 to 2) and whether it
+// keeps moving between turns (`idle`). `labels` is a place's key, or `pointer` for the figures that come
+// to a resting pointer; `dwell` is how long it rests for them (`quick`, `normal` or `slow`). Unset, a default made in the look fold decides, else the option, else the
 // built-in. `off` is `/skyggn off` in this thread, kept with its picks and never in a default.
 export type Chosen = {
   off?: boolean
@@ -166,6 +171,7 @@ export type Chosen = {
   palette?: string
   backdrop?: string
   labels?: string
+  dwell?: string
   copies?: string | number
   extras?: string[]
   colors?: string
@@ -180,7 +186,23 @@ export type Chosen = {
   scale?: boolean
   fresh?: boolean
   motion?: boolean
+  layer?: string
+  life?: string | number
+  idle?: boolean
 }
+
+// What the backdrop's layer is told of the session: how much is at work (`busy`, 0 at rest, a quarter
+// for the main turn and a quarter for each agent, 1 at most), and whether Claude waits for the person's
+// answer to a question (`isAsking`). Written once a second at most, only while a layer is drawn and
+// only when one of them changed, and read only by the backdrop, so a change draws neither the pane nor
+// the band.
+export type Pulse = { busy: number; isAsking: boolean }
+
+// What has gathered in the thread, for a layer of the backdrop that shows it: for how many minutes it has been open,
+// the time the machine slept left out, and how many turns of the main loop have ended. Written whether or not such a
+// layer is drawn, at a turn's end and each quarter of an hour, never less than what stands there, and read by the
+// backdrop alone, so a change draws neither the pane nor the band.
+export type Gathered = { minutes: number; turns: number }
 
 export type Outcome = { result: 'pass' | 'fail' | 'skip'; note: string }
 
@@ -215,6 +237,8 @@ declare module 'claude-code' {
       usage: Shaped<Usage>
       usageShown: Shaped<UsageShown>
       usageExtra: Shaped<UsageExtra>
+      pulse: Pulse
+      gathered: Gathered
       chosen: Chosen
     }
   }

@@ -37,6 +37,8 @@
 //                                 as a program, for doctor.spec.mjs and slow/doctor-children.spec.mjs
 //   ok, statusOf, ioOf            a child that answered, a stack as status --json gives it, and the io of
 //                                 doctor run in the spec's own process, for the same two
+//   inGroup(file, args, env, ms)  a child leading a process group of its own, its wait bounded and its
+//                                 group killed whatever happens
 import { spawn, spawnSync } from 'node:child_process'
 import * as realFs from 'node:fs'
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -306,7 +308,7 @@ export const REFUSED = 'permission denied while trying to connect to the docker 
 // line with a capital), fail or a hang; `volumes` a list of names `volume ls` lists when they match
 // its name= filter, fail, or a hang. `absent: true` writes no docker at all; `dangling: true` makes
 // `docker` a link to a path that is not there, and `linked: true` a link to the program, written
-// beside the bin, as Docker Desktop's `docker` in Windows' Linux side is a link into its own folder.
+// beside the bin, as Docker Desktop's `docker` in WSL is a link into its own folder.
 export function fakeDocker(bin, { compose = 'ok', info = 'ok', volumes = [], absent = false, dangling = false, linked = false, log = join(bin, '..', 'docker.log') } = {}) {
   if (absent) return { calls: callsOf(log) }
   if (dangling) {
@@ -411,7 +413,7 @@ export const TEMPORARY_FROM = (() => {
 export const portsAt = offset => [...Object.values(ports({ SKYGGN_GRAFANA_OFFSET: String(offset) })), ALLOY_PORT.base + Number(offset)]
 
 // The ports of the stacks a CI run holds while its specs run: the offsets SKYGGN_SPEC_HELD_OFFSETS
-// lists, a comma list (scripts/ci/commit.sh sets it). An offset that is no whole number throws.
+// lists, a comma list (spec_run in scripts/ci/lib.sh sets it). An offset that is no whole number throws.
 export function heldPorts(env = process.env) {
   const out = new Set()
   for (const offset of (env.SKYGGN_SPEC_HELD_OFFSETS ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
@@ -655,7 +657,7 @@ export function stubDocker(dir, mode, bin = join(dir, 'bin')) {
   writeFileSync(log, '')
   writeFileSync(pids, '')
   // `dangling`: a docker that is a link to a path that is not there; `linked-<mode>`: a link to the
-  // program of that mode, written beside the bin, as Docker Desktop's in Windows' Linux side is
+  // program of that mode, written beside the bin, as Docker Desktop's in WSL is
   const linked = mode.startsWith('linked-')
   const at = linked ? join(dir, 'docker-desktop', 'docker') : join(bin, 'docker')
   if (mode === 'dangling') symlinkSync(join(dir, 'made-up-docker-desktop', 'docker'), join(bin, 'docker'))
@@ -845,8 +847,25 @@ export function userFile(w, mode = 0o600) {
   return f
 }
 
-// A wait that gives up: `{ hung: true }` when the promise has not settled within `ms`.
-export const bounded = (promise, ms) => Promise.race([promise, pause(ms).then(() => ({ hung: true }))])
+// A wait that gives up: `{ hung: true }` when the promise has not settled within `ms`. Its timer is
+// unref'd, so a spec's process does not wait on it after its last case.
+export const bounded = (promise, ms) => Promise.race([promise, new Promise(done => setTimeout(done, ms, { hung: true }).unref())])
+// Runs `file` with `args` in `env`, leading a process group of its own, and waits for its end, `ms` at
+// most: { code, out, err }, with `hung` past `ms` or `error` where it could not start. Its group is
+// killed whatever happens.
+export async function inGroup(file, args, env, ms) {
+  const p = spawn(file, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  let err = ''
+  p.stdout.on('data', d => { out += d })
+  p.stderr.on('data', d => { err += d })
+  try {
+    const r = await bounded(new Promise(done => { p.on('error', error => done({ code: null, error })); p.on('close', code => done({ code })) }), ms)
+    return { ...r, out, err }
+  } finally {
+    try { process.kill(-p.pid, 'SIGKILL') } catch {}
+  }
+}
 // The words of the line `label` prints in doctor's output, or undefined.
 export const lineOf = (out, label) => out.split('\n').find(l => l.startsWith(label.padEnd(13)))?.slice(13)
 

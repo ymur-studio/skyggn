@@ -81,7 +81,7 @@ export const SLOW_STAGES = ['slow specs']
 // The stage lines every run of the build part or of the whole writes in .ci/stages.tsv, besides the
 // checks the summary reads from files of their own. The build part writes go, the script specs and the
 // slow specs as skipped.
-export const RUN_STAGES = ['engine', 'validate', 'outside access', 'inbound hooks', 'validate warnings', 'type-check', 'tests on a second engine', ...COMMIT_STAGES, ...SLOW_STAGES]
+export const RUN_STAGES = ['engine', 'validate', 'outside access', 'inbound hooks', 'validate warnings', 'shaders', 'type-check', 'tests on a second engine', ...COMMIT_STAGES, ...SLOW_STAGES]
 
 // The stages with a line for each name in `required` that has none: failed, as it did not run. A run
 // whose lane or step ended before it wrote its line fails, in every part.

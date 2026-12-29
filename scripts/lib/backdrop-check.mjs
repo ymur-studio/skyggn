@@ -189,7 +189,9 @@ export function judge(seen) {
   if (themed && probeSays.includes(NO_THEME)) claims.push({ name: 'the build', ok: false, words: `the build: Claude Code ${seen.engine} is ${THEME_FROM} or later, yet the probe found no theme` })
   if (!themed && probeSays.some(clear => clear === CLEARED || clear === NONE_STOOD)) claims.push({ name: 'the build', ok: false, words: `the build: Claude Code ${seen.engine} is before ${THEME_FROM}, yet the probe's clear was answered` })
   if (seen.modelRequests > 0) claims.push({ name: 'the model', ok: false, words: `the model: ${seen.modelRequests} model requests reached the stand-in` })
-  if (seen.left?.length) claims.push({ name: 'the tidy-up', ok: false, words: `the tidy-up: still running at the end: ${seen.left.join(', ')}` })
+  // null where pgrep gave no answer (leftOf in install-check.mjs)
+  if (!Array.isArray(seen.left)) claims.push({ name: 'the tidy-up', ok: false, words: 'the tidy-up: what still runs was not read' })
+  else if (seen.left.length) claims.push({ name: 'the tidy-up', ok: false, words: `the tidy-up: still running at the end: ${seen.left.join(', ')}` })
   const failed = claims.filter(c => !c.ok)
   const tail = `${themed ? `the foot said skyggn ${seen.version} in each session, and no error line stood on a screen, in a print run or in a debug log; ` : ''}${seen.requests} API requests, 0 to the model; no claude it started was left running`
   if (failed.length) return { status: 'failed', why: failed.map(c => c.words).join('; '), claims }

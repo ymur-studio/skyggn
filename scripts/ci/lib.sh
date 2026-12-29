@@ -88,11 +88,12 @@ ci_drop() {
 }
 
 # held <lock> <command…> runs a step that must not run beside another of its kind. `heavy` is the head,
-# the workflow check, each round of the tests and the specs; `grafana` is the Grafana check. With
+# the workflow check, each round of the tests and the specs; `grafana` is the Grafana check, and in the stack part each of that part's three checks. With
 # SKYGGN_CI_LANES=1, or a lock folder named by SKYGGN_CI_LOCK, the step first takes the lock: the file
 # <lock folder>/<lock>, made by ci_make, holding the holder's pid. The lock folder is SKYGGN_CI_LOCK,
-# else .ci/.lock. A lock whose holder is gone is taken over, and the lock is freed when the step ends,
-# fails or is stopped. A heavy step but the head runs under nice -n 10, so the light steps keep the CPU
+# else .ci/.lock; with none to be made, or one removed while the step waits, held says so and answers 1,
+# and the step does not run. A lock whose holder is gone is taken over, and the lock is freed when the step
+# ends, fails or is stopped. A heavy step but the head runs under nice -n 10, so the light steps keep the CPU
 # when they need it. Otherwise held just runs the command. One lock at a time in a shell. The step runs
 # with no SKYGGN_CI_ setting in its environment, so nothing it starts, such as a spec's own ci.sh, takes
 # this run's lock, lanes or part.
@@ -123,8 +124,15 @@ held() {
   ci_traps
   until ci_make "$lock"; do
     seen="$(cat "$lock" 2> /dev/null)"
-    # freed since the try: try again at once
-    if [ -z "$seen" ] && [ ! -e "$lock" ]; then continue; fi
+    if [ -z "$seen" ] && [ ! -e "$lock" ]; then
+      # freed since the try: try again at once
+      if [ -d "$CI_LOCKS" ]; then continue; fi
+      # the folder went too, so no try can make the lock
+      echo "no lock folder at $CI_LOCKS: the step did not run"
+      for v in $hidden; do export "$v"; done
+      ci_untrap
+      return 1
+    fi
     pid="${seen%% *}"
     # a lock with no pid is one being taken; one that stays so for five looks lost its holder as it was taken
     if [ -z "$seen" ]; then empty=$((empty + 1)); else empty=0; fi
@@ -170,10 +178,20 @@ held() {
 # SKYGGN_CI_ALLOY_OFFSET (12000 and 13000 by default). <files>, a whole number of 1 or more, is how many
 # spec files run side by side (node's --test-concurrency); with none given it is SKYGGN_CI_SPEC_FILES, and
 # unset or empty, node's own default. Any other value fails the stage, and no spec runs.
+#
+# CI_SPEC_LIMIT, in ms, is node's --test-timeout: how long its runner gives each spec file, and each test
+# with no timeout of its own. A file stuck in a wait of its own, such as a spawnSync that never returns,
+# runs none of its own timers, so only the runner can stop it: the file is named as failed and the files
+# after it still run. --test-force-exit lets the run end though a process the stuck file started still holds
+# its output. It ends each file once the tests registered so far are done, so a spec has no top-level await
+# after its first test, and without waiting for reports still on their way to the runner, so
+# scripts/specs/blocking-output.mjs, loaded after the guard, has a spec file write each before it goes on. Ten
+# minutes is several times what the longest file takes, and well under a hosted job's limit.
+CI_SPEC_LIMIT=600000
 spec_run() {
   local name="$1" glob="$2" log="$3" files ran=0 guard offsets
   if [ "$#" -ge 4 ]; then files="$4"; else files="${SKYGGN_CI_SPEC_FILES:-}"; fi
-  guard="--import=\"$PWD/scripts/specs/no-network.mjs\" ${NODE_OPTIONS:-}"
+  guard="--import=\"$PWD/scripts/specs/no-network.mjs\" --import=\"$PWD/scripts/specs/blocking-output.mjs\" ${NODE_OPTIONS:-}"
   offsets="${SKYGGN_CI_HELD_OFFSETS:-${SKYGGN_CI_GRAFANA_OFFSET:-12000},${SKYGGN_CI_ALLOY_OFFSET:-13000}}"
   case "$files" in
     '') set -- ;;
@@ -184,7 +202,7 @@ spec_run() {
   esac
   if [ "$ran" = 0 ]; then
     # shellcheck disable=SC2086 # the glob, expanded here
-    SKYGGN_SPEC_HELD_OFFSETS="$offsets" NODE_OPTIONS="$guard" held heavy node "$@" --test $glob > "$log" 2>&1 || ran=1
+    SKYGGN_SPEC_HELD_OFFSETS="$offsets" NODE_OPTIONS="$guard" held heavy node "$@" --test --test-timeout="$CI_SPEC_LIMIT" --test-force-exit $glob > "$log" 2>&1 || ran=1
   fi
   case "$ran" in
     0) stage "$name" passed ;;

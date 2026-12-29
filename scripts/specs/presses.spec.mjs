@@ -1,7 +1,7 @@
 // Two presses of the look fold at once: what stands behind the conversation must be what the fold's menu shows.
 // The test kit runs a thread's presses one after another, so it cannot make two overlap. Here the mod's own
 // `perform` and `restore` (hooks/ with their types taken out by Node itself, nothing else changed but the Backdrop
-// hook's one line of JSX, which these presses never reach) are driven against a fake engine whose theme set and clear
+// hook taken out, whose JSX Node does not read and which these presses never reach) are driven against a fake engine whose theme set and clear
 // can be held unanswered, so a second press runs while the first one's call is in flight. Whether the real engine
 // ever runs two presses' handlers at once is not known: this holds the mod to the right end if it does, with the
 // engine's answers in the order sent and reversed. The fake's `standing` is what the engine would have standing: the
@@ -20,8 +20,9 @@ const skip = typeof strip === 'function' ? false : `Node ${process.version} has 
 const scratch = mkdtempSync(join(tmpdir(), 'skyggn-presses-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
-// The Backdrop hook's return, the one line of JSX in the files a press reaches; the load fails loudly if it moved.
-const JSX_LINE = /return <Svg source=\{(.*)\} alt="[^"]*" \/>/
+// The Backdrop hook's part of backdrop.tsx, from its heading to the file's export line: all the JSX of the files a press
+// reaches stands there. The load fails loudly if the heading or the export line is gone.
+const HOOK_PART = /^\/\/ -{10} the Backdrop hook -{10}\n[\s\S]*?^(?=export \{)/m
 
 // What `claude-code` gives these files: atoms held per fake engine, each read and write a turn of the event loop
 // later, as the engine's are.
@@ -48,8 +49,8 @@ function loadHooks() {
       let code = readFileSync(file, 'utf8')
       if (rel.endsWith('.tsx')) {
         if (rel !== 'backdrop.tsx') continue
-        assert.match(code, JSX_LINE, 'the Backdrop hook\'s return is not the one line this spec takes out')
-        code = code.replace(JSX_LINE, 'return { svg: $1 }')
+        assert.match(code, HOOK_PART, 'backdrop.tsx has no part from the Backdrop hook\'s heading to its export line, which this spec takes out')
+        code = code.replace(HOOK_PART, 'function backdropHooks() {}\n')
       }
       let js = strip(code, { mode: 'transform' })
       const depth = rel.split(sep).length - 1

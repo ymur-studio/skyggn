@@ -140,6 +140,18 @@ const SHAPE = 1.95
 const TALL = 1.57
 const line = (course: Course, off: Course) => pts(ts.map((t): Point => [t * 1000, course(t) + off(t)]))
 
+/**
+ * The shares, 0 to 1, this picture draws its two levels at: how full the cold river runs, against the line where the
+ * conversation compacts, and how far the amber one has run dry, against the whole week. A level not told is left out.
+ * `draw` reads them here and works out none of its own.
+ */
+export function levels(data: Data): { context?: number; week?: number } {
+  const context = typeof data.context === 'number' && Number.isFinite(data.context) ? clamp(data.context / compactAt(data), 0, 1) : undefined
+  const week = data.windows.find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
+
+  return { ...(context === undefined ? {} : { context }), ...(week ? { week: clamp(week.used) / 100 } : {}) }
+}
+
 /** A label's mark: its path, its width in label units, and whether it is filled (else stroked). */
 type MarkSpec = [path: string, width: number, filled: boolean]
 /** A line under a label's own line. */
@@ -175,10 +187,11 @@ export function draw(data: Data, options: Options): string {
   const week = data.windows.find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
   // The context, when told as a figure; else the cold river's bed lies dry and nothing is said of it.
   const ctx = typeof data.context === 'number' && Number.isFinite(data.context) ? data.context : undefined
-  const full = ctx === undefined ? 0 : clamp(ctx / compactAt(data), 0, 1)
+  const shares = levels(data)
+  const full = shares.context ?? 0
   // The rime: from 75% of the context on, plainly there by 85%.
   const rime = ctx === undefined ? 0 : smooth(72, 86, ctx)
-  const used = week ? clamp(week.used) / 100 : 0
+  const used = shares.week ?? 0
   const warm = week ? heated(p, p.warm, heat(week.used)) : p.warm
   // How dry the week runs: the water narrows with what is spent, and from about 60% it pinches into pools.
   const left = 1 - used

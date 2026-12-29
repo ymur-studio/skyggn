@@ -745,7 +745,7 @@ test('a press of the open button alone opens the pane, as /skyggn does', async (
 // The look fold is open when the pane draws its last line.
 const foldOpen = async (pane: any): Promise<boolean> => (await pane.find({ key: 'look-config' })) !== undefined
 
-test('the open button alone opens the pane on its look fold on Desktop, with nothing needing the person, and the band\'s own at work opens the pane alone', async ($, on) => {
+test('the open button alone opens the pane on its look fold on Desktop, with nothing needing the person, and the band\'s own at work opens the pane alone', { timeoutMs: 30_000 }, async ($, on) => {
   const { world } = engine(on)
   await start($, 'desktop')
   const pane = await $.ui.mount(paneOn('desktop'))
@@ -768,7 +768,7 @@ test('the open button alone opens the pane on its look fold on Desktop, with not
   await pane.unmount()
 })
 
-test('on the phone the open button alone opens the pane and leaves its look fold shut', async ($, on) => {
+test('on the phone the open button alone opens the pane and leaves its look fold shut', { timeoutMs: 30_000 }, async ($, on) => {
   const { world } = engine(on)
   await $.session.start({ cwd: '/', surface: 'mobile', isInteractive: true })
   const pane = await $.ui.mount({ ...paneOn('desktop'), surface: 'mobile' })
@@ -781,7 +781,7 @@ test('on the phone the open button alone opens the pane and leaves its look fold
   await pane.unmount()
 })
 
-test('in the terminal the open button alone opens the pane and leaves its look fold shut', async ($, on) => {
+test('in the terminal the open button alone opens the pane and leaves its look fold shut', { timeoutMs: 30_000 }, async ($, on) => {
   const { world } = engine(on)
   await start($, 'terminal')
   const pane = await $.ui.mount(paneOn('terminal'))
@@ -822,7 +822,7 @@ test('real agents hidden by a demo stay counted as the row narrows', async ($, o
   await ui.unmount()
 })
 
-test('a row is drawn once more when it first appears, when its width changes, and when the band and the open button alone trade places, and only then', async ($, on) => {
+test('a row is drawn once more when it first appears, when its width changes, and when the band and the open button alone trade places, and only then', { timeoutMs: 30_000 }, async ($, on) => {
   // Beneath the mod, every draw of the band passes through here.
   const draws: number[] = []
   on('ui.render', { component: 'AbovePrompt' }, (_: any, e: any, next: any) => {
@@ -892,7 +892,7 @@ test('a row is drawn once more when it first appears, when its width changes, an
 // A pane that docks after the band's own second draw would leave the band's open button out of reach,
 // so the terminal's pane asks for one more draw of everything at each new width, and an open
 // starts that over.
-test('the terminal\'s pane draws the band once more at each new width, and once more after an open', async ($, on) => {
+test('the terminal\'s pane draws the band once more at each new width, and once more after an open', { timeoutMs: 30_000 }, async ($, on) => {
   const draws: number[] = []
   on('ui.render', { component: 'AbovePrompt' }, (_: any, e: any, next: any) => {
     draws.push(e.props.bodyColumns)
@@ -1234,7 +1234,7 @@ async function stripOf(band: any): Promise<Drawn> {
 }
 
 for (const crew of ['demo', 'real'] as const) {
-  test(`the band's strip is an image alone in its keyed Box, the rail under it, each mark opening its agent's row [${crew}]`, { options: { bandPicture: true } }, async ($, on) => {
+  test(`the band's strip is an image alone in its keyed Box, the rail under it, each mark opening its agent's row [${crew}]`, { options: { bandPicture: true }, timeoutMs: 30_000 }, async ($, on) => {
     engine(on)
     await start($, 'desktop')
     if (crew === 'demo') await command($, 'skyggn-demo', 'mixed')

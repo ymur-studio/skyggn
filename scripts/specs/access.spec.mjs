@@ -19,7 +19,7 @@ const CLAUDE = process.env.SKYGGN_CLAUDE || 'claude'
 // The files beside it are read off the folder, every source file in it but register.tsx and
 // the pure parts (export.ts, scenarios.ts; look/ is a folder of its own), so a new one is read
 // with them the day it is made: after those this order places, before register.tsx.
-const PLACED = ['constants.ts', 'defaults.ts', 'palette.ts', 'options.ts', 'text.ts', 'view.ts', 'records.ts', 'picks.ts', 'state.ts', 'usage.ts', 'backdrop.tsx', 'changes.ts', 'demo.ts', 'acts.ts', 'walk.ts', 'picture.tsx', 'band.tsx', 'rows.ts', 'legend.ts', 'clock.ts', 'walkcards.tsx', 'pane.tsx']
+const PLACED = ['constants.ts', 'defaults.ts', 'gathered.ts', 'palette.ts', 'options.ts', 'text.ts', 'view.ts', 'records.ts', 'picks.ts', 'state.ts', 'usage.ts', 'backdrop.tsx', 'changes.ts', 'demo.ts', 'acts.ts', 'walk.ts', 'picture.tsx', 'band.tsx', 'rows.ts', 'legend.ts', 'clock.ts', 'walkcards.tsx', 'fold.tsx', 'pane.tsx']
 const PURE = ['export.ts', 'scenarios.ts']
 // A source file by any ending the engine could load: .ts, .tsx, .js, .jsx and their m and c kinds.
 const SOURCE = /\.[cm]?[jt]sx?$/
@@ -246,7 +246,7 @@ test('an agent\'s report is read to send only when otlpReports is exactly true, 
   // Read in two places: behind the sending's read of the reports, and in what /skyggn-grafana says.
   assert.deepEqual([...REGISTER.matchAll(/^.*\blimits\.reports\b.*$/gm)].map(m => m[0].trim()), [
     'if (limits.reports) real.reports = await read($, reports)',
-    'return { text: grafanaSays({ endpoint: out.url, reports: limits.reports, grafana: limits.grafana, grafanaGiven: limits.grafanaGiven, sent, sessionId, waiting: out.waiting.recs.length, dropped: out.waiting.dropped, redirected: out.redirected }) }',
+    'return { text: grafanaSays({ endpoint: out.url, reports: limits.reports, grafana: limits.grafana, grafanaGiven: limits.grafanaGiven, sent, sessionId, waiting: out.waiting.recs.length, dropped: out.waiting.dropped, redirected: out.redirected, proxied: limits.proxied }) }',
   ])
   // The sending reads the reports atom behind it, in one place, and hands them to the pure part.
   assert.deepEqual([...REGISTER.matchAll(/\breal\.reports\s*=(?!=)[^\n]*/g)].map(m => m[0]), ['real.reports = await read($, reports)'])
@@ -435,7 +435,7 @@ test('the session\'s id is asked in one function, which only the sending (before
   // point that is due, while sending has not failed, and not twice in a minute for one.
   const sending = REGISTER.slice(REGISTER.indexOf('async function sendRecords('), REGISTER.indexOf('async function answered('))
   assert.equal((sending.match(/\baskId\(/g) ?? []).length, 1)
-  assert.match(sending, /const isPointing = out\.waiting\.recs\.length === 0 && out\.wait === 0 && isAtWork && isPointDue\(out\.pointed\.get\(out\.sessionId\), now\) && isPointDue\(out\.askedAt, now\)\n  if \(out\.busy \|\| now < out\.until \|\| \(out\.waiting\.recs\.length === 0 && !isPointing\)\) return\n  if \(isPointing\) out\.askedAt = now\n(?:  \/\/[^\n]*\n)*  const sessionId = await answerBy\(\$, askId\(\$\), ID_WAIT_MS\)\n/)
+  assert.match(sending, /const isPointing = out\.waiting\.recs\.length === 0 && out\.wait === 0 && isAtWork && isPointDue\(out\.pointed\.get\(out\.sessionId\), now\) && isPointDue\(out\.askedAt, now\)\n  if \(out\.busy \|\| now < out\.until \|\| \(out\.waiting\.recs\.length === 0 && !isPointing\)\) return\n  if \(isPointing\) out\.askedAt = now\n(?:  \/\/[^\n]*\n)*  let proxied: boolean\n  try \{\n    proxied = await answerBy\(\$, askProxied\(\$, out\.url\), ID_WAIT_MS\)\n  \} catch \{\n    if \(isPointing\) return\n    out\.wait = backoff\(out\.wait\)\n    out\.until = now \+ out\.wait\n    await flipped\(\$, out, false, now\)\n    return\n  \}\n  if \(proxied !== limits\.proxied\) \{\n    limits\.proxied = proxied\n    \$\.ui\.invalidate\('ui\.render'\)\n  \}\n  if \(proxied\) \{\n    out\.until = now \+ RETRY_MAX_MS\n    return\n  \}\n(?:  \/\/[^\n]*\n)*  const sessionId = await answerBy\(\$, askId\(\$\), ID_WAIT_MS\)\n/)
   assert.deepEqual([...REGISTER.matchAll(/\baskedAt\s*=(?!=)[^\n]*/g)].map(m => m[0]), ['askedAt = now'])
   // The outbox is made once, from the option, and the command takes it as it is: none, none asked.
   assert.match(REGISTER, /const outbox = limits\.otlp \? outboxTo\(limits\.otlp\) : undefined/)
@@ -502,14 +502,14 @@ test('the figures stay in the session: none is in a record skyggn sends, and non
     'const held = await read($, usageShown)',
     'const shown = limits.usage && !isDemo ? await read($, usageShown) : NO_SHOWN',
     'const figures = limits.usage && !isDemo ? shownCell(await read($, usageShown), look) : undefined',
-    'for (const line of shownLines(await read($, usageShown), shownAt, look)) {',
     "const told = toldOf(limits.usage && !isDemo ? await read($, usageShown) : NO_SHOWN, shownAt, isDemo ? 'demo' : limits.usage ? undefined : 'usage')",
+    'for (const line of shownLines(await read($, usageShown), shownAt, look)) {',
   ])
   // What the extra labels write beyond the foot is read where it is written, and by the Backdrop alone, only while a
   // label it draws needs it.
   assert.deepEqual([...REGISTER.matchAll(/^.*\bread\(\$, usageExtra\).*$/gm)].map(m => m[0].trim()), [
     'const heldExtra = await read($, usageExtra)',
-    'const extra = limits.usage && !isDemo && needsExtra(scene, picks) ? await read($, usageExtra) : NO_EXTRA',
+    'const extra = limits.usage && !isDemo && needsExtra(scene, asked) ? await read($, usageExtra) : NO_EXTRA',
   ])
   // The cleaning reads them only with `usage` on.
   assert.match(REGISTER, /\n  if \(limits\.usage\) \{\n    const heldUsage = await read\(\$, usage\)\n/)
@@ -604,12 +604,32 @@ const unboundedCalls = (text, allowed = []) => engineCalls(text).filter(({ line,
   if (call === 'clock.now') return false
   return !(NEVER_WAITED.includes(call) && !/\bawait\s*\(?\s*$/.test(before))
 }).map(({ line }) => line)
+// The one line that reads the environment: each value goes from the engine straight into isProxied, whose answer is
+// yes or no.
+const ASKS_PROXY = `return isProxied(url, [${['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'].map(name => `await $.env.get('${name}')`).join(', ')}], [await $.env.get('NO_PROXY'), await $.env.get('no_proxy')])`
+
+test('the environment is read on one line, the eight proxy variables alone, and each value goes only into a judgment that hands back yes or no; it is asked right before each send', () => {
+  assert.deepEqual(FILES.flatMap((file, i) => codeOf(SOURCES[i]).filter(line => nounReach('env')(line) || /\bprocess\b|\bBun\b/.test(bareOf(line))).map(line => `${file}: ${line}`)), [`hooks/records.ts: ${ASKS_PROXY}`])
+  assert.deepEqual(takenOut('env'), [])
+  assert.match(EXPORT, /\nexport function isProxied\(endpoint: string, proxies: \(string \| undefined\)\[\], spared: \(string \| undefined\)\[\]\): boolean \{\n  const \{ hostname \} = new URL\(endpoint\)\n  const names = [^\n]*\n  const isNamed = [^\n]*\n  const isSpared = [^\n]*\n  return proxies\.some\(Boolean\) && !isSpared\n\}\n/)
+  // Asked in the sending alone, and nothing goes past it while a proxy could carry it: both sends stand after its return.
+  assert.deepEqual(linesNaming(REGISTER, /\baskProxied\b/), ['async function askProxied($: EngineInterface, url: string): Promise<boolean> {', 'proxied = await answerBy($, askProxied($, out.url), ID_WAIT_MS)'])
+  const sending = fnOf(fileOf('records.ts'), 'async function sendRecords(')
+  const held = sending.indexOf('\n  if (proxied) {\n    out.until = now + RETRY_MAX_MS\n    return\n  }\n')
+  assert.ok(held > sending.indexOf('askProxied('), 'no return where a proxy could carry it')
+  for (const send of ['sendPoints($, out, [sessionId], now)', '$.http.fetch(out.url,']) assert.ok(sending.indexOf(send) > held, send)
+  // What waits meanwhile is held to the most that waits while sending fails.
+  assert.ok(sending.includes('\n  const limit = out.wait > 0 || limits.proxied ? WAITING_KEPT : Infinity\n'))
+})
+
 // The calls on the engine awaited with no bound, each by its function and why it holds no command's reply, start,
 // reset, poller, sweep or sender past a bound.
 const UNBOUND_CALLS = [
   ...UNBOUNDED_BY_NAME,
   { file: 'records.ts', fn: 'async function askId(', line: "return String((await $.session.id()) ?? '')",
     why: 'every caller bounds it: each askId goes through inTime or answerBy (the test above)' },
+  { file: 'records.ts', fn: 'async function askProxied(', line: ASKS_PROXY,
+    why: 'its one caller, sendRecords, waits for it through answerBy' },
   { file: 'usage.ts', fn: 'async function askUsage(', line: "return await $.session.usage({ breakdown: 'summary' })",
     why: 'its one caller, keepUsage, waits for it through inTime, at a start and at a measure (the figures\' test)' },
   { file: 'changes.ts', fn: 'async function stopTask(', line: "const answer = (await $.tool.call({ tool: 'TaskStop', task_id: id, consent })) as { deny?: string; isError?: boolean; text?: string }",

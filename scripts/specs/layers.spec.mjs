@@ -6,7 +6,9 @@
 // attribute and no spread (`{...props}` could carry one), at least four in the pane (the three
 // layers and the joined picture) and one in the band (its strip). Each element is read from `<Svg`
 // to its own end, `/>` or `>`, counting braces and walking over strings, templates and comments,
-// so a `>` or `=>` inside an attribute ends nothing. Pure: it reads two files and runs nothing.
+// so a `>` or `=>` inside an attribute ends nothing. The look fold's rows, `mod/hooks/fold.tsx`,
+// draw no picture, so no `<Svg` element stands in that file at all. Pure: it reads three files and
+// runs nothing.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -99,6 +101,11 @@ test('no Svg the pane or the band draws carries a key, each between its file\'s 
   for (const [file, least] of Object.entries(FILES)) {
     assert.deepEqual(svgFaults(readFileSync(join(ROOT, 'mod', file), 'utf8'), file, least), [], file)
   }
+})
+
+test('the look fold draws no Svg', () => {
+  const text = readFileSync(join(ROOT, 'mod/hooks/fold.tsx'), 'utf8')
+  assert.deepEqual(svgElements(text).map(svg => `hooks/fold.tsx:${text.slice(0, svg.at).split('\n').length}`), [])
 })
 
 // A stretch of a file as the pane draws its layers, with one Svg's attributes in its place.

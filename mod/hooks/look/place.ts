@@ -4,7 +4,8 @@
 // any arrangement of the window the look library holds (`WINDOWS` in scripts/lib/look.mjs).
 //
 // The places (`options.knobs.place`, `Place` in ./kit):
-//   own    where the idea puts its labels itself (the drawing is the idea's, untouched).
+//   own    where the idea puts its labels itself (the drawing is the idea's, untouched), or the shared place it names
+//          for them (`meta.ownPlace`).
 //   foot   the pair stacked beside the block at the foot (skyggn's widget and status line, the prompt box, the model
 //          line), in three copies: at the left corner, just right of where the block ends with no panels, and at the
 //          right corner. The middle copy stands where eitr's own pair stands, at its size. A copy the block lands on
@@ -45,14 +46,15 @@
 //
 // No box here relies on `overflow`, and every box lies inside the window: each box holds all it draws (its pool, its
 // marks, every row and the widest figure), and a move by pixels is a transform on the label's own group, so the box
-// moves with what it holds. A foot drawn outside its boxes (a box below the window's foot, its content moved back up
-// by an inner box, both with overflow set visible) did not show in the app at all, though Chrome draws it. A drawing
-// that relies on neither is safe whatever the app does with overflow.
+// moves with what it holds. (In a tall window the pool of the drawing without labels passes the window's foot by its
+// faint edge, which the window cuts: `BARE_POOL`.) A foot drawn outside its boxes (a box below the window's foot, its
+// content moved back up by an inner box, both with overflow set visible) did not show in the app at all, though Chrome
+// draws it. A drawing that relies on neither is safe whatever the app does with overflow.
 //
 // The marks. A scene may export `marks` (`Marks` in ./kit), each figure's mark, so that the shared labels carry the
 // idea's own marks; a scene without them (or with one that does not parse) gets the plain ones below.
 import { clamp, compactAt, esc, heat, heated, isBufferTold, isLight, knobsOf, n, op, partColor, percentWord, tokensWord, DETAILS, FIXED_KNOBS } from './kit'
-import type { Data, Detail, Mark, Marks, Palette, Place, Scene, SceneModule } from './kit'
+import type { Copies, Data, Detail, Mark, Marks, Options, Palette, Place, Scene, SceneModule } from './kit'
 
 /** Where the labels can stand, in the order offered: in the picture, by the prompt, at the top, top and prompt. */
 export const PLACES = ['own', 'foot', 'top', 'split'] as const satisfies readonly Place[]
@@ -149,6 +151,12 @@ const legible = (color: string, ground: string, ratio: number, isPaper: boolean)
 // A figure reads at 4.5:1 on the ground at least; its quieter word, its reset and the lines under it at 4:1.
 const FIGURE_CONTRAST = 4.5
 const QUIET_CONTRAST = 4
+// A figure's color: the palette's, brought to read on the ground. The week's goes by how near its limit it is.
+const strong = (color: string, palette: Palette) => legible(color, palette.ground, FIGURE_CONTRAST, isLight(palette))
+const contextColor = (palette: Palette) => strong(palette.cool, palette)
+const weekColor = (palette: Palette, used: number) => strong(heated(palette, palette.warm, heat(used, 100)), palette)
+// The week among a session's windows: the first of its kind with a number.
+const weekOf = (data: Data) => (data.windows ?? []).find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
 // A length as the drawing writes it, kept as a number.
 const rounded = (value: number) => Number(n(value))
 
@@ -265,15 +273,18 @@ const TOP_EDGE = 6
 
 /**
  * A scene drawn with its labels where `options.knobs.place` says. At `own` (or with no place) the idea's own drawing
- * comes back untouched. At a shared place the idea is drawn told that place (it then writes no labels of its own:
- * `knobsOf` in ./kit) and the shared labels are laid inside its root (so the kit's `both()` still works on the
- * result), each copy in a flat `sk-label` group.
+ * comes back untouched, unless it names a shared place as its own (`meta.ownPlace`): then `own` is that place. At a
+ * shared place the idea is drawn told that place (it then writes no labels of its own: `knobsOf` in ./kit) and the
+ * shared labels are laid inside its root (so the kit's `both()` still works on the result), each copy in a flat
+ * `sk-label` group. Asked for without labels it is `bared`, whatever the place.
  */
 export function placed(mod: SceneModule): Scene {
   return (data, options) => {
-    const { place, copies, details } = knobsOf(options)
+    const { place: asked, copies, details } = knobsOf(options)
+    if (options.knobs?.withoutLabels === true) return bared(mod, data, options, copies)
+    const place = asked === 'own' ? (mod.meta.ownPlace ?? 'own') : asked
     if (place === 'own') return mod.draw(data, options)
-    const scene = mod.draw(data, options)
+    const scene = mod.draw(data, { ...options, knobs: { ...options.knobs, place } })
     const shown = new Set(fits(mod, place).filter(name => details.includes(name)))
     const layer = layerOf(copiesOf(data, options.palette, place, copies, marksOf(mod.marks), shown), options.palette)
     const end = scene.lastIndexOf('</svg>')
@@ -282,14 +293,82 @@ export function placed(mod: SceneModule): Scene {
   }
 }
 
+// ---------- the drawing without labels, for a layer that brings the figures itself ----------
+
+// The narrowest window, in CSS pixels, that has room beside the words for the layer's figures. Under it, and where the
+// person asked for less motion and no layer plays, the drawing shows labels of its own. Its rule ends a 50th of a pixel
+// short of this width, since a zoomed page may be a part of a pixel wide.
+const FIGURES_FROM = 980
+// The two flat squares at the top left corner, the context's and then the week's, that hold the labels' two colors for
+// the layer to read. In shares of the window, since a layer is not told how far a large window was scaled down for it:
+// six CSS pixels a side in a window of 980 by 800, so that a layer drawn at half the pixels still reads each color whole in
+// its middle. The layer covers them itself, and they are left out where it does nothing (`bared`).
+const SWATCH_WIDE = 0.00612
+const SWATCH_TALL = 0.0075
+// The levels the drawing steps between: from the first to the last by five.
+const STEPS_FROM = 5
+const STEPS_TO = 90
+// The size of a figure with the sign for "about" before it: one letter more, so that the word after it stays in the box.
+const ABOUT = 15.5
+// The one pool under a copy of these labels. The drawing makes no room for them, and a narrow window draws a label small,
+// so a pool held in the label's own box would end at its letters: this one reaches past them on every side. In label units
+// it is `wide` across, and `tall` under both rows or `lone` under one. `stops` say how much of the ground it holds, from
+// its middle to its edge.
+const BARE_POOL = { wide: 240, tall: 180, lone: 142, stops: [[0, 0.72], [0.5, 0.65], [0.7, 0.56], [0.87, 0.28], [1, 0]] } as const
+
+/**
+ * A level as the drawing without labels stands at it: by five from 5 to 90, and as told outside. A changed drawing starts
+ * the layer anew and takes its figures away until the hand moves, so it changes seldom; the layer writes the exact figure.
+ */
+const stepped = (percent: number): number => {
+  const whole = Math.round(percent)
+
+  return whole < STEPS_FROM || whole > STEPS_TO ? percent : Math.round(whole / 5) * 5
+}
+
+/** A session's data with every level as the drawing without labels stands at it. */
+export const steppedData = (data: Data): Data => ({
+  ...data,
+  ...(data.context === undefined ? {} : { context: stepped(data.context) }),
+  windows: (data.windows ?? []).map(each => ({ ...each, used: stepped(each.used) })),
+})
+
+/**
+ * The drawing without labels: the idea's at the stepped levels, the two squares, and the labels of the shared foot in one
+ * hidden group. One rule shows that group and takes the squares out, in a window too narrow for the layer's figures and
+ * under less motion: there nothing reads the squares, and nothing covers them. (`atRest` in ../shade takes out only a rule
+ * about motion alone, so this one stays.) A label says that its level is stepped with a `~`. They are the mark, the figure
+ * and the word: a reset or an extra would change the drawing more often. With no level told there is neither.
+ */
+function bared(mod: SceneModule, data: Data, options: Options, copies: Copies): string {
+  const { palette } = options
+  const rough = steppedData(data)
+  const scene = mod.draw(rough, options)
+  const end = scene.lastIndexOf('</svg>')
+  if (end < 0) return scene
+  const share = (value: number) => `${Number((value * 100).toFixed(3))}%`
+  const square = (at: number, color: string) => `<rect x="${share(at * SWATCH_WIDE)}" y="0" width="${share(SWATCH_WIDE)}" height="${share(SWATCH_TALL)}" fill="${color}"/>`
+  const squares = square(0, contextColor(palette)) + square(1, weekColor(palette, weekOf(rough)?.used ?? 0))
+  const labels = layerOf(copiesOf(rough, palette, 'foot', copies, marksOf(mod.marks), new Set(), true), palette, true).replace(/<tspan font-weight="bold">(\d+)%/g, (exact: string, figure: string) =>
+    Number(figure) < STEPS_FROM || Number(figure) > STEPS_TO ? exact : `<tspan font-weight="bold" font-size="${ABOUT}">~${figure}%`,
+  )
+  const added = labels && `<g class="sk-dyes">${squares}</g><style>.sk-asked{display:none}@media (max-width: ${FIGURES_FROM - 0.02}px), (prefers-reduced-motion: reduce){.sk-asked{display:inline}.sk-dyes{display:none}}</style><g class="sk-asked">${labels}</g>`
+
+  return scene.slice(0, end) + added + scene.slice(end)
+}
+
 /** A copy as the layer lays it: its drawing, and the width rule of its class when it has one. */
 type Copy = { svg: string; rules: [name: string, condition: string][] }
 
-/** The layer itself: the soft pool's gradient, the middle copies' width rules, and every copy. */
-function layerOf(copies: Copy[], palette: Palette): string {
+/**
+ * The layer itself: the soft pool's gradient, the middle copies' width rules, and every copy. `isBare` gives the pool the
+ * shares of the drawing without labels.
+ */
+function layerOf(copies: Copy[], palette: Palette, isBare = false): string {
   if (copies.length === 0) return ''
-  const isPaper = isLight(palette)
-  const pool = `<defs><radialGradient id="sk-place-pool"><stop offset="0" stop-color="${palette.ground}" stop-opacity="${isPaper ? 0.6 : 0.65}"/><stop offset="0.55" stop-color="${palette.ground}" stop-opacity="${isPaper ? 0.4 : 0.45}"/><stop offset="1" stop-color="${palette.ground}" stop-opacity="0"/></radialGradient></defs>`
+  const least = isLight(palette) ? 0.4 : 0.45
+  const stops = isBare ? BARE_POOL.stops : ([[0, least + 0.2], [0.55, least], [1, 0]] as const)
+  const pool = `<defs><radialGradient id="sk-place-pool">${stops.map(([at, share]) => `<stop offset="${at}" stop-color="${palette.ground}" stop-opacity="${op(share)}"/>`).join('')}</radialGradient></defs>`
   // The middle copies are left out by width, one rule each, in CSS pixels as the app's window has them. A stand-in
   // for a middle copy (fewer copies asked) has the mirror rule: left out from that width up.
   const used = new Map(copies.flatMap(copy => copy.rules))
@@ -305,26 +384,26 @@ type Row = { box: Box; drawing: string }
 /** One figure as the labels say it. */
 type Reading = { figure: string; word: string; color: string; mark: Shape[]; reset: string }
 
-function copiesOf(data: Data, palette: Palette, place: Exclude<Place, 'own'>, copies: 'auto' | number, marks: { context: Shape[]; week: Shape[]; five: Shape[] }, shown: Set<Detail>): Copy[] {
+/** The copies of a place. `isBare` lays one pool under a whole copy (`BARE_POOL`), for the drawing without labels. */
+function copiesOf(data: Data, palette: Palette, place: Exclude<Place, 'own'>, copies: 'auto' | number, marks: { context: Shape[]; week: Shape[]; five: Shape[] }, shown: Set<Detail>, isBare = false): Copy[] {
   // Labels grow with size at half the rate the picture's things do, as the ideas' own labels did.
   const scale = 1 + 0.5 * (clamp(FIXED_KNOBS.size, 0.6, 1.6) - 1)
   const isPaper = isLight(palette)
-  // A figure's color: the palette's, brought to read on the ground. The quieter word: toward the ground, which by night
-  // dims it and by day pales it, keeping its hue, and then brought back only as far as it needs to read.
-  const strong = (color: string) => legible(color, palette.ground, FIGURE_CONTRAST, isPaper)
+  // The quieter word beside a figure: its color toward the ground, which by night dims it and by day pales it, keeping
+  // its hue, and then brought back only as far as it needs to read.
   const quiet = (color: string) => legible(mixed(color, palette.ground, isPaper ? 0.25 : 0.3), palette.ground, QUIET_CONTRAST, isPaper)
 
   const windows = data.windows ?? []
-  const seven = windows.find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
+  const seven = weekOf(data)
   const fiveHour = shown.has('five') ? windows.find(w => w.kind === 'five_hour' && Number.isFinite(w.used)) : undefined
   const context: Reading | undefined =
-    data.context !== undefined && Number.isFinite(data.context) ? { figure: percentWord(data.context), word: 'ctx', color: strong(palette.cool), mark: marks.context, reset: '' } : undefined
+    data.context !== undefined && Number.isFinite(data.context) ? { figure: percentWord(data.context), word: 'ctx', color: contextColor(palette), mark: marks.context, reset: '' } : undefined
   const week: Reading | undefined = seven
-    ? { figure: percentWord(seven.used), word: 'week', color: strong(heated(palette, palette.warm, heat(seven.used, 100))), mark: marks.week, reset: seven.resetsWord ?? '' }
+    ? { figure: percentWord(seven.used), word: 'week', color: weekColor(palette, seven.used), mark: marks.week, reset: seven.resetsWord ?? '' }
     : undefined
   // The five-hour reading: its figure and its word, no reset (a third line beside it would widen the box).
   const five: Reading | undefined = fiveHour
-    ? { figure: percentWord(fiveHour.used), word: '5h', color: strong(heated(palette, palette.warm, heat(fiveHour.used, 100))), mark: marks.five, reset: '' }
+    ? { figure: percentWord(fiveHour.used), word: '5h', color: weekColor(palette, fiveHour.used), mark: marks.five, reset: '' }
     : undefined
   if (!context && !week && !five) return []
 
@@ -440,6 +519,24 @@ function copiesOf(data: Data, palette: Palette, place: Exclude<Place, 'own'>, co
   // lands on; it has no edge, so it costs nothing. A middle copy carries its class.
   // Lines under the context make a top copy deeper (to 6 units past the last), with a second pool under them, centered
   // on what it lies under, so the last line has as much of the pool as the figures have.
+  //   In the drawing without labels a copy has one pool, in a box of its own that lies under all its words. The box is drawn
+  // at the label's own scale (its width grows with its units), and its middle stands on the gap's; the pool lies halfway
+  // between the rows told, so it crosses the gap, softly. The box starts at the window's own side for a corner's copy, and
+  // as far outside its label as the left corner's for the middle one. In a window over about 1,300 CSS pixels tall the
+  // window's foot cuts the pool's faint edge.
+  const poolUnder = (at: At, parts: Part[], u: number): string => {
+    const mids = parts.map(part => (part.vAlign === 'YMax' ? WEEK_AT - BAND_TOP : CONTEXT_AT - BAND_FOOT) - 0.36 * FIGURE)
+    const mid = mids.reduce((sum, each) => sum + each, 0) / mids.length
+    const [rx, ry] = [BARE_POOL.wide / 2, (mids.length > 1 ? BARE_POOL.tall : BARE_POOL.lone) / 2]
+    const half = Math.ceil(Math.abs(mid) + ry)
+    const width = rounded((at.width * BARE_POOL.wide) / (parts[0]?.viewBox[2] ?? WIDTH))
+    const x = at.align === 'xMax' ? 100 - width : at.x - LEFT.x
+
+    return (
+      `<g class="sk-label" transform="translate(${n(at.dx ?? 0)} ${n(-GAP_MIDDLE)})"><svg${at.name ? ` class="${at.name}"` : ''} x="${n(x)}%" y="${n(100 - half * u)}%" width="${n(width)}%" height="${n(2 * half * u)}%" viewBox="0 ${-half} ${BARE_POOL.wide} ${2 * half}" preserveAspectRatio="${at.align}YMid meet">` +
+      `<ellipse cx="${rx}" cy="${n(mid)}" rx="${rx}" ry="${ry}" fill="url(#sk-place-pool)"/></svg></g>`
+    )
+  }
   const copy = (at: At, frame: { rows: Row[]; height: number; top: number; contextAt: number; last: number }, isTop: boolean): Copy => {
     const u = UNIT * scale
     const hangs = frame.last > frame.contextAt
@@ -453,19 +550,20 @@ function copiesOf(data: Data, palette: Palette, place: Exclude<Place, 'own'>, co
         )
           .map((part): Omit<Part, 'y' | 'dy'> => ({ ...part, viewBox: part.rows.length ? [0, part.viewBox[1], across(frame.rows), part.viewBox[3]] : part.viewBox }))
           .map(part => ({ ...part, y: part.vAlign === 'YMax' ? 100 - part.viewBox[3] * u : 100, dy: part.vAlign === 'YMax' ? -(GAP_MIDDLE + GAP_HALF) : -(GAP_MIDDLE - GAP_HALF) }))
-    const rule: [string, string][] = at.name === undefined || at.hide === undefined ? [] : [[at.name, 'from' in at.hide ? `min-width: ${at.hide.from}px` : `max-width: ${at.hide.below - 1}px`]]
+    // A window can be a part of a pixel wide, so the rule of a middle copy reaches to just under the one of its stand-in.
+    const rule: [string, string][] = at.name === undefined || at.hide === undefined ? [] : [[at.name, 'from' in at.hide ? `min-width: ${at.hide.from}px` : `max-width: ${at.hide.below - 0.02}px`]]
     // One flat group for each part. A part moved by pixels is a box in shares of the window inside a group moved by
     // those pixels (the root's units): a length cannot be a share and pixels at once. The move is on the label's own
     // group, so the box moves with its content, lies in the window, and nothing is ever drawn outside a box.
-    const svg = parts
-      .filter(part => part.rows.length > 0)
+    const told = parts.filter(part => part.rows.length > 0)
+    const svg = (isBare && told.length > 0 ? poolUnder(at, told, u) : '') + told
       .map(part => {
         const [x, dx, y, height] = [rounded(at.x), rounded(at.dx ?? 0), rounded(part.y), rounded(part.viewBox[3] * u)]
         const moved = dx || part.dy ? ` transform="translate(${n(dx)} ${n(part.dy)})"` : ''
 
         return (
           `<g class="sk-label"${moved}><svg${at.name ? ` class="${at.name}"` : ''} x="${n(x)}%" y="${y}%" width="${n(at.width)}%" height="${height}%" viewBox="${part.viewBox.map(rounded).join(' ')}" preserveAspectRatio="${at.align}${part.vAlign} meet">` +
-          `${part.pool}${part.rows.map(each => each.drawing).join('')}</svg></g>`
+          `${isBare ? '' : part.pool}${part.rows.map(each => each.drawing).join('')}</svg></g>`
         )
       })
       .join('')

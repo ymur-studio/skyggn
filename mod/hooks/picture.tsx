@@ -1,5 +1,5 @@
-// The pictures, pure SVG and drawn on Desktop only: the hologram in the pane, the band's picture,
-// and the rails of presses under both. Each is handed the look of the surface it is drawn on: the
+// The pictures, pure SVG, drawn on every surface but the terminal: the hologram in the pane, the band's
+// picture, and the rails of presses under both. Each is handed the look of the surface it is drawn on: the
 // pane's, or the band's, which can differ.
 import type { Card, Run, Task } from '../types'
 import { MAX_DEPTH, ROW_STEP, TIP_STEP_MS } from './constants'
@@ -7,7 +7,7 @@ import type { Look } from './palette'
 import { fmtAge, PLAIN, WIDE } from './text'
 import { clip, esc, fmtDur, fmtTok, forest, hasHue, hue, isFinished, modelShort, runColor, runProgress, shown, STATE_MARK, tokens } from './view'
 
-// ---------- the hologram (Desktop only) ----------
+// ---------- the hologram ----------
 
 // A letter's width as a share of its font size, in a monospace face. Whatever fits text to a space measures with it.
 const LETTER = 0.62
@@ -482,7 +482,7 @@ export function hologramLayers(list: Card[], runList: Run[], taskList: Task[], n
     // A letter short of what the slot holds, so neighboring names stay apart. A name that needs
     // the person is drawn later, on a plate. The name stands outside the pillar's fade: a live one
     // is the label at 0.8, dimmer by depth; a finished one is the `muted` ink at full strength, and
-    // leads with the rows' own mark (✓ done, ■ stopped, □ ended) when the whole name still fits.
+    // leads with the rows' own mark (✓ done, ■ stopped) when the whole name still fits.
     const name = nameOf(c)
     const finishedMark = hollow ? `${STATE_MARK[state] ?? ''} ` : ''
     const markFits = finishedMark !== '' && letters(finishedMark + name) <= nameRoom
@@ -807,7 +807,7 @@ ${rays}${grid}${rings ? `\n${rings}` : ''}`,
   return { floor, picture, hover }
 }
 
-// ---------- the band's picture (Desktop only) ----------
+// ---------- the band's picture ----------
 
 // The strip's markup is this big: short, since a failure's mark sits on its own bar rather than
 // in room kept above the bars, so the strip is as tall with a failure as without.
@@ -887,7 +887,7 @@ ${bars}
 </svg>`
 }
 
-// ---------- the rails under the pictures (Desktop only) ----------
+// ---------- the rails under the pictures ----------
 
 // Nothing in a picture can be pressed, nor lit from outside it. So a row of cells under each
 // takes both: a span under every agent drawn, which a press acts on, and a mark under it that

@@ -17,12 +17,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   HERE, NATIVE_ON, PORTS, SERVICES, SYSTEMS, alloyOf, build, runsNatively, versionsOf, ago, archiveName, checkArchive, commands, config, exportKeys, exportState, layoutOf, portClash, ports, readiness, render,
   renderAll, settingsOff, settingsOn, size, templateVars, unzip, readContract, managedEnv, managedLine, managedRead, managedOffLine, managedOtel,
-  managedSaid, managedSettingsFile, NOT_SENDING, NOT_SENDING_APART, readApart, INSTALLED_ALONE, INSTALLED_INSIDE, installedAlone, copiesOf, holdsInline,
+  managedSaid, managedSettingsFile, NOT_SENDING, NOT_SENDING_APART, PROXY_SAID, isProxied, readApart, installedReads, installedAlone, copiesOf, holdsInline,
   pluginsRoots, cloneOffLine,
 } from '../lib/grafana.mjs'
 import { composeYaml } from '../lib/compose-yaml.mjs'
 import { bindsOf, oneBind, publishedOf } from '../lib/doc-tables/reach-levels.mjs'
-import { endpointOf, givenAs, grafanaSays, isGiven, readApart as modReadApart } from '../../mod/hooks/export.ts'
+import { endpointOf, givenAs, grafanaSays, isGiven, isProxied as modIsProxied, readApart as modReadApart } from '../../mod/hooks/export.ts'
 import { CLI, callerEnv, fakeCache, freeOffset, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import { scratch, NO_CONFIG, LAYOUTS, cli, zipOf, startAs, binOf, running, cliAsync, strangerStack, lines, stubDocker } from './grafana-fakes.mjs'
 
@@ -176,6 +176,50 @@ test('status reads whether each half is on, and whether it points at this stack'
   assert.doesNotMatch(exportState(full, 4318).skyggn, /not this stack/)
 })
 
+test('a signal of Claude Code\'s export that a key of its own sends elsewhere: status names it, and on, once it has written', () => {
+  const dir = scratch()
+  try {
+    const file = join(dir, 's.json')
+    const env = { SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_OFFSET: QUIET, SKYGGN_GRAFANA_SETTINGS: file }
+    const at = `http://127.0.0.1:${QUIET_OTLP}`
+    const keyOf = signal => `OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`
+    const says = signal => `Claude Code's ${signal} go to https://***@otel.example.com/v1?*** by ${keyOf(signal)}, not to this stack`
+    const far = 'https://you:made-up-pw@otel.example.com/v1?k=made-up-key'
+    const on = { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_LOGS_EXPORTER: 'otlp', OTEL_METRICS_EXPORTER: 'console, otlp', OTEL_TRACES_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: at }
+    const claude = more => exportState(JSON.stringify({ env: { ...on, ...more } }), QUIET_OTLP, { grpc: QUIET_OTLP - 1 }).claude
+    for (const signal of ['logs', 'metrics', 'traces']) {
+      const key = keyOf(signal)
+      assert.equal(claude({ [key]: far }), `on, to ${at}; ${says(signal)}`)
+      // with no address for the rest, that signal alone goes; with the telemetry off, nothing does
+      assert.equal(claude({ OTEL_EXPORTER_OTLP_ENDPOINT: undefined, [key]: far }), `off; ${says(signal)}`)
+      assert.equal(claude({ CLAUDE_CODE_ENABLE_TELEMETRY: undefined, [key]: far }), 'off')
+      // nor does it with that signal's exporter off, or another than OTLP
+      for (const exporter of [undefined, 'none', 'console']) assert.equal(claude({ [`OTEL_${signal.toUpperCase()}_EXPORTER`]: exporter, [key]: far }), `on, to ${at}`, String(exporter))
+      // this stack's own address, with that signal's path, as localhost or at the gRPC port, and a key left blank: nothing said
+      for (const here of [`${at}/v1/${signal}`, `http://localhost:${QUIET_OTLP}/v1/${signal}`, `http://127.0.0.1:${QUIET_OTLP - 1}`, '', ' ']) assert.equal(claude({ [key]: here }), `on, to ${at}`, here)
+      // another port of this machine, and https at the stack's: neither is this stack
+      for (const other of ['http://127.0.0.1:9', at.replace('http:', 'https:')]) assert.equal(claude({ [key]: other }), `on, to ${at}; Claude Code's ${signal} go to ${other} by ${key}, not to this stack`)
+      // no http or https address: the key alone, as what it holds may be a name and a password
+      assert.equal(claude({ [key]: 'you:made-up-pw@otel.example.com:4318' }), `on, to ${at}; Claude Code's ${signal} go to the address in ${key}, not to this stack`)
+      // on writes the rest, names the key once and leaves it; Claude Code's half not written, nothing said
+      writeFileSync(file, JSON.stringify({ env: { [key]: far } }))
+      const skyggn = cli(['on', '--skyggn-only'], env)
+      assert.equal(skyggn.code, 0, skyggn.err)
+      assert.ok(!skyggn.out.includes(key), skyggn.out)
+      const r = cli(['on'], env)
+      assert.equal(r.code, 0, r.err)
+      assert.equal(lines(r.out).filter(l => l === says(signal)).length, 1, r.out)
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).env[key], far)
+    }
+    // two keys, one line
+    assert.equal(claude({ [keyOf('logs')]: far, [keyOf('traces')]: far }), `on, to ${at}; ${says('logs')}; ${says('traces')}`)
+    // another address for the rest too
+    assert.equal(claude({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otel.example.com', [keyOf('logs')]: far }), `on, to http://otel.example.com (not this stack); ${says('logs')}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('status says skyggn sends where the mod sends, and where it does not, the not sending line /skyggn-grafana says', () => {
   const opts = o => JSON.stringify({ pluginConfigs: { skyggn: { options: o } } })
   const modSays = at => grafanaSays({ endpoint: '', given: givenAs(at), reports: false, grafana: '', sent: { ok: false, at: 0 }, sessionId: '' })
@@ -187,7 +231,7 @@ test('status says skyggn sends where the mod sends, and where it does not, the n
   // never disagree on a form one of them reads apart
   const schemes = ['http://', 'https://', 'HTTP://', 'ftp://', '']
   const hosts = ['127.0.0.1', 'localhost', 'LOCALHOST', '[::1]', '127.1', '0x7f.1', '0177.0.0.1', '2130706433', '0x7f000001', '127.0.0.2', '127.255.255.254', '127.0.0.1.', 'localhost.',
-    '[0:0:0:0:0:0:0:1]', '[::ffff:127.0.0.1]', '[::2]', '0.0.0.0', 'otel.example.com', '127.0.0.1.example.com', '%6c%6fcalhost', 'evil.example\\@127.0.0.1', 'evil.example@127.0.0.1', '127.0.0.1@evil.example',
+    '[0:0:0:0:0:0:0:1]', '[::ffff:127.0.0.1]', '[::2]', '0.0.0.0', '10.0.0.5', '192.168.1.5', '[fe80::1]', 'host.docker.internal', 'made-up.localhost', 'otel.example.com', '127.0.0.1.example.com', '%6c%6fcalhost', 'evil.example\\@127.0.0.1', 'evil.example@127.0.0.1', '127.0.0.1@evil.example',
     '127.0.0.1\\@evil.example', 'u:p@localhost', 'user\\:pass@otel.example.com', '@127.0.0.1', 'a@', '', '[::1', '127.0.0.1%2f@otel.example.com',
     'u:pw9@127.0.0.1', 'u:pw9@otel.example.com', 'u:pw9/x@127.0.0.1', 'u:12/pw9@otel.example.com', 'u:pw9\\x@127.0.0.1', 'u\\:pw9@x@otel.example.com', 'u:pw9%2Fx%5Cy%40z@otel.example.com']
   const endings = ['', ':4318', '/v1/logs', ':4318/', ':4318/v1/logs/', '/x\\y', ':99999', ':', '?x=1', '#x', ' :4318', '/a@b']
@@ -196,6 +240,8 @@ test('status says skyggn sends where the mod sends, and where it does not, the n
     const st = exportState(opts({ otlpEndpoint: at, otlpReports: true }), 4318)
     if (endpointOf(at)) {
       assert.match(st.skyggn, /^on, to /, at)
+      // whatever the scheme, the host a URL parser reads is this computer's own: nothing else is ever sent to
+      assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(endpointOf(at)).hostname), at)
       assert.equal(st.reports, 'on', at)
     } else {
       // the same words as the mod's, and why where a reader and a URL parser read the address apart
@@ -211,11 +257,65 @@ test('status says skyggn sends where the mod sends, and where it does not, the n
   for (const at of given.filter(at => at.includes('\\') || /^\s*\w+:\/\/[^/]*\/.*@/.test(at))) assert.equal(endpointOf(at), '', at)
   assert.ok(given.some(at => at.includes('pw9') && endpointOf(at)))
   assert.ok(given.some(at => endpointOf(at)) && given.some(at => !endpointOf(at)))
+  assert.ok(given.some(at => at.startsWith('https://') && endpointOf(at)))
+  assert.ok(given.filter(at => at.startsWith('https://') && at.includes('otel.example.com')).every(at => !endpointOf(at)))
   assert.ok(given.some(at => readApart(at)) && given.some(at => !endpointOf(at) && !readApart(at)))
   // an option of blanks alone is empty, as the mod reads it
   for (const at of ['', '   ', ' \t\n']) {
     assert.deepEqual(exportState(opts({ otlpEndpoint: at, otlpReports: true }), 4318), { claude: 'off', skyggn: 'off', reports: 'off (otlpReports is set, but no otlpEndpoint)' }, JSON.stringify(at))
     assert.equal(grafanaSays({ endpoint: endpointOf(at), given: isGiven(at), reports: false, grafana: '', sent: { ok: false, at: 0 }, sessionId: '' }), 'not sending: otlpEndpoint is empty')
+  }
+})
+
+test('status judges a web proxy as the mod does, and says it of the settings\' own env block where skyggn would send, with no value of it', () => {
+  const proxy = 'http://made-up-name:made-up-word@proxy.example.com:3128'
+  const names = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']
+  const status = (env, at) => exportState(JSON.stringify({ env, pluginConfigs: { skyggn: { options: { otlpEndpoint: at } } } }), 4318).skyggn
+  // among them what does not name a host: a tab beside it, one bracket alone, brackets round a host that has none
+  const lists = [undefined, '', ' ', '*', 'corp.example.com, *', 'localhost,127.0.0.1,::1', 'localhost, 127.0.0.1, ::1', '127.0.0.1', 'localhost', '::1', '[::1]', 'LOCALHOST', '127.0.0.1:4318', '.localhost', '127.0.0.0/8', 'corp.example.com', 'corp.example.com,,127.0.0.1,',
+    'localhost,\t127.0.0.1,\t::1', '[::1', '[127.0.0.1],[localhost]', 'localhost 127.0.0.1 ::1', '10.0.0.0/8, corp.example.com 127.0.0.1']
+  const seen = new Set()
+  for (const at of ['http://127.0.0.1:4318', 'http://LOCALHOST:4318/', 'https://localhost', 'http://[::1]:4318/v1/logs', 'http://127.1:4318']) {
+    for (const set of [[], names.map(() => ''), ...names.flatMap((_, i) => [proxy, ' '].map(value => names.map((_, j) => (j === i ? value : undefined))))]) {
+      for (const upper of lists) for (const lower of lists) {
+        const judged = isProxied(at, set, [upper, lower])
+        assert.equal(judged, modIsProxied(endpointOf(at), set, [upper, lower]), JSON.stringify([at, set, upper, lower]))
+        const env = Object.fromEntries([...names.map((name, i) => [name, set[i]]), ['NO_PROXY', upper], ['no_proxy', lower]].filter(([, value]) => value !== undefined))
+        const said = status(env, at)
+        assert.equal(said.endsWith(`; ${PROXY_SAID}`), judged, JSON.stringify([at, env]))
+        assert.ok(said.startsWith('on, to ') && !/made-up|corp\.example/.test(said), said)
+        seen.add(judged)
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), [false, true])
+  // blanks round the address, one a URL parser refuses among them, are no part of it
+  for (const at of [' http://127.0.0.1:4318\n', '\u00a0http://127.0.0.1:4318']) assert.ok(status({ HTTP_PROXY: proxy }, at).endsWith(`; ${PROXY_SAID}`), JSON.stringify(at))
+  // where skyggn sends nothing of itself, no proxy is spoken of
+  for (const at of ['', 'https://otel.example.com']) assert.ok(!status({ HTTP_PROXY: proxy }, at).includes('proxy'), at)
+  // both say what to put where, in the same words
+  const says = grafanaSays({ endpoint: 'http://127.0.0.1:4318/v1/logs', reports: false, grafana: '', sent: { ok: false, at: 5 }, sessionId: '', proxied: true }).split('\n')[0]
+  assert.match(says, /add localhost,127\.0\.0\.1,::1 to NO_PROXY, and to no_proxy where it is set/)
+  assert.equal(PROXY_SAID, 'a web proxy is set in these settings, and skyggn sends nothing under one unless NO_PROXY names this machine: add localhost,127.0.0.1,::1 to it, and to no_proxy where it is set')
+})
+
+test('on says it of a web proxy in the file it writes skyggn\'s address into, once, and changes neither variable', () => {
+  const dir = scratch()
+  try {
+    const file = join(dir, 's.json')
+    const run = (env, ...flags) => {
+      writeFileSync(file, JSON.stringify({ env }))
+      const r = cli(['on', ...flags], { SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_OFFSET: QUIET, SKYGGN_GRAFANA_SETTINGS: file })
+      assert.equal(r.code, 0, r.err)
+      const kept = JSON.parse(readFileSync(file, 'utf8')).env
+      assert.deepEqual([kept.https_proxy, kept.no_proxy], [env.https_proxy, env.no_proxy])
+      assert.ok(!/made-up/.test(r.out), r.out)
+      return lines(r.out).filter(l => l === PROXY_SAID).length
+    }
+    const proxy = { https_proxy: 'http://made-up-name:made-up-word@proxy.example.com:3128' }
+    assert.deepEqual([run(proxy), run(proxy, '--skyggn-only'), run(proxy, '--claude-only'), run({ ...proxy, no_proxy: 'localhost,127.0.0.1,::1' })], [1, 1, 0, 0])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -430,13 +530,15 @@ test('on writes Grafana\'s address as skyggn\'s grafanaUrl, shown like the rest;
   }
 })
 
-test('on with skyggn installed by name the copy that loads says in one line that its records need a clone, and writes what it writes without it', () => {
+test('on with skyggn installed by name the copy that loads says in one line that it does not write that copy\'s option, and writes what it writes without it', () => {
   const dir = scratch()
   try {
     const file = join(dir, 's.json')
     const env = { SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_OFFSET: QUIET, SKYGGN_GRAFANA_SETTINGS: file }
-    const said = r => r.out.split('\n').filter(l => l === INSTALLED_ALONE).length
-    assert.equal(INSTALLED_ALONE, 'skyggn installed by name (skyggn@skyggn) reads its own options, so skyggn\'s own records reach Grafana only from a clone that loads: node scripts/grafana.mjs setup adds this folder')
+    // the address is this stack's, at the offset the command runs with
+    const line = installedReads(QUIET_OTLP)
+    const said = r => r.out.split('\n').filter(l => l === line).length
+    assert.equal(line, `skyggn installed by name (skyggn@skyggn) reads its own options, which on and start do not write: its records reach this stack while its otlpEndpoint, set in /config, is http://127.0.0.1:${QUIET_OTLP}; node scripts/grafana.mjs setup loads this folder in its place`)
     // the installed copy alone: written, and said once; said again where on finds it on
     writeFileSync(file, JSON.stringify({ enabledPlugins: { 'skyggn@skyggn': true } }))
     const on = cli(['on'], env)
@@ -480,7 +582,7 @@ test('on run from skyggn installed by name, the copy that loads, points at a clo
     const copy = join(plugins, 'cache', 'skyggn', 'skyggn', '0.0.1-spec')
     mkdirSync(join(copy, 'scripts', 'lib'), { recursive: true })
     copyFileSync(join(ROOT, 'scripts', 'grafana.mjs'), join(copy, 'scripts', 'grafana.mjs'))
-    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
+    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs', 'download.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
     mkdirSync(join(copy, 'grafana', 'contract'), { recursive: true })
     copyFileSync(join(ROOT, 'grafana', 'contract', 'records.v1.json'), join(copy, 'grafana', 'contract', 'records.v1.json'))
     const file = join(dir, 's.json')
@@ -491,14 +593,15 @@ test('on run from skyggn installed by name, the copy that loads, points at a clo
       assert.equal(r.status, 0, r.stderr)
       return r.stdout.split('\n')
     }
-    assert.equal(INSTALLED_INSIDE, 'skyggn installed by name (skyggn@skyggn) reads its own options, so skyggn\'s own records reach Grafana only from a clone that loads: clone skyggn and run setup there (README.md, Install)')
+    const [inside, outside] = [installedReads(QUIET_OTLP, true), installedReads(QUIET_OTLP)]
+    assert.equal(inside, `skyggn installed by name (skyggn@skyggn) reads its own options, which on and start do not write: its records reach this stack while its otlpEndpoint, set in /config, is http://127.0.0.1:${QUIET_OTLP}; for a clone in its place, clone skyggn and run setup there (README.md, Install)`)
     // on in the settings file, or not there (an install for one project): said once, and never setup's line
     for (const settings of [{ enabledPlugins: { 'skyggn@skyggn': true } }, {}]) {
       const out = on(settings)
-      assert.deepEqual([out.filter(l => l === INSTALLED_INSIDE).length, out.filter(l => l === INSTALLED_ALONE).length], [1, 0], out.join('\n'))
+      assert.deepEqual([out.filter(l => l === inside).length, out.filter(l => l === outside).length], [1, 0], out.join('\n'))
     }
     // a clone named loads in its place: nothing said
-    assert.ok(!on({ env: { CLAUDE_CODE_PLUGIN_DIRS: ROOT }, enabledPlugins: { 'skyggn@skyggn': true } }).includes(INSTALLED_INSIDE))
+    assert.ok(!on({ env: { CLAUDE_CODE_PLUGIN_DIRS: ROOT }, enabledPlugins: { 'skyggn@skyggn': true } }).includes(inside))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -557,6 +660,19 @@ test('on, off and status write and read skyggn@inline beside skyggn: a clone rea
     assert.equal(claude.code, 0, claude.err)
     assert.deepEqual(read().pluginConfigs, { 'skyggn@inline': { options: { otlpEndpoint: 'https://otlp.example' } } })
     assert.equal(cli(['off'], env).code, 0)
+    // empty addresses, which the dialog saves for a clone with the rest, are no clash, under either key, and one of
+    // blanks alone is empty, as the mod reads it: on writes this stack's in their place
+    for (const [id, name] of [['skyggn@inline', '"skyggn@inline"'], ['skyggn', 'skyggn']]) {
+      for (const [otlpEndpoint, grafanaUrl] of [['', ''], ['  ', ''], ['', ' \t'], [' ', '  ']]) {
+        write({ env: clone, pluginConfigs: { [id]: { options: { otlpEndpoint, grafanaUrl, quietMinutes: 4 } } } })
+        const blank = cli(['on'], env)
+        const which = `${id} ${JSON.stringify([otlpEndpoint, grafanaUrl])}: ${blank.out}${blank.err}`
+        assert.equal(blank.code, 0, which)
+        assert.ok(blank.out.split('\n').includes(`  + pluginConfigs.${name}.options.otlpEndpoint = "${at}"`), which)
+        assert.deepEqual(read().pluginConfigs[id].options, { quietMinutes: 4, otlpEndpoint: at, grafanaUrl: url }, which)
+        assert.equal(cli(['off'], env).code, 0)
+      }
+    }
     write({ env: clone, pluginConfigs: { 'skyggn@inline': { options: { grafanaUrl: 'https://grafana.example' } } } })
     const theirs = cli(['on'], env)
     assert.ok(theirs.out.split('\n').includes('  kept pluginConfigs."skyggn@inline".options.grafanaUrl = "https://grafana.example" (yours)'), theirs.out)

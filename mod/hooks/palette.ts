@@ -6,9 +6,11 @@ import { PALETTES } from './look/kit'
 import type { Copies, Detail, Palette, Place } from './look/kit'
 import { detailsDrawn, EXTRA_REASONS, isCopies, isIdea, ownHues, whyNotDrawn } from './look'
 import type { ExtraReason, Idea, Told } from './look'
-import { isPlace } from './look/place'
+import { isPlace, PLACES } from './look/place'
 import { hueAt, isHue, nearestHue } from './look/hue'
 import type { Hue } from './look/hue'
+import { hasLayer, hasPointerLayer, isLayerPick, isLife, isWait, layerFor, layerTakes, pickBringsFigures } from './shade'
+import type { LayerPick, Life, Wait } from './shade'
 
 // ---------- the palette ----------
 
@@ -28,6 +30,26 @@ export type Colors = (typeof COLORS)[number]
 export function colorsOf(value: unknown): Colors {
   return value === 'palette' ? 'palette' : 'own'
 }
+
+// The `backdropLayer` option: what plays over the backdrop's drawing, for an idea that has a layer. A word
+// that is kept for a pick of the layer (`LAYER_PICKS`) is that pick; anything else is the idea's own (`own`,
+// which the option says `its own`).
+export function layerOf(option: unknown): LayerPick {
+  return isLayerPick(option) ? option : 'own'
+}
+
+// Where a person has the backdrop's figures, in the order offered: the places a drawing can write them at, then at
+// the pointer (`pointer`), which is no place: a layer brings them there, and no drawing is ever asked for it.
+export const LABEL_PICKS = [...PLACES, 'pointer'] as const
+export type LabelPick = (typeof LABEL_PICKS)[number]
+export const isLabelPick = (value: unknown): value is LabelPick => isPlace(value) || value === 'pointer'
+
+// The place a drawing is asked for at a pick of the labels: at the pointer the idea's own.
+export const placeAt = (labels: LabelPick): Place => (labels === 'pointer' ? 'own' : labels)
+
+// Whether the figures come to the pointer over an idea: the labels are picked there, and the list of the layers lets
+// the figures play over that idea. Over any other the pick reads as the idea's own place, and nothing else changes.
+export const figuresCome = (idea: Idea, labels: LabelPick): boolean => labels === 'pointer' && layerFor(idea, 'figures') === 'figures'
 
 // The backdrop's colors as the look fold picks them: its own, as the pane (`palette`), a palette by
 // its name, or two picked hues (`custom`). `own` for anything else.
@@ -205,10 +227,12 @@ export function dotOf(key: HueKey, hue: Hue): string {
 // What is kept of the fold's presses, as this version reads it, whether from the session's own
 // atom or from the store: anything not of its shape is unset, each key alone. Off is kept only when
 // exactly true. A backdrop is one of
-// the ideas or `off`, labels a place's key, copies `auto` or a count the scenes draw, colors one of
+// the ideas or `off`, labels one of `LABEL_PICKS`, how long a hand rests before the figures come to it
+// (`dwell`) a word of `WAITS`, copies `auto` or a count the scenes draw, colors one of
 // `BACKDROP_COLORS`, the pane's colors a palette or `custom`, the prompt's one of `BAND_COLORS`, each
-// picked hue one of the eight by its name, the extra labels a list of the words of `EXTRAS`, and the
-// pane's picture rows each on or off.
+// picked hue one of the eight by its name, the backdrop's layer one of `LAYER_PICKS`, how much it
+// moves one of `LIVES` and whether it keeps moving on or off, the extra labels a list of the words of
+// `EXTRAS`, and the pane's picture rows each on or off.
 export function tidyChosen(held: unknown): Chosen {
   const c = (held && typeof held === 'object' ? held : {}) as Record<string, unknown>
   const among = (list: readonly string[], value: unknown) => typeof value === 'string' && list.includes(value)
@@ -219,12 +243,16 @@ export function tidyChosen(held: unknown): Chosen {
     ...(typeof c.pane === 'boolean' ? { pane: c.pane } : {}),
     ...(among(PANE_COLORS, c.palette) ? { palette: c.palette as string } : {}),
     ...(isIdea(c.backdrop) || c.backdrop === 'off' ? { backdrop: c.backdrop } : {}),
-    ...(isPlace(c.labels) ? { labels: c.labels } : {}),
+    ...(isLabelPick(c.labels) ? { labels: c.labels } : {}),
+    ...(isWait(c.dwell) ? { dwell: c.dwell } : {}),
     ...(isCopies(c.copies) ? { copies: c.copies } : {}),
     ...(extras ? { extras } : {}),
     ...(among(BACKDROP_COLORS, c.colors) ? { colors: c.colors as string } : {}),
     ...(among(BAND_COLORS, c.bandColors) ? { bandColors: c.bandColors as string } : {}),
     ...Object.fromEntries(HUE_KEYS.filter(key => isHue(c[key])).map(key => [key, c[key]])),
+    ...(isLayerPick(c.layer) ? { layer: c.layer } : {}),
+    ...(isLife(c.life) ? { life: c.life } : {}),
+    ...(typeof c.idle === 'boolean' ? { idle: c.idle } : {}),
     ...(typeof c.scale === 'boolean' ? { scale: c.scale } : {}),
     ...(typeof c.fresh === 'boolean' ? { fresh: c.fresh } : {}),
     ...(typeof c.motion === 'boolean' ? { motion: c.motion } : {}),
@@ -234,12 +262,15 @@ export function tidyChosen(held: unknown): Chosen {
 // ---------- what wins, key by key ----------
 
 // The look fold's rows that a thread picks and a default saves, by their key in what is kept, in the
-// fold's order: the backdrop's idea, its colors and their two hues, labels, its extra labels and
-// copies; the picture above the prompt (`band`) and its colors (`bandColors`) with their two hues;
-// the picture in the pane (`pane`) and the pane's colors (`palette`) with their three hues; then the
-// pane's picture rows: the token scale (`scale`), whether a pillar counts its tokens without cache
-// reads (`fresh`, the `tokens counted` row) and the floor's motion (`motion`).
-export const LOOK_KEYS = ['backdrop', 'colors', 'context', 'week', 'labels', 'extras', 'copies', 'band', 'bandColors', 'bandAccent', 'bandWorkflow', 'pane', 'palette', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'fresh', 'motion'] as const
+// fold's order: the backdrop's idea, its colors and their two hues, its layer (`layer`), how much the
+// layer moves (`life`, the `movement` row) and whether it goes on between turns (`idle`, the `keep
+// moving` row), its labels, how long a hand rests before they come to it (`dwell`, the `figures come`
+// row), its extra labels and copies; the picture above the prompt (`band`) and
+// its colors (`bandColors`) with their two hues; the picture in the pane (`pane`) and the pane's
+// colors (`palette`) with their three hues; then the pane's picture rows: the token scale (`scale`),
+// whether a pillar counts its tokens without cache reads (`fresh`, the `tokens counted` row) and the
+// floor's motion (`motion`).
+export const LOOK_KEYS = ['backdrop', 'colors', 'context', 'week', 'layer', 'life', 'idle', 'labels', 'dwell', 'extras', 'copies', 'band', 'bandColors', 'bandAccent', 'bandWorkflow', 'pane', 'palette', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'fresh', 'motion'] as const
 export type LookKey = (typeof LOOK_KEYS)[number]
 
 // A default made in the look fold: the rows it saved, and whether the open button stands above the
@@ -248,7 +279,7 @@ export type DefaultLook = Chosen & { openButton?: boolean }
 
 // What the options give where neither a thread nor a default says: `limits` holds the built-in for an
 // option that is unset or not a value it takes.
-export type Given = { picture: boolean; panePicture: boolean; palette: PaletteName; backdrop: Idea | 'off'; labels: Place; copies: Copies; colors: Colors; openButton: boolean }
+export type Given = { picture: boolean; panePicture: boolean; palette: PaletteName; backdrop: Idea | 'off'; labels: LabelPick; copies: Copies; colors: Colors; layer: LayerPick; openButton: boolean }
 
 // What a thread draws, every key with a value.
 export type InForce = {
@@ -256,7 +287,11 @@ export type InForce = {
   colors: BackdropColors
   context: Hue
   week: Hue
-  labels: Place
+  layer: LayerPick
+  life: Life
+  idle: boolean
+  labels: LabelPick
+  dwell: Wait
   extras: Extra[]
   copies: Copies
   band: boolean
@@ -289,9 +324,10 @@ export function tidyDefault(held: unknown): DefaultLook {
 // default's, else the option's: a thread never picks it for itself. The `backdropColors` option is
 // read as the option reads (`own` or `palette`), whatever it holds. A key with no option takes its
 // built-in: the prompt's colors as the pane's, the backdrop's hues the nearest of the eight to the
-// idea's own (rivers' while it is off), the pane's and the band's the nearest to grid's own, and the
-// extra labels the reset alone, the token scale and the floor's motion on, and a pillar counting all
-// its tokens. A backdrop hue at its built-in that the other reading keeps takes
+// idea's own (rivers' while it is off), the pane's and the band's the nearest to grid's own, how much
+// the backdrop's layer moves the layer's own start (`auto`) and its going on between turns off, how
+// long a hand rests before the figures come to it `normal`, the extra labels the reset alone, the
+// token scale and the floor's motion on, and a pillar counting all its tokens. A backdrop hue at its built-in that the other reading keeps takes
 // the other's built-in, as a swap does, so the context and the week never share one. The extra
 // labels are one key, a list taken whole: an empty list is a value, which ticks none. Pure, and
 // throws nothing.
@@ -303,6 +339,9 @@ export function inForce(pick: unknown, saved: unknown, given: Given): InForce {
   const copies = p.copies ?? s.copies
   const palette = p.palette ?? s.palette
   const colors = p.colors ?? s.colors
+  const layer = p.layer ?? s.layer
+  const life = p.life ?? s.life
+  const dwell = p.dwell ?? s.dwell
   const drawnIdea = isIdea(backdrop) || backdrop === 'off' ? backdrop : given.backdrop
   const own = ownHues(isIdea(drawnIdea) ? drawnIdea : 'rivers')
   const keptHue = (key: HueKey): Hue | undefined => {
@@ -317,7 +356,11 @@ export function inForce(pick: unknown, saved: unknown, given: Given): InForce {
     colors: colors ? backdropColorsOf(colors) : colorsOf(given.colors),
     context: context ?? (own.context === week ? own.week : own.context),
     week: week ?? (own.week === context ? own.context : own.week),
-    labels: isPlace(labels) ? labels : given.labels,
+    layer: isLayerPick(layer) ? layer : given.layer,
+    life: isLife(life) ? life : 'auto',
+    idle: p.idle ?? s.idle ?? false,
+    labels: isLabelPick(labels) ? labels : given.labels,
+    dwell: isWait(dwell) ? dwell : 'normal',
     extras: extrasOf(p.extras) ?? extrasOf(s.extras) ?? BUILT_IN_EXTRAS,
     copies: isCopies(copies) ? copies : given.copies,
     band: p.band ?? s.band ?? given.picture,
@@ -372,19 +415,37 @@ export const isSame = (a: unknown, b: unknown): boolean => a === b || (Array.isA
 // The keys of the rows the look fold shows, which are the ones a default made there saves, in the
 // fold's order: the backdrop's menu on Desktop where the engine has a theme, while it shows what is
 // drawn; the idea's colors, labels, extra labels and copies while it shows an idea, and the two hues
-// while its colors are custom; each picture switch wherever a picture can be drawn (not in the terminal); the
-// prompt's colors and the pane's everywhere, each with its hues while it is custom; the token scale
-// and the count everywhere, since the pane draws its picture or its bar line on every surface; the
-// floor's motion on Desktop while the pane's picture is drawn, the one place its floor moves.
+// while its colors are custom; the layer while it shows an idea that has one, and how much it moves
+// and whether it keeps moving, each while the layer that plays takes it (`layerTakes`), the pick of
+// the layer saved as it is kept, also where the idea's own plays in its place; while the figures
+// come to the pointer over it (`figuresCome`), how long a hand rests for them, and none of the rows
+// that say nothing then (how much its layer moves and whether it keeps moving, the extra labels and
+// the copies, and the layer too but over an idea with a second layer there, `hasPointerLayer`),
+// whose picks stay as they are; while a picked layer brings the figures itself (`pickBringsFigures`),
+// that layer's rows and how long a hand rests, and neither the labels, the extra labels nor the copies,
+// whose picks stay too; each picture switch wherever a picture can be drawn (not in the
+// terminal); the prompt's colors and the pane's everywhere, each with its hues while it is custom;
+// the token scale and the count everywhere, since the pane draws its picture or its bar line on
+// every surface; the floor's motion on Desktop while the pane's picture is drawn, the one place its
+// floor moves.
 export function shownKeys(at: { surface: string; hasTheme: boolean; menu: Idea | 'off' }, drawn: InForce): LookKey[] {
   const onDesktop = at.surface === 'desktop' && at.hasTheme
   const hasIdea = onDesktop && at.menu !== 'off'
+  const isBrought = onDesktop && at.menu !== 'off' && pickBringsFigures(at.menu, drawn.layer)
+  const isAtPointer = onDesktop && at.menu !== 'off' && !isBrought && figuresCome(at.menu, drawn.labels)
+  const isLayered = onDesktop && at.menu !== 'off' && hasLayer(at.menu) && !isAtPointer
+  const takes = isLayered && at.menu !== 'off' ? layerTakes(at.menu, drawn.layer) : { life: false, idle: false }
   const pictured = at.surface !== 'terminal'
   return [
     ...(onDesktop && at.menu === drawn.backdrop ? (['backdrop'] as const) : []),
     ...(hasIdea ? (['colors'] as const) : []),
     ...(hasIdea && drawn.colors === 'custom' ? HUE_ROWS.backdrop : []),
-    ...(hasIdea ? (['labels', 'extras', 'copies'] as const) : []),
+    ...(isLayered || (isAtPointer && at.menu !== 'off' && hasPointerLayer(at.menu)) ? (['layer'] as const) : []),
+    ...(takes.life ? (['life'] as const) : []),
+    ...(takes.idle ? (['idle'] as const) : []),
+    ...(hasIdea && !isBrought ? (['labels'] as const) : []),
+    ...(isAtPointer || isBrought ? (['dwell'] as const) : []),
+    ...(hasIdea && !isAtPointer && !isBrought ? (['extras', 'copies'] as const) : []),
     ...(pictured ? (['band'] as const) : []),
     'bandColors' as const,
     ...(drawn.bandColors === 'custom' ? HUE_ROWS.band : []),

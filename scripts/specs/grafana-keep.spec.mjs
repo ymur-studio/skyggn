@@ -7,11 +7,14 @@ import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 import {
   KEEP_DAYS, SERVICES, anonymousRole, commands, confFiles, confSums, config, durationDays, exportKeys, exportState, hideSecrets, holdsOurs,
   holdsSecret, keepDays, keepFlag, keptBy, ports, readerOf, readSaved, renderAll, savedText, templateVars, build, nativeSumsOf,
 } from '../lib/grafana.mjs'
+import { contextRefusal } from '../lib/grafana-cloud.mjs'
+import { AT_FORMS } from '../lib/grafana-usage.mjs'
 import { CLI, fakeCache, freeOffset, keepAnswers, endAll as killAll, pause, quietOffset } from './fakes.mjs'
 import { scratch, NO_CONFIG, LAYOUTS, cli, startAs, binOf, cliAsync, strangerStack, COMPOSE, startCase, lines, servedStack } from './grafana-fakes.mjs'
 
@@ -546,6 +549,229 @@ test('what marks a file this command changed, and what is never printed', () => 
   assert.equal(state.claude, 'on, to https://***@corp:4318 (not this stack)')
 })
 
+test('a name and a password in an address with no scheme in front are hidden too, and what holds none is left as it is', () => {
+  for (const [given, shown] of [
+    ['name:word@example.com:4318', '***@example.com:4318'],
+    [' name:word@example.com:4318/v1', ' ***@example.com:4318/v1'],
+    ['//name:word@example.com:4318', '***@example.com:4318'],
+    // the scheme cut short, or written with one slash or with backslashes
+    ['http//name:word@example.com', '***@example.com'],
+    ['http:/name:word@example.com', '***@example.com'],
+    ['http:\\\\name:word@example.com', '***@example.com'],
+    // a name that is an email address or holds a folder of its own; a password that holds an @, a /, a ://, a blank, a quote or a line break; no password
+    ['me@example.org:word@example.com', '***@example.com'],
+    ['team\\name:word@example.com', '***@example.com'],
+    ['name:w@rd@example.com', '***@example.com'],
+    ['name:wo/rd@example.com', '***@example.com'],
+    ['name:wo://rd@example.com', '***@example.com'],
+    ['name:wo rd@example.com', '***@example.com'],
+    ['name:wo"rd@example.com', '***@example.com'],
+    ['name:wo\nrd@example.com', '***@example.com'],
+    ['name:@example.com', '***@example.com'],
+    // a password with the name left empty, as a token is often given
+    [':word@example.com:4318', '***@example.com:4318'],
+    ['on, to :word@example.com:4318 (not this stack)', 'on, to ***@example.com:4318 (not this stack)'],
+    ['{"to":":word@example.com"}', '{"to":"***@example.com"}'],
+    // inside other text
+    ['on, to name:word@example.com:4318 (not this stack)', 'on, to ***@example.com:4318 (not this stack)'],
+    ['KEY: name:word@example.com', 'KEY: ***@example.com'],
+    ['{"to":"name:word@example.com","by":"u@h2"}', '{"to":"***@example.com","by":"u@h2"}'],
+    ['to https://h1/x and name:word@h2', 'to https://h1/x and ***@h2'],
+  ]) {
+    assert.equal(hideSecrets(given), shown, given)
+    assert.equal(holdsSecret(given), true, given)
+  }
+  for (const text of [
+    'example.com:4318', 'localhost:4318/v1/logs', '[::1]:4318', 'KEY: value', 'KEY: me@example.com', 'KEY=value', 'a@b', 'me@example.com', 'mail me@example.com: it is read',
+    'git@example.com:owner/repo', 'ssh://example.com:22/owner', '/srv/a:b@c', './a:b@c', '../a:b@c', '~/a:b@c', 'C:\\data\\a@b', 'C:/data/a@b', '10:30', 'at 10:30 me@example.com wrote',
+    '2026-12-26T10:30:00Z', 'pluginConfigs."skyggn@inline".options.otlpEndpoint: none', 'to http://127.0.0.1:4318 and me@example.com', 'to=https://***@example.com',
+    ':4318', '::1',
+  ]) {
+    assert.equal(hideSecrets(text), text)
+    assert.equal(holdsSecret(text), false, text)
+  }
+  assert.deepEqual(hideSecrets({ a: 'name:word@h', b: ['name:word@h'], c: 3 }), { a: '***@h', b: ['***@h'], c: 3 })
+})
+
+test('a query string and a fragment are hidden with no scheme in front too, in the shape they have behind one, and a mark no address holds is left', () => {
+  for (const [given, shown] of [
+    ['example.com:4318/v1?api_key=abc123', 'example.com:4318/v1?***'],
+    ['example.com:4318/v1#part', 'example.com:4318/v1#***'],
+    ['name:word@example.com/v1?api_key=abc123#part', '***@example.com/v1?***#***'],
+    // a host with no dot behind a hidden name, a host and its port, a query string that holds a blank or an @
+    ['name:word@localhost/v1?api_key=abc123', '***@localhost/v1?***'],
+    ['localhost:4318/v1?api_key=abc123', 'localhost:4318/v1?***'],
+    ['example.com/v1?api_key=abc 123#a b', 'example.com/v1?***#***'],
+    ['example.com/v1#a?b=c', 'example.com/v1#***'],
+  ]) {
+    assert.equal(hideSecrets(given), shown, given)
+    assert.equal(hideSecrets(`http://${given}`), `http://${shown}`, `http://${given}`)
+    assert.equal(holdsSecret(given), true, given)
+  }
+  // inside other text, to the end of the word, which ends at a blank or a double quote
+  for (const [given, shown] of [
+    ['on, to example.com:4318/v1?api_key=abc123 (made up)', 'on, to example.com:4318/v1?*** (made up)'],
+    ['on, to example.com:4318/v1#part (made up)', 'on, to example.com:4318/v1#*** (made up)'],
+    ['on, to name:word@example.com/v1?api_key=abc123#part (made up)', 'on, to ***@example.com/v1?***#*** (made up)'],
+    ['on, to name:word@localhost/v1?api_key=abc123 (made up)', 'on, to ***@localhost/v1?*** (made up)'],
+    ['{"to":"example.com/v1?api_key=abc123","or":"example.com/v1#part"}', '{"to":"example.com/v1?***","or":"example.com/v1#***"}'],
+  ]) {
+    assert.equal(hideSecrets(given), shown, given)
+    assert.equal(holdsSecret(given), true, given)
+  }
+  for (const text of [
+    'example.com:4318', 'example.com:4318/v1/traces', 'what?', '#3', 'issue#12', 'is it 10.5? yes', '10.5? yes', 'example.com?', 'example.com#', 'see example.com# there',
+    './notes.md#top', '../a.b?c', '/v1?x=1', '~/a.b?c', 'C:/a.b?c', 'see ./notes.md#top and /v1.2?x=1', '2026-10-14T09:30:00+02:00',
+    'https://example.com/v1?***#***', 'to https://example.com/v1?*** and more', 'to=https://example.com/v1#***', 'example.com/v1?***#***',
+  ]) {
+    assert.equal(hideSecrets(text), text)
+    assert.equal(holdsSecret(text), false, text)
+  }
+})
+
+test('on --force over an address with no scheme that holds a password, a query string or a fragment does as it does behind http://', () => {
+  const dir = scratch()
+  try {
+    const file = join(dir, 's.json')
+    const env = { SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_OFFSET: QUIET }
+    const put = at => writeFileSync(file, `${JSON.stringify({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: at } }, null, 2)}\n`)
+    for (const [given, shown] of [
+      [':word@example.com:4318', '***@example.com:4318'],
+      ['example.com:4318/v1?api_key=abc123', 'example.com:4318/v1?***'],
+      ['example.com:4318/v1#part', 'example.com:4318/v1#***'],
+    ]) {
+      for (const scheme of ['', 'http://']) {
+        // the copy this write makes holds the value: the ~ line hides it, and the last line says where it is
+        put(`${scheme}${given}`)
+        const yes = cli(['on', '--force', '--settings', file], env)
+        assert.equal(yes.code, 0, yes.err)
+        assert.ok(lines(yes.out).includes(`  ~ env.OTEL_EXPORTER_OTLP_ENDPOINT: "${scheme}${shown}" -> "http://127.0.0.1:${QUIET_OTLP}"`), yes.out)
+        assert.ok(lines(yes.out).includes(`the values --force replaced are in ${COPY(file)}`), yes.out)
+        // a copy from before beside the file, which holds another value: replaced, this one would be lost
+        const held = readFileSync(file, 'utf8').replace(`"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:${QUIET_OTLP}"`, `"OTEL_EXPORTER_OTLP_ENDPOINT": "${scheme}${given}"`)
+        writeFileSync(file, held)
+        writeFileSync(COPY(file), '{}\n')
+        const no = cli(['on', '--force', '--settings', file], env)
+        assert.equal(no.code, 1, no.out)
+        assert.match(no.err, /^env\.OTEL_EXPORTER_OTLP_ENDPOINT holds a name and password or a query string in an address, which are never printed, and the copy beside .* does not keep it: nothing changed; set that value aside, then run this again$/m)
+        assert.equal(readFileSync(file, 'utf8'), held)
+        assert.doesNotMatch(yes.out + yes.err + no.out + no.err, /word@|abc123|#part/)
+        rmSync(COPY(file))
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('status says (not this stack) behind an address elsewhere that holds a name and a password, a query string or a fragment, with a scheme and without', () => {
+  const port = 4318
+  for (const [at, shown] of [
+    ['https://example.com/v1?api_key=abc123', 'https://example.com/v1?***'],
+    ['https://example.com/v1#part', 'https://example.com/v1#***'],
+    ['https://name:word@example.com/v1?api_key=abc123#part', 'https://***@example.com/v1?***#***'],
+    ['example.com:4318/v1?api_key=abc123', 'example.com:4318/v1?***'],
+    ['example.com:4318/v1#part', 'example.com:4318/v1#***'],
+    ['name:word@example.com:4318', '***@example.com:4318'],
+  ]) {
+    const { claude } = exportState(JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: at } }), port)
+    assert.equal(claude, `on, to ${shown} (not this stack)`, at)
+  }
+  // skyggn's own half, which sends to this machine alone: another port of it has the words, with a name and a password
+  // too, and an address with a query string or a fragment is one skyggn does not send to, of which nothing is shown
+  const mine = at => exportState(JSON.stringify({ pluginConfigs: { skyggn: { options: { otlpEndpoint: at } } } }), port).skyggn
+  assert.equal(mine('http://127.0.0.1:4319'), 'on, to http://127.0.0.1:4319 (not this stack)')
+  assert.equal(mine('http://name:word@127.0.0.1:4319'), 'on, to http://***@127.0.0.1:4319 (not this stack)')
+  for (const at of ['http://127.0.0.1:4319/v1?api_key=abc123', 'http://127.0.0.1:4319/v1#part']) {
+    assert.match(mine(at), /^not sending: /, at)
+    assert.doesNotMatch(mine(at), /abc123|#part/, at)
+  }
+  // this stack's own address has no such words behind it
+  const here = `http://127.0.0.1:${port}`
+  assert.equal(exportState(JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: here } }), port).claude, `on, to ${here}`)
+})
+
+test('status, on and every refusal that names a value a person set print no name and no password of an address with no scheme', () => {
+  const dir = scratch()
+  try {
+    const file = join(dir, 's.json')
+    const env = { SKYGGN_GRAFANA_DATA: join(dir, 'data'), SKYGGN_GRAFANA_OFFSET: QUIET }
+    const at = 'name:word@example.com:4318'
+    const none = /name:|word@/
+    const text = `${JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_EXPORTER_OTLP_ENDPOINT: at }, pluginConfigs: { skyggn: { options: { otlpReports: at } } } }, null, 2)}\n`
+    writeFileSync(file, text)
+    // status, as printed and as JSON
+    for (const args of [['status'], ['status', '--json']]) {
+      const r = cli([...args, '--settings', file], env)
+      assert.equal(r.code, 0, r.err)
+      assert.match(r.out, /on, to \*\*\*@example\.com:4318 \(not this stack\)/)
+      assert.match(r.out, /otlpReports is \\?"\*\*\*@example\.com:4318\\?", not true or false/)
+      assert.doesNotMatch(r.out + r.err, none)
+    }
+    // on: the refusal; with --force the ~ line, which says where the hidden value is
+    const no = cli(['on', '--settings', file], env)
+    assert.deepEqual([no.code, no.err.trim()], [1, 'env.OTEL_EXPORTER_OTLP_ENDPOINT already holds "***@example.com:4318": nothing changed (--force overwrites)'])
+    assert.equal(readFileSync(file, 'utf8'), text)
+    const forced = cli(['on', '--force', '--settings', file], env)
+    assert.equal(forced.code, 0, forced.err)
+    assert.ok(lines(forced.out).includes(`  ~ env.OTEL_EXPORTER_OTLP_ENDPOINT: "***@example.com:4318" -> "http://127.0.0.1:${QUIET_OTLP}"`), forced.out)
+    assert.ok(lines(forced.out).includes(`the values --force replaced are in ${COPY(file)}`), forced.out)
+    assert.doesNotMatch(forced.out + forced.err, none)
+    // off's kept line
+    writeFileSync(file, text)
+    const off = cli(['off', '--settings', file], env)
+    assert.match(off.out, /^ {2}kept env\.OTEL_EXPORTER_OTLP_ENDPOINT = "\*\*\*@example\.com:4318" \(not the value on writes\)$/m)
+    assert.doesNotMatch(off.out + off.err, none)
+    // a variable, a flag, a word and a key of the config file that hold one
+    const saved = join(dir, 'saved.json')
+    writeFileSync(saved, JSON.stringify({ keepDays: at }))
+    for (const [args, more, said] of [
+      [['status'], { SKYGGN_GRAFANA_OFFSET: at }, 'SKYGGN_GRAFANA_OFFSET must be a whole number, not "***@example.com:4318"'],
+      [['status'], { SKYGGN_GRAFANA_ANONYMOUS_ROLE: at }, 'SKYGGN_GRAFANA_ANONYMOUS_ROLE must be Viewer, Editor or Admin, not "***@example.com:4318"'],
+      [['status'], { SKYGGN_GRAFANA_CONFIG: saved }, `${saved}: keepDays must be a whole number of days from 1 to 3650, not "***@example.com:4318"`],
+      [['up', '--keep', at], {}, '--keep takes a whole number of days from 1 to 3650, not "***@example.com:4318"'],
+      [['on', at], {}, 'unexpected ***@example.com:4318'],
+      [['doctor', at], {}, 'unexpected ***@example.com:4318'],
+      [['cloud', 'push', 'made-up', at], {}, 'unexpected ***@example.com:4318 after cloud push <context>'],
+      [['note', 'made up', '--at', at], {}, `--at takes a date and a time: ${AT_FORMS}, not "***@example.com:4318"`],
+      [['note', 'made up', '--at', `2026-10-14 09:30 ${at}`], {}, `--at takes after the time nothing, Z or +hh:mm / -hh:mm: ${AT_FORMS}, not "2026-10-14 09:30 ***@example.com:4318"`],
+      [[at], {}, 'no command "***@example.com:4318": node scripts/grafana.mjs help'],
+      [['start', '--keep', `-1${at}`], {}, '--keep takes a whole number of days from 1 to 3650, not "***@example.com:4318"'],
+      [['start', '--keep', '-5'], {}, '--keep takes a whole number of days from 1 to 3650, not "-5"'],
+      // the name of a context, which the refusal does not repeat
+      ...['push', 'learn', 'files'].map(verb => [['cloud', verb, at], {}, contextRefusal(at, verb)]),
+    ]) {
+      const r = cli(args, { ...env, ...more })
+      assert.deepEqual([r.code, r.err.trim()], [1, said], args.join(' '))
+      assert.doesNotMatch(r.out + r.err, none)
+    }
+    // a flag no command knows, in the parser's own words: a name and a password in it are hidden, one that an = cuts goes
+    // whole, and a flag that holds none is said to the letter, with a value that holds one or without
+    const parserSays = flag => { try { parseArgs({ args: [flag], allowPositionals: true, options: {} }) } catch (err) { return err.message } }
+    const madeUpAs = shown => parserSays('--made-up').split('--made-up').join(shown)
+    for (const [flag, said] of [
+      // the parser writes the flag a second time as a JSON text, which escapes a quote, a backslash and a line break
+      ['--name:"wo\\rd\n"@example.com', madeUpAs('***@example.com')],
+      // an = straight after the two dashes cuts nothing
+      ['--=name:word@example.com', madeUpAs('***@example.com')],
+      // a $ behind the @ stands for nothing but itself
+      ['--name:word@example.com$&$\'', madeUpAs('***@example.com$&$\'')],
+      [`--${at}`, parserSays(`--${at}`).replaceAll(`--${at}`, '***@example.com:4318')],
+      ['--name:wo rd@example.com', parserSays('--name:wo rd@example.com').replaceAll('--name:wo rd@example.com', '***@example.com')],
+      ['--name:wo=rd@example.com', parserSays('--name:wo').replaceAll('--name:wo', '***')],
+      ['--made-up', parserSays('--made-up')],
+      [`--made-up=${at}`, parserSays('--made-up')],
+    ]) {
+      const r = cli(['status', flag], env)
+      assert.deepEqual([r.code, r.err.trim()], [1, said], flag)
+      assert.doesNotMatch(r.out + r.err, none)
+      assert.match(r.err, /^Unknown option /)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // --- Grafana's visitor with no login ---
 
 test('Grafana\'s visitor with no login is an Editor; SKYGGN_GRAFANA_ANONYMOUS_ROLE=Admin gives an Admin with no login, natively and under Docker', () => {
@@ -595,7 +821,7 @@ test('under Docker, start hands compose the role: Editor unless the variable say
 // config as an update of skyggn would.
 function rootCopy(dir) {
   const root = join(dir, 'root')
-  for (const rel of ['scripts/grafana.mjs', 'scripts/lib/grafana.mjs', 'scripts/lib/grafana-drift.mjs', 'scripts/grafana-gpu.mjs', 'scripts/lib/grafana-gpu.mjs', 'scripts/lib/process.mjs', 'grafana/docker-compose.yml', 'grafana/contract/records.v1.json']) {
+  for (const rel of ['scripts/grafana.mjs', 'scripts/lib/grafana.mjs', 'scripts/lib/grafana-drift.mjs', 'scripts/grafana-gpu.mjs', 'scripts/lib/grafana-gpu.mjs', 'scripts/lib/process.mjs', 'scripts/lib/download.mjs', 'grafana/docker-compose.yml', 'grafana/contract/records.v1.json']) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     copyFileSync(join(ROOT, rel), join(root, rel))
   }

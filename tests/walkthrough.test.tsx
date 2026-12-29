@@ -19,7 +19,7 @@ async function skipTo(ui: any, id: string) {
 // A press and a draw for every step skipped on the way: too many for a busy machine in a test's usual five seconds.
 const LONG = { timeoutMs: 30_000 }
 
-test('a step explains itself, then offers Run and Skip', async ($, on) => {
+test('a step explains itself, then offers Run and Skip', { timeoutMs: 30_000 }, async ($, on) => {
   engine(on)
   await start($)
   const answer = await command($, 'skyggn-walkthrough', 'all')

@@ -32,7 +32,7 @@ export const pidsOf = dir => { try { return readFileSync(join(dir, 'hang.pids'),
 export const COMPOSE_OK = { status: 0, stdout: 'Docker Compose version v5.7.0\n' }
 export const DOCKER_OK = dockerVerdict(COMPOSE_OK, { status: 0, stdout: '29.9.3\n' })
 export const DOCKER_ABSENT = dockerVerdict({ error: { code: 'ENOENT' } })
-// Linux x86_64 (where the native stack runs), outside Windows' Linux side: where every step may be offered.
+// Linux x86_64 (where the native stack runs), outside WSL: where every step may be offered.
 export const linux = { platform: 'linux', arch: 'x64', wsl: false }
 // An answer of runCase that is a Ctrl-C, and one that is the end of input.
 export const CTRL_C = Symbol('Ctrl-C')
@@ -107,7 +107,7 @@ export function runCase({ answers = [], status = [statusFacts({ up: false })], c
     alloyCached: () => alloyCached,
     translated: async () => translated,
   })
-  // this folder as if on a Windows drive, seen from the Linux side
+  // this folder as if on a Windows drive, seen from WSL
   if (windowsSide) {
     const facts = io.settings
     io.settings = () => ({ ...facts(), windowsSide: true })

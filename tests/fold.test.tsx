@@ -9,15 +9,24 @@
 // asks for it.
 import { expect, test } from 'claude-code/testing'
 
+import { perform } from '../mod/hooks/acts'
+import { pickIdea, turnOff } from '../mod/hooks/backdrop'
+import { foldRows } from '../mod/hooks/fold'
+import { DWELL_OPTIONS, LABEL_OPTIONS } from '../mod/hooks/legend'
+import { IDEAS } from '../mod/hooks/look'
+import type { Idea } from '../mod/hooks/look'
 import { HUE_NAMES } from '../mod/hooks/look/hue'
 import type { Hue } from '../mod/hooks/look/hue'
-import { customLook, dotOf } from '../mod/hooks/palette'
-import type { HueKey, Look } from '../mod/hooks/palette'
+import type { Place } from '../mod/hooks/look/kit'
+import { isPlace, PLACES } from '../mod/hooks/look/place'
+import { customLook, dotOf, LOOK_KEYS, shownKeys } from '../mod/hooks/palette'
+import type { HueKey, Look, LookKey } from '../mod/hooks/palette'
 import { cells, inForce, lookOf, tidyChosen } from '../mod/hooks/register'
 import type { Given } from '../mod/hooks/register'
-import { eyeChecks, LOOK_FOLD, STEPS, TOUR } from '../mod/hooks/scenarios'
+import { eyeChecks, LOOK_FOLD, STEPS, TOUR, uiAct } from '../mod/hooks/scenarios'
 import type { Act } from '../mod/hooks/scenarios'
-import { askedIds, bandOn, command, drive, engine, keyed, laid, paneOn, readings, start, store, wrapped } from './harness'
+import { LAYER_PICKS } from '../mod/hooks/shade'
+import { askedIds, bandOn, command, drive, engine, gathersAt, hasFigures, keyed, laid, paneOn, readings, secondAt, start, store, wrapped } from './harness'
 import { paneLayers } from './picture-layers'
 
 const fold: Act = { do: 'open', id: LOOK_FOLD }
@@ -78,7 +87,7 @@ test('the fold is shut by default: one line just above the foot, and nothing of 
 
 // The fold's rows, by their keys, in order: the group heads, the rows, the default rows, turn off here and
 // the last line.
-const ROWS = /^look-(group-backdrop|backdrop|tint|hue-context|hue-week|scene|copies|phone|desktop|group-prompt|open-button|band|band-colors|hue-bandAccent|hue-bandWorkflow|group-pane|pane|colors|hue-paneAccent|hue-paneUsage|hue-paneWorkflow|scale|fresh|motion|default-make|default-forget|turn-off|config)$/
+const ROWS = /^look-(group-backdrop|backdrop|tint|hue-context|hue-week|layer|life|idle|scene|copies|phone|desktop|group-prompt|open-button|band|band-colors|hue-bandAccent|hue-bandWorkflow|group-pane|pane|colors|hue-paneAccent|hue-paneUsage|hue-paneWorkflow|scale|fresh|motion|default-make|default-forget|turn-off|config)$/
 const rowsOf = (tree: unknown) => keysOf(tree).filter(k => ROWS.test(k))
 // Every row of the open fold as the terminal lays it out, one line a row, the head first.
 const linesOf = (tree: unknown) => ['look-head', ...rowsOf(tree)].map(key => laid(keyed(tree, key)).trimEnd())
@@ -116,7 +125,7 @@ test('opened on Desktop at rest it holds three groups: the backdrop at off, abov
     '  more settings are in /config',
   ])
   const menu = keyed(tree, 'look-idea') as { props: { options: { value: string }[] } }
-  expect(menu.props.options.map(o => o.value)).toEqual(['off', 'rivers', 'aurora', 'plumb', 'eitr'])
+  expect(menu.props.options.map(o => o.value)).toEqual(['off', 'rivers', 'aurora', 'plumb', 'eitr', 'frost', 'fimbul', 'blek'])
   const palettes = keyed(tree, 'look-palette') as { props: { options: { value: string; label?: string }[] } }
   expect(palettes.props.options.map(o => o.label ?? o.value)).toEqual(['grid (its own)', 'paper', 'warm', 'lit', 'hologram', 'ember', 'mono', 'custom'])
   const prompt = keyed(tree, 'look-band-palette') as { props: { options: { value: string; label?: string }[] } }
@@ -189,6 +198,153 @@ test('on the phone one dim line stands for the backdrop\'s rows; the groups abov
     TURN_OFF,
     '  more settings are in /config',
   ])
+})
+
+// ---------- each key kept, and the control that changes it ----------
+
+// Every key the fold keeps, by a press that changes it. The controls of the backdrop's own rows are drawn only while an
+// idea stands, which takes a build with a theme: test backdrop-set presses them.
+const PRESS_OF: Record<LookKey, Act> = {
+  backdrop: { do: 'backdrop', scene: 'off' }, colors: { do: 'colors', value: 'own' }, context: { do: 'hue', key: 'context', value: 'sky' }, week: { do: 'hue', key: 'week', value: 'sky' },
+  layer: { do: 'layer', value: 'off' }, life: { do: 'life', value: '1' }, idle: { do: 'switch', what: 'idle', on: true },
+  labels: { do: 'labels', place: 'top' }, dwell: { do: 'dwell', value: 'slow' }, extras: { do: 'extra', word: 'tokens' }, copies: { do: 'copies', value: '2' },
+  band: sw('band', true), bandColors: { do: 'band-colors', value: 'lit' }, bandAccent: { do: 'hue', key: 'bandAccent', value: 'sky' }, bandWorkflow: { do: 'hue', key: 'bandWorkflow', value: 'sky' },
+  pane: sw('pane', true), palette: { do: 'palette', value: 'lit' }, paneAccent: { do: 'hue', key: 'paneAccent', value: 'sky' }, paneUsage: { do: 'hue', key: 'paneUsage', value: 'sky' }, paneWorkflow: { do: 'hue', key: 'paneWorkflow', value: 'sky' },
+  scale: sw('scale', true), fresh: sw('fresh', true), motion: sw('motion', true),
+}
+const OF_AN_IDEA: LookKey[] = ['colors', 'context', 'week', 'layer', 'life', 'idle', 'labels', 'dwell', 'extras', 'copies']
+const controlOf = (key: LookKey): string => {
+  const how = uiAct(PRESS_OF[key])
+  return 'press' in how ? how.press : 'select' in how ? how.select : ''
+}
+
+test('each key kept has a control of its own that an act reaches; with no idea drawn all stand on Desktop but those of an idea', async ($, on) => {
+  expect(new Set(LOOK_KEYS.map(controlOf)).size).toBe(LOOK_KEYS.length)
+  expect(['layer', 'life', 'idle', 'dwell'].map(key => controlOf(key as LookKey))).toEqual(['look-layer-pick', 'look-life-pick', 'look-idle-on', 'look-dwell-pick'])
+  expect(uiAct({ do: 'switch', what: 'idle', on: false })).toEqual({ press: 'look-idle-off' })
+  const pane = await desktop($, on, [fold, { do: 'band-colors', value: 'custom' }, { do: 'palette', value: 'custom' }])
+  const keys = keysOf(await pane.drawn())
+  expect(LOOK_KEYS.filter(key => !keys.includes(controlOf(key)))).toEqual(OF_AN_IDEA)
+})
+
+// A menu hands on only a word it offers, so an act is asked straight, over an engine that holds the presses alone: what
+// is held after it, from what was held before.
+async function writtenBy(before: Record<string, unknown>, act: Act): Promise<unknown> {
+  let held: unknown = before
+  const bare: any = {
+    state: { get: async () => ({ value: held, version: 1 }), set: async (_: unknown, value: unknown) => { held = value; return { isSet: true, version: 2 } } },
+    session: { id: async () => 'T1' },
+    store: { get: async () => undefined, set: async () => undefined },
+    clock: { now: async () => 1, every: () => ({ cancel() {} }) },
+    ui: { invalidate() {} },
+  }
+  await perform(bare, act)
+  return held
+}
+
+test('the acts of the layer\'s two menus write a word each takes, the dial as a number, and none that it does not', async () => {
+  const written = (act: Act) => writtenBy({ layer: 'off', life: 2 }, act)
+  expect(await written({ do: 'layer', value: 'own' })).toEqual({ layer: 'own', life: 2 })
+  for (const value of ['snowfall', 'ring', 'breath', 'off']) expect(await written({ do: 'layer', value }), value).toEqual({ layer: value, life: 2 })
+  for (const value of ['snow', 'its own', 'figures', 'rivers', 'Ring', '']) expect(await written({ do: 'layer', value }), value).toEqual({ life: 2 })
+  expect(await written({ do: 'life', value: 'auto' })).toEqual({ layer: 'off', life: 'auto' })
+  for (const value of ['0', '0.5', '1', '1.5', '2']) expect(await written({ do: 'life', value }), value).toEqual({ layer: 'off', life: Number(value) })
+  for (const value of ['3', '-1', '0.7', 'Auto', 'lots', '']) expect(await written({ do: 'life', value }), value).toEqual({ layer: 'off' })
+})
+
+// ---------- the labels at the pointer ----------
+
+test('the labels\' menu offers its four places and then the pointer, which no place is; the row under it offers the three waits; each act writes a word it takes and none that it does not', async () => {
+  expect(LABEL_OPTIONS.map(({ value, label }) => `${value}: ${label}`)).toEqual(['own: in the picture', 'foot: by the prompt', 'top: at the top', 'split: top and prompt', 'pointer: at the pointer'])
+  expect([PLACES.includes('pointer' as Place), isPlace('pointer')]).toEqual([false, false])
+  expect(DWELL_OPTIONS.map(({ value }) => value)).toEqual(['quick', 'normal', 'slow'])
+  const before = { labels: 'top', dwell: 'slow' }
+  expect(await writtenBy(before, { do: 'labels', place: 'pointer' })).toEqual({ labels: 'pointer', dwell: 'slow' })
+  for (const place of ['at the pointer', 'Pointer', '']) expect(await writtenBy(before, { do: 'labels', place }), place).toEqual({ dwell: 'slow' })
+  for (const value of ['quick', 'normal', 'slow']) expect(await writtenBy(before, { do: 'dwell', value }), value).toEqual({ labels: 'top', dwell: value })
+  for (const value of ['1', 'Quick', 'constructor', '']) expect(await writtenBy(before, { do: 'dwell', value }), value).toEqual({ labels: 'top' })
+})
+
+test('with the labels at the pointer the rows that count are the labels and how long the pointer rests, over an idea the figures play over, and over frost, which has a second layer there, the layer too; over any other they are those of labels in the picture', () => {
+  const shown = (idea: Idea, picks: Record<string, unknown>, at: { surface?: string; hasTheme?: boolean } = {}) => shownKeys({ surface: 'desktop', hasTheme: true, menu: idea, ...at }, inForce({ backdrop: idea, ...picks }, undefined, GIVEN_UNSET))
+  const OF_LAYER = ['layer', 'life', 'idle']
+  for (const idea of IDEAS) for (const layer of LAYER_PICKS) {
+    const what = `${idea}, its layer ${layer}`
+    const inPicture = shown(idea, { layer, labels: 'own' })
+    // Snow that gathers brings the figures itself, so the labels, the extra labels and the copies give way at each of their
+    // places, and its own three rows stand.
+    if (gathersAt(idea, layer)) {
+      const own = shown(idea, { layer: 'own', labels: 'own' })
+      const brought = own.flatMap((key): LookKey[] => (key === 'labels' ? ['dwell'] : ['extras', 'copies'].includes(key) ? [] : [key]))
+      // Reached: those three stand under the design's own layer.
+      expect(own.length - brought.length, what).toBe(2)
+      for (const { value } of LABEL_OPTIONS) expect(shown(idea, { layer, labels: value }), `${what}, labels ${value}`).toEqual(brought)
+      continue
+    }
+    // Reached: the rows that give way stand with the labels in the picture.
+    expect(['layer', 'labels', 'extras', 'copies'].filter(key => !(inPicture as string[]).includes(key)), what).toEqual([])
+    // The layer is still picked where the idea has a second one at the pointer; how much it moves and keep moving are not.
+    const gone = [...OF_LAYER.filter(key => key !== 'layer' || !secondAt(idea)), 'extras', 'copies']
+    const wanted = inPicture.flatMap((key): LookKey[] => (key === 'labels' ? ['labels', 'dwell'] : gone.includes(key) ? [] : [key]))
+    expect(shown(idea, { layer, labels: 'pointer' }).includes('layer'), what).toBe(idea === 'frost')
+    expect(shown(idea, { layer, labels: 'pointer' }), what).toEqual(hasFigures(idea) ? wanted : inPicture)
+    for (const at of [{ surface: 'mobile' }, { surface: 'terminal' }, { hasTheme: false }]) expect(shown(idea, { layer, labels: 'pointer' }, at), `${what} ${JSON.stringify(at)}`).toEqual(shown(idea, { layer }, at))
+  }
+  // Reached: the figures play over some idea.
+  expect(IDEAS.some(hasFigures)).toBe(true)
+})
+
+// The rows as the fold makes them of the picks. An idea's rows stand only while its theme does, which the oldest builds
+// have none of: so the idea is set here over a theme that takes it, and the rows are asked straight, on every build. A
+// small layer's pick is one kept from another idea: over frost it stands as frost's own.
+const THEMED: any = { theme: { set: async () => undefined, clear: async () => undefined }, clock: { every: () => ({ cancel() {} }) } }
+const AT_POINTER_ROWS = /^look-(layer|life|idle|pointer-note|scene|dwell|extras|copies)$/
+const STILL_NOTE = '    with labels at the pointer the picture stands still; your other picks are kept'
+// The rows from the layer's to the copies', as the fold lays them out at a thread's picks.
+function askedRows($: any, on: any) {
+  let chosen: Record<string, unknown> & { backdrop: Idea } = { backdrop: 'frost' }
+  on('ui.render', { component: 'Pane', requestId: 'rows' }, async ($$: any, e: any) => {
+    const els = $$.ui.resolve(e)
+    const { Box } = els
+    return <Box>{await foldRows($$, els, { surface: 'desktop', cols: 80, shownAt: 0, picks: inForce(chosen, undefined, GIVEN_UNSET), w: { active: false, index: 0, stage: 'intro', results: {} }, isGuided: false, isLookOpen: true, isDemo: false, hasHologram: true })}</Box>
+  })
+  engine(on)
+  return async (picks: typeof chosen): Promise<string[]> => {
+    chosen = picks
+    expect(await pickIdea(THEMED, picks.backdrop)).toBe(true)
+    const pane = await $.ui.mount({ ...paneOn('desktop'), plugin: 'other', requestId: 'rows' })
+    const tree = await pane.drawn()
+    await pane.unmount()
+    return keysOf(tree).filter(key => AT_POINTER_ROWS.test(key)).map(key => laid(keyed(tree, key)).trimEnd())
+  }
+}
+const NO_SAY = ['    layer: its own ▾  moves while Claude works and near the pointer', '    with labels at the pointer movement and keep moving have no say; your picks are kept']
+test('with the labels at the pointer the layer\'s row stands over frost, at its own with the line that says which rows have no say, and at off with the line that says that the picture stands still; over any other idea no row of the layer stands, and the line says that the picture stands still', async ($, on) => {
+  const linesAt = askedRows($, on)
+  for (const idea of IDEAS) for (const layer of ['own', 'ring', 'off'] as const) {
+    const lines = await linesAt({ backdrop: idea, labels: 'pointer', layer })
+    const above = idea !== 'frost' ? [STILL_NOTE] : layer === 'off' ? ['    layer: off ▾', STILL_NOTE] : NO_SAY
+    expect(lines, `${idea}, its layer ${layer}`).toEqual([...above, '    labels: at the pointer ▾', '    figures come: normal ▾  once the pointer rests beside the words'])
+  }
+  await turnOff(THEMED)
+})
+
+test('with snow that gathers picked over fimbul, its row, the movement and keep moving stand at every place of the labels, one line stands for the labels and what goes with them, and how long the pointer rests under it; over another idea its pick reads as that idea\'s own', async ($, on) => {
+  const linesAt = askedRows($, on)
+  for (const labels of ['own', 'foot', 'top', 'split', 'pointer']) {
+    expect(await linesAt({ backdrop: 'fimbul', labels, layer: 'gather', life: 1.5, dwell: 'slow' }), labels).toEqual([
+      '    layer: snow that gathers ▾  stones and tracks come with the hours and turns',
+      '    movement: 1.5 ▾  at 0 it still answers the pointer and shows a wait',
+      '    keep moving     on · off  between turns too; the graphics card then goes on working',
+      '    labels and extra labels have no say with this layer; your picks, text copies too, are kept',
+      '    figures come: slow ▾  once the pointer rests beside the words',
+    ])
+  }
+  // At the pointer, since the rows of labels in a picture ask the figures told, which a test's own hook may not.
+  for (const idea of IDEAS.filter(each => each !== 'fimbul')) {
+    expect(await linesAt({ backdrop: idea, labels: 'pointer', layer: 'gather' }), idea).toEqual([...(idea === 'frost' ? NO_SAY : [STILL_NOTE]), '    labels: at the pointer ▾', '    figures come: normal ▾  once the pointer rests beside the words'])
+  }
+  await turnOff(THEMED)
 })
 
 // ---------- make default, forget default, and the open button row ----------
@@ -463,7 +619,7 @@ async function mixedOpen($: any, on: any, held: Record<string, unknown> = {}) {
 
 const BUILT_IN = { scale: true, fresh: false, motion: true }
 // The options as a thread with none set reads them.
-const GIVEN_UNSET: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', openButton: true }
+const GIVEN_UNSET: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', layer: 'own', openButton: true }
 const PRESSED = { scale: false, fresh: true, motion: false }
 
 test('the picture\'s rows: a press is this thread\'s, drawn at once and kept in its record; a press of another row and an idea changed keep it', async ($, on) => {
@@ -663,11 +819,14 @@ test('what is kept of a press is read as this version reads it: anything not of 
   expect(tidyChosen('on')).toEqual({})
   expect(tidyChosen({ band: 'yes', pane: 1, palette: 'neon' })).toEqual({})
   expect(tidyChosen({ band: true, pane: false, palette: 'lit', other: 3 })).toEqual({ band: true, pane: false, palette: 'lit' })
-  // The backdrop's: an idea or off, a place's key, auto or a count the scenes draw.
-  for (const backdrop of ['off', 'rivers', 'aurora', 'plumb', 'eitr']) expect(tidyChosen({ backdrop })).toEqual({ backdrop })
-  for (const backdrop of ['frost', '', 'Rivers', 1, true]) expect(tidyChosen({ backdrop })).toEqual({})
-  for (const labels of ['own', 'foot', 'top', 'split']) expect(tidyChosen({ labels })).toEqual({ labels })
-  for (const labels of ['in the picture', 'by the prompt', 'left', 2]) expect(tidyChosen({ labels })).toEqual({})
+  // The backdrop's: an idea or off, a place's key or the pointer, auto or a count the scenes draw.
+  for (const backdrop of ['off', ...IDEAS]) expect(tidyChosen({ backdrop })).toEqual({ backdrop })
+  for (const backdrop of ['moss', '', 'Rivers', 1, true]) expect(tidyChosen({ backdrop })).toEqual({})
+  for (const labels of ['own', 'foot', 'top', 'split', 'pointer']) expect(tidyChosen({ labels })).toEqual({ labels })
+  for (const labels of ['in the picture', 'by the prompt', 'at the pointer', 'left', 2]) expect(tidyChosen({ labels })).toEqual({})
+  // How long the pointer rests before the figures come: one of three words, never its seconds.
+  for (const dwell of ['quick', 'normal', 'slow']) expect(tidyChosen({ dwell })).toEqual({ dwell })
+  for (const dwell of ['Quick', 'constructor', '', 1, 0.3, null]) expect(tidyChosen({ dwell, labels: 'top' })).toEqual({ labels: 'top' })
   for (const copies of ['auto', 1, 2, 3]) expect(tidyChosen({ copies })).toEqual({ copies })
   for (const copies of [4, 0, '2', 'Auto', 1.5]) expect(tidyChosen({ copies })).toEqual({})
   // The backdrop's colors: exactly `own` or `palette`, never the menu's words or another spelling.

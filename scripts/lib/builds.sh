@@ -1,10 +1,10 @@
 # Which test files a Claude Code build can run, and which build of a folder is the newest. The engine's
-# theme calls came in 2.1.330: the files of THEME_TESTS need them, the files of OLDER_TESTS hold what only
-# an older build shows. Sourced by scripts/run-tests.sh, scripts/ci.sh and scripts/ci-builds.sh; pinned by
+# theme calls came in 2.1.330: the files of THEME_TESTS need them or a Shader, which 2.1.318 does not have either;
+# the files of OLDER_TESTS hold what only an older build shows. Sourced by scripts/run-tests.sh, scripts/ci.sh and scripts/ci-builds.sh; pinned by
 # scripts/specs/run-tests.spec.mjs. Pure bash: the run-tests spec runs it on a PATH with no awk, sort or cut.
 # shellcheck shell=bash disable=SC2034
 THEME_FROM=2.1.330
-THEME_TESTS=(backdrop-set.test.tsx backdrop-steps.test.tsx off-theme.test.tsx)
+THEME_TESTS=(backdrop-live.test.tsx backdrop-set.test.tsx backdrop-steps.test.tsx backdrop-walk.test.tsx off-theme.test.tsx)
 OLDER_TESTS=(backdrop-older.test.tsx)
 
 # The first three numbers of the first word `<claude> --version` prints (2.1.331-dev gives 2.1.331), or nothing.

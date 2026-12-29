@@ -1,9 +1,15 @@
 // The backdrop check's pure part: what the probe's clear answered, the error lines, the store's entries,
-// and what the runs seen come to, claim by claim, on made-up runs.
+// and what the runs seen come to, claim by claim, on made-up runs. And how the check, and the install check, ask
+// for pgrep: both run in a made-up tree with stand-ins for every program, and end before they start a session.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
+import { NO_NETWORK } from './fakes.mjs'
 import { CLEARED, ENGINE_LINES, NONE_STOOD, NO_THEME, THEME_FROM, debugErrors, hasTheme, judge, probeAnswers, screenErrors, storeEntries } from '../lib/backdrop-check.mjs'
 
 const ID = 'thread-one'
@@ -183,8 +189,42 @@ test('print mode: the put-back and its absence, an exit that is not 0, an error 
 test('model requests, a process left and a probe that contradicts the build each fail the check', () => {
   assert.match(judge({ ...GREEN, modelRequests: 2 }).why, /^the model: 2 model requests reached the stand-in$/)
   assert.match(judge({ ...GREEN, left: ['process 1234'] }).why, /^the tidy-up: still running at the end: process 1234$/)
+  // pgrep gave no answer: not read, which is no sign that nothing is left
+  assert.equal(judge({ ...GREEN, left: null }).why, 'the tidy-up: what still runs was not read')
   assert.match(judge(withRun(GREEN, 'none', session([NO_THEME]))).why, /the build: Claude Code 2\.1\.334 is 2\.1\.330 or later, yet the probe found no theme/)
   assert.match(judge(withRun(OLDER, 'older', session([NONE_STOOD]))).why, /the build: Claude Code 2\.1\.318 is before 2\.1\.330, yet the probe's clear was answered/)
+})
+
+test('the backdrop check and the install check are skipped where pgrep cannot be started, and go on where it takes no -V', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  // each check, and the first thing past its look for programs that a made-up tree makes it stop at
+  for (const [check, name, past] of [
+    ['backdrop-check', 'backdrop check', /^backdrop check: failed: the check itself broke: ENOENT.* mkdtemp /m],
+    ['install-check', 'install check', /^install check: failed: plugin\.json's repository is not one on GitHub: /m],
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), 'skyggn-pgrep-spec-'))
+    try {
+      for (const d of ['bin', 'tmp', '.claude-plugin']) mkdirSync(join(dir, d))
+      for (const f of [`${check}.mjs`, 'lib']) cpSync(join(root, 'scripts', f), join(dir, 'scripts', f), { recursive: true })
+      writeFileSync(join(dir, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'skyggn', version: '0.0.1', repository: 'https://example.com/made-up' }))
+      writeFileSync(join(dir, '.claude-plugin/marketplace.json'), '{}')
+      const put = (program, text) => writeFileSync(join(dir, 'bin', program), `#!/bin/sh\n${text}\n`, { mode: 0o755 })
+      for (const program of ['tmux', 'claude', 'git']) put(program, 'exit 0')
+      const run = () => spawnSync(process.execPath, [join(dir, 'scripts', `${check}.mjs`)], {
+        encoding: 'utf8', timeout: 20_000,
+        // the backdrop check makes its scratch folder past the look, and this one has no place to be
+        env: { PATH: join(dir, 'bin'), HOME: dir, TMPDIR: join(dir, check === 'backdrop-check' ? 'no-such-folder' : 'tmp'), NODE_OPTIONS: NO_NETWORK, SKYGGN_CLAUDE: join(dir, 'bin/claude') },
+      })
+      const none = run()
+      assert.deepEqual([none.status, none.stdout], [0, `${name}: skipped: pgrep is not installed\n`], none.stderr)
+      // a pgrep with no -V option: a usage error for it, an answer for -f
+      put('pgrep', 'case "$1" in -f) exit 1;; esac\necho "pgrep: illegal option" >&2\nexit 2')
+      const bare = run()
+      assert.match(bare.stdout, past, bare.stderr)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
 })
 
 test('a build with no theme is skipped, never passed, and says so; a fault there fails it', () => {

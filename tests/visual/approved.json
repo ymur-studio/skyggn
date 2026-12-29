@@ -35,5 +35,15 @@
   "backdrop-aurora-custom-dark": "3a3651442e07a2a3ffbc484aaea6d260c5dfb47c9c9184a236b3c69592a2ea74",
   "backdrop-plumb-custom-light": "53af0603da9b1ca3d5210faa348bb86ab791551d56064686b0f666bd7dd7d01d",
   "backdrop-aurora-extras-dark": "89771014bdf7e8c4f4cb49007995aa166b6dae30e2076633e242cc49ee85aaa3",
-  "backdrop-plumb-extras-dark": "e0777d4aa6564d3e058297150de92dd1618768c1897dcdba2d825e4d7b9d2f53"
+  "backdrop-plumb-extras-dark": "e0777d4aa6564d3e058297150de92dd1618768c1897dcdba2d825e4d7b9d2f53",
+  "backdrop-frost-mid-light": "957b7332b5de4701afdbf8eb6af974eb3f6ea0a69cb24ee1e141a367f925c905",
+  "backdrop-frost-mid-dark": "f1f4a724dae7d0293745b3057f294d08d62be5f5036ba82407f04710194b28b3",
+  "backdrop-frost-noweek-dark": "2f294730b0e3590c46c33e85bd0d191ddfb31920e69492ebd45822071ffe9b3b",
+  "backdrop-fimbul-mid-light": "512a470c2e1b3caef8502fb4d7d28bf385882a11ff93c8fbd5db620a2c9ea9eb",
+  "backdrop-fimbul-mid-dark": "64c0384885488fc2833e788d84550bb40b0135edbc4983056635ef141dec017f",
+  "backdrop-fimbul-noweek-dark": "836e166bbcf1ee753563981a1773e924a18d4f5a43ec42acc3970b7a73be32a2",
+  "backdrop-blek-mid-light": "5fbc7430b2b486d203dab9f21221c7f337ab531da44c6052deb79d3f25f75687",
+  "backdrop-blek-mid-dark": "9e862848868fcb050044235b596b4b9142eddc7ad25a1fb8d53786c4a5f412aa",
+  "backdrop-blek-noweek-dark": "5e51a4c538015c762411170dbe0bfd774e58dc19ddad899697e80faff1223081",
+  "backdrop-rivers-bare-dark": "bb130232655a368eda010264180e3eb7e7077df70121914b96f602d3572b685f"
 }

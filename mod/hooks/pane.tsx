@@ -4,21 +4,17 @@ import { atom, read } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Card, Run, Task, Walk } from '../types'
 import { runEnd } from './export'
-import { DONE_GROUP, eyeChecks, LEGEND, LOOK_FOLD, readTree, TASKS_DONE, VERSION } from './scenarios'
+import { DONE_GROUP, LEGEND, LOOK_FOLD, readTree, TASKS_DONE, VERSION } from './scenarios'
 import type { Act, Surface } from './scenarios'
 import { BUTTON_CHROME, CLEAR, DEMO_MENU, DEMO_SAYS, DESK_COLUMNS, FAILED_SHOWN, FAMILY_FROM, FOUND, GUTTER, IN_RUN, NAME_MIN, NEXT_CASE, STOP, STOP_ALL, TIME_MIN, UNDO, UNIT } from './constants'
 import { NO_DEMO, NO_SHOWN, NOT_EXPORTED } from './defaults'
-import { dotOf, EXTRAS, extrasOffered, HUE_ROWS, isSame, look, shownKeys } from './palette'
-import type { Extra, HueKey } from './palette'
-import { HUE_NAMES } from './look/hue'
-import type { Hue } from './look/hue'
-import { isIdea, ownDot } from './look'
+import { look } from './palette'
 import { limits } from './options'
 import { cells, fit, fmtAge, oneLine, wrapped } from './text'
 import { elapsed, family, fmtTok, forest, hue, isKnownModel, isStopping, matchesState, own, REPORT_LINES, runColor, runLive, runProgress, runState, SAID_LINES, seen, shown, SORTERS, STATE_MARK, subtree, tokens, toolMix } from './view'
-import { currentView, currentWords, defaultStands, demoOn, drawnLook, freshLook, isOff, viewClock } from './state'
+import { currentView, currentWords, demoOn, drawnLook, isOff, viewClock } from './state'
 import { FILL_WIDTH, FLOOR_ALT, groupOf, hologram, HOLOGRAM_ALT, hologramHeight, hologramLayers, hologramRail, HOVER_ALT, mostWatched, PICTURE_BUILT_IN, pictureTokens, pillarColor, rail } from './picture'
-import { shownLines, toldOf } from './usage'
+import { shownLines } from './usage'
 import { clearable, undoCount, undoShown } from './changes'
 import { paneDrawnAt, perform, setPaneDrawnAt, turnSkyggn } from './acts'
 import { startTour } from './walk'
@@ -26,8 +22,8 @@ import { bandRow } from './band'
 import { packed, roomForWords, tableFor } from './rows'
 import type { RowFit, RowSpec, Table } from './rows'
 import { eyesCard, tourCard, walkCard } from './walkcards'
-import { BAND_COLORS_OPTIONS, COLORS_OPTIONS, COPIES_OPTIONS, DEMO_OPTIONS, extraDrawn, extrasNote, hologramLegend, HUE_WORDS, IDEA_OPTIONS, LABEL_OPTIONS, LEGEND_BARS, LEGEND_FIGURES, LEGEND_KEY, LEGEND_MARKS, LEGEND_SIGNS, LEGEND_TOP, LOOK_NAME, LOOK_WORDS, PALETTE_OPTIONS, SORT_OPTIONS, STATE_OPTIONS } from './legend'
-import { canBackdrop, ideaShown } from './backdrop'
+import { DEMO_OPTIONS, hologramLegend, LEGEND_BARS, LEGEND_FIGURES, LEGEND_KEY, LEGEND_MARKS, LEGEND_SIGNS, LEGEND_TOP, SORT_OPTIONS, STATE_OPTIONS } from './legend'
+import { foldRows } from './fold'
 
 const cards = atom({ plugin: 'skyggn', key: 'cards' } as const, {}, { shape: 'cards-3' })
 const exported = atom({ plugin: 'skyggn', key: 'exported' } as const, NOT_EXPORTED)
@@ -847,230 +843,9 @@ export function paneHooks(on: Parameters<Register>[0]): void {
       }
     }
 
-    // The look fold, just above the foot, shut until pressed: `▸ look`. Open, its rows in three
-    // groups by where they draw, each a press kept for the thread. The backdrop (`look-group-backdrop`),
-    // on Desktop: its menu (`look-backdrop`), then, only while it shows an idea, its colors
-    // (`look-tint`, with the dim `look-tint-note` naming the pane's hues while it is as pane and the
-    // pane is custom) with a row of hue dots for its context and one for its week while they are
-    // custom (`look-hue-context`, `look-hue-week`), where its labels stand (`look-scene`), its extra
-    // labels (`look-extras`, every word with its box, with the dim `look-extras-note` under it while a
-    // word is not drawn where the labels stand) and how many text copies it draws (`look-copies`). Above the prompt (`look-group-prompt`): the open button
-    // (`look-open-button`), kept with the default and not the thread's own, then the prompt's picture
-    // (`look-band`) and its colors (`look-band-colors`, with the dim `look-band-colors-note` naming
-    // the pane's hues while it is as pane and the pane is custom), with their two rows of dots while custom
-    // (`look-hue-bandAccent`, `look-hue-bandWorkflow`). The pane (`look-group-pane`): its picture
-    // (`look-pane`) and its colors (`look-colors`), with their three rows of dots while custom
-    // (`look-hue-paneAccent`, `look-hue-paneUsage`, `look-hue-paneWorkflow`). Then make
-    // default (`look-default-make`) and forget default (`look-default-forget`), each only when it
-    // has something to do, and `look-config` last. On a build whose engine has no theme, one dim
-    // line stands in place of the backdrop's menu from the first set tried. On the phone one dim line
-    // says the backdrop is drawn in the Desktop app; in the terminal, which draws no picture, one dim
-    // line says where they are drawn, and the picture switches, which would do nothing there, are
-    // left out. Each row is a Box of its own key. Not drawn under the tour or the eye checks, which
-    // speak for themselves, but for an eye check on Desktop whose step asks for it (`lookFold`): a
-    // press there is the person's own, as anywhere.
+    // The look fold, just above the foot: its rows, none where it is not drawn.
     const isLookOpen = opened.has(LOOK_FOLD)
-    const hasFold = !isGuided || (w.mode === 'eyes' && e.surface === 'desktop' && eyeChecks('desktop')[w.index]?.lookFold === true)
-    const fold: JSX.Element[] = []
-    if (hasFold) {
-      fold.push(
-        <Box key="look-head" flexDirection="row">
-          <Button key="look-fold" plain dimColor label={`${isLookOpen ? '▾' : '▸'} look`} onPress={act({ do: 'open', id: LOOK_FOLD })} />
-        </Box>,
-      )
-    }
-    if (hasFold && isLookOpen) {
-      const W = LOOK_WORDS
-      // A group's rows stand under its head, set in once more.
-      const under = 2 * GUTTER
-      // A dim line of words: a group's head, a line in place of rows this surface does not draw, the last line.
-      const said = (key: string, words: string, indent = GUTTER) => (
-        <Box key={key} flexDirection="row" paddingLeft={indent}><Text dimColor wrap="wrap">{words}</Text></Box>
-      )
-      // A menu's row, then its note if it has one. Every row wraps, so a note or a long value goes
-      // under it in a narrow pane.
-      const menu = (key: string, select: JSX.Element, note: JSX.Element | null = null) => (
-        <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={under}>
-          {select}
-          {note ? <Box key={`${key}-note`}>{note}</Box> : null}
-        </Box>
-      )
-      // The hues a row of colors takes from the pane, each its dot in the color it is drawn in there
-      // and its name, dim but the dots: `● teal and ● violet, from the pane`.
-      const fromPane = (hues: [Hue, string][]) => (
-        <Text wrap="wrap">
-          {hues.flatMap(([hue, color], i) => [...(i > 0 ? [<Text dimColor> and </Text>] : []), <Text color={color}>●</Text>, <Text dimColor>{` ${hue}`}</Text>])}
-          <Text dimColor>{`, ${W.fromPane}`}</Text>
-        </Text>
-      )
-      // A row of hue dots: its name, then a Button for each of the eight hues holding one dot in that
-      // hue as its surface draws it, named by the hue, the hue in force the primary Button, then its
-      // note if it has one. A press is the dot's row taking that hue (a row of the same surface that
-      // held it swaps). In the terminal, where each dot is a Button of five cells, the name and its
-      // note stand on a line of their own and the eight dots on the lines under it, set in once more,
-      // so no dot stands beside the name.
-      const dots = (key: HueKey, colorOf: (hue: Hue) => string) => {
-        const buttons = HUE_NAMES.map(hue =>
-          picks[key] === hue
-            ? <Button key={`look-hue-${key}-${hue}`} label={hue} variant="primary" onPress={act({ do: 'hue', key, value: hue })}><Text color={colorOf(hue)}>●</Text></Button>
-            : <Button key={`look-hue-${key}-${hue}`} label={hue} onPress={act({ do: 'hue', key, value: hue })}><Text color={colorOf(hue)}>●</Text></Button>,
-        )
-        const name = <Box width={LOOK_NAME} flexShrink={0}><Text>{HUE_WORDS[key].name}</Text></Box>
-        const note = HUE_WORDS[key].note ? <Box key={`look-hue-${key}-note`} paddingLeft={1}><Text dimColor wrap="wrap">{HUE_WORDS[key].note}</Text></Box> : null
-        return isTerminal
-          ? (
-            <Box key={`look-hue-${key}`} flexDirection="column" paddingLeft={under}>
-              <Box flexDirection="row" flexWrap="wrap" columnGap={1}>{name}{note}</Box>
-              <Box key={`look-hue-${key}-dots`} flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={GUTTER}>{buttons}</Box>
-            </Box>
-          )
-          : (
-            <Box key={`look-hue-${key}`} flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={under}>
-              {name}
-              {buttons}
-              {note}
-            </Box>
-          )
-      }
-      // A switch: its name, then `on · off`, the one in force bright and the other dim, then its note
-      // if it has one. Both are always drawn under the same keys, so a press never leaves the focus
-      // on nothing.
-      const toggle = (key: string, name: string, isOn: boolean, press: (isOn: boolean) => Act, note = '') => (
-        <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={under}>
-          <Box width={LOOK_NAME} flexShrink={0}><Text>{name}</Text></Box>
-          {isOn
-            ? <Button key={`${key}-on`} plain label="on" onPress={act(press(true))} />
-            : <Button key={`${key}-on`} plain dimColor label="on" onPress={act(press(true))} />}
-          <Text dimColor>·</Text>
-          {isOn
-            ? <Button key={`${key}-off`} plain dimColor label="off" onPress={act(press(false))} />
-            : <Button key={`${key}-off`} plain label="off" onPress={act(press(false))} />}
-          {note ? <Box key={`${key}-note`} paddingLeft={1}><Text dimColor wrap="wrap">{note}</Text></Box> : null}
-        </Box>
-      )
-      // The backdrop's extra labels: every word of `EXTRAS`, in its order, each with its box, `☑` (with
-      // U+FE0E, its text form) while ticked and `☐` while not, joined by dim dots. A word drawn where the
-      // labels stand with what the session tells (`extrasOffered`) is a Button, bright while ticked and
-      // dim while not, one press turning it, never italic; any other is dim italic Text, which no press
-      // reaches, its box still showing its tick, so a tick kept from another place shows here and draws
-      // again where the word does. While a word is not drawn here, a dim line under the row names it with
-      // why (`extrasNote`); while a demo is on show or usage is off, no word is drawn and the line says so.
-      const extraWords = (offered: readonly Extra[], ticked: readonly Extra[], note: string) => [
-        <Box key="look-extras" flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={under}>
-          <Box width={LOOK_NAME} flexShrink={0}><Text>{W.extras}</Text></Box>
-          {EXTRAS.flatMap((word, i) => [
-            ...(i > 0 ? [<Text key={`look-extra-${word}-dot`} dimColor>·</Text>] : []),
-            !offered.includes(word)
-              ? <Text key={`look-extra-${word}`} dimColor italic>{extraDrawn(word, ticked.includes(word))}</Text>
-              : ticked.includes(word)
-                ? <Button key={`look-extra-${word}`} plain label={extraDrawn(word, true)} onPress={act({ do: 'extra', word })} />
-                : <Button key={`look-extra-${word}`} plain dimColor label={extraDrawn(word, false)} onPress={act({ do: 'extra', word })} />,
-          ])}
-        </Box>,
-        ...(note ? [said('look-extras-note', note, under)] : []),
-      ]
-      // make default, forget default and turn off here: the button, then a dim note of what it does.
-      const ending = (key: string, name: string, note: string, press: Act) => (
-        <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={GUTTER}>
-          <Button key={`${key}-press`} plain label={name} onPress={act(press)} />
-          <Box key={`${key}-note`}><Text dimColor wrap="wrap">{note}</Text></Box>
-        </Box>
-      )
-      const hasTheme = canBackdrop()
-      const shownIdea = ideaShown(picks.backdrop)
-      // The backdrop: on Desktop alone. The phone and the terminal say where it is drawn instead.
-      if (e.surface === 'desktop' && Select) {
-        fold.push(said('look-group-backdrop', W.backdropGroup))
-        fold.push(hasTheme
-          ? menu('look-backdrop', <Select key="look-idea" label={W.backdrop} value={shownIdea} options={IDEA_OPTIONS} onSelect={value => perform($, { do: 'backdrop', scene: value })} />)
-          : <Box key="look-backdrop" flexDirection="row" paddingLeft={under}><Box key="look-backdrop-note"><Text dimColor wrap="wrap">{W.noBackdrop}</Text></Box></Box>)
-        if (hasTheme && isIdea(shownIdea)) {
-          const idea = shownIdea
-          // As the pane while it is custom, the note names the pane's accent and usage hues, which
-          // the context and the week then take, each dot as the backdrop draws that reading.
-          const tintFromPane = picks.colors === 'palette' && picks.palette === 'custom'
-            ? fromPane([[picks.paneAccent, ownDot(idea, 'context', picks.paneAccent)], [picks.paneUsage, ownDot(idea, 'week', picks.paneUsage)]])
-            : null
-          fold.push(menu('look-tint', <Select key="look-tint-pick" label={W.colors} value={picks.colors} options={COLORS_OPTIONS} onSelect={value => perform($, { do: 'colors', value })} />, tintFromPane))
-          if (picks.colors === 'custom') fold.push(...HUE_ROWS.backdrop.map(key => dots(key, hue => ownDot(idea, key, hue))))
-          fold.push(menu('look-scene', <Select key="look-labels" label={W.labels} value={picks.labels} options={LABEL_OPTIONS} onSelect={value => perform($, { do: 'labels', place: value })} />))
-          // The words this place draws for this idea with what the session tells and the words ticked, as
-          // the backdrop draws it: with a demo on show or usage off, it reads no figure and writes no label,
-          // so none (`quiet`); else each only with the figures it writes told (`whyNotDrawn`); and why each
-          // of the others is not drawn here.
-          const told = toldOf(limits.usage && !isDemo ? await read($, usageShown) : NO_SHOWN, shownAt, isDemo ? 'demo' : limits.usage ? undefined : 'usage')
-          const { offered, apart } = extrasOffered(idea, picks.labels, told, picks.extras)
-          fold.push(...extraWords(offered, picks.extras, extrasNote(apart, told.quiet)))
-          fold.push(menu('look-copies', <Select key="look-copies-pick" label={W.copies} value={String(picks.copies)} options={COPIES_OPTIONS} onSelect={value => perform($, { do: 'copies', value })} />))
-        }
-      }
-      if (e.surface === 'mobile') fold.push(said('look-phone', W.phone))
-      if (isTerminal) fold.push(said('look-desktop', W.terminal))
-      // Above the prompt: the open button on every surface; the picture where one can be drawn.
-      fold.push(said('look-group-prompt', W.promptGroup), toggle('look-open-button', W.openButton, picks.openButton, to => ({ do: 'open-button', on: to }), W.openButtonNote))
-      if (!isTerminal) fold.push(toggle('look-band', W.band, picks.band, to => ({ do: 'switch', what: 'band', on: to })))
-      // The prompt's colors: as the pane's, a palette, or picked hues. As the pane while it is custom,
-      // the note names the pane's accent and workflow hues, which the band then takes.
-      const bandFromPane = picks.bandColors === 'pane' && picks.palette === 'custom'
-        ? fromPane([[picks.paneAccent, dotOf('paneAccent', picks.paneAccent)], [picks.paneWorkflow, dotOf('paneWorkflow', picks.paneWorkflow)]])
-        : null
-      if (Select) fold.push(menu('look-band-colors', <Select key="look-band-palette" label={W.bandColors} value={picks.bandColors} options={BAND_COLORS_OPTIONS} onSelect={value => perform($, { do: 'band-colors', value })} />, bandFromPane))
-      if (Select && picks.bandColors === 'custom') fold.push(...HUE_ROWS.band.map(key => dots(key, hue => dotOf(key, hue))))
-      // The pane: its picture where one can be drawn, and its colors.
-      fold.push(said('look-group-pane', W.paneGroup))
-      if (!isTerminal) fold.push(toggle('look-pane', W.pane, picks.pane, to => ({ do: 'switch', what: 'pane', on: to })))
-      if (Select) fold.push(menu('look-colors', <Select key="look-palette" label={W.palette} value={picks.palette} options={PALETTE_OPTIONS} onSelect={value => perform($, { do: 'palette', value })} />))
-      if (Select && picks.palette === 'custom') fold.push(...HUE_ROWS.pane.map(key => dots(key, hue => dotOf(key, hue))))
-      // The pane's picture rows, each note saying what its surface draws: the picture, or the bar line
-      // (the terminal, and wherever the picture is off). The token scale and the count act on both;
-      // the floor's motion only on Desktop's picture, the one place its floor moves. The count is a
-      // switch whose two sides are named: all tokens (off), or without cache reads (on).
-      fold.push(toggle('look-scale', W.scale, picks.scale, to => ({ do: 'switch', what: 'scale', on: to }), hasHologram ? W.scaleNote : W.scaleBarsNote))
-      // Its two values stand together in a Box of their own, never split across lines. In the
-      // terminal, where they do not fit beside the name, they stand on a line of their own under it,
-      // set in once more, as a row of dots does; the note then follows on its own line.
-      const countTo = (isOn: boolean) => act({ do: 'switch', what: 'fresh', on: isOn })
-      const countValues = (
-        <Box key="look-fresh-values" flexDirection="row" columnGap={1} flexShrink={0}>
-          {picks.fresh
-            ? <Button key="look-fresh-off" plain dimColor label={W.countAll} onPress={countTo(false)} />
-            : <Button key="look-fresh-off" plain label={W.countAll} onPress={countTo(false)} />}
-          <Text dimColor>·</Text>
-          {picks.fresh
-            ? <Button key="look-fresh-on" plain label={W.countFresh} onPress={countTo(true)} />
-            : <Button key="look-fresh-on" plain dimColor label={W.countFresh} onPress={countTo(true)} />}
-        </Box>
-      )
-      const countName = <Box width={LOOK_NAME} flexShrink={0}><Text>{W.count}</Text></Box>
-      const countNote = <Box key="look-fresh-note" paddingLeft={1}><Text dimColor wrap="wrap">{hasHologram ? W.countNote : W.countBarsNote}</Text></Box>
-      const countFits = under + LOOK_NAME + 1 + cells(`${W.countAll} · ${W.countFresh}`) <= cols
-      fold.push(isTerminal && !countFits
-        ? (
-          <Box key="look-fresh" flexDirection="column" paddingLeft={under}>
-            {countName}
-            <Box flexDirection="row" paddingLeft={GUTTER}>{countValues}</Box>
-            {countNote}
-          </Box>
-        )
-        : (
-          <Box key="look-fresh" flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={under}>
-            {countName}
-            {countValues}
-            {countNote}
-          </Box>
-        ))
-      if (hasHologram && e.surface === 'desktop') fold.push(toggle('look-motion', W.motion, picks.motion, to => ({ do: 'switch', what: 'motion', on: to }), W.motionNote))
-      // make default while a row the fold shows differs from what a new thread starts with; forget
-      // default while a default made here stands. Both can stand, each on its own line.
-      const fresh = freshLook()
-      const keys = shownKeys({ surface: e.surface, hasTheme: hasTheme && Select !== undefined, menu: shownIdea }, picks)
-      if (keys.some(key => !isSame(picks[key], fresh[key]))) fold.push(ending('look-default-make', W.makeDefault, W.makeDefaultNote, { do: 'make-default', keys }))
-      if (defaultStands()) fold.push(ending('look-default-forget', W.forgetDefault, W.forgetDefaultNote, { do: 'forget-default' }))
-      // Below the default rows, so make default's note still says only what stands above it: skyggn off
-      // in this thread. The fold draws only while skyggn is on, so it is one press, never a switch.
-      fold.push(ending('look-turn-off', W.turnOffHere, W.turnOffHereNote, { do: 'turn-off' }))
-      fold.push(said('look-config', W.last))
-    }
+    const fold = await foldRows($, { Box, Text, Button, Select }, { surface: e.surface, cols, shownAt, picks, w, isGuided, isLookOpen, isDemo, hasHologram })
 
     // The foot: the legend's toggle, the running version, the tour and the demo's menu. Too
     // narrow for all of it, it wraps. With no agent and no task there is no mark to explain, and
@@ -1152,10 +927,12 @@ export function paneHooks(on: Parameters<Register>[0]): void {
     const above = (isLegendAlone || isFoldAlone) && !w.active ? [...inView, ...banner.slice(0, 1)] : top
     const toggleLabel = showLegend ? 'hide legend' : 'what do these mean?'
     const hasTour = !((isEmpty && !hasRun) || isGuided)
-    // How sending skyggn's own records goes, beside the version, once a POST has been answered.
+    // How sending skyggn's own records goes, beside the version, once a POST has been answered; and, where
+    // otlpEndpoint holds an address that does not count or a web proxy could carry the records, that nothing is sent.
     // In the terminal's box it gives way first: drawn only where the row it ends still fits.
     const sent = limits.otlp ? await read($, exported) : NOT_EXPORTED
-    const sentMark = sent.at > 0 ? (sent.ok ? 'sending ✓' : 'sending ✕') : ''
+    const isRefused = limits.proxied || (!limits.otlp && limits.otlpGiven !== false)
+    const sentMark = isRefused ? 'not sending' : sent.at > 0 ? (sent.ok ? 'sending ✓' : 'sending ✕') : ''
     // In the terminal every press of the foot is a real button, in its brackets, and only the
     // version and how sending goes are dim, so dim there is only ever said. Elsewhere they are plain.
     const pressed = (label: string) => (isTerminal ? `[ ${label} ]` : label)
@@ -1169,7 +946,7 @@ export function paneHooks(on: Parameters<Register>[0]): void {
             ? <Button key="legend-toggle" label={toggleLabel} onPress={act({ do: 'open', id: LEGEND })} />
             : <Button key="legend-toggle" plain dimColor label={toggleLabel} onPress={act({ do: 'open', id: LEGEND })} />}
         <Text dimColor>{`skyggn ${VERSION}`}</Text>
-        {showMark ? <Box key="foot-export">{sent.ok ? <Text dimColor>{sentMark}</Text> : <Text color={look.state.failed}>{sentMark}</Text>}</Box> : null}
+        {showMark ? <Box key="foot-export">{sent.ok && !isRefused ? <Text dimColor>{sentMark}</Text> : <Text color={look.state.failed}>{sentMark}</Text>}</Box> : null}
         {!hasTour ? null : isTerminal ? <Button key="foot-tour" label="tour" onPress={tour} /> : <Button key="foot-tour" plain dimColor label="tour" onPress={tour} />}
         {picker}
       </Box>,

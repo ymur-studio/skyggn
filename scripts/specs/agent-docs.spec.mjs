@@ -79,7 +79,7 @@ test('the map names every file under mod/hooks/, a folder by its name with its f
   const text = section(MAP)
   const docs = topics().map(read).join('\n')
   const entries = readdirSync(join(ROOT, HOOKS), { withFileTypes: true }).filter(e => shown(e.name))
-  // presence: the folder read is the mod's, 26 files and the look folder
+  // presence: the folder read is the mod's, its files and the folders in it
   assert.ok(entries.length >= 20, `${entries.length} entries under ${HOOKS}`)
   for (const e of entries) {
     if (e.isFile()) assert.ok(text.includes(`\`${HOOKS}/${e.name}\``), `the map in CLAUDE.md does not name ${HOOKS}/${e.name}`)
@@ -151,7 +151,7 @@ test('no file under mod/hooks/ is over 1,200 lines unless CLAUDE.md lists it as 
   const entries = items(section(EXCEPTIONS)).map(item => item.match(/^`(mod\/hooks\/[^`]+)`:? *(.*)$/) ?? [item, item, ''])
   const listed = new Map(entries.map(([, path, why]) => [path, why]))
   const files = hooksIn(HOOKS)
-  // presence: every file of the mod's code is read, 26 and the look folder's 8
+  // presence: every file of the mod's code is read, those of its folders too
   assert.ok(files.length >= 30, `${files.length} files under ${HOOKS}`)
   for (const f of files) {
     const n = lineCount(f)

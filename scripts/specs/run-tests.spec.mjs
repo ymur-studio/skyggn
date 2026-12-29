@@ -50,7 +50,7 @@ function setUp({ systemdRun = true } = {}) {
   writeFileSync(join(mod, 'mod', 'hooks', 'register.tsx'), '')
   writeFileSync(join(mod, 'mod', 'types', 'index.d.ts'), '')
   for (const f of ['tsconfig.json', 'package.json']) writeFileSync(join(mod, f), '{}')
-  for (const f of ['harness.tsx', 'picture-layers.ts', 'allowed-calls.txt', 'allowed-hooks.txt', 'snapshots/trees.ts', 'terminal/x.txt']) writeFileSync(join(mod, 'tests', f), '')
+  for (const f of ['harness.tsx', 'picture-layers.ts', 'look-told.ts', 'allowed-calls.txt', 'allowed-hooks.txt', 'snapshots/trees.ts', 'terminal/x.txt']) writeFileSync(join(mod, 'tests', f), '')
   writeFileSync(join(mod, 'tests', 'alpha.test.tsx'), '// counts 3 0\n')
   writeFileSync(join(mod, 'tests', 'beta.test.tsx'), '// counts 1 2 1\n')
   writeFileSync(join(mod, 'NOTES.md'), 'not copied')
@@ -160,7 +160,7 @@ test('each file runs alone in a copy of the mod with a throwaway config, and the
     assert.equal(seen.cwd, join(work, 'run', 'alpha'))
     assert.equal(seen.args, 'plugin test .')
     assert.deepEqual(seen.top.trim().split(' ').sort(), ['.claude-plugin', 'mod', 'package.json', 'tests', 'tsconfig.json'])
-    assert.deepEqual(seen.tests.trim().split(' ').sort(), ['allowed-calls.txt', 'allowed-hooks.txt', 'alpha.test.tsx', 'harness.tsx', 'picture-layers.ts', 'snapshots', 'terminal'])
+    assert.deepEqual(seen.tests.trim().split(' ').sort(), ['allowed-calls.txt', 'allowed-hooks.txt', 'alpha.test.tsx', 'harness.tsx', 'look-told.ts', 'picture-layers.ts', 'snapshots', 'terminal'])
     assert.ok(seen.config.startsWith(join(work, 'cfg') + '/'), seen.config)
     // nothing is left of the copy or the config; the log stays (what the runner said on stderr is named, so a copy left
     // behind says why rm did not take it)
@@ -311,13 +311,13 @@ const ran = r => r.log.split('\n').filter(l => l.startsWith('run ')).map(l => l.
 
 test('the lists are what the gate pins: the theme tests from 2.1.330, the older tests before it', () => {
   const r = spawnSync('bash', ['-c', `. "${BUILDS}"; echo "$THEME_FROM"; echo "\${THEME_TESTS[*]}"; echo "\${#THEME_TESTS[@]}"; echo "\${OLDER_TESTS[*]}"; echo "\${#OLDER_TESTS[@]}"`], { encoding: 'utf8' })
-  assert.equal(r.stdout, '2.1.330\nbackdrop-set.test.tsx backdrop-steps.test.tsx off-theme.test.tsx\n3\nbackdrop-older.test.tsx\n1\n')
+  assert.equal(r.stdout, '2.1.330\nbackdrop-live.test.tsx backdrop-set.test.tsx backdrop-steps.test.tsx backdrop-walk.test.tsx off-theme.test.tsx\n5\nbackdrop-older.test.tsx\n1\n')
 })
 
 test('each file the gate names is in tests/', () => {
   const r = spawnSync('bash', ['-c', `. "${BUILDS}"; printf '%s\\n' "\${THEME_TESTS[@]}" "\${OLDER_TESTS[@]}"`], { encoding: 'utf8' })
   const named = r.stdout.trim().split('\n')
-  assert.equal(named.length, 4)
+  assert.equal(named.length, 6)
   const missing = ['backdrop.test.tsx', ...named].filter(f => !existsSync(join(ROOT, 'tests', f)))
   assert.deepEqual(missing, [], `not in tests/: ${missing.join(', ')}`)
 })

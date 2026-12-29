@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { INSIDE_INSTALLED, INSTALLED_ALONE, NOTHING_TO_SEND, NO_REMOTE_ALONE, SERVICES, agreed, exportKeys, settingsOn, managedLine, managedOffLine, managedTelemetryOff } from '../lib/grafana.mjs'
+import { INSIDE_INSTALLED, installedReads, NOTHING_TO_SEND, NO_REMOTE_ALONE, PROXY_SAID, SERVICES, agreed, exportKeys, settingsOn, managedLine, managedOffLine, managedTelemetryOff } from '../lib/grafana.mjs'
 import { CLI, callerEnv, freeOffset, endAll as killAll, pause } from './fakes.mjs'
 import { scratch, NO_CONFIG, cli, startAs, binOf, running, cliAsync, strangerStack, COMPOSE, startCase, lines, SCRIPT, alloyCase, servedStack, stubDocker, storeData, dataFiles, taken, SESSIONS, BEFORE } from './grafana-fakes.mjs'
 
@@ -249,27 +249,46 @@ test('a clash, a file that is not JSON and a read-only file stop start before it
   }
 })
 
-test('start with skyggn installed by name the copy that loads says in one line that its records need a clone, and writes all the same', async () => {
+test('start with skyggn installed by name the copy that loads says in one line that it does not write that copy\'s option, and writes all the same', async () => {
   const c = await startCase('absent')
   const close = await strangerStack(c.offset)
   try {
+    const line = installedReads(c.ports.otlpHttp)
     writeFileSync(c.file, JSON.stringify({ enabledPlugins: { 'skyggn@skyggn': true } }))
     const r = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
     assert.equal(r.code, 0, r.err)
     const out = lines(r.out)
     // said once, after what it writes and before it writes it
-    assert.equal(out.filter(l => l === INSTALLED_ALONE).length, 1, r.out)
-    assert.ok(out.indexOf(INSTALLED_ALONE) > out.indexOf(`to write in ${c.file}:`) && out.indexOf(INSTALLED_ALONE) < out.findIndex(l => l.startsWith('written')), r.out)
+    assert.equal(out.filter(l => l === line).length, 1, r.out)
+    assert.ok(out.indexOf(line) > out.indexOf(`to write in ${c.file}:`) && out.indexOf(line) < out.findIndex(l => l.startsWith('written')), r.out)
     assert.equal(JSON.parse(readFileSync(c.file, 'utf8')).pluginConfigs.skyggn.options.otlpEndpoint, `http://127.0.0.1:${c.ports.otlpHttp}`)
     // again, already on: said again
     const again = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
-    assert.equal(lines(again.out).filter(l => l === INSTALLED_ALONE).length, 1, again.out)
+    assert.equal(lines(again.out).filter(l => l === line).length, 1, again.out)
     // a clone named in its place: nothing said
     const data = JSON.parse(readFileSync(c.file, 'utf8'))
     writeFileSync(c.file, JSON.stringify({ ...data, env: { ...data.env, CLAUDE_CODE_PLUGIN_DIRS: ROOT } }))
     const clone = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
     assert.equal(clone.code, 0, clone.err)
-    assert.ok(!clone.out.includes(INSTALLED_ALONE), clone.out)
+    assert.ok(!clone.out.includes(line), clone.out)
+    // a signal of Claude Code's export that a key of its own sends elsewhere is named before it is written, and the key
+    // stays, and a web proxy in the same settings is said in the same line; an address of skyggn's left empty is no clash
+    const key = 'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT'
+    writeFileSync(c.file, JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: ROOT, [key]: 'https://otel.example.com/v1/logs', HTTP_PROXY: 'http://proxy.example.com:3128' }, pluginConfigs: { skyggn: { options: { otlpEndpoint: '', grafanaUrl: ' ' } } } }))
+    const signal = await cliAsync(['start', '--yes', '--settings', c.file], c.env)
+    assert.equal(signal.code, 0, signal.err)
+    const at = lines(signal.out).indexOf(`Claude Code's logs go to https://otel.example.com/v1/logs by ${key}, not to this stack; ${PROXY_SAID}`)
+    assert.ok(at > 0 && at < lines(signal.out).findIndex(l => l.startsWith('written')), signal.out)
+    const wrote = JSON.parse(readFileSync(c.file, 'utf8'))
+    assert.equal(wrote.env[key], 'https://otel.example.com/v1/logs')
+    // at the stack's gRPC port that signal goes to this stack: neither on nor status names it
+    writeFileSync(c.file, JSON.stringify({ env: { [key]: `http://127.0.0.1:${c.ports.otlpGrpc}` } }))
+    for (const [what, wanted] of [['on', /^on: /m],['status', /^ {2}claude +on, to /m]]) {
+      const { out } = await cliAsync([what, '--settings', c.file], c.env)
+      assert.match(out, wanted, what)
+      assert.doesNotMatch(out, /not to this stack/, what)
+    }
+    assert.deepEqual(wrote.pluginConfigs.skyggn.options, { otlpEndpoint: `http://127.0.0.1:${c.ports.otlpHttp}`, grafanaUrl: `http://127.0.0.1:${c.ports.grafana}` })
   } finally {
     close()
     c.done()
@@ -284,7 +303,7 @@ test('start run from skyggn installed by name refuses before anything, with --ye
     const copy = join(plugins, 'cache', 'skyggn', 'skyggn', '0.0.1-spec')
     mkdirSync(join(copy, 'scripts', 'lib'), { recursive: true })
     copyFileSync(CLI, join(copy, 'scripts', 'grafana.mjs'))
-    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
+    for (const f of ['grafana.mjs', 'grafana-drift.mjs', 'grafana-gpu.mjs', 'grafana-cloud.mjs', 'process.mjs', 'download.mjs']) copyFileSync(join(ROOT, 'scripts', 'lib', f), join(copy, 'scripts', 'lib', f))
     mkdirSync(join(copy, 'grafana', 'contract'), { recursive: true })
     copyFileSync(join(ROOT, 'grafana', 'contract', 'records.v1.json'), join(copy, 'grafana', 'contract', 'records.v1.json'))
     const there = join(copy, 'scripts', 'grafana.mjs')
@@ -802,8 +821,8 @@ test('--stores is for start and up and takes on or off; what cannot go with the 
       [['start', '--stores', 'off', '--identity', 'keep', '--yes', ...set], remote, '--identity keep gives the stores identity, and they are off; a remote never gets it'],
       // identity kept, as the file remembers it, goes to the stores alone
       [['start', '--stores', 'off', '--yes', ...set], { ...remote, identity: 'keep' }, 'identity is kept in the stores (start --identity keep), and they are off: start --identity drop --stores off'],
-      [['start', '--stores', 'off', '--docker', '--yes', ...set], remote, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: leave out --docker'],
-      [['start', '--docker', '--yes', ...set], off, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side: start --stores on --docker'],
+      [['start', '--stores', 'off', '--docker', '--yes', ...set], remote, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL: leave out --docker'],
+      [['start', '--docker', '--yes', ...set], off, '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL: start --stores on --docker'],
       [['start', '--stores', 'off', '--yes', ...set], { ...remote, way: 'docker' }, '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'],
       [['start', '--yes', ...set], { ...off, way: 'docker' }, '--stores off runs natively, and the stack here runs under Docker: stop, then start --stores off --native; start --stores on --docker goes back to it'],
       // a system with no native stack (Linux of an arch SYSTEMS has no entry for, an Intel Mac): the stack under Docker there

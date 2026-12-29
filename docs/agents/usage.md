@@ -17,7 +17,7 @@ The session's context and usage figures, asked, kept and drawn: read before you 
 - No drawing reads `usage`: the pane, the band and the backdrop read `usageShown` (`usage-shown-1`), what they draw of it and no more, worked out by `usageShownOf` and written by `showUsage` only when that changed.
 - So a turn that only adds to that `history`, or a context that moves within its whole percent, draws nothing again. A write at every ask would draw the pane again at every turn.
 - The foot draws `shownLines` and the band `shownCell`; `resetsWord` writes a reset (its comment gives the rule).
-- The backdrop (`mod/hooks/backdrop.tsx`) draws only from `usageShown` and, for a ticked extra label, from `usageExtra` (`dataOfShown`): it asks nothing new.
+- The backdrop (`mod/hooks/backdrop.tsx`) draws only from `usageShown` and, for a ticked extra label, from `usageExtra` (`dataOfShown`): it asks nothing new. An idea's own layer is told the same figures, and `pulse`: how much is at work and whether a question is open. A small layer is told no figure: `snowfall` and `breath` are told `pulse`, `ring` nothing. `gather` alone is also told the thread's minutes and turns, from the atom `gathered` (`engine.md`, "What the engine tells a mod, and what it does not"). Which numbers each layer is told is in `pictures.md`, "The backdrop's layers".
 
 ## The extra labels
 
@@ -25,7 +25,7 @@ The session's context and usage figures, asked, kept and drawn: read before you 
 - Only `mod/hooks/usage.ts` writes it and only `mod/hooks/backdrop.tsx` reads it (spec `atoms`). The Backdrop hook reads it only with `usage` on, no demo on show, and a ticked `tokens`, `breakdown` or `compact` carried where the labels stand (`needsExtra`).
 - The pane and the band never read it, so a move of the parts alone draws neither again (test `backdrop`).
 - The look fold reads what it offers from `usageShown` alone: its context carries `isBufferTold` while the room kept free is told, and `isPartsTold` while a named part has a share above 0 (`usageShownOf`, test `usage`).
-- `toldOf(shown, at, quiet)` gives what the figures drawn tell at the shown clock `at`, as its comment says; while a demo is on show or `usage` is off (`quiet`), the pane hands it no figure (tests `backdrop`, `backdrop-set`). What the fold offers from it is in `pane.md`, "The extra labels row".
+- `toldOf(shown, at, quiet)` gives what the figures drawn tell at the shown clock `at`, as its comment says; while a demo is on show or `usage` is off (`quiet`), the pane hands it no figure (tests `backdrop-offers`, `backdrop-set`). What the fold offers from it is in `pane.md`, "The extra labels row".
 
 ## In the tests
 

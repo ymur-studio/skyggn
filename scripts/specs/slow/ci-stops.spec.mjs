@@ -1,14 +1,15 @@
 // scripts/ci.sh in lanes (SKYGGN_CI_LANES=1) stopped by a signal, before a release: each stack check's tear-down
 // is waited for, and nothing is left behind. Every run is of the whole of ci.sh and its part files in a made-up
 // mod, with a stub claude and a stub node first on the PATH (scripts/specs/ci-stubs.mjs), and a stand-in for each
-// stack check: a real claude, a real check and a real stack are never run.
+// stack check: a real claude, a real check and a real stack are never run. And a spec file stopped at its time
+// limit, by the real node.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { LONG, madeUp, read } from '../ci-stubs.mjs'
+import { LONG, lockTree, madeUp, read } from '../ci-stubs.mjs'
 
 // ci.sh waits up to 120 s for a stack check's tear-down: a run still there well past that never ends. A test
 // that stops runs has its time and one such wait, so a hung run fails it by name.
@@ -99,6 +100,47 @@ async function stoppedInCheck(signal, { to = 'group', texts = {} } = {}) {
     m.done()
   }
 }
+
+// spec_run (scripts/ci/lib.sh) with the real node, on two spec files of its own. The first is stuck in a
+// spawnSync, whose child leaves a sleep that holds the file's output: no timer of the file's own can end it.
+const STUCK = `import { spawnSync } from 'node:child_process'
+import { test } from 'node:test'
+test('never ends', () => { spawnSync('sh', ['-c', 'echo "$$" >> "$STUB_PIDS"; sleep 60 & echo "$!" >> "$STUB_PIDS"; wait'], { stdio: 'inherit' }) })
+`
+test('a spec file stuck in a wait of its own is stopped at its time limit and named as failed, the file after it still runs, and the run ends though what it started still holds its output', LONG, () => {
+  // the limit, ten minutes in a run, is 3 s here
+  const lib = read('scripts/ci/lib.sh')
+  const limit = '\nCI_SPEC_LIMIT=600000\n'
+  assert.equal(lib.split(limit).length, 2)
+  const m = lockTree({ 'scripts/ci/lib.sh': lib.replace(limit, '\nCI_SPEC_LIMIT=3000\n') })
+  const pidsAt = join(m.top, 'pids.log')
+  let run
+  try {
+    mkdirSync(join(m.dir, 'scripts/specs/slow'), { recursive: true })
+    for (const file of ['scripts/specs/no-network.mjs', 'scripts/specs/blocking-output.mjs']) writeFileSync(join(m.dir, file), read(file))
+    writeFileSync(join(m.dir, 'scripts/specs/slow/a-stuck.spec.mjs'), STUCK)
+    writeFileSync(join(m.dir, 'scripts/specs/slow/b-quick.spec.mjs'), "import { test } from 'node:test'\ntest('is quick', () => {})\n")
+    const at = Date.now()
+    // a run of its own, not a child of this spec's runner, in a process group of its own; one that never ends is killed
+    run = spawnSync('bash', ['-c', "set -u\n. scripts/ci/lib.sh\nspec_run 'slow specs' 'scripts/specs/slow/*.spec.mjs' .ci/slow-specs.log 1"], { cwd: m.dir, encoding: 'utf8', detached: true, timeout: 30_000, killSignal: 'SIGKILL', env: m.env({ NODE_TEST_CONTEXT: undefined, STUB_PIDS: pidsAt }) })
+    const ms = Date.now() - at
+    const log = readFileSync(join(m.dir, '.ci/slow-specs.log'), 'utf8')
+    assert.equal(run.error, undefined, `the run never ended: ${log}`)
+    assert.ok(ms < 20_000, `${ms} ms`)
+    assert.equal(readFileSync(join(m.dir, '.ci/stages.tsv'), 'utf8'), 'slow specs\tfailed\tsee .ci/slow-specs.log\n')
+    assert.match(log, /^not ok \d+ - .*a-stuck\.spec\.mjs$/m)
+    assert.match(log, /test timed out after 3000ms/)
+    assert.match(log, /^ok \d+ - is quick$/m)
+    // the shell and its sleep outlive the run
+    const pids = readFileSync(pidsAt, 'utf8').trim().split('\n').map(Number)
+    assert.deepEqual([pids.length, pids.filter(pid => { try { process.kill(pid, 0); return true } catch { return false } })], [2, pids])
+  } finally {
+    for (const pid of existsSync(pidsAt) ? readFileSync(pidsAt, 'utf8').split('\n').filter(Boolean) : []) try { process.kill(Number(pid), 'SIGKILL') } catch {}
+    // what is left of a run that was killed
+    if (run?.pid) try { process.kill(-run.pid, 'SIGKILL') } catch {}
+    m.done()
+  }
+})
 
 test('a stop in lanes waits for each stack check\'s tear-down, which runs in a group of its own, and sends nothing to a stack\'s services', BOUNDED, async () => {
   const stops = [['SIGTERM', 143, 'group'], ['SIGINT', 130, 'group'], ['SIGTERM', 143, 'inner'], ['SIGHUP', 129, 'inner']]

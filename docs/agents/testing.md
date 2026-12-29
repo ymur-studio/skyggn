@@ -8,7 +8,7 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
 
 ### The mod's tests
 
-`tests/` holds the mod's tests, which `claude plugin test` runs, one file an area. `harness.tsx` is the shared kit; its store fake notes each call in order with its key. `snapshots/trees.ts`, the `terminal/` captures and the `visual/` references are generated, then reviewed. Each test's titles say what it holds.
+`tests/` holds the mod's tests, which `claude plugin test` runs, one file an area. It stops a file after ten minutes and counts it as failed, and a hosted machine can need more than twice the time of your own: keep a file under three minutes on yours. `harness.tsx` is the shared kit; its store fake notes each call in order with its key, and its `engine()` has no environment variable set where the mod asks for one (`$.env.get`) unless a case gives it. `export.test.tsx` has an `engine()` of its own, which takes the variables from the `env` a test hands it: one test has one handler for that ask, and fails with a second. `snapshots/trees.ts`, the `terminal/` captures and the `visual/` references are generated, then reviewed. Each test's titles say what it holds.
 
 | Test | What it holds |
 |---|---|
@@ -30,10 +30,13 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
 | `usage` | the context and usage figures: asked, kept, drawn, and in no record sent |
 | `fold` | the look fold on each surface: each switch, make and forget default, the dot rows |
 | `backdrop` | the picks and the default in the store, the Backdrop drawn, the extra labels' words and ticks |
-| `backdrop-set` | 2.1.330 and later: the theme set, set again and cleared; `backdrop colors`; the extra labels' row |
-| `backdrop-steps` | 2.1.330 and later: no backdrop step's run sets a theme or reaches the store |
+| `backdrop-offers` | the extra labels the look fold offers, held against the drawings, and the note's reasons for the others |
+| `backdrop-set` | 2.1.330 and later: the theme set, set again and cleared; `backdrop colors`; the extra labels' row; the layer's rows, and those with the labels at the pointer |
+| `backdrop-live` | 2.1.330 and later: the backdrop's layer from outside: when it is drawn, what it is told, what counts as work and as a wait |
+| `backdrop-walk` | 2.1.330 and later: long walks of presses, turns, agents and questions, the layer's numbers those of the Svg after each act |
+| `backdrop-steps` | 2.1.330 and later: no backdrop step's run sets a theme or reaches the store, and its eye checks name every idea and every layer a person can pick |
 | `backdrop-older` | builds before 2.1.330: the line in place of the menu, and the default rows |
-| `look-kit` and `look-scenes` | the backdrop's ideas drawn pure: palettes, hues, readability floors, motion, the eighteen pictures |
+| `look-kit`, `look-scenes`, `look-palettes`, `look-palettes-blek`, `look-colors` and `look-turned` | the backdrop's ideas drawn pure: the kit, motion and the backdrop pictures, every palette (blek in a file of its own), hues and readability floors, every color from the pair handed in; `look-told.ts` holds what all but the first share |
 | `undo` and `refresh` | the band's clear and its undo; when the clock alone draws again |
 | `export` | the records, reports, waiting and flips, the session's pick, folder and point, `/skyggn-grafana` |
 | `snapshots` | the snapshots, the pane and the band at custom among them |
@@ -42,12 +45,14 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
 ### Scripts and specs
 
 - `scripts/`: CI (`ci.sh` and the part files it sources under `ci/`, `ci-builds.sh` and `ci-summary.mjs`), the look's full run (`look.mjs`, by hand; its library `lib/look.mjs`, and `lib/look-scene.mjs`, one idea in one process), the image tool and the snapshot tool.
-- The image tool, `visual.mjs`, draws the holograms' pictures and the backdrop's eighteen, each kind by its own rule (`pictures.md`, "The reference pictures").
-- The real-engine checks: `terminal-check.mjs`, `background-check.mjs`, `agent-check.mjs`, `workflow-check.mjs`, `backdrop-check.mjs`, `install-check.mjs` and `grafana-check.mjs`. `scripts/lib/` holds what they share, and `scripts/specs/` the specs.
+- The image tool, `visual.mjs`, draws the holograms' pictures and the backdrop's, each kind by its own rule (`pictures.md`, "The reference pictures").
+- The real-engine checks: `terminal-check.mjs`, `background-check.mjs`, `agent-check.mjs`, `workflow-check.mjs`, `backdrop-check.mjs`, `install-check.mjs`, `grafana-check.mjs` and `grafana-alloy-check.mjs`. `scripts/lib/` holds what they share, and `scripts/specs/` the specs.
 - `scripts/probes/` holds hand-run probes outside CI.
 - `scripts/fixtures/backdrop-probe` is a second small mod the backdrop check loads beside this one: a fixture of that check, not part of the mod. It is outside `mod/hooks/`, so validate's lists and the access spec's counts do not take it in.
 - `layers.spec.mjs` holds that every Svg of `mod/hooks/pane.tsx` and `mod/hooks/band.tsx` stands between that file's `// LAYERS-BEGIN` and `// LAYERS-END` markers with no key and no spread, since the drawn tree a test reads drops an Svg's key.
 - `presses.spec.mjs` drives the mod's own `perform` and `restore` in plain node with a fake engine, so that two presses of the look fold overlap, which the kit cannot make: what stands must be what the menu shows, with the theme's answers in the order sent and reversed.
+- `shade.spec.mjs` loads the backdrop's layers and their drawings in plain node, each shader beside a stand-in for `claude-code/shader`, and holds the copied numbers of the layers, the values each shader declares, the blocks shaders share and which shader holds each, and a drawing at rest (`pictures.md`, "The backdrop's layers"). It plays and compiles no shader.
+- `shaders.spec.mjs` holds how CI's stage `shaders` judges validate's report (`scripts/lib/shaders.mjs`), on made-up reports. The figures are validate's own estimate: nothing in CI plays a shader. A shader over a limit fails the stage while validate still passes.
 - `scripts/doc-tables.mjs` writes each block a page holds, between a line `<!-- doc-tables:NAME -->` and `<!-- /doc-tables:NAME -->`, from the code, and nothing else of the page, and the whole files a block gives (`--to <dir>` writes them there instead). Each block is a module under `scripts/lib/doc-tables/`, joined in `scripts/lib/doc-tables.mjs`:
   - `commands` in [the README](../../README.md#commands), from `HELP` in `mod/hooks/register.tsx`, read as text;
   - `settings` in [the guide](../guide.md#settings), from `userConfig` in `.claude-plugin/plugin.json`;
@@ -55,7 +60,7 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
   - `reach-levels` in [the README](../../README.md#what-it-can-reach-and-how-to-check), from the levels in `scripts/lib/doc-tables/reach-levels.mjs`, with the stack's listen address, the groups and the dashboards read from their files; it also gives the two pictures of the levels, `docs/images/skyggn-levels-light.svg` and `-dark.svg`.
 - Run it after a change to any of those; `scripts/specs/doc-tables.spec.mjs` holds each block and picture equal to what it makes.
 - The levels' address is read from every argument and environment key of the native plan (`PLAN` in reach-levels.mjs says what each names), each listen key of every config file a service is handed (natively, or a compose collector by its mounts), every port the compose files publish (both read with `scripts/lib/compose-yaml.mjs`, the YAML reader the Alloy check's spec also uses) and each endpoint of the Alloy configs, rendered too.
-- A key left out, an argument, environment key or config it does not read, an `extends`, an `include`, a `network_mode`, the collector's own metrics left on, and a receiver, extension, exporter or Alloy component it does not read each throw. `grafana-stack.spec.mjs` holds every address the reader finds to `127.0.0.1`.
+- `grafana-stack.spec.mjs` holds every address the reader finds in the stack to `127.0.0.1`, and that it throws on a listen key left out and on an address other than `127.0.0.1` (a port published with none, `0.0.0.0` or `::` on a native line, and `0.0.0.0` in a config a service is handed).
 - `internal/dashboards/*_test.go`: the dashboards' Go tests, run by `go test ./...` and by CI's go stage; [What the checks cover](../dashboards.md#what-the-checks-cover) says what each holds.
 
 ### The docs spec and its pins
@@ -70,7 +75,7 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
 1. **When a spec is worth writing.** When it holds something no mod test, real run or reviewer would see on the next change: a promise in README.md or SECURITY.md, as behavior; a decision another file could break unseen (an order, a portability floor, a join between stages); a generated file equal to its generator. One regression test for a fault a real run found is worth writing, at the level of the behavior. Not for wording, counts, source spelling, a picture's layout, or the inside of the test tooling beyond its verdict rules (skipped is never passed; missing is failed).
 2. **Behavior, not text.** Key words of a printed line, not the whole line. No source-line pins. No count literals: read the folder or the file. A sum only as one change detector whose message says what the change means. One decision has one home. A spec's new lines should not exceed the new code's lines in the same stage.
 3. **Pages.** Pinned: generated blocks byte for byte, figures read from the code (FACTS), commands and flags against the help, links and anchors, quoted output lines, named specs and tests, code names on the agents' pages, and the word rules (the not-checked words, `notSaid`). The docs spec also holds the sentences its modules name and the lines its plants find on the real pages (above); a new check adds none. Every other sentence is a person's read. A page claims no more of the specs than the check it names.
-4. **Where a test runs.** On every change, unless it waits on a clock or a signal for seconds, starts tmux, or walks a matrix of many variants: then in `scripts/specs/slow/`, with one case of the same promise kept on every change. A test that fails twice on timing goes to `scripts/specs/slow/` until it is fixed. A new test takes a stack's ports from `freeOffset` or `quietOffset` alone.
+4. **Where a test runs.** On every change, unless it waits on a clock or a signal for seconds, starts tmux, or walks a matrix of many variants: then in `scripts/specs/slow/`, with one case of the same promise kept on every change. A test that fails twice on timing goes to `scripts/specs/slow/` until it is fixed. A new test takes a stack's ports from `freeOffset` or `quietOffset` alone. A spec awaits nothing outside a test after its first test: CI's `--test-force-exit` ends a file once the tests registered so far are done, so the ones after the await never run (spec `ci-summary` refuses it).
 5. **Plants.** One plant per fix, in a scratch copy of the tree, to prove the test bites. A new test keeps none in the spec as a source replacement, and none in a real page's text, though the docs spec's checks plant into the real pages (above).
 6. **When a check round stops.** A stage gets one build, one review, one adversarial check and one fix. A second check only for a must-fix in the product or a page. "A spec would not see X" is a fix only when X is a likely change that breaks a promise to people. Past two rounds, ask the maintainer.
 7. **The slower lane.** It runs before each release (`SKYGGN_CI_PART=slow scripts/ci.sh`, or the hosted `slow` job), and after a change to a script one of its specs drives. A red there blocks the release, not the commit.
@@ -81,16 +86,16 @@ The test sandbox, the specs, CI and the real-engine checks: read before you add 
 
 - `scripts/run-tests.sh [file…]` runs the mod's tests a file at a time, each in a scratch copy of the mod under a memory cap (`systemd-run`, 1400M unless `SKYGGN_TEST_MEMORY`), with a throwaway config so no login is touched, on the `claude` that `SKYGGN_CLAUDE` names (the PATH's unless set). Its head names the rest.
 - It counts a run killed with no fail count, or one that printed no counts, as a failure, and stops with 2, naming the folder, at a copy it cannot remove. It refuses a folder with no test file and a name that starts with a dot, and without `systemd-run` it runs only with `SKYGGN_TEST_UNCAPPED=1`. `scripts/specs/run-tests.spec.mjs` holds it with a stand-in claude and systemd-run, and takes every other tool of its made-up PATH from `/usr/bin` or `/bin`: a test that needs one found in neither skips, saying which.
-- `scripts/specs/no-network.mjs` keeps the script specs on this computer. `scripts/ci/commit.sh` loads it through `NODE_OPTIONS`, which every node child inherits, and `cleanEnv` in `scripts/specs/fakes.mjs` puts it in a spec's children's `NODE_OPTIONS` too.
+- `scripts/specs/no-network.mjs` keeps the script specs on this computer. `spec_run` in `scripts/ci/lib.sh` loads it for the commit part and the slow part through `NODE_OPTIONS`, which every node child inherits, and `cleanEnv` in `scripts/specs/fakes.mjs` puts it in a spec's children's `NODE_OPTIONS` too.
 - It refuses, in one line, a fetch, an http or https request, a socket or TLS connection, a UDP send and a dns lookup or question to any host but 127.0.0.0/8, `::1`, `localhost` or a Unix socket, so a spec that reaches `start`'s download stops there.
 - A program that is not node, such as curl or docker, is outside the guard: spec `no-network` runs its cases that could reach the network in a namespace with none (`unshare -rn`).
-- A spec that starts a child bounds its wait and ends the child's process group whatever happens (`bounded`, `hangProgram` and `endHangs` in `scripts/specs/fakes.mjs`): a child left running may hold the commit part open, and fails a run of `scripts/ci-builds.sh`.
+- A spec that starts a child bounds its wait and ends the child's process group whatever happens (`bounded`, `hangProgram` and `endHangs` in `scripts/specs/fakes.mjs`): a child left running that holds the file's output keeps the file open until its time limit fails it (`CI_SPEC_LIMIT`, under CI below), and fails a run of `scripts/ci-builds.sh`.
 - Its child gets `cleanEnv`, or `callerEnv` where it needs the caller's own, and its files go in a temporary folder of its own, since spec files run side by side.
 
 ### The build gate
 
 - The build gate is `scripts/lib/builds.sh`, which `run-tests.sh`, `scripts/ci/lib.sh` and `scripts/ci-builds.sh` source. A build is the first three numbers of the first word `claude --version` prints (`version_of`); one that prints no such word is read as a build before 2.1.330 (`THEME_FROM`).
-- A build of 2.1.330 or later leaves out `OLDER_TESTS` (`backdrop-older`), an older one `THEME_TESTS` (`backdrop-set`, `backdrop-steps`, `off-theme`), each with a line `<file> left out: <why>`, which says when no version was read.
+- A build of 2.1.330 or later leaves out `OLDER_TESTS` (`backdrop-older`), an older one `THEME_TESTS` (`backdrop-live`, `backdrop-set`, `backdrop-steps`, `backdrop-walk`, `off-theme`), each with a line `<file> left out: <why>`, which says when no version was read.
 - A file named that this build cannot run is refused with exit 2 before anything runs, and so is a folder whose every file was left out. A left-out file is not counted in the TOTAL line, so it never reads as passed.
 - `scripts/ci.sh` runs each build's tests (`tests_on` in `scripts/ci/lib.sh`) from a copy of the mod outside the repo without that build's left-out file, since `plugin test` runs every file under its folder, and adds a skipped stage `tests left out on Claude Code <version>` naming it.
 - The copy has a throwaway `CLAUDE_CONFIG_DIR` beside it; both go after the run, after failing tests, and on a stop by an interrupt, a TERM or a closed terminal; a KILL leaves them. `scripts/specs/ci-summary.spec.mjs` runs `tests_on` against a stub claude and pins it.
@@ -118,6 +123,7 @@ The comments of `scripts/ci.sh` (its head and its lanes), of `held`, `ci_make`, 
 - `build` runs every other stage and writes `go`, `script specs` and `slow specs` as skipped, naming why: the first two run once for a commit, not once for each build, and the last before a release.
 - `slow` runs only the specs under `scripts/specs/slow/`, the signal, timing and tmux cases and the matrices of many variants, one file at a time whatever `SKYGGN_CI_SPEC_FILES` says, and calls no `claude`. A spec there shares no base name with one directly under `scripts/specs/`, imports what it shares from the folder above (`scripts/specs/fakes.mjs` or a helper module there), and finds the tree three folders up. A helper both need lives directly under `scripts/specs/`, never copied.
 - `SKYGGN_CI_SPEC_FILES`, a whole number of 1 or more, is how many spec files run side by side (node's `--test-concurrency`); unset or empty, node's own default. Any other value fails the script specs stage in one line, and no spec runs.
+- Each spec file, in the commit part and the slow part, has `CI_SPEC_LIMIT` (ten minutes, in `scripts/ci/lib.sh`) to end, and so has each test with no timeout of its own: a file still running then is stopped and named as failed, and the files after it still run (node's `--test-timeout` and `--test-force-exit`; the comment at `spec_run` says why both, and why `scripts/specs/blocking-output.mjs` is loaded after the network guard: it has a spec file write each report before it goes on, since `--test-force-exit` ends the file without waiting for them).
 - In every part, `withSpecSkips` (`scripts/lib/summary.mjs`) names each spec test that skipped on a `spec test` line of its own, with its reason. A summary missing a line every such run writes (`RUN_STAGES`; `COMMIT_STAGES` and `SLOW_STAGES` for the commit part; `SLOW_STAGES` for the slow part; in `scripts/lib/summary.mjs`) fails it as did not run.
 - `scripts/specs/ci-summary.spec.mjs` runs `ci.sh` on stubs for each part, and pins the stages each writes.
 
@@ -135,7 +141,7 @@ The comments of `scripts/ci.sh` (its head and its lanes), of `held`, `ci_make`, 
 
 **Order and lanes.**
 
-- `scripts/ci.sh` sources its steps from `scripts/ci/`, one after another by default: `head.sh` (the engine, validate, the terminal check, the type-check), `sessions.sh` (the background, agent, workflow, backdrop and Grafana checks), `stack.sh` (the Alloy check), `tests.sh` (the tests on each build, then the images), `commit.sh` and `slow.sh`, and `native.sh` for the stack part alone; `lib.sh` holds what they share, `spec_run`, the one way both spec stages run, among it.
+- `scripts/ci.sh` sources its steps from `scripts/ci/`, one after another by default: `head.sh` (the engine, validate and what its report says of warnings and shaders, the terminal check, the type-check), `sessions.sh` (the background, agent, workflow, backdrop, install and Grafana checks), `stack.sh` (the Alloy check), `tests.sh` (the tests on each build, then the images), `commit.sh` and `slow.sh`, and `native.sh` for the stack part alone; `lib.sh` holds what they share, `spec_run`, the one way both spec stages run, among it.
 - `SKYGGN_CI_LANES=1` runs the head, then three lanes side by side: the stack, the sessions, and the tests with the commit part and the slow part after them.
 - The lanes stay in `ci.sh`'s process group, so a Ctrl-C reaches every lane and every check, and a kill of the group ends them all. `ci.sh` waits for each lane by its pid, never with `wait -n`, which bash 3.2 lacks.
 - A lane that ends with a code other than 0, by a signal or by an error in a part file, gets a failed stage, `the <lane> lane`, and fails the run.
@@ -151,11 +157,11 @@ The comments of `scripts/ci.sh` (its head and its lanes), of `held`, `ci_make`, 
 
 **Locks.**
 
-- `held <lock> <command…>` runs a step under a lock: `heavy` wraps the head, the workflow check, each round of the tests and the specs, each but the head under `nice -n 10`; `grafana` wraps the Grafana check. With the lanes off and no `SKYGGN_CI_LOCK`, it just runs the step.
+- `held <lock> <command…>` runs a step under a lock: `heavy` wraps the head, the workflow check, each round of the tests and the specs, each but the head under `nice -n 10`; `grafana` wraps the Grafana check, and in the stack part each of that part's three checks. With the lanes off and no `SKYGGN_CI_LOCK`, it just runs the step.
 - Only bash's noclobber (`set -C`, in `ci_make`) decides who holds a lock: of any number of takers at once exactly one makes the file. Never decide it with another program: a `mkdir` may answer 0 to two callers at once.
-- The step runs with no `SKYGGN_CI_` setting in its environment, so nothing it starts, such as a spec's made-up `ci.sh`, takes the run's lock, lanes or part. When no lock folder can be made, the step does not run.
+- The step runs with no `SKYGGN_CI_` setting in its environment, so nothing it starts, such as a spec's made-up `ci.sh`, takes the run's lock, lanes or part. When no lock folder can be made, or it is removed while the step waits, `held` says so and answers 1, and the step does not run.
 
-On stubs, `ci-summary` holds the order of the lanes' stages, the heavy steps one at a time and the refusal of an exported offset, and `ci-lock` the lock's own rules; before a release, `scripts/specs/slow/ci-lanes.spec.mjs` holds the rest of the lanes and the second build, `slow/ci-lock-waits.spec.mjs` where the lock waits, and `slow/ci-stops.spec.mjs` a stop in lanes. Their made-up trees are in `scripts/specs/ci-stubs.mjs`; their titles say each rule.
+On stubs, `ci-summary` holds the order of the lanes' stages, the heavy steps one at a time and the refusal of an exported offset, and `ci-lock` the lock's own rules; before a release, `scripts/specs/slow/ci-lanes.spec.mjs` holds the rest of the lanes and the second build, `slow/ci-lock-waits.spec.mjs` where the lock waits, and `slow/ci-stops.spec.mjs` a stop in lanes and a spec file stopped at its time limit. Their made-up trees are in `scripts/specs/ci-stubs.mjs`; their titles say each rule.
 
 ### Several builds side by side
 
@@ -205,7 +211,7 @@ What the hosted jobs run, and for how long their records are kept, is in [Testin
 
 ### The real-engine checks
 
-- A real-engine check needs tmux, pgrep for the workflow and install checks, git for the install check, a throwaway `CLAUDE_CONFIG_DIR`, an environment with every CLAUDE, ANTHROPIC and TMUX variable taken out, `--permission-mode default`, and a scripted fake model, never a real one.
+- A real-engine check needs tmux, pgrep for the workflow, backdrop and install checks, git for the install check, a throwaway `CLAUDE_CONFIG_DIR`, an environment with every CLAUDE, ANTHROPIC and TMUX variable taken out, and a scripted fake model or a recorder as the API's address, never a real model. A check behind the fake model starts its sessions with `--permission-mode default`.
 - Its config seeds trust for the session's folder, the mod's and every folder above each (`trustedFolders`, whose comment says why).
 - `close()` in `scripts/lib/session.mjs` stops the server it started and removes its socket file, which is under `/tmp/tmux-<uid>` whatever `TMUX_TMPDIR` says: the session starts tmux, and reaches it at `close()`, with no `TMUX` variable in its environment (`scripts/specs/slow/session-tmux.spec.mjs`).
 - The checks press through one helper in `scripts/lib/session.mjs`, `s.press(words, shown, what, { lost })`, whose rules are in the comment at `pressUntil`. A press may be a toggle, so it is pressed again only while the screen still reads as before the press (`lost`), never over a slow draw. `session.spec.mjs` holds the helper's rules on a stand-in pane, and `slow/session-tmux.spec.mjs` a click in real tmux.
@@ -231,7 +237,7 @@ What the hosted jobs run, and for how long their records are kept, is in [Testin
 
 ### Time and memory
 
-- Long mock-clock tests carry `timeoutMs: 30_000`, since under load the default five seconds is not enough. A test whose time comes near half its bound gets a bound of its own, or a larger one.
+- Long mock-clock tests carry `timeoutMs: 30_000`, since under load the default five seconds is not enough. A test whose time comes near half its bound gets a bound of its own, or a larger one. Read that time from the slowest hosted build: two machines can differ by a factor of two on the same commit, and a build after 2.1.318 takes several times as long over the drawings.
 - The look's pictures are rendered with resvg, whose pictures live outside the JS heap and are freed only by a finalizer on a later turn of the event loop, so a loop that never yields keeps every picture it drew.
 - So whatever renders them awaits `settle()` after each picture: the look spec, `scripts/visual.mjs` after each backdrop picture, and `scripts/lib/look-scene.mjs`, which runs with `--expose-gc`, one idea per process, its caller `scripts/look.mjs` running those processes one after another.
 

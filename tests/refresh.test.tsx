@@ -1,10 +1,12 @@
 // How often the band and the pane are drawn again by the clock alone: at the refresh, only where
 // something drawn has changed, and never while nothing runs. Events still draw at once, and tell
-// the time the last refresh told.
+// the time the last refresh told. And what the clock and the turns alone add up: how long a thread has been open and how
+// many turns it had (`gathered`), which a layer of the backdrop shows.
 import { expect, test } from 'claude-code/testing'
 
+import { packedOf } from '../mod/hooks/gathered'
 import { refreshEvery, shownTime } from '../mod/hooks/register'
-import { bandOn, engine, keyed, laid, paneOn, spawnReal, start, stepReal } from './harness'
+import { bandOn, command, engine, keyed, laid, paneOn, resettable, spawnReal, start, stepReal, store } from './harness'
 import { paneLayers } from './picture-layers'
 
 const SECOND = 1000
@@ -231,4 +233,285 @@ test('with a minute\'s refresh a quiet agent is named at once, and drawn again o
   await clock.advance(20 * SECOND)
   expect(seen.invalidates).toBe(1)
   await band.unmount()
+})
+
+// ---------- what gathers in a thread ----------
+
+type Count = { minutes: number; turns: number }
+
+// A session whose state the test holds: what the atom `gathered` was set to, in order, and how often the cards were read,
+// which every draw of the pane and of the band does. `kept` is what an earlier load of the mod left in the state, since the
+// kit loads the mod once a test. With `isHeld` the start waits for the store until `release`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function gathering($: any, on: any, { kept, isHeld = false }: { kept?: Count; isHeld?: boolean } = {}) {
+  const seen = { counts: [] as Count[], cardReads: 0, invalidates: 0 }
+  const beneath = new Map<string, (_: any, e: any) => any>()
+  const state = resettable((name: string, answer: (_: any, e: any) => any) => beneath.set(name, answer))
+  on('state.set', (_: any, e: any) => {
+    if (e.key === 'gathered') seen.counts.push(e.value)
+    return beneath.get('state.set')!(_, e)
+  })
+  on('state.get', (_: any, e: any) => {
+    if (e.key === 'cards') seen.cardReads++
+    return beneath.get('state.get')!(_, e)
+  })
+  on('ui.invalidate', (_: any, e: any, next: any) => {
+    seen.invalidates++
+    return next(e)
+  })
+  const put = (value: Count) => beneath.get('state.set')!(undefined, { plugin: 'skyggn', key: 'gathered', value })
+  if (kept) put(kept)
+  // How far the machine's clock ran on while it slept, when no timer ran: added to what the harness's clock answers.
+  let asleep = 0
+  const { clock } = engine((name: string, ...rest: any[]) => {
+    if (name !== 'clock.now') return on(name, ...rest)
+    const answer = rest.pop()
+    return on(name, ...rest, async (...asked: unknown[]) => ({ value: (await answer(...asked)).value + asleep }))
+  })
+  let id = 'T1'
+  on('session.id', () => ({ value: id }))
+  let release = () => {}
+  if (isHeld) {
+    const open = new Promise<void>(resolve => { release = resolve })
+    on('store.get', async () => {
+      await open
+      return { value: undefined }
+    })
+    on('store.set', () => ({ value: undefined }))
+  } else store(on)
+  const started = start($)
+  if (!isHeld) await started
+  return {
+    seen, started, put,
+    release: () => release(),
+    count: () => state.valueOf('gathered') as Count | undefined,
+    tick: () => clock.advance(SECOND),
+    open: (minutes: number) => clock.advance(minutes * MINUTE),
+    sleep: (ms: number) => {
+      asleep += ms
+    },
+    clear: () => {
+      id = 'T2'
+      state.reset()
+    },
+  }
+}
+// One turn of the main loop: a request, unless `isEmpty`, and its end.
+async function turn($: any, reason = 'answer', isEmpty = false) {
+  if (!isEmpty) for await (const _ of $.turn.step({ turnId: 'main', index: 0, model: 'claude-opus-5-5', messageCount: 3 })) void _
+  await $.turn.complete({ turnId: 'main', answer: '', durationMs: 1, isAborted: reason === 'aborted', reason })
+}
+
+test('the hours and the turns pass a reload', { timeoutMs: 30_000 }, async ($, on) => {
+  const w = await gathering($, on, { kept: { minutes: 130, turns: 12 } })
+  await w.tick()
+  // What was kept is read, and nothing is written for it.
+  expect(w.seen.counts).toEqual([])
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 130, turns: 13 })
+  // The next quarter of an hour is reached from what was kept.
+  await w.open(5)
+  expect(w.count()).toEqual({ minutes: 135, turns: 13 })
+  expect(w.seen.counts.length).toBe(2)
+})
+
+test('a load whose first tick comes before the rest of its start keeps the hours and the turns', async ($, on) => {
+  const w = await gathering($, on, { kept: { minutes: 130, turns: 12 }, isHeld: true })
+  // A turn has ended by that tick, so this load has something of its own to write.
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 130, turns: 12 })
+  w.release()
+  await w.started
+  await turn($)
+  await w.tick()
+  expect(w.seen.counts).toEqual([{ minutes: 130, turns: 13 }])
+})
+
+test('the hours and the turns pass a /clear', { timeoutMs: 30_000 }, async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  for (let i = 0; i < 3; i++) await turn($)
+  await w.open(16)
+  expect(w.count()).toEqual({ minutes: 15, turns: 3 })
+  w.clear()
+  expect(w.count()).toBeUndefined()
+  await w.tick()
+  // Whole again at the next tick, with the minutes since the last quarter of an hour, too.
+  expect(w.count()).toEqual({ minutes: 16, turns: 3 })
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 16, turns: 4 })
+})
+
+test('a write never lowers what is kept, whoever wrote it', async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  // More hours stand there than this load knows of, and it has a turn of its own to write.
+  await w.put({ minutes: 130, turns: 0 })
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 130, turns: 1 })
+})
+
+test('a new session starts at nothing', async ($, on) => {
+  const w = await gathering($, on)
+  for (let i = 0; i < 5; i++) await w.tick()
+  expect(w.seen.counts).toEqual([])
+  await turn($)
+  await w.tick()
+  expect(w.seen.counts).toEqual([{ minutes: 0, turns: 1 }])
+})
+
+test('a gap of over a minute adds nothing', { timeoutMs: 30_000 }, async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  await w.open(14)
+  // The machine sleeps for an hour, and then for a second more than a minute.
+  for (const ms of [HOUR, MINUTE]) {
+    w.sleep(ms)
+    await w.tick()
+  }
+  expect(w.seen.counts).toEqual([])
+  await w.open(1)
+  expect(w.seen.counts).toEqual([{ minutes: 15, turns: 0 }])
+})
+
+test('a thread in which skyggn is turned off goes on counting its hours and its turns', { timeoutMs: 30_000 }, async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  for (let i = 0; i < 3; i++) await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 0, turns: 3 })
+  await command($, 'skyggn', 'off')
+  await w.tick()
+  for (let i = 0; i < 6; i++) await turn($)
+  await w.open(31)
+  // The thread was open all the while, so it is whole when skyggn is turned on again.
+  expect(w.count()).toEqual({ minutes: 30, turns: 9 })
+  await command($, 'skyggn', 'on')
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 30, turns: 9 })
+})
+
+test('a turn that was stopped counts, an agent\'s does not', async ($, on) => {
+  const w = await gathering($, on)
+  await turn($, 'aborted')
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 0, turns: 1 })
+  await spawnReal($, 'a1')
+  await stepReal($, 'a1')
+  await end($, 'a1')
+  await w.tick()
+  // Nor does an end that no request came before.
+  await turn($, 'answer', true)
+  await w.tick()
+  expect(w.seen.counts.length).toBe(1)
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 0, turns: 2 })
+})
+
+test('several ticks before the rest of a start lower nothing of a count near its end, and what comes after goes on from it', async ($, on) => {
+  const w = await gathering($, on, { kept: { minutes: 460, turns: 91 }, isHeld: true })
+  await turn($)
+  for (let i = 0; i < 3; i++) await w.tick()
+  expect(w.seen.counts).toEqual([])
+  w.release()
+  await w.started
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 460, turns: 91 })
+  // The one turn of this load is among the 91 that were kept.
+  for (let i = 0; i < 2; i++) await turn($)
+  await w.tick()
+  expect(w.seen.counts).toEqual([{ minutes: 460, turns: 93 }])
+})
+
+test('a machine that slept three times in the middle of a quarter of an hour adds none of it; a tick that came late counts, and a clock set back adds and takes nothing', { timeoutMs: 30_000 }, async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  for (let i = 0; i < 3; i++) {
+    await w.open(4)
+    w.sleep(8 * HOUR)
+    await w.tick()
+  }
+  expect(w.seen.counts).toEqual([])
+  // Four times fifty seconds with no tick between: a busy machine is not one that slept. With the twelve minutes, over 15.
+  for (let i = 0; i < 4; i++) {
+    w.sleep(50 * SECOND)
+    await w.tick()
+  }
+  expect(w.seen.counts).toEqual([{ minutes: 15, turns: 0 }])
+  w.sleep(-HOUR)
+  await w.tick()
+  await w.open(1)
+  expect(w.seen.counts.length).toBe(1)
+  // Reached: it goes on counting from there, and the next quarter is whole at its time.
+  await w.open(15)
+  expect(w.seen.counts.at(-1)).toEqual({ minutes: 30, turns: 0 })
+})
+
+test('agents that end add no turn, one that ends amid a main turn among them', async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  for (const id of ['a1', 'a2', 'a3', 'a4']) {
+    await spawnReal($, id)
+    await stepReal($, id)
+  }
+  for await (const _ of $.turn.step({ turnId: 'main', index: 0, model: 'claude-opus-5-5', messageCount: 3 })) void _
+  for (const id of ['a1', 'a2', 'a3']) await end($, id)
+  await w.tick()
+  expect(w.seen.counts).toEqual([])
+  await turn($, 'aborted', true)
+  await end($, 'a4')
+  await turn($, 'answer', true)
+  await w.tick()
+  expect(w.seen.counts).toEqual([{ minutes: 0, turns: 1 }])
+})
+
+test('a turn that ends between a /clear and the next tick is kept, with all before it, and so once more at a second one', async ($, on) => {
+  const w = await gathering($, on)
+  await w.tick()
+  for (let i = 0; i < 8; i++) await turn($)
+  await w.tick()
+  w.clear()
+  await turn($)
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 0, turns: 9 })
+  w.clear()
+  expect(w.count()).toBeUndefined()
+  await w.tick()
+  expect(w.count()).toEqual({ minutes: 0, turns: 9 })
+})
+
+test('the hours and the turns have 31 steps at the most, so the number a layer is told stays under 1,024', () => {
+  const told = (minutes: number, turns: number) => packedOf({ minutes, turns })
+  // A step of the hours is 15 minutes, one of the turns three turns: the 31st step of each, and what would be the 32nd.
+  expect([told(464, 0), told(465, 0), told(480, 0)]).toEqual([30 * 32, 31 * 32, 31 * 32])
+  expect([told(0, 92), told(0, 93), told(0, 96)]).toEqual([30, 31, 31])
+  expect([told(465, 93), told(480, 96), told(6000, 1000)]).toEqual([1023, 1023, 1023])
+})
+
+test('the write draws neither the pane nor the band', async ($, on) => {
+  const w = await gathering($, on)
+  const pane = await $.ui.mount(paneOn('terminal'))
+  const band = await $.ui.mount(bandOn('terminal'))
+  const ticked = async () => {
+    const before = w.seen.cardReads
+    await w.tick()
+    for (const drawn of [pane, band]) await drawn.drawn()
+    return w.seen.cardReads - before
+  }
+  await ticked()
+  const idle = await ticked()
+  await turn($)
+  for (const drawn of [pane, band]) await drawn.drawn()
+  const drawn = w.seen.invalidates
+  expect(w.seen.counts).toEqual([])
+  expect(await ticked()).toBe(idle)
+  // Reached: that tick wrote it.
+  expect(w.seen.counts).toEqual([{ minutes: 0, turns: 1 }])
+  expect(w.seen.invalidates).toBe(drawn)
+  for (const each of [pane, band]) await each.unmount()
 })

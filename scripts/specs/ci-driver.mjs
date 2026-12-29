@@ -112,6 +112,12 @@ case "$*" in *${when}*) case " \${STUB_SLOW-} " in *" ${tool} "*)
 ${after ? `case "$*" in *${when}*) case " \${STUB_SLOW-} " in *" ${tool} "*) exit 0 ;; esac ;; esac
 ` : ''}PATH="\${PATH#*:}" exec ${tool} "$@"
 `
+// ps as the system has it, noting first, in STUB_LOOKS, the pid of the shell that starts it as the driver's look
+// at a run with no scope does (memory_of): one line a look.
+const PS = `#!/bin/sh
+if [ "$*" = '-A -o pid= -o ppid=' ]; then echo "$PPID" >> "$STUB_LOOKS"; fi
+PATH="\${PATH#*:}" exec ps "$@"
+`
 // The driver looks at its runs, and waits for what a run left to end, once a second, and at a stop waits 130 s
 // for its runs before it sends KILL. Its copy here looks ten times a second and waits 2 s at a stop, so a run
 // of stubs takes a fraction of a second and a stop a few: no test reads how often it looks or the 130 s, and
@@ -122,8 +128,9 @@ assert.equal(quick(read('scripts/ci-builds.sh')).split('sleep 0.1').length, 4)
 assert.equal(quick(read('scripts/ci-builds.sh')).split('\nSTOP_WAIT=2\n').length, 2)
 
 // A made-up mod holding ci-builds.sh as the repo has it, or as `driver` changes it, and the stubs beside it.
-// With `swap`, the slow cp and mv are first on the PATH. With `quick` false, the driver looks once a second.
-export function madeUp({ driver, git = false, systemd = 'stub', swap = false, quick: fast = true } = {}) {
+// With `swap`, the slow cp and mv are first on the PATH, and with `looks`, the ps that notes each look. With
+// `quick` false, the driver looks once a second.
+export function madeUp({ driver, git = false, systemd = 'stub', swap = false, looks = false, quick: fast = true } = {}) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'skyggn-ci-builds-')))
   const dir = join(top, 'mod')
   for (const d of ['scripts/lib', '.claude-plugin/types', '.ci', 'node_modules']) mkdirSync(join(dir, d), { recursive: true })
@@ -146,6 +153,7 @@ export function madeUp({ driver, git = false, systemd = 'stub', swap = false, qu
     ...(systemd === 'stub' ? { 'systemd-run': SYSTEMD_RUN, systemctl: SYSTEMCTL } : {}),
     ...(systemd === 'refused' ? { 'systemd-run': '#!/bin/sh\nexit 1\n', systemctl: SYSTEMCTL } : {}),
     ...(swap ? { cp: slow('cp', '.types-new.', true), mv: slow('mv', '.types-new.', false) } : {}),
+    ...(looks ? { ps: PS } : {}),
   }
   for (const [name, text] of Object.entries(bins)) {
     writeFileSync(join(top, 'bin', name), text)
@@ -165,10 +173,10 @@ export function madeUp({ driver, git = false, systemd = 'stub', swap = false, qu
     g('add', '.gitignore', 'scripts', 'kept.txt', 'deleted.txt')
     rmSync(join(dir, 'deleted.txt'))
   }
-  const files = { log: join(top, 'calls.log'), pids: join(top, 'pids.log'), holders: join(top, 'holders.log'), slowAt: join(top, 'slow-at'), cg: join(top, 'cg') }
+  const files = { log: join(top, 'calls.log'), pids: join(top, 'pids.log'), holders: join(top, 'holders.log'), slowAt: join(top, 'slow-at'), looks: join(top, 'looks.log'), cg: join(top, 'cg') }
   const lines = f => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : [])
   const env = extra => {
-    const base = callerEnv({ PATH: `${join(top, 'bin')}:${process.env.PATH}`, HOME: join(top, 'home'), TMPDIR: join(top, 'tmp'), STUB_LOG: files.log, STUB_PIDS: files.pids, STUB_HOLDERS: files.holders, STUB_SLOW_AT: files.slowAt })
+    const base = callerEnv({ PATH: `${join(top, 'bin')}:${process.env.PATH}`, HOME: join(top, 'home'), TMPDIR: join(top, 'tmp'), STUB_LOG: files.log, STUB_PIDS: files.pids, STUB_HOLDERS: files.holders, STUB_SLOW_AT: files.slowAt, STUB_LOOKS: files.looks })
     // the caller's own SKYGGN_ settings, a run's among them, are no part of these runs
     for (const k of Object.keys(base)) if (k.startsWith('SKYGGN_') && k !== 'SKYGGN_GRAFANA_SETTINGS') delete base[k]
     for (const [k, v] of Object.entries(extra)) if (v === undefined) delete base[k]; else base[k] = v
@@ -183,6 +191,8 @@ export function madeUp({ driver, git = false, systemd = 'stub', swap = false, qu
     log: () => lines(files.log),
     pids: () => lines(files.pids).map(Number),
     holders: () => lines(files.holders).map(Number),
+    // how many looks the driver of that pid has started
+    looks: pid => lines(files.looks).filter(l => l === String(pid)).length,
     tmpLeft: () => readdirSync(join(top, 'tmp')),
     done: () => rmSync(top, { recursive: true, force: true }),
   }

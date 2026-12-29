@@ -821,9 +821,9 @@ test('the label and token commands\' flags are their own: refused for every othe
   assert.equal(ownFlagRefusal('label', { none: true }), null)
   assert.equal(ownFlagRefusal('label', { label: 'desk' }), '--label is for start: label <name> sets it alone')
   for (const f of ['to', 'token-file', 'stdin', 'yes', 'share']) assert.equal(ownFlagRefusal('label', { [f]: 'x' }), `--${f} is not for label: label <name> sets it, label --none takes it off`, f)
-  // on Windows itself, one line: the Linux side (WSL), whose Claude Code's settings it writes and where the token file is
+  // on Windows itself, one line: WSL, whose Claude Code's settings it writes and where the token file is
   assert.equal(windowsRefusal('win32'), WINDOWS_LINE)
-  assert.equal(WINDOWS_LINE, 'on Windows, run this in the Linux side (WSL): it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on the Windows side reads its own settings')
+  assert.equal(WINDOWS_LINE, 'on Windows, run this in WSL: it writes the settings of the Claude Code that runs there, and keeps the token file there; a Claude Code on Windows itself reads its own settings')
   for (const p of ['linux', 'darwin']) assert.equal(windowsRefusal(p), null)
   // the token command named for a file token alone would not write
   const cfg = config({ SKYGGN_GRAFANA_CONFIG: '/s/grafana.json' }, '/home/x')
@@ -1146,7 +1146,7 @@ test('--stores as given, else as the file says; what cannot go with the stores o
   // off (naming only what cannot go with it), for start and for up
   const keepLine = '--keep is how long the stores keep data, and they are off'
   const identityLine = '--identity keep gives the stores identity, and they are off; a remote never gets it'
-  const dockerLine = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and Windows in the Linux side'
+  const dockerLine = '--stores off runs natively, on Linux (x86_64 or arm64) and macOS (Apple silicon), and on Windows in WSL'
   for (const [flags, start, up, given] of [
     [{ plain: true }, '--plain runs the stores\' own collector, and they are off: start --stores on --plain', '--plain runs the stores\' own collector, and they are off: up --stores on --plain', '--stores off runs alloy alone: not with --plain'],
     [{ local: true }, '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: down, or up --stores on --local', '--local stops forwarding, which leaves alloy alone nothing: stop, or start --stores on --local'],

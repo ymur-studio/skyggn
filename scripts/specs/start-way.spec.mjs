@@ -14,7 +14,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { alloyOf, DATA_MARK, SYSTEMS, intelNeeds, downloadOf, mb, runsNatively, versionsOf, dockerFix, dockerLink, dockerStopped, dockerVerdict, gb, nativeDataIn, readSaved, startWay, wayNeedsVolumes } from '../lib/grafana.mjs'
-import { CLI, callerEnv, cleanEnv, cli, endAll, fakeCache, freeOffset, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
+import { CLI, callerEnv, cleanEnv, cli, endAll, fakeCache, freeOffset, inGroup, servedStack, stackPids, strangerStack, stubDocker } from './fakes.mjs'
 import { COMPOSE, asMac, cliAsync, exeOf, pidOf, running, startCase } from './grafana-fakes.mjs'
 
 // this machine's builds and downloads, as SYSTEMS has them
@@ -290,7 +290,7 @@ test('a docker on the PATH that is a link to a path that is not there is a docke
   assert.deepEqual(wsl, { kind: 'stopped', why: 'Docker Desktop is not running (the docker command is a link to a path that is not there)', line: 'Docker Desktop is not running (the docker command is a link to a path that is not there): start Docker Desktop, then run this again' })
   assert.equal(dockerVerdict(enoent, undefined, { link, platform: 'darwin' }).why, dockerStopped({ platform: 'darwin' }))
   // on macOS and on Linux outside Windows the link itself is what is seen, and the step is to repair
-  // or reinstall Docker: only in Windows' Linux side is it Docker Desktop not running
+  // or reinstall Docker: only in WSL is it Docker Desktop not running
   assert.deepEqual(dockerVerdict(enoent, undefined, { link, platform: 'darwin', wsl: false }), { kind: 'stopped', why: 'the docker command is a link to a path that is not there', line: 'the docker command is a link to a path that is not there: repair or reinstall Docker Desktop, then run this again' })
   assert.equal(dockerVerdict(enoent, undefined, { link, platform: 'linux', wsl: false }).line, 'the docker command is a link to a path that is not there: repair or reinstall Docker, then run this again')
   assert.equal(dockerVerdict(enoent, undefined, { link: null, platform: 'linux', wsl: true }).kind, 'absent')
@@ -308,7 +308,7 @@ test('a docker on the PATH that is a link to a path that is not there is a docke
   }
 })
 
-test('nothing remembered, no native data, and a docker that is a link to a path that is not there: start stops, downloads nothing and keeps no way; a link that resolves to a docker whose daemon does not answer stops it as before', { timeout: 120_000 }, async () => {
+test('nothing remembered, no native data, and a docker that is a link to a path that is not there: start stops, downloads nothing and keeps no way, and in WSL names Docker Desktop whatever this machine is; a link that resolves to a docker whose daemon does not answer stops it as before', { timeout: 180_000 }, async () => {
   const system = { platform: 'linux', wsl: /microsoft/i.test(release()) }
   const files = d => { try { return readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)])) } catch { return [] } }
   for (const [what, make] of [TRACES[0], TRACES[1]]) {
@@ -330,6 +330,14 @@ test('nothing remembered, no native data, and a docker that is a link to a path 
     } finally {
       c.done()
     }
+  }
+  // in WSL, whatever this machine is: Docker Desktop's words
+  const w = await wayCase('dangling', { cache: false })
+  try {
+    const r = await startAs(w, ['start', '--yes', '--settings', w.settings], { wsl: true })
+    assert.deepEqual([r.code, r.err.trim()], [1, 'Docker Desktop is not running (the docker command is a link to a path that is not there): start Docker Desktop and run this again, or start --native to run the stack natively (which is then remembered)'])
+  } finally {
+    w.done()
   }
   const l = await wayCase('linked-nodaemon')
   try {
@@ -542,13 +550,13 @@ test('on Linux arm64 the native stack runs from its own builds; with Docker answ
   }
 })
 
-test('where no stack can run, start\'s fix follows what Docker said and the system: install, start its service, or Docker Desktop on Windows\' Linux side', { timeout: 60_000 }, async () => {
+test('where no stack can run, start\'s fix follows what Docker said and the system: install Docker, start it, or start its service', { timeout: 60_000 }, async () => {
   for (const [docker, wsl, fix] of [
     ['nodaemon', false, 'Docker\'s daemon does not answer, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: start Docker (its service), then run this again'],
     ['nocompose', false, 'no docker compose here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker\'s compose plugin, then run this again'],
     ['refuse', false, 'Docker refuses this shell, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: log in again after joining the docker group, then run this again'],
-    ['absent', true, 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker Desktop, then run this again'],
-    ['nodaemon', true, 'Docker\'s daemon does not answer, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: start Docker Desktop, then run this again'],
+    ['absent', true, 'no Docker here, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: install Docker, then run this again'],
+    ['nodaemon', true, 'Docker\'s daemon does not answer, and the native stack runs on Linux (x86_64 or arm64) and macOS (Apple silicon) only: start Docker, then run this again'],
   ]) {
     const c = await wayCase(docker, { arch: NOWHERE, wsl })
     try {
@@ -654,6 +662,22 @@ test('start runs the stack with Docker when Docker can be used here, on the port
   }
 })
 
+// The command run for a case of startCase as on Linux outside WSL, with `wsl` as in WSL, or with `mac`
+// as on a Mac with Apple silicon, whatever this machine is: process.platform and os.release pinned by
+// a loader (process.arch too on the Mac), and the caller's WSL_DISTRO_NAME left out (`distro` in its
+// place). The run leads a process group of its own, killed whatever happens: past a minute the case
+// fails.
+async function startAs(c, args, { wsl = false, mac = false, distro } = {}) {
+  const loader = join(c.dir, mac ? 'as-mac.mjs' : wsl ? 'as-wsl.mjs' : 'as-linux.mjs')
+  writeFileSync(loader, `import os from 'node:os'\nimport { syncBuiltinESMExports } from 'node:module'\nObject.defineProperty(process, 'platform', { value: ${JSON.stringify(mac ? 'darwin' : 'linux')} })\n${mac ? `Object.defineProperty(process, 'arch', { value: 'arm64' })\n` : ''}os.release = () => ${JSON.stringify(mac ? '24.0.0-made-up-darwin' : wsl ? '5.15.0-made-up-microsoft-standard-WSL2' : '6.8.0-made-up-generic')}\nsyncBuiltinESMExports()\n`)
+  const env = callerEnv({ ...c.env })
+  delete env.WSL_DISTRO_NAME
+  if (distro) env.WSL_DISTRO_NAME = distro
+  const r = await inGroup(process.execPath, ['--import', pathToFileURL(loader).href, CLI, ...args], env, 60_000)
+  assert.ok(!r.hung && !r.error, `${args.join(' ')}: ${r.hung ? 'no end within a minute' : r.error?.message}`)
+  return r
+}
+
 test('Docker is judged by dockerVerdict alone: each answer gives its line, and --docker stops with that line', async () => {
   const no = { error: Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }), status: null, stdout: '', stderr: '' }
   const ok = { status: 0, stdout: 'Docker Compose version v5.7.0\n', stderr: '' }
@@ -666,8 +690,10 @@ test('Docker is judged by dockerVerdict alone: each answer gives its line, and -
     absent: 'no Docker here (no docker command): install Docker, or leave out --docker',
     nocompose: 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker',
     refused: 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again',
-    nodaemon: 'Docker\'s daemon does not answer: start Docker, then run this again',
+    nodaemon: 'Docker\'s daemon does not answer: start Docker (its service), then run this again',
   }
+  // in WSL, Docker's own words: it may be Docker Desktop or Docker Engine there
+  const inWsl = { ...lines, nodaemon: 'Docker\'s daemon does not answer: start Docker, then run this again' }
   const said = (compose, info) => { const v = dockerVerdict(compose, info); return v.ok ? ['ok', v.compose] : [v.kind, v.line] }
   assert.deepEqual(said(no), ['absent', lines.absent])
   assert.deepEqual(said(failed), ['nocompose', lines.nocompose])
@@ -681,12 +707,46 @@ test('Docker is judged by dockerVerdict alone: each answer gives its line, and -
   // the answers as child.mjs's run gives them, with `code` for `status`
   assert.deepEqual(said({ code: 0, stdout: 'Docker Compose version v5.7.0\n' }, { code: 0, stdout: '29.9.3' }), ['ok', 'Docker Compose version v5.7.0'])
   assert.deepEqual(said({ code: 0, stdout: 'x' }, { code: null, timedOut: true, stdout: '' }), ['nodaemon', lines.nodaemon])
-  // and the command's own lines are dockerVerdict's: --docker stops with each
+  // and the command's own lines are dockerVerdict's: --docker stops with each, on Linux and in WSL
   for (const [mode, kind] of [['absent', 'absent'], ['nocompose', 'nocompose'], ['refuse', 'refused'], ['nodaemon', 'nodaemon']]) {
     const c = await startCase(mode)
     try {
-      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
+      const r = await startAs(c, ['start', '--docker', '--yes', '--settings', c.file])
       assert.deepEqual([r.code, r.err.trim()], [1, lines[kind]], mode)
+      const w = await startAs(c, ['start', '--docker', '--yes', '--settings', c.file], { wsl: true })
+      assert.deepEqual([w.code, w.err.trim()], [1, inWsl[kind]], `${mode} in WSL`)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('nothing remembered, no native data, and a daemon that does not answer: start stops naming Docker in WSL, by its release or WSL_DISTRO_NAME, and Docker\'s service on Linux outside WSL, whatever this machine is', { timeout: 180_000 }, async () => {
+  for (const [shape, fix] of [[{ wsl: true }, 'start Docker'], [{ distro: 'Made-Up-Distro' }, 'start Docker'], [{}, 'start Docker (its service)']]) {
+    const c = await startCase('nodaemon')
+    const what = JSON.stringify(shape)
+    try {
+      const r = await startAs(c, ['start', '--yes', '--settings', c.file], shape)
+      assert.deepEqual([r.code, r.err.trim()], [1, `Docker's daemon does not answer: ${fix} and run this again, or start --native to run the stack natively (which is then remembered)`], what)
+      assert.doesNotMatch(r.out, /starting the stack/, what)
+      assert.doesNotMatch(c.docker.log(), /\bup -d\b/, what)
+      assert.ok(!existsSync(c.env.SKYGGN_GRAFANA_CONFIG) && !existsSync(c.file), what)
+    } finally {
+      c.done()
+    }
+  }
+})
+
+test('on a Mac with Apple silicon, --docker with no docker command or a daemon that does not answer names Docker Desktop', { timeout: 120_000 }, async () => {
+  for (const [mode, line] of [
+    ['absent', 'no Docker here (no docker command): install Docker Desktop, or leave out --docker'],
+    ['nodaemon', 'Docker\'s daemon does not answer: start Docker Desktop, then run this again'],
+  ]) {
+    const c = await startCase(mode)
+    try {
+      const r = await startAs(c, ['start', '--docker', '--yes', '--settings', c.file], { mac: true })
+      assert.deepEqual([r.code, r.err.trim(), r.out], [1, line, ''], mode)
+      assert.ok(!existsSync(c.file) && !existsSync(join(c.dir, 'data')), mode)
     } finally {
       c.done()
     }
@@ -698,11 +758,11 @@ test('--docker stops in one line when Docker cannot work here; --native starts n
     ['absent', 'no Docker here (no docker command): install Docker, or leave out --docker'],
     ['nocompose', 'docker compose does not answer here: install Docker\'s compose plugin, or leave out --docker'],
     ['refuse', 'Docker refuses this shell (permission denied): after joining the docker group, log in again (or run newgrp docker), then run this again'],
-    ['nodaemon', 'Docker\'s daemon does not answer: start Docker, then run this again'],
+    ['nodaemon', 'Docker\'s daemon does not answer: start Docker (its service), then run this again'],
   ]) {
     const c = await startCase(mode)
     try {
-      const r = await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)
+      const r = await startAs(c, ['start', '--docker', '--yes', '--settings', c.file])
       assert.equal(r.code, 1, mode)
       assert.equal(r.err.trim(), line)
       assert.equal(r.out, '', mode)

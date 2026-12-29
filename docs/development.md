@@ -8,7 +8,7 @@ The mod itself needs none of this: Claude Code loads its folder as it is. To run
 
 - Node 22.18 or later, then `npm install`.
 - `claude` on the PATH, and tmux and pgrep, for the checks that start Claude Code, and git for the install check.
-- `systemd-run`, for the memory caps of `scripts/run-tests.sh` and `scripts/ci-builds.sh`.
+- `systemd-run`, for the memory caps of `scripts/run-tests.sh`, which `scripts/update-snapshots.mjs` runs too, and `scripts/ci-builds.sh`; `scripts/ci.sh` run by itself sets none.
 - The DejaVu fonts in `/usr/share/fonts/truetype/dejavu/`, for the images: on Ubuntu, `sudo apt install fonts-dejavu-core fonts-dejavu-mono`, leaving out the second where your release has no such package. Without them, as on macOS, the `hologram images` check shows as skipped.
 - The stack's programs, for the two stack checks: `node scripts/grafana.mjs up` fetches what is missing and starts your own stack (`down` stops it), and `up --alloy` adds Alloy, which then stays your collector until `up --plain`.
 - Go 1.26 or later, for the dashboards' code: from [go.dev/doc/install](https://go.dev/doc/install), or `brew install go` on macOS (Ubuntu's own `golang-go` can be older). Then run `go mod download` once from skyggn's folder: it fetches Grafana's Foundation SDK over the network.
@@ -27,11 +27,11 @@ scripts/ci.sh
 
 - `SKYGGN_CI_PART=commit scripts/ci.sh` runs only `go` and the script specs, with no Claude Code session: enough for a change to the scripts, the docs, the stack or the dashboards' Go. A change to the mod's own words needs the build part, `SKYGGN_CI_PART=build`.
 - `SKYGGN_CI_PART=slow scripts/ci.sh` runs only the slower specs, those under `scripts/specs/slow/`, one file at a time: the signal, timing and tmux cases, and the matrices of many variants. Run it before a release, and after a change to a script one of them drives. A whole run ends with them; the commit and build parts show them as skipped.
-- `SKYGGN_CI_PART=stack scripts/ci.sh` runs the native check, `scripts/native-check.mjs`, then the two stack checks on the cache it filled. It is the one part that downloads: the native check starts the stack natively at offset 14000 with `start --native --yes`, which fetches the stack's programs, into a cache of its own unless `SKYGGN_GRAFANA_CACHE` names one, then drives the command against it, one line a case: each system's cases are listed at the head of `scripts/native-check.mjs`. On Linux two of them need `unshare` and user namespaces, and are skipped where the machine refuses them. In this part a skip fails: a skipped case, or a check skipped whole, fails the part with its reason; only the two stack checks left out with `SKYGGN_SKIP_TERMINAL=1` stay skipped.
+- `SKYGGN_CI_PART=stack scripts/ci.sh` runs the native check, `scripts/native-check.mjs`, then the two stack checks on the cache it filled. It is the one part that downloads the stack's programs: the native check starts the stack natively at offset 14000 with `start --native --yes`, which fetches them, into a cache of its own unless `SKYGGN_GRAFANA_CACHE` names one, then drives the command against it, one line a case: each system's cases are listed at the head of `scripts/native-check.mjs`. On Linux two of them need `unshare` and user namespaces, and are skipped where the machine refuses them. In this part a skip fails: a skipped case, or a check skipped whole, fails the part with its reason; only the two stack checks left out with `SKYGGN_SKIP_TERMINAL=1` stay skipped.
 - `SKYGGN_SKIP_TERMINAL=1` leaves out the checks that start a real `claude`, which then show as skipped.
 - `scripts/run-tests.sh [file…]` runs only the mod's tests, a file at a time, each under a 1.4 GB memory cap. Without `systemd-run` it stops, and `SKYGGN_TEST_UNCAPPED=1` runs the tests without a cap.
 - `go test ./...` runs the dashboards' Go tests; [What the checks cover](dashboards.md#what-the-checks-cover) says what they hold.
-- `SKYGGN_CI_LANES=1` runs the stages side by side, and `scripts/ci-builds.sh <claude>…` runs the build part on several Claude Code builds at once, then the slower specs alone: both are for a machine with memory to spare.
+- `SKYGGN_CI_LANES=1` runs the stages side by side, and `scripts/ci-builds.sh <claude>…` runs the build part on several Claude Code builds at once, with the commit part once beside them, then the slower specs alone: both are for a machine with memory to spare.
 - `.github/workflows/ci.yml` runs on GitHub's hosted runners: its `commit` job runs the commit part on each push, four spec files side by side; started by hand (Run workflow, on the Actions tab), which starts every job, its `build` job installs each tested Claude Code build from npm and runs the build part in lanes, and its `slow` job runs the slower specs, one file at a time. Its `stack` job runs the stack part on GitHub's Ubuntu 24.04 arm64 runner on each push, on the newest tested Claude Code build, and its `stack-macos` job runs the same part on a Mac with Apple silicon (`macos-latest`), started by hand, and on each push where the repository is public. The `commit`, `slow` and `stack` jobs first allow unprivileged user namespaces, which some specs and the native check make and that Ubuntu refuses by default. Each job calls `scripts/ci.sh` as a run on your machine does, and keeps `.ci` as an artifact for 14 days.
 - In the `build` job the stack checks show as skipped, as the stack's programs are not in the runner's cache, and so do the spec tests that need `claude` or the engine's types; the `stack` job fills its cache first.
 
@@ -39,7 +39,7 @@ scripts/ci.sh
 
 ### What the checks touch
 
-Every check that starts `claude` puts a scripted fake model behind it, never a real one. The terminal check gives `claude` a throwaway config folder, a fake API key and a local recorder as the API address, so your login and trust list are not touched and no paid call can happen; it fails if the recorder sees a model request. Each build's tests run with a throwaway config folder too, so your own Claude Code config is neither read nor written.
+Every check that starts a Claude Code session puts a scripted fake model or a local recorder in the API's place, never a real model. The terminal check gives `claude` a throwaway config folder, a fake API key and a local recorder as the API address, so your login and trust list are not touched and no paid call can happen; it fails if the recorder sees a model request. Each build's tests run with a throwaway config folder too, so your own Claude Code config is neither read nor written.
 
 The install check installs a commit of the tree from a local repo into a throwaway config. It runs offline in a network namespace with loopback alone where one can be made. Where none can, as on GitHub's hosted runner, git is held to local paths, and Claude Code's own HTTPS downloads still go out.
 
@@ -54,6 +54,7 @@ By default the Grafana check starts a stack of its own at offset 12000, and the 
 | outside access | The mod's call types are those of `tests/allowed-calls.txt`: a new one fails. |
 | inbound hooks | The events the mod listens to are those of `tests/allowed-hooks.txt`: a new one fails. |
 | validate warnings | Validate's warnings are those of `tests/known-warnings.txt` ([Validate's warnings](#validates-warnings)), and the mod provides only `mod/hooks/register.tsx`. |
+| shaders | What `claude plugin validate` reports of each shader in `mod/hooks/shade/`: that it runs on any graphics card, at full sharpness on a weak one, and its estimated time a frame and memory, within the limits in `scripts/lib/shaders.mjs`. The report names those files and no other. A line for each shader gives its figures. Skipped on a build whose report says nothing of shaders. |
 | type-check | `tsc` passes on the types the terminal check laid in `.claude-plugin/types/`; skipped under `SKYGGN_SKIP_TERMINAL=1`. |
 | all tests | Every `none` step on each surface, and the unit tests; the theme's tests run on Claude Code 2.1.330 and later, and show as skipped on an older build. |
 | tests on a second engine | The same tests on the build `SKYGGN_ALT_CLAUDE` names, else the Desktop app's newest; skipped when there is none or it is the same version. |
@@ -79,11 +80,11 @@ CI runs `claude plugin validate mod/.claude-plugin/plugin.json`, the manifest th
 
 - **The icon:** the manifest names none; `icon` is [a field for Anthropic's directory](https://code.claude.com/docs/en/plugins/manifest-reference#fields), which Claude Code does not read.
 - **A gating hook without `.catch`**, on `tool.call`, `prompt.submit`, `classic.Stop` and `agent.spawn`: [such a hook that throws or overruns is skipped and the call goes ahead](https://code.claude.com/docs/en/plugins/mods/events#handle-a-hook-that-fails). These four fail open on purpose, so a fault in skyggn lets the tool call, the prompt or the agent go ahead.
-- **Hosts not declared:** `network.hosts` allows or blocks no host, cannot name the host an option holds, and [needs a newer Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference#fields) than the oldest build skyggn runs on. The one host skyggn sends to is the one `otlpEndpoint` names.
+- **Hosts not declared:** `network.hosts` allows or blocks no host, cannot name the host an option holds, and [needs a newer Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference#fields) than the oldest build skyggn runs on. The one host skyggn sends to is the one `otlpEndpoint` names, and only on this machine.
 
 ### Images
 
-The images are drawn by resvg, one still frame each: they catch a change to the drawing, not how it looks or moves in the app. `tests/visual/references` holds the hologram images, the band's pictures and the eighteen backdrop pictures, each said in [The reference pictures](agents/pictures.md#the-reference-pictures). Only an approved image counts: one nobody approved, or changed since approval, shows as skipped. A hologram image shows as skipped without DejaVu Sans Mono, and a backdrop picture fails without DejaVu Sans and its Bold.
+The images are drawn by resvg, one still frame each: they catch a change to the drawing, not how it looks or moves in the app. `tests/visual/references` holds the hologram images, the band's pictures and the twenty-eight backdrop pictures, each said in [The reference pictures](agents/pictures.md#the-reference-pictures). Only an approved image counts: one nobody approved, or changed since approval, shows as skipped. A hologram image shows as skipped without DejaVu Sans Mono, and a backdrop picture fails without DejaVu Sans and its Bold.
 
 To accept an intended change, run these, and review each file they write before keeping it. Approve only the images a person has looked at, by name:
 
@@ -112,7 +113,7 @@ After a change to a page, or to what one is made from, run `node scripts/doc-tab
 
 ## The look kit
 
-`mod/hooks/look/` holds the backdrop's four ideas (`rivers`, `aurora`, `plumb`, `eitr`) and their kit, pure. `scripts/specs/look.spec.mjs` lints every drawing of each idea against what Claude Code refuses, and holds each under a size budget. By hand:
+`mod/hooks/look/` holds the backdrop's ideas (`rivers`, `aurora`, `plumb`, `eitr`, `frost`, `fimbul`, `blek`) and their kit, pure. `scripts/specs/look.spec.mjs` lints every drawing of each idea against what Claude Code refuses, and holds each under a size budget. `mod/hooks/shade/` holds the layers the app plays over them, and `scripts/specs/shade.spec.mjs` holds the numbers that a layer copies from the drawings to those drawings, and the text the layers share to one form. By hand:
 
 ```bash
 node scripts/look.mjs
@@ -122,4 +123,4 @@ That lints every idea and writes a picture of each over a sketch of the app, dar
 
 ## What the checks leave to you
 
-The checks draw still pictures and drive a scripted model, so how skyggn looks and moves in the app, and what a real model's agents do with it, are yours to judge: `/skyggn-walkthrough` takes you through the steps a person checks. What is still to try is in [Still to do](still-to-do.md).
+The checks draw still pictures, play no layer of the backdrop, and drive a scripted model, so how skyggn looks and moves in the app, and what a real model's agents do with it, are yours to judge: `/skyggn-walkthrough` takes you through the steps a person checks. What is still to try is in [Still to do](still-to-do.md).

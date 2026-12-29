@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { boardOf, panelsOf } from './dashboard-files.mjs'
+import { hideSecrets } from './grafana.mjs'
 
 export const DEFAULT_HOURS = 24
 export const MAX_HOURS = 24 * 3650
@@ -451,9 +452,9 @@ export const AT_FORMS = '"2026-10-14 09:30" (this machine\'s time), "2026-10-14 
 export function atTime(text) {
   const t = String(text ?? '').trim()
   const said = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(:\d{2}(\.\d+)?)?(.*)$/.exec(t)
-  if (said && !/^(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?$/.test(said[8])) throw new Error(`--at takes after the time nothing, Z or +hh:mm / -hh:mm: ${AT_FORMS}, not "${t}"`)
+  if (said && !/^(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?$/.test(said[8])) throw new Error(`--at takes after the time nothing, Z or +hh:mm / -hh:mm: ${AT_FORMS}, not "${hideSecrets(t)}"`)
   const ms = said ? Date.parse(t) : NaN
-  if (!Number.isFinite(ms)) throw new Error(`--at takes a date and a time: ${AT_FORMS}, not "${t}"`)
+  if (!Number.isFinite(ms)) throw new Error(`--at takes a date and a time: ${AT_FORMS}, not "${hideSecrets(t)}"`)
   // Date.parse moves a day or an hour that does not exist (30 February, 24:00, a year 0000, a time
   // the clocks skip) to another moment without a word: each part must be as it was typed
   const [y, mo, d, h, mi] = said.slice(1, 6).map(Number)

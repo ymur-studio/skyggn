@@ -150,6 +150,12 @@ test('a context name with /, \\ or .., of dots alone, with a control character o
   for (const name of ['a/b', '../x', '..', 'a\\b', 'x..y', '/abs', 'a\nb', 'a\u001bb', '-x', '', undefined, '.', '...']) assert.ok(contextRefusal(name), JSON.stringify(name))
   for (const name of ['probe', 'my-stack', 'stack_1', 'a.b', 'Prod stack', '.probe', 'probe.']) assert.equal(contextRefusal(name), null, name)
   assert.match(contextRefusal('a/b'), /^a context name with \/, \\ or \.\. is refused/)
+  // an address that holds what is never printed, with no scheme in front: refused, and not repeated, with what to do about
+  // a name gcx's config can hold; an @ alone is a name's own
+  for (const name of ['name:word@example.com:4318', ':word@example.com', 'name:wo rd@example.com', 'example.com?api_key=abc123', 'example.com#part', 'team:me@example.com', 'stack.a#1', 'prod:eu#2']) {
+    assert.equal(contextRefusal(name, 'push'), 'a context name that reads as an address with a password, a query string or a fragment is refused: rename it in gcx, then run this again (node scripts/grafana.mjs cloud push <context>, with the name of a context in gcx\'s config)', name)
+  }
+  for (const name of ['me@example.com', 'me@example.com:prod', 'prod:eu', 'example.com:4318', 'stack#12']) assert.equal(contextRefusal(name), null, name)
   // a name of dots alone: `.` would name the push/ folder itself, the folder of every context's push folder
   assert.match(contextRefusal('.'), /^a context name of dots alone is refused: it names a folder/)
   const cfg = config({ SKYGGN_GRAFANA_CONFIG: '/scratch/cfg/grafana.json', SKYGGN_GRAFANA_CACHE: '/scratch/cache/grafana' }, '/home/someone')
@@ -592,6 +598,24 @@ test('the context push takes: gcx\'s only stack, or the one named; never gcx\'s 
   assert.equal(pickContext(stacks, names, 'default').refusal, `gcx's context default has no stack: sign gcx in to yours under that name ${sign}, or name another; nothing written`)
   // a control character in a name gcx gives is shown as ?
   assert.equal(pickContext([{ name: 'a\u001b[2J', server: STACK }, { name: 'b', server: STACK }], [], undefined).refusal, 'gcx has 2 stacks, a?[2J and b: name the one to push to, node scripts/grafana.mjs cloud push <context>; nothing written')
+})
+
+test('cloud push names gcx\'s stacks with no name, no password and no query string of one whose name reads as an address', { skip: noScript }, async () => {
+  for (const [name, shown] of [['name:word@example.com', '***@example.com'], ['example.com?api_key=abc123', 'example.com?***']]) {
+    for (const [given, line] of [
+      [[], `gcx has 2 stacks, ${shown} and prod: name the one to push to, node scripts/grafana.mjs cloud push <context>; nothing written`],
+      [['made-up'], `gcx has no context made-up: its stacks are ${shown} and prod; nothing written`],
+    ]) {
+      const p = pusher({ contexts: { out: contexts([[name, STACK], ['prod', STACK]]) } })
+      try {
+        const r = await atTerminal(p, ['cloud', 'push', ...given])
+        assert.deepEqual([r.code, r.out], [1, `${line}\n`], [name, ...given].join(' '))
+        nothingWritten(p, name)
+      } finally {
+        rmSync(p.dir, { recursive: true, force: true })
+      }
+    }
+  }
 })
 
 test('a stack\'s address as push shows it: no user, password or query, no trailing slash, no control character; linked only when http: or https:', () => {

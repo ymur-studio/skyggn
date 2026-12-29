@@ -1,9 +1,21 @@
 // Shared by the step, demo, walkthrough and snapshot tests. Not a test file itself.
 import { mock } from 'claude-code/testing'
 
+import { IDEAS } from '../mod/hooks/look'
+import type { Idea } from '../mod/hooks/look'
+import * as aurora from '../mod/hooks/look/aurora'
+import * as blek from '../mod/hooks/look/blek'
+import * as eitr from '../mod/hooks/look/eitr'
+import * as fimbul from '../mod/hooks/look/fimbul'
+import * as frost from '../mod/hooks/look/frost'
+import type { SceneModule } from '../mod/hooks/look/kit'
+import * as plumb from '../mod/hooks/look/open'
+import * as rivers from '../mod/hooks/look/rivers'
 import { cells } from '../mod/hooks/register'
 import { readTree, uiAct } from '../mod/hooks/scenarios'
 import type { Act, Reading, Surface } from '../mod/hooks/scenarios'
+import { atRest, hasLayer, SHADES } from '../mod/hooks/shade'
+import type { Guest, LayerPick, Own, Shade, ShadeName } from '../mod/hooks/shade'
 
 export const BODY = { isFocused: false, bodyColumns: 80, scroll: { offset: 0, bodyRows: 60 }, view: {} }
 
@@ -20,9 +32,11 @@ export type World = { opens: unknown[]; stops: string[]; sent: string[]; views: 
 // than any fixture reaches back (the oldest by forty minutes), so no fake agent starts or ends
 // before zero: a failure dated there would count as seen before anyone looked.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function engine(on: any, listed: () => unknown[] = () => []) {
+export function engine(on: any, listed: () => unknown[] = () => [], env: Record<string, string> = {}) {
   const world: World = { opens: [], stops: [], sent: [], views: [], toasts: [], spawns: 0, steps: 0, listed: 0, tools: [] }
   const clock = mock.clock(on, { now: 10_000_000 })
+  // No proxy variable is set unless a case gives one: with no answer to that ask nothing is ever sent.
+  mock.env(on, env)
   on('command.register', () => ({ value: { command: 'skyggn' } }))
   on('ui.open', (_: any, e: any) => {
     world.opens.push(e)
@@ -88,6 +102,50 @@ export function backdropProps(scene: string, plugin = 'skyggn') {
 
   return props
 }
+
+/** The entries of the list that are an idea's own layer, by name. A guest is in none of the tests that go over them. */
+export const OWN_SHADES = Object.fromEntries(
+  Object.entries(SHADES as Readonly<Record<string, Shade>>).filter(([, shade]) => (shade.on ?? 'own') === 'own'),
+) as Record<string, Own>
+
+/** The small layers: the guests of the list that play at a person's pick, by name. A guest has no dial, so no start. */
+export const SMALL_SHADES = Object.fromEntries(
+  Object.entries(SHADES as Readonly<Record<string, Shade>>).filter(([, shade]) => shade.on === 'pick' && shade.start === undefined),
+) as Record<Exclude<LayerPick, 'own' | 'gather' | 'off'>, Guest>
+
+/** Whether the figures may come to the pointer over an idea, read from their entry of the list and not from what asks it. */
+export const hasFigures = (idea: Idea): boolean => (SHADES.figures.over as readonly Idea[]).includes(idea)
+
+/** The second layer an idea has at the pointer, the one there that is that idea's alone, or nothing, read from the list. */
+export const secondAt = (idea: Idea): ShadeName | undefined =>
+  Object.entries(SHADES as Readonly<Record<string, Shade>>).find(([, { on, over }]) => on === 'pointer' && over.length === 1 && over[0] === idea)?.[0] as ShadeName | undefined
+
+/** Whether snow gathers over an idea at a pick of the layer, said here by name: that layer brings the figures wherever the labels are picked. */
+export const gathersAt = (idea: Idea | 'off', layer: LayerPick): boolean => idea === 'fimbul' && layer === 'gather'
+
+/**
+ * The layer the list has play at the pointer over an idea the figures may come over, at a pick of the layer. It is worked
+ * out here and not asked of what the hook asks.
+ */
+export const playsAt = (idea: Idea, layer: LayerPick): ShadeName => (gathersAt(idea, layer) ? 'gather' : layer === 'off' ? undefined : secondAt(idea)) ?? 'figures'
+
+/** The first idea that has no layer, or nothing once each has one: a test then leaves out what it would ask of one. */
+export const bareIdea = (): Idea | undefined => IDEAS.find(idea => !hasLayer(idea))
+
+/**
+ * The picture a Backdrop holds with its layer at its own: the drawing at rest where the idea has a layer, else as it is.
+ * It goes by the list and not by the build, so it is for the test files that run where the engine has a Shader.
+ */
+export const underIts = (idea: Idea, drawing: string): string => (hasLayer(idea) ? atRest(drawing) : drawing)
+
+const SCENES: Record<Idea, SceneModule> = { rivers, aurora, plumb, eitr, frost, fimbul, blek }
+/**
+ * The number a layer is told of an idea's own place, before the 4 more of three copies: the shared place its scene names
+ * as its own, or 0 where it writes its labels in its picture. It is read from the scene, not from the list of layers.
+ */
+export const homeOf = (idea: Idea): number => ({ own: 0, foot: 1, top: 2, split: 3 })[SCENES[idea].meta.ownPlace ?? 'own']
+/** Whether an idea's own picture writes the five-hour window's reset beside its 5h, as its scene says. */
+export const hasFiveReset = (idea: Idea): boolean => SCENES[idea].meta.fiveResets === true
 
 // A store in memory that notes what reached it: the keys asked, the values written (a JSON round
 // trip, as the engine keeps them), and every call in order with its key (`get look-picks-1`,
@@ -266,4 +324,22 @@ export function resettable(on: any) {
       return at && typeof at === 'object' && 'shape' in at && 'value' in at ? (at as { value: unknown }).value : at
     },
   }
+}
+
+// The figures and the words of the backdrop's drawings, for the tests that read a drawing (`backdrop`, `backdrop-offers`).
+// The engine's figures with a breakdown, as `session.usage` answers them: the context's parts in tokens of a window of
+// 1M (`messages`, `tools`, `memory` and `skills` as the mod names them), the room kept free at its top, and the windows.
+export const parted = (parts: { messages: number; tools: number; memory: number; skills: number }, buffer = 100_000, rateLimits: unknown[] = [{ kind: 'seven_day', percentUsed: 60, resetsAt: '2031-01-06T09:00:00Z' }]) => {
+  const category = (name: string, tokens: number, kind = 'used') => ({ name, tokens, color: 'x', isDeferred: false, kind })
+  const used = parts.messages + parts.tools + parts.memory + parts.skills
+  const categories = [category('Messages', parts.messages), category('System tools', parts.tools), category('Memory files', parts.memory), category('Skills', parts.skills), category('Autocompact buffer', buffer, 'buffer'), category('Free space', 1_000_000 - used - buffer, 'free')]
+  const breakdown = { categories, totalTokens: used, maxTokens: 1_000_000, rawMaxTokens: 1_000_000, autocompactSource: 'model-default', percentage: used / 10_000, gridRows: [], model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: true, apiUsage: null }
+  return { startedAt: 1000, context: { tokens: used, window: 1_000_000, percent: used / 10_000, breakdown }, rateLimits, cost: { usd: 1 } }
+}
+// 27% of 1M: messages 12%, tools 8%, memory 4%, skills 3%; 10% kept free, so it compacts at 90%.
+export const PARTS = { messages: 120_000, tools: 80_000, memory: 40_000, skills: 30_000 }
+/** The words of every `<text>` in a drawing's dark half, its tspans joined. */
+export const textsOf = (svg: string | undefined) => {
+  const dark = (svg ?? '').split('<svg class="sk-mode-light"')[0] ?? ''
+  return [...dark.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map(found => (found[1] ?? '').replace(/<[^>]*>/g, ''))
 }

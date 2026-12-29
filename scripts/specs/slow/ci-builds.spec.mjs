@@ -335,6 +335,8 @@ const STOP_MS = 30_000
 // How long what a stop ended may take to be gone once the driver has, where the driver waits for none of it:
 // the kill of the group, and the processes under a run in a stub scope, whose stop ends nothing.
 const GONE_MS = 5000
+// How long the driver may take to have looked at both builds, before a stop that needs it to have.
+const LOOKS_MS = 15_000
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const aliveOf = pids => pids.filter(pid => { try { process.kill(pid, 0); return true } catch { return false } })
 
@@ -342,12 +344,13 @@ const aliveOf = pids => pids.filter(pid => { try { process.kill(pid, 0); return 
 // With `slow`, the stop comes while the slow cp or mv of the types' swap sleeps. With `inner`, the driver is
 // started by another shell, which leads the group, and the signal goes to the driver alone. With `deaf`, both
 // builds ignore INT, TERM and HUP. With `held`, the driver runs with no scope, and each build leaves a sleep
-// that ignores them, held by a parent that never reaps it (STUB_HELD): once the driver has said what it
+// that ignores them, held by a parent that never reaps it (STUB_HELD), and the signal waits until the driver
+// has looked at both builds, as it kills only what a look has seen: once the driver has said what it
 // killed, the parents are killed (`released`) only on seeing a `sleep` of the driver's own, its look while it
 // waits, so a driver that does not wait ends with what it killed still there. A driver still running `bound` ms after
 // the signal (STOP_MS unless set) fails the test, and every process of the run is killed.
 async function stopped(signal, { driver, slow, inner, deaf, held, bound = STOP_MS } = {}) {
-  const m = madeUp({ driver, swap: Boolean(slow), ...(held ? { systemd: 'refused' } : {}) })
+  const m = madeUp({ driver, swap: Boolean(slow), ...(held ? { systemd: 'refused', looks: true } : {}) })
   let child
   let left = true
   let over = false
@@ -371,12 +374,19 @@ async function stopped(signal, { driver, slow, inner, deaf, held, bound = STOP_M
     const ready = () => m.pids().length >= (slow ? 5 : held ? 6 : 4) && (!slow || existsSync(m.files.slowAt)) && (!held || apart())
     for (let i = 0; i < 300 && !ready(); i++) await pause(50)
     assert.ok(ready(), `the two builds never both started${slow ? `, or the slow ${slow} never began` : ''}`)
-    // the driver's looks, ten a second here, see what each build left under it
-    if (held) await pause(500)
+    const driverPid = inner ? Number(readFileSync(own, 'utf8')) : child.pid
+    // the driver's looks see what each build left under it: it looks at one run after another, the commit part
+    // among them while that runs, so three looks begun from here on read both builds, and the start of a fourth
+    // shows that the third has been taken in
+    if (held) {
+      const before = m.looks(driverPid)
+      const begun = () => m.looks(driverPid) - before
+      for (const by = Date.now() + LOOKS_MS; begun() < 4 && Date.now() < by;) await pause(50)
+      assert.ok(begun() >= 4, `the driver never looked at both builds: ${begun()} of 4 looks begun in ${LOOKS_MS / 1000} s`)
+    }
     assert.equal(m.tmpLeft().length, 1)
     const pids = m.pids()
     const at = Date.now()
-    const driverPid = inner ? Number(readFileSync(own, 'utf8')) : child.pid
     process.kill(inner ? driverPid : -child.pid, signal)
     const holding = held && (async () => {
       while (!over && !/ so killed: /.test(readFileSync(printed, 'utf8'))) await pause(50)

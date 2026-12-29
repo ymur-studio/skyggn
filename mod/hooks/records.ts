@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HttpInit } from 'claude-code'
 import type { Told } from '../types'
-import { backlog, backoff, batchOf, bodyOf, delivered, hasSession, isPointDue, keptOf, metricsOf, pickOf, pointBody, projectOf, queued, recordsOf, sessionKey, sessionStart, tidyTold, toldAfter, toldFor, toldKept, WAITING_KEPT } from './export'
+import { backlog, backoff, batchOf, bodyOf, delivered, hasSession, isPointDue, isProxied, keptOf, metricsOf, pickOf, pointBody, projectOf, queued, recordsOf, RETRY_MAX_MS, sessionKey, sessionStart, tidyTold, toldAfter, toldFor, toldKept, WAITING_KEPT } from './export'
 import type { Backlog, Named, Real, Rec, Rules } from './export'
 import { VERSION } from './scenarios'
 import { NOT_EXPORTED } from './defaults'
@@ -14,8 +14,9 @@ const cards = atom({ plugin: 'skyggn', key: 'cards' } as const, {}, { shape: 'ca
 const runs = atom({ plugin: 'skyggn', key: 'runs' } as const, {}, { shape: 'runs-1' })
 const tasks = atom({ plugin: 'skyggn', key: 'tasks' } as const, {})
 const reports = atom({ plugin: 'skyggn', key: 'reports' } as const, {})
-// What skyggn's own records last delivered of each subject, so a reload or an undo sends nothing
-// twice, and how the last answer went, for the pane's foot. Untagged; no drawing reads `told`.
+// What skyggn's own records last delivered of each subject, so a reload or an undo does not send
+// again what was delivered, and how the last answer went, for the pane's foot. Untagged; no drawing
+// reads `told`.
 const told = atom({ plugin: 'skyggn', key: 'told' } as const, {} as Told)
 const exported = atom({ plugin: 'skyggn', key: 'exported' } as const, NOT_EXPORTED)
 
@@ -104,6 +105,12 @@ async function askRoot($: EngineInterface, _out: Outbox): Promise<string> {
   }
 }
 
+// Whether a web proxy could carry what goes to `url`, asked of the engine here alone and only where records go. The
+// values can hold a name and a password: each goes from the engine into isProxied and nowhere else.
+async function askProxied($: EngineInterface, url: string): Promise<boolean> {
+  return isProxied(url, [await $.env.get('HTTP_PROXY'), await $.env.get('http_proxy'), await $.env.get('HTTPS_PROXY'), await $.env.get('https_proxy'), await $.env.get('ALL_PROXY'), await $.env.get('all_proxy')], [await $.env.get('NO_PROXY'), await $.env.get('no_proxy')])
+}
+
 // The machine's offset from UTC at a time, in minutes as Date tells it, when it can be told.
 // A mod knows the local zone on the real engine (both builds follow TZ), and the test kit knows
 // the machine's own.
@@ -138,10 +145,10 @@ function namedFor(out: Outbox, sessionId: string, now: number): Named {
 
 // After a POST of records was answered 2xx, each id they went under sends its point, at most once
 // a minute (POINT_MS), named as its records are now: what Grafana's picker lists; and so does a
-// session at work with nothing to send. A courtesy: never awaited, and its answer read for a redirect
-// alone, so the foot, the toasts and what waits go by the records, and a failed one is not tried
-// again, the next minute's takes its place. A redirect it answers with stops the sending as one
-// a POST of records answers with does.
+// session at work with nothing to send. A courtesy: never awaited, and a failed one says nothing and is
+// not tried again, the next minute's takes its place. The foot, the toasts and what waits go by the
+// records, but for two answers: a redirect stops the sending as one a POST of records answers with
+// does, and a good one ends a last answer kept as not good where no record has a say (pointArrived).
 function sendPoints($: EngineInterface, out: Outbox, ids: string[], now: number): void {
   if (out.redirected) return
   for (const sessionId of new Set(ids)) {
@@ -152,7 +159,7 @@ function sendPoints($: EngineInterface, out: Outbox, ids: string[], now: number)
     try {
       // `redirect` is in 2.1.335's types for an init and not in 2.1.318's, which follows a redirect whatever it is asked.
       $.http.fetch(out.points, { method: 'POST', headers: { 'content-type': 'application/json' }, body, redirect: 'manual' } as HttpInit)
-        .then(answer => (isRedirect(answer) ? redirectedAt($, out) : undefined))
+        .then(answer => (isRedirect(answer) ? redirectedAt($, out) : answer.ok === true ? pointArrived($, out) : undefined))
         .catch(() => {})
     } catch {
       // Nothing to do: the next minute's point takes its place.
@@ -160,9 +167,10 @@ function sendPoints($: EngineInterface, out: Outbox, ids: string[], now: number)
   }
 }
 
-// The toasts of a flip in how sending goes, in fixed words.
+// The toasts of a flip in how sending goes, and of records that do not go at all, in fixed words.
 const SENDING_FAILS = 'skyggn: sending fails'
 const SENDING_AGAIN = 'skyggn: sending again'
+const NOT_SENDING = 'skyggn: not sending'
 
 // ---------- the sending, from the poller ----------
 
@@ -185,8 +193,8 @@ async function sendRecords($: EngineInterface, out: Outbox, now: number, quiet =
   // Before the id is known, a session's record delivered by an earlier load is taken as this
   // one's: nothing is asked for it alone.
   const known = out.told
-  // While sending fails what waits is held to WAITING_KEPT; while it works nothing is dropped.
-  const limit = out.wait > 0 ? WAITING_KEPT : Infinity
+  // While sending fails, or a web proxy stops it, what waits is held to WAITING_KEPT; while it works nothing is dropped.
+  const limit = out.wait > 0 || limits.proxied ? WAITING_KEPT : Infinity
   queued(out.waiting, out.sessionId || !hasSession(known) ? recs : recs.filter(rec => rec.name !== 'session'), known, now, limit, out.posted)
   // With nothing to send, a session at work since its last point (a hook heard it, or an agent or
   // a task of its own is alive) still sends one a minute, so the picker finds it; never while
@@ -195,6 +203,27 @@ async function sendRecords($: EngineInterface, out: Outbox, now: number, quiet =
   const isPointing = out.waiting.recs.length === 0 && out.wait === 0 && isAtWork && isPointDue(out.pointed.get(out.sessionId), now) && isPointDue(out.askedAt, now)
   if (out.busy || now < out.until || (out.waiting.recs.length === 0 && !isPointing)) return
   if (isPointing) out.askedAt = now
+  // Asked before each POST of records and each point alone, before the id: while a web proxy could carry them nothing
+  // goes, what waits stays, and it is asked again a minute on. An ask that fails sends nothing either: for records it
+  // counts as a send that failed, so it is said and tried again as one; for a point, a minute on.
+  let proxied: boolean
+  try {
+    proxied = await answerBy($, askProxied($, out.url), ID_WAIT_MS)
+  } catch {
+    if (isPointing) return
+    out.wait = backoff(out.wait)
+    out.until = now + out.wait
+    await flipped($, out, false, now)
+    return
+  }
+  if (proxied !== limits.proxied) {
+    limits.proxied = proxied
+    $.ui.invalidate('ui.render')
+  }
+  if (proxied) {
+    out.until = now + RETRY_MAX_MS
+    return
+  }
   // Asked before each POST, given up at its bound. A failure, or no id, is tried again at the next tick; for a point,
   // a minute on.
   const sessionId = await answerBy($, askId($), ID_WAIT_MS)
@@ -287,6 +316,29 @@ async function flipped($: EngineInterface, out: Outbox, ok: boolean, now: number
   }
 }
 
+// An address that does not count, or a web proxy that could carry the records, so none go (register.tsx): kept as a
+// last answer that was not good, whatever came before it, so the same thread with that mended says that records arrive
+// only once an answer there was good. Said at each change, by the rule of a failure, but not while `quiet`, nor where
+// this load had kept it (`isKept`) and no answer stands: a /clear lost it, and it is written again.
+async function refused($: EngineInterface, now: number, quiet: boolean, isKept: boolean): Promise<void> {
+  const was = await read($, exported)
+  if (was.at > 0 && !was.ok) return
+  await update($, exported, () => ({ ok: false, at: now }))
+  if (!quiet && !(isKept && was.at === 0)) $.ui.toast(NOT_SENDING)
+}
+
+// A point answered 2xx ends a last answer kept as not good, as a load whose address did not count leaves it, so a
+// thread with no record due does not go on saying that sending fails. Only where the records have no say: none waits,
+// no POST of them is out, none failed in this load, and no redirect has stopped the sending. A thread in which no
+// record was ever answered (`at` 0) is left so.
+async function pointArrived($: EngineInterface, out: Outbox): Promise<void> {
+  const was = await read($, exported)
+  if (was.at === 0 || was.ok) return
+  const now = await $.clock.now()
+  if (out.waiting.recs.length > 0 || out.busy || out.wait > 0 || out.redirected) return
+  await flipped($, out, true, now)
+}
+
 // A point answered with a redirect: the sending stops for this load, as at a POST of records, and the flip is said.
 async function redirectedAt($: EngineInterface, out: Outbox): Promise<void> {
   if (out.redirected) return
@@ -294,5 +346,5 @@ async function redirectedAt($: EngineInterface, out: Outbox): Promise<void> {
   await flipped($, out, false, await $.clock.now())
 }
 
-export { askId, askRoot, namedFor, outboxTo, projectFor, RULES, SENDING_AGAIN, SENDING_FAILS, sendPoints, sendRecords, startOf }
+export { askId, askRoot, namedFor, outboxTo, projectFor, refused, RULES, SENDING_AGAIN, SENDING_FAILS, sendPoints, sendRecords, startOf }
 export type { Outbox }

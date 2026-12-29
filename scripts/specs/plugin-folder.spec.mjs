@@ -5,12 +5,14 @@
 // - no file there is over 256 KiB, and there is no package.json, lockfile or link: Claude Code runs a package
 //   manager at an install only for a plugin folder that holds a package.json and a lockfile, and Anthropic's plugin
 //   directory holds back a plugin with a file over 256 KiB;
-// - its files add up to under 1,000,000 bytes, the README's "under 1 MB";
+// - its files add up to under 2,000,000 bytes, the README's "under 2 MB", which its "What it copies" line says;
 // - its LICENSE and NOTICE are the root's, byte for byte;
 // - its manifest is the root's but for the root's hooks key and its types path, each key compared as parsed JSON, so
 //   the manifest the tests and the session checks load (the root's) and the one that ships (mod/'s) say the same; and
 //   no other key of either holds a string that starts with ./, which would name a file under the root in one and
 //   under mod/ in the other;
+// - the option backdrop of each manifest offers off and then the ideas of mod/hooks/look, in their order, and the option
+//   backdropLabels the words of the look fold's menu, in theirs;
 // - the version the pane shows (VERSION in mod/hooks/scenarios.ts), package.json's and its lock's are the manifest's;
 // - its README gives the line that installs skyggn by name and the oldest tested build, in at least 40 words, the
 //   least validate's directory finding asks of a plugin's README;
@@ -31,13 +33,14 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { VERSION } from '../../mod/hooks/scenarios.ts'
 import { TESTED } from '../lib/doctor.mjs'
+import { loadLook } from '../lib/look.mjs'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const read = rel => readFileSync(join(ROOT, rel))
 const json = rel => JSON.parse(read(rel).toString('utf8'))
 
 export const LARGEST = 256 * 1024
-export const MOST_BYTES = 1_000_000
+export const MOST_BYTES = 2_000_000
 export const LEAST_WORDS = 40
 // The names a package manager reads as a package or its lock.
 const PACKAGES = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'])
@@ -90,7 +93,7 @@ export function folderWrong({ files, left, rootHooks, market, root, mod, bytes, 
   }
   for (const want of SHIPPED) if (!inMod.some(f => f.at === want)) out.push(`mod/${want} is missing`)
   const sum = inMod.filter(f => f.path.startsWith('mod/')).reduce((n, f) => n + f.size, 0)
-  if (sum >= MOST_BYTES) out.push(`mod/ holds ${sum} bytes, not under 1,000,000, the README's "under 1 MB"`)
+  if (sum >= MOST_BYTES) out.push(`mod/ holds ${sum} bytes, not under 2,000,000, the README's "under 2 MB"`)
 
   for (const name of ['LICENSE', 'NOTICE']) {
     const [a, b] = [bytes[name], bytes[`mod/${name}`]]
@@ -148,7 +151,7 @@ const facts = () => factsOf(ROOT, FILES, LEFT)
 const BASE = folderWrong(facts())
 const added = lines => lines.filter(l => !BASE.includes(l))
 // A plant: the tree's facts, changed by `change`, and the lines that adds. The sum's line is left out but where `sum`
-// asks for it, so a plant of another kind does not hang on the tree's room under 1,000,000 bytes.
+// asks for it, so a plant of another kind does not hang on the tree's room under 2,000,000 bytes.
 const SUM_LINE = 'mod/ holds '
 const plant = (change, sum = false) => {
   const base = facts()
@@ -159,11 +162,15 @@ const plant = (change, sum = false) => {
 const withFile = (path, size = 1, link = null) => f => { f.files.push({ path, size, link }) }
 const sumOf = files => files.reduce((n, x) => n + x.size, 0)
 
-test('the tree: the marketplace entry, both manifests, LICENSE, NOTICE and the README are right, and so is mod/\'s listing in a git checkout', () => {
+test('the tree: the marketplace entry, both manifests, LICENSE, NOTICE and mod/README.md are right, the README gives mod/\'s size as the limit has it, and mod/\'s listing in a git checkout is right', () => {
   assert.deepEqual(BASE, UNREAD)
+  const copies = read('README.md').toString('utf8').split('\n').filter(l => l.startsWith('- **What it copies:**'))
+  assert.equal(copies.length, 1, 'README.md: its "What it copies" lines')
+  const size = `under ${MOST_BYTES / 1e6} MB`
+  assert.ok(copies[0].includes(`\`mod\` folder alone, ${size},`), `README.md: its "What it copies" line does not say ${size}`)
 })
 
-test('what git lists: mod/\'s files, its hooks among them, each under mod/, under 1,000,000 bytes in all, and no tracked file under a root hooks/ or types/', notGit, () => {
+test('what git lists: mod/\'s files, its hooks among them, each under mod/, under 2,000,000 bytes in all, and no tracked file under a root hooks/ or types/', notGit, () => {
   for (const at of [...SHIPPED, 'hooks/register.tsx']) assert.ok(FILES.some(x => x.path === `mod/${at}`), at)
   assert.ok(FILES.length > SHIPPED.length)
   assert.ok(FILES.every(x => x.path.startsWith('mod/')))
@@ -227,16 +234,16 @@ test('a file over 256 KiB is refused, and one of 256 KiB passes that claim', not
   assert.deepEqual(plant(withFile('mod/hooks/big.ts', LARGEST)), [])
 })
 
-test('mod/\'s files at 1,000,000 bytes in all are refused, naming the sum; a byte under passes', notGit, () => {
+test('mod/\'s files at 2,000,000 bytes in all are refused, naming the sum; a byte under passes', notGit, () => {
   const room = MOST_BYTES - sumOf(FILES)
   assert.ok(room > 0)
   // the room filled with files of 256 KiB at most, so no file is over the size of one
   const fill = n => f => { for (let i = 0; n > 0; i++, n -= LARGEST) f.files.push({ path: `mod/hooks/fill-${i}.ts`, size: Math.min(n, LARGEST), link: null }) }
-  assert.deepEqual(plant(fill(room), true), ['mod/ holds 1000000 bytes, not under 1,000,000, the README\'s "under 1 MB"'])
-  assert.deepEqual(plant(fill(room + 5000), true), ['mod/ holds 1005000 bytes, not under 1,000,000, the README\'s "under 1 MB"'])
+  assert.deepEqual(plant(fill(room), true), ['mod/ holds 2000000 bytes, not under 2,000,000, the README\'s "under 2 MB"'])
+  assert.deepEqual(plant(fill(room + 5000), true), ['mod/ holds 2005000 bytes, not under 2,000,000, the README\'s "under 2 MB"'])
   assert.deepEqual(plant(fill(room - 1), true), [])
-  // a file listed outside mod/ is not in mod/'s sum
-  assert.deepEqual(plant(withFile('hooks.json', room), true), ['hooks.json is not under mod/'])
+  // a file listed outside mod/ is not in mod/'s sum, though it would take one a byte under past it
+  assert.deepEqual(plant(f => { fill(room - 1)(f); withFile('hooks.json', LARGEST)(f) }, true), ['hooks.json is not under mod/'])
 })
 
 test('a package.json or a lockfile anywhere in mod/ is refused, and a file of another name passes', () => {
@@ -294,6 +301,21 @@ test('mod/\'s manifest is the root\'s but for the root\'s hooks key and its type
   const root = json('.claude-plugin/plugin.json')
   const mod = json('mod/.claude-plugin/plugin.json')
   for (const rel of [root.hooks, root.types, join('mod', mod.types)]) assert.ok(lstatSync(join(ROOT, rel)).isFile(), rel)
+})
+
+test('the option backdrop offers off and then the ideas in their order, and nothing else, in each manifest', async t => {
+  const look = await loadLook(join(ROOT, 'mod/hooks/look'))
+  if (look.skipped) return t.skip(look.skipped)
+  for (const rel of ['.claude-plugin/plugin.json', 'mod/.claude-plugin/plugin.json']) assert.deepEqual(json(rel).userConfig.backdrop.options, ['off', ...look.index.IDEAS], rel)
+})
+
+// The menu's words are read from the one line that holds them, since the file that does is not plain Node's to load.
+// Test `fold` holds the menu to those words in that order.
+test('the option backdropLabels offers the words of the look fold\'s menu in their order, and nothing else, in each manifest', () => {
+  const line = /^const LABEL_WORDS: .*? = \{ (.*) \}$/m.exec(readFileSync(join(ROOT, 'mod/hooks/legend.ts'), 'utf8'))?.[1] ?? ''
+  const words = [...line.matchAll(/\w+: '([^']*)'/g)].map(m => m[1])
+  assert.ok(words.length >= 2, 'mod/hooks/legend.ts has no line of the menu\'s words')
+  for (const rel of ['.claude-plugin/plugin.json', 'mod/.claude-plugin/plugin.json']) assert.deepEqual(json(rel).userConfig.backdropLabels.options, words, rel)
 })
 
 test('the version the pane shows matches the manifest', () => {

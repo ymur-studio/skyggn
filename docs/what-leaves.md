@@ -2,7 +2,7 @@
 
 <!-- Written by `node scripts/what-leaves.mjs` from `grafana/contract/records.v1.json`, the model of what a list sends in `scripts/lib/grafana-model.mjs` and the panels' needs in `scripts/lib/what-leaves.mjs`; `scripts/specs/what-leaves.spec.mjs` holds this page equal to them. Do not edit it by hand. -->
 
-The local stack keeps what it is sent on this machine. A copy goes to a remote when one is set with `start --to`, and it carries only what the groups you pick carry.
+The local stack keeps what it is sent on this machine. A copy goes to a remote when one is set with `start --to`, and it carries only what the groups you pick carry. The mod itself takes only an address on this machine; a program of your own at that address sends on what its own config says, and the groups do not apply to it.
 
 With Alloy alone (`start --stores off`) no store runs here: what those groups carry waits only in Alloy's queue on disk until the remote takes it, and the remote alone keeps it.
 

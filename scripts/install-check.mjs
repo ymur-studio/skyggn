@@ -85,7 +85,7 @@ process.env.TMPDIR = join(scratch, 'tmp')
 
 const missing = toolsMissing()
   || (spawnSync('git', ['--version']).status !== 0 ? 'git is not installed' : '')
-  || (spawnSync('pgrep', ['-V']).status !== 0 ? 'pgrep is not installed' : '')
+  || (spawnSync('pgrep', ['-f', '^skyggn no such process$']).error ? 'pgrep is not installed' : '')
 if (missing) finish({ status: 'skipped', why: missing })
 const repo = repoOf(MANIFEST)
 if (!repo) finish({ status: 'failed', why: `plugin.json's repository is not one on GitHub: ${MANIFEST.repository}` })
@@ -162,7 +162,7 @@ async function check(inside) {
   const shipped = commitListing(git(work, ...SHIPPED_ARGS))
 
   // The recorder: one answer for the install's server, made before it, and the session's own. It counts each
-  // request and answers none.
+  // request and answers it with an error.
   const requests = []
   const recorder = (req, _body, res) => {
     requests.push(`${req.method} ${req.url}`)

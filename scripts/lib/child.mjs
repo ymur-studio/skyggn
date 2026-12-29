@@ -1,5 +1,5 @@
-// The children doctor and setup wait on: a program asked a question (`docker info`, `claude
-// --version`, gcx, `status --json`), each with its own time limit. Only node: modules and this
+// The children doctor, setup and the snapshot script wait on: a program asked a question (`docker info`,
+// `claude --version`, gcx, `status --json`) or a run of tests, each with its own time limit. Only node: modules and this
 // folder's own, and nothing newer than Node 18, so doctor's line about an older Node can still be
 // printed.
 //

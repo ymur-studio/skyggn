@@ -40,7 +40,7 @@ The engine's rules for loading and state, what it tells a mod, how the mod keeps
 
 ### Loads and reloads
 
-- The *poller* is the one-second `$.clock.every` that `register` starts (`mod/hooks/register.tsx`). Each tick it checks `loadedAt` for a reset, sweeps the cards against `$.agent.list()` (the *sweep*), sends what waits (`sendRecords`), and asks for a redraw only where `clockSays` changed.
+- The *poller* is the one-second `$.clock.every` that the `session.start` hook starts (`mod/hooks/register.tsx`). Each tick it checks `loadedAt` for a reset, sweeps the cards against `$.agent.list()` (the *sweep*), sends what waits (`sendRecords`), writes `pulse` while a layer of the backdrop is drawn, and `gathered`, both before it asks for the agent list, and asks for a redraw where `clockSays` changed, when it drops an undo, and once a reset's picks are loaded again.
 - The engine drops a mod's theme when the mod unloads, so `restore` sets it again at `session.start`; it makes no clear there.
 - In a terminal, `/reload-plugins` runs `session.start` again only where a file of the mod changed in content. With none changed, or a file's time alone, an open thread reads no default another thread wrote since.
 - A reload keeps the old module's timers until its in-flight hooks settle, so an old poller can tick beside the new one for seconds.
@@ -132,13 +132,21 @@ The design leaves these cases open. Each is known, so none is a new bug to fix o
 - TaskStop answers `Task … is not running (status: killed|completed|failed)` while it still holds an ended task, and `No task found with ID: …` once the next prompt has let it go, both wrapped in `<tool_use_error>`. `endedAs` in `mod/hooks/changes.ts` reads both, so a change of wording breaks the stop's toast.
 - A task notification without `<status>` is about a task still running, except a monitor's deadline notice. A task stopped from the pane gets no notification.
 - An agent that answers while its own background work runs is listed as `waiting`, and reports only when that work ends.
+- What the backdrop's layer is told of the session is `pulse`, which only the poller writes, and only on a change (test `backdrop-live`):
+  - `busy`, how much is at work (`busyOf` in `mod/hooks/view.ts`): a quarter for the main turn and a quarter for each agent, 1 at most. A quiet agent and a held one count for nothing.
+  - The main turn is at work from its first request until it ends, whatever the reason, or a `/clear`. A load in mid-turn says rest until the main turn's next request.
+  - `isAsking`, a wait: a call of `AskUserQuestion` that is no agent's is open, the main turn's or one asked with no turn at work. It ends at the answer, at a question that fails, at the turn's end and at a `/clear`; of two open, the last to end ends it. One asked with no turn at work stands until its answer or a main turn's end. An agent's own question is no wait.
+- What has gathered in a thread is `gathered`: the minutes it has been open and the turns that ended in it (`mod/hooks/gathered.ts`; tests `refresh`, `backdrop-live`).
+  - The time the machine slept is left out: a gap of over a minute between two ticks counts for nothing. A turn of the main loop that made a request counts, a stopped one too, and an agent's does not. Both go on counting while skyggn is off in the thread.
+  - The poller alone writes it, whatever is drawn: at a turn's end and each quarter of an hour, and never less than what stands there. The Backdrop hook alone reads it for a drawing, and only for a layer that is told it.
+  - The count is in the module's memory too. A `/clear`, a `/branch` and a `/resume` in the same process empty the atom and a reload the memory, so each brings the other back, and a conversation resumed so goes on from this one's count. A new process starts at nothing, a resume in one too.
 
 ## How the files under mod/hooks/ share state
 
 - The engine's state scan takes a direct `read` or `update` of an atom only from a `const` of the same file: one imported, or handed to another file's function, fails validate.
 - Validate does not notice two files declaring one atom differently, so `scripts/specs/atoms.spec.mjs` holds every declaration of an atom to the same text.
 - So a file declares, in a plain `const` of one line named as its key (plugin `skyggn`), each atom it reads or updates directly and no other. A default given by a name is taken as it is from `mod/hooks/defaults.ts`, which makes it once; a literal default needs none. An atom is never exported or passed to another file's function.
-- `atom`, `read` and `update` are taken from `claude-code` under their own names and only called; the atoms spec holds this. A new atom also needs its key in `mod/types/index.d.ts` and the count in that spec.
+- `atom`, `read` and `update` are taken from `claude-code` under their own names and only called; the atoms spec holds this. A new atom also needs its key in `mod/types/index.d.ts`.
 - What is on show (the `View` keys) is read through `currentView` or `currentWords` and written through `change` (`mod/hooks/state.ts`), so a demo's copy takes it. A direct read or update of one of those atoms is of real state alone.
 - An atom's comment stands at one of its declarations, where its meaning lives; the others carry none. Search for `key: '<name>'` to find it.
 - No file under `mod/hooks/` imports `mod/hooks/register.tsx`, and the imports under `mod/hooks/` have no cycle (`scripts/specs/imports.spec.mjs`), so each file may use at load what it imports. `mod/hooks/register.tsx` re-exports every name the tests import from it, so a move between files changes no test.

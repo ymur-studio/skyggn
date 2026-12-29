@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate, type-check, test, and compare visuals. Costs no model tokens: no agent is started,
+# Validate, type-check, test, and compare visuals. Costs no model tokens: no check uses a real model,
 # and the real terminal checks run against a local server with a fake key.
 #
 # SKYGGN_SKIP_TERMINAL=1 leaves the real claude checks out. They show as skipped, not passed.

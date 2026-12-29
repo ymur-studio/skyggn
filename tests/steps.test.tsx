@@ -105,10 +105,10 @@ test('the list is well formed', () => {
   }
 })
 
-test('the walkthrough has 133 steps: 101 a machine runs, 22 for a person\'s eyes, 10 with real agents', () => {
+test('the walkthrough has 136 steps: 101 a machine runs, 25 for a person\'s eyes, 10 with real agents', () => {
   const count = (need: string) => STEPS.filter(s => s.needs === need).length
-  expect(STEPS.length).toBe(133)
-  expect([count('none'), count('human-eyes'), count('real-agents')]).toEqual([101, 22, 10])
+  expect(STEPS.length).toBe(136)
+  expect([count('none'), count('human-eyes'), count('real-agents')]).toEqual([101, 25, 10])
   // Off and on again are for a person's eyes on both surfaces, with the look fold on Desktop, where its
   // turn off here stands.
   expect(stepById('eyes-off')?.surfaces).toBeUndefined()

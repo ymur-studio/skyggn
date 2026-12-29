@@ -1,8 +1,8 @@
 // The made-up trees the specs of scripts/ci.sh run in. madeUp and ciRun: the whole of ci.sh and its part files
 // in a made-up mod, with a stub claude and a stub node first on the PATH; a real claude, a real check and a real
-// stack are never run. lockTree and held: lib.sh alone, sourced in a made-up mod, for the lock. ci-summary.spec.mjs
-// and ci-lock.spec.mjs use them, and in the slower lane slow/ci-lanes.spec.mjs, slow/ci-lock-waits.spec.mjs and
-// slow/ci-stops.spec.mjs.
+// stack are never run. lockTree and held: lib.sh alone, sourced in a made-up mod, for the lock and for spec_run.
+// ci-summary.spec.mjs and ci-lock.spec.mjs use them, and in the slower lane slow/ci-lanes.spec.mjs,
+// slow/ci-lock-waits.spec.mjs and slow/ci-stops.spec.mjs.
 // Not a spec: CI runs scripts/specs/*.spec.mjs and scripts/specs/slow/*.spec.mjs, and this file only
 // serves them.
 import assert from 'node:assert/strict'
@@ -47,6 +47,7 @@ esac; fi
 case "$1" in
   scripts/inbound-hooks.mjs) echo 'tool.call' ;;
   scripts/validate-warnings.mjs) echo 'known: the icon' ;;
+  scripts/validate-shaders.mjs) printf 'passed\\t1 listed\\nrivers\\tpassed\\t6.00 ms a frame\\n' ;;
   scripts/terminal-check.mjs) timed terminal ;;
   scripts/workflow-check.mjs) timed workflows ;;
   scripts/grafana-check.mjs) echo "offset grafana \${SKYGGN_GRAFANA_OFFSET-none}" >> "$STUB_LOG"
@@ -135,6 +136,8 @@ export const ENGINE_LINES = [
   'outside access\tpassed\t2 call types, none new',
   'inbound hooks\tpassed\t1 hooks, none new',
   'validate warnings\tpassed\t1 warnings, each on the known list',
+  'shaders\tpassed\t1 listed',
+  'shader rivers\tpassed\t6.00 ms a frame',
   'type-check\tpassed\tthe types of Claude Code 2.1.318',
   ...['set', 'steps'].map(f => `tests left out on Claude Code 2.1.318\tskipped\ttests/backdrop-${f}.test.tsx left out: Claude Code 2.1.318 has no theme calls`),
 ]

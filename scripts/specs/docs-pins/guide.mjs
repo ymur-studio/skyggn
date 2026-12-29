@@ -40,13 +40,13 @@ export const ENDPOINT_PAIR = /`(http[^`]+)` counts, and `(http[^`]+)` does not/
 // says each too or GUIDE_SAME's words, and each option's reading
 // (endpointOf, grafanaOf) refuses each form and takes the written one.
 export const GUIDE_REFUSED = [
-  ['`#`, `\\` or any character', 'https://user:pa\\ss@otel.example.com'],
-  ['or an `@` after its first `/` past `//`', 'https://user:pa/ss@otel.example.com'],
-  ['or one a URL parser cannot read, such as one with a port past 65535', 'https://otel.example.com:99999'],
+  ['`#`, `\\` or any character', 'https://user:pa\\ss@localhost'],
+  ['or an `@` after its first `/` past `//`', 'https://user:pa/ss@localhost'],
+  ['or one a URL parser cannot read, such as one with a port past 65535', 'https://localhost:99999'],
 ]
 // The grafanaUrl item's words for the forms it gives no link for: those the otlpEndpoint item refuses, written as there.
 export const GUIDE_SAME = 'each other form the `otlpEndpoint` item refuses; write a name or password as there'
-export const GUIDE_ENCODED = ['write a `/`, `\\` or `@` in a name or password as `%2F`, `%5C` or `%40`', 'https://user:p%2Fa%5Cs%40s@otel.example.com']
+export const GUIDE_ENCODED = ['write a `/`, `\\` or `@` in a name or password as `%2F`, `%5C` or `%40`', 'https://user:p%2Fa%5Cs%40s@localhost']
 
 // The values of FACTS (scripts/specs/docs.spec.mjs) the page says, each found by a global pattern whose first group is
 // the value as said, which must be the code's: a page that stops saying one drops its entry here. A version a page

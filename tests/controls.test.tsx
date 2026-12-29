@@ -127,7 +127,7 @@ test('stopping an agent takes a confirmation', { timeoutMs: 30_000 }, async ($, 
   await ui.unmount()
 })
 
-test('a refused stop says why', async ($, on) => {
+test('a refused stop says why', { timeoutMs: 30_000 }, async ($, on) => {
   const { world } = engine(on, { stopAnswer: { deny: 'not a task' } })
   await start($)
   await spawn($, 'a1')

@@ -63,6 +63,24 @@ type Shared = { rooms: [number, number][]; band: [number, number] }
 // (the context) or up from the foot (the week).
 const DOWN = (v: number) => 4 + 0.87 * clamp(v)
 const UP = (v: number) => 96 - 0.87 * clamp(v)
+
+/**
+ * The shares, 0 to 1, this picture draws its two levels at: how far the bobs have sunk and how far the torches have
+ * climbed. Both run on a plain scale of 100: the line where the conversation compacts turns the bobs' color and moves
+ * nothing. A level not told is left out. `draw` reads them here and works out none of its own.
+ */
+export function levels(data: Data): { context?: number; week?: number } {
+  const context = data.context
+  const week = (data.windows ?? []).find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
+
+  return {
+    ...(context !== undefined && Number.isFinite(context) ? { context: clamp(context) / 100 } : {}),
+    ...(week !== undefined ? { week: clamp(week.used) / 100 } : {}),
+  }
+}
+// The percent back from its share, to twelve decimals: 100 * (55 / 100) comes out a hair over 55, and a place or a
+// figure that lies on a rounding step would turn on that hair.
+const percentOf = (share: number | undefined) => Math.round(1e14 * (share ?? 0)) / 1e12
 // The labeled lines, in percent of the width: each carries a crisp mark at the level, and its reading's figure beside
 // the mark, reading away from the line into the room given (the room is where the figure may reach; it shrinks to fit
 // only where the window is too narrow for its height-given size).
@@ -317,12 +335,13 @@ export function draw(data: Data, options: Options): string {
 
   const ctx = data.context
   const hasCtx = ctx !== undefined && Number.isFinite(ctx)
-  const c = ctx !== undefined && hasCtx ? clamp(ctx) : 0
+  const shares = levels(data)
+  const c = percentOf(shares.context)
   // The week: the first seven_day window whose level is a number, as ./place reads it, so the picture and the shared
   // labels name the same week.
   const week = (data.windows ?? []).find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
   const hasWeek = week !== undefined && Number.isFinite(week.used)
-  const w = week !== undefined && hasWeek ? clamp(week.used) : 0
+  const w = percentOf(shares.week)
 
   // The context keeps its hue; near compaction its bobs whiten (by night) or darken to ink (by day), and in the last
   // few percent the bob's facet turns alarm.

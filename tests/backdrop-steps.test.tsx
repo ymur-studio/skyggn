@@ -2,11 +2,19 @@
 // fake, so this file is left out there. It type-checks on 2.1.318's types too: its theme fakes go through the untyped `on` of
 // `themeFakes` alone, and it names no type of the engine's. What it holds: no backdrop step's run, walked or run
 // alone, on either surface or under the eye checks, sets or clears a theme or reaches the store; under the eye checks
-// on Desktop, a pick in the fold those steps draw is the person's own, and sets, writes and keeps as anywhere.
+// on Desktop, a pick in the fold those steps draw is the person's own, and sets, writes and keeps as anywhere. And the
+// eye checks of the layers tell a person of every idea there is under the pointer, of the figures at the pointer, of the
+// small layers, and of every row and every pick the fold has for a layer; and followed as their words say, press by press
+// in the fold, they leave every pick but the idea as it was.
 import { expect, test } from 'claude-code/testing'
 
+import { DWELL_OPTIONS, LABEL_OPTIONS, LAYER_OPTIONS, LIFE_OPTIONS, LOOK_WORDS } from '../mod/hooks/legend'
+import { IDEAS } from '../mod/hooks/look'
+import { limits } from '../mod/hooks/options'
+import { inForce } from '../mod/hooks/palette'
 import { eyeChecks, LOOK_FOLD, STEPS } from '../mod/hooks/scenarios'
-import { askedIds, command, drive, engine, keyed, laid, paneOn, start, store } from './harness'
+import type { Act } from '../mod/hooks/scenarios'
+import { askedIds, command, drive, engine, gathersAt, hasFigures, keyed, laid, paneOn, secondAt, SMALL_SHADES, start, store } from './harness'
 
 const KEY = 'look-picks-1'
 const NEW = STEPS.filter(s => s.id.startsWith('eyes-backdrop-'))
@@ -27,9 +35,139 @@ function themeFakes(on: any) {
   return calls
 }
 
-test('the steps that draw the fold under the eye checks are the open button\'s, the nine backdrop steps and the off step', () => {
-  expect(NEW.length).toBe(9)
+test('the steps that draw the fold under the eye checks are the open button\'s, the twelve backdrop steps and the off step', () => {
+  expect(NEW.length).toBe(12)
   expect(STEPS.filter(s => s.lookFold).map(s => s.id)).toEqual(['eyes-open-button-idle', ...NEW.map(s => s.id), 'eyes-off'])
+})
+
+// What an eye check asks a person to look for, and a pick of the layer as its menu says it.
+const lookForOf = (id: string) => STEPS.find(s => s.id === id)!.lookFor
+const layerWord = (pick: string) => LAYER_OPTIONS.map(({ value, label }) => [value, label ?? value]).find(([value]) => value === pick)![1]!
+// Whether each part stands in a text, after the one before it.
+const inOrder = (text: string, parts: string[]) => {
+  const places = parts.map(part => text.indexOf(part))
+  return places.map((at, i) => at > (places[i - 1] ?? -1))
+}
+
+test('the eye check of the pointer names each idea in what it asks a person to look for', () => {
+  const words = lookForOf('eyes-backdrop-pointer').split(/\W+/)
+  expect(IDEAS.filter(idea => !words.includes(idea)), 'the ideas it does not name').toEqual([])
+})
+
+// It asks for the figures at the pointer in the fold's own words, over an idea they play over, and then for the labels
+// back in the picture.
+test('the eye check of the figures asks for them at the pointer over an idea they play over, in the words of the labels\' menu', () => {
+  const lookFor = lookForOf('eyes-backdrop-figures')
+  const word = (pick: string) => LABEL_OPTIONS.find(({ value }) => value === pick)!.label
+  const asked = new RegExp(`Pick (\\w+) and ${word('pointer')} in ${LOOK_WORDS.labels}, and rest the pointer`).exec(lookFor)
+  expect(IDEAS.filter(idea => idea === asked?.[1] && hasFigures(idea))).toHaveLength(1)
+  expect(lookFor.slice(asked?.index).includes(`Pick ${word('own')} again in ${LOOK_WORDS.labels}.`)).toBe(true)
+})
+
+// The two second layers that bring the figures: the one at the pointer while the labels are picked there, and the one a
+// person picks by its name only once they are not, since the fold has no row of the layer over its idea till then.
+test('the eye check of the figures asks for each idea\'s second layer, the one picked by its name once the labels are back in the picture', () => {
+  const back = `Pick ${LABEL_OPTIONS.find(({ value }) => value === 'own')!.label} again in ${LOOK_WORDS.labels}.`
+  const parts = [
+    ...IDEAS.filter(idea => secondAt(idea)).map(idea => `Pick ${idea}, and rest the pointer`),
+    back,
+    ...IDEAS.filter(idea => gathersAt(idea, 'gather')).map(idea => `pick ${idea}, and ${layerWord('gather')} in the ${LOOK_WORDS.layer} menu`),
+    `Pick ${layerWord('own')} again in the ${LOOK_WORDS.layer} menu.`,
+  ]
+  expect(parts.length).toBe(4)
+  expect(inOrder(lookForOf('eyes-backdrop-figures'), parts), 'the words it does not say, or not in this order').toEqual(parts.map(() => true))
+})
+
+// It asks for the small layers in the words of the layer's menu, each over an idea it plays over: a ring and snowfall over
+// the idea it begins with, and a breath over every idea it names beside it.
+test('the eye check of the small layers asks for a ring at a press and for snowfall in the words of the layer\'s menu, over an idea they play over, and names a breath and the ideas it plays over for the next turn', () => {
+  const lookFor = lookForOf('eyes-backdrop-small')
+  const idea = IDEAS.find(each => lookFor.includes(`, pick ${each} and `))!
+  const breath = `How ${layerWord('breath')} in the ${LOOK_WORDS.layer} menu looks, over ${SMALL_SHADES.breath.over.join(' or ')}, is for the next turn you send.`
+  const parts = [`, pick ${idea} and ${layerWord('ring')} in the ${LOOK_WORDS.layer} menu`, `Pick ${layerWord('snowfall')} there and turn ${LOOK_WORDS.idle} on`, `Pick ${layerWord('own')} again.`, breath]
+  expect(inOrder(lookFor, parts), 'the words it does not say, or not in this order').toEqual(parts.map(() => true))
+  expect([SMALL_SHADES.ring, SMALL_SHADES.snowfall].map(({ over }) => over.includes(idea))).toEqual([true, true])
+})
+
+// With the labels at the pointer the fold has no row of the layer over most ideas, so an eye check that begins with that
+// row says first where the labels have to stand.
+test('the eye checks that begin with the layer\'s menu ask for the labels anywhere but at the pointer first', () => {
+  const first = `With ${LOOK_WORDS.labels} anywhere but ${LABEL_OPTIONS.find(({ value }) => value === 'pointer')!.label}`
+  for (const name of ['motion', 'pointer', 'small']) expect(lookForOf(`eyes-backdrop-${name}`).startsWith(first), name).toBe(true)
+})
+
+// The presses an eye check asks for, in the order of its words, each as the act of the row or the menu it names. A
+// sentence that begins with How is for a later turn, and asks for no press.
+function actsOf(lookFor: string): Act[] {
+  const now = lookFor.split(/(?<=\.) /).filter(sentence => !sentence.startsWith('How ')).join(' ')
+  const { layer, life, idle, labels, dwell } = LOOK_WORDS
+  const valueOf = (options: { value: string; label?: string }[], word: string) => options.find(each => (each.label ?? each.value) === word)!.value
+  const anyOf = (options: { value: string; label?: string }[]) => options.map(each => (each.label ?? each.value).replaceAll('.', '\\.')).join('|')
+  const asked: [string, (word: string) => Act][] = [
+    [`[Pp]ick (${IDEAS.join('|')})\\b`, scene => ({ do: 'backdrop', scene })],
+    [`Pick (${anyOf(LAYER_OPTIONS)}) (?:again|there)\\b`, word => ({ do: 'layer', value: valueOf(LAYER_OPTIONS, word) })],
+    [`\\b(${anyOf(LAYER_OPTIONS)}) in the ${layer} menu`, word => ({ do: 'layer', value: valueOf(LAYER_OPTIONS, word) })],
+    [`(?:Pick (${anyOf(LIFE_OPTIONS)}) in ${life}|Set ${life} back to (${anyOf(LIFE_OPTIONS)}))\\b`, value => ({ do: 'life', value })],
+    [`\\b(${anyOf(LABEL_OPTIONS)})(?: again)? in ${labels}\\b`, word => ({ do: 'labels', place: valueOf(LABEL_OPTIONS, word) })],
+    [`(?:Pick (${anyOf(DWELL_OPTIONS)}) in ${dwell}|Set ${dwell} back to (${anyOf(DWELL_OPTIONS)}))\\b`, value => ({ do: 'dwell', value })],
+    // `Turn it off:` is keep moving's too; `Turn it off again` is the system's reduce motion.
+    [`\\b(turn ${idle} on|${idle} to off|Turn it off:)`, words => ({ do: 'switch', what: 'idle', on: words.endsWith(' on') })],
+  ]
+  return asked
+    .flatMap(([words, act]) => [...now.matchAll(new RegExp(words, 'g'))].map(found => ({ at: found.index, act: act(found.slice(1).find(word => word !== undefined)!) })))
+    .sort((a, b) => a.at - b.at)
+    .map(({ act }) => act)
+}
+
+// The eye checks of the layers, each followed from its first word to its last in a thread that has picked nothing: every
+// press it asks for is there to be made, and at its end every pick but the idea is what it was.
+test('an eye check of a layer puts back every pick it asks for but the idea, and each row it names is there', LONG, async ($, on) => {
+  engine(on)
+  themeFakes(on)
+  const seen = store(on)
+  askedIds(on)
+  await start($, 'desktop')
+  await command($, 'skyggn-walkthrough', 'eyes')
+  const ui = await $.ui.mount(paneOn('desktop'))
+  // The two hues go with the idea: each starts at its own nearest.
+  const picks = (): Record<string, unknown> => {
+    const { backdrop: _idea, context: _context, week: _week, ...rest } = inForce((seen.held[KEY] as [string, unknown][] | undefined)?.find(([id]) => id === 'T1')?.[1], undefined, limits)
+    return rest
+  }
+  const moved: Record<string, string[]> = {}
+  let isOpen = false
+  for (const s of eyeChecks('desktop')) {
+    if (['motion', 'pointer', 'figures', 'small'].some(name => s.id === `eyes-backdrop-${name}`)) {
+      if (!isOpen) await drive($, ui, { do: 'open', id: LOOK_FOLD })
+      isOpen = true
+      const before = picks()
+      const others = new Set<string>()
+      for (const act of actsOf(s.lookFor)) {
+        await drive($, ui, act)
+        const now = picks()
+        for (const key of Object.keys(now)) if (JSON.stringify(now[key]) !== JSON.stringify(before[key])) others.add(key)
+      }
+      moved[s.id] = [...others].sort()
+      expect(picks(), s.id).toEqual(before)
+    }
+    await ui.press({ key: 'eyes-good' })
+  }
+  // On the way each of these stood at another pick. A press asked for in words this test does not know is missing here.
+  expect(moved).toEqual({
+    'eyes-backdrop-motion': ['idle', 'layer', 'life'],
+    'eyes-backdrop-pointer': [],
+    'eyes-backdrop-figures': ['dwell', 'labels', 'layer'],
+    'eyes-backdrop-small': ['idle', 'layer'],
+  })
+  await ui.unmount()
+})
+
+// The rows and the picks in the form the texts use. The picks whose names are common words are asked for with their menu.
+test('the eye checks of the layers ask for every row the fold has for one, and for every pick of the layer\'s menu', () => {
+  const said = ['motion', 'pointer', 'figures', 'small'].map(name => lookForOf(`eyes-backdrop-${name}`)).join('\n')
+  const rows = [`in the ${LOOK_WORDS.layer} menu`, `in ${LOOK_WORDS.life}`, `${LOOK_WORDS.idle} on`, `in ${LOOK_WORDS.dwell}`]
+  const picks = LAYER_OPTIONS.map(({ value }) => (value === 'own' || value === 'off' ? `${layerWord(value)} in the ${LOOK_WORDS.layer} menu` : layerWord(value)))
+  expect([...rows, ...picks].filter(words => !said.includes(words)), 'the words no eye check says').toEqual([])
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {

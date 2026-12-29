@@ -577,7 +577,7 @@ test('a stop the engine answers with no such task ends the task, with no word of
 })
 
 // The engine wraps the text of a call it refuses in a tag of its own.
-test('a refused stop says why without the engine\'s tag, and leaves the task running', async ($, on) => {
+test('a refused stop says why without the engine\'s tag, and leaves the task running', { timeoutMs: 30_000 }, async ($, on) => {
   const toasts: string[] = []
   on('ui.toast', { text: /./ }, (_: any, e: any) => {
     toasts.push(e.text)

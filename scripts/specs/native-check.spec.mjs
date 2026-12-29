@@ -14,7 +14,7 @@ import { NATIVE_ON, SERVICES } from '../lib/grafana.mjs'
 import { ALLOW_ALL, CASES, MAC_MEMORY, NO_BIND, NO_PS, NO_SIGNAL, OFFSET, PLAIN_LEFT, PROJECT, ZONES, awayWrong, bareStartWrong, bindBitesWrong, bitesWrong, cannotTellWrong, doctorMacWrong, memoryRowsSaid, noListenWrong, plainLeftWrong, probeSaid, refusedWrong, signalBitesWrong, envFor, filesDiffer, groupsLeft, heldBefore, landedWrong, listening, listensWrong, lsofArgs, memoryQuery, memoryRowsWrong, memoryWrong, moved, notUp, portsAt, refusal, sandboxWrong, startMoved, statusWrong, stillListening, toNote, verdict, vmStat, vmStatSaid, withBoot, withStart } from '../lib/native-check.mjs'
 import { systemFigures } from '../lib/grafana-check.mjs'
 import { readContract } from '../lib/grafana.mjs'
-import { cannotTellLine } from '../lib/process.mjs'
+import { awayWords, cannotTellLine } from '../lib/process.mjs'
 import { lsofFiles, statOf } from '../lib/proc-read.mjs'
 import { cleanEnv, fakeCache, freeOffset, giveBack } from './fakes.mjs'
 
@@ -72,10 +72,9 @@ test('a process is the one it was only with the same pid and start, and a line o
   assert.deepEqual(cannotTellWrong(lines, pids), [])
   assert.deepEqual(cannotTellWrong(lines.replace(`pid ${pids.grafana} `, 'pid 1 '), pids), [`no line says it cannot tell whether pid ${pids.grafana} is grafana`])
   assert.deepEqual(cannotTellWrong(`${lines}\nkill 104 stops it`, pids), ['a line says kill: kill 104 stops it'])
-  // the namespace line as the command prints it: every service, then the way out naming each file on file
+  // the namespace line as the command prints it (awayWords): every service, then the way out naming each file on file
   const files = SERVICES.flatMap(s => [`${s}.pid`, `${s}.process`])
-  const said = `${files.slice(0, -1).join(', ')} and ${files.at(-1)}`
-  const away = `prometheus, loki, tempo, otelcol and grafana were started in another pid namespace, where they may still run: nothing sent, /d/run kept; if they run nowhere now (their container, or Windows' Linux side, was started again), delete ${said} in /d/run`
+  const away = awayWords(SERVICES, Object.fromEntries(SERVICES.map(s => [s, 'namespace'])), '/d/run', files, 'linux')
   assert.deepEqual(awayWrong(`stopping\n${away}\n`, files), [])
   assert.deepEqual(awayWrong(away.replace('tempo, ', ''), files), [`the line does not name tempo: ${away.replace('tempo, ', '')}`])
   assert.deepEqual(awayWrong('nothing was running', files), ['no line says the stack was started in another pid namespace'])
@@ -326,7 +325,7 @@ test('a bare start on a Mac with no docker command: natively with no reason afte
   assert.deepEqual(bareStartWrong('starting the stack natively (its data is in /d)\n', 'native'), ['start said "starting the stack natively (its data is in /d)", not "starting the stack natively" with no reason after it'])
   assert.deepEqual(bareStartWrong('starting the stack with Docker\n', undefined), ['start said "starting the stack with Docker", not "starting the stack natively" with no reason after it', 'the way saved is none, not native'])
   assert.deepEqual(bareStartWrong('nothing\n', 'native'), ['start said no starting line, not "starting the stack natively" with no reason after it'])
-  const doctor = (docker, native, fix = '2 to fix: claude, mod') => `skyggn doctor: 0.21.0 in /x\nnode         22.0.0\nnative       ${native}\ndocker       ${docker}\n${fix}\n`
+  const doctor = (docker, native, fix = '2 to fix: claude, mod') => `skyggn doctor: 0.24.0 in /x\nnode         22.0.0\nnative       ${native}\ndocker       ${docker}\n${fix}\n`
   const sizes = 'none of its programs yet: the first native start downloads about 741 MB, and Alloy 98 MB more'
   const good = doctor('no docker command: the native stack needs none', `${sizes} to forward`)
   assert.deepEqual(doctorMacWrong(good, sizes), [])

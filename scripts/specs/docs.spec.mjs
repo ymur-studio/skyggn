@@ -705,6 +705,89 @@ test('the pane\'s colors option names the backdrop\'s colors option by its title
   assert.ok(userConfig.palette.description.includes(userConfig.backdropColors.title), 'the palette option does not say it colors the backdrop too')
 })
 
+test('the guide\'s line of the ideas names each value of the backdrop option but off, in the option\'s order', () => {
+  const ideas = JSON.parse(read('.claude-plugin/plugin.json')).userConfig.backdrop.options.filter(value => value !== 'off')
+  const lines = read('docs/guide.md').split('\n').filter(line => line.startsWith('- **The ideas:**'))
+  assert.equal(lines.length, 1, 'docs/guide.md: its lines "The ideas"')
+  assert.deepEqual([...new Set(codeParts(lines[0]))].filter(name => ideas.includes(name)), ideas)
+})
+
+// The list of layers is read in its file's text, which plain node cannot load as it stands.
+test('the guide\'s line of where the figures come to the pointer names the ideas the list lets them play over, in its order, and no other', () => {
+  const over = [...(/^ {2}figures: \{ over: \[([^\]]*)\]/m.exec(read('mod/hooks/shade/index.ts'))?.[1] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1])
+  assert.ok(over.length > 0, 'mod/hooks/shade/index.ts: its line of the figures')
+  const ideas = JSON.parse(read('.claude-plugin/plugin.json')).userConfig.backdrop.options.filter(value => value !== 'off')
+  const lines = read('docs/guide.md').split('\n').filter(line => line.trim().startsWith('- The figures come over '))
+  assert.equal(lines.length, 1, 'docs/guide.md: its lines "The figures come over"')
+  assert.deepEqual(codeParts(lines[0]).filter(name => ideas.includes(name)), over)
+})
+
+test('the guide has a line for each layer a person picks by name, called as the menu calls it, with the ideas the list lets it play over, in its order, and no other', () => {
+  const picked = [...read('mod/hooks/shade/index.ts').matchAll(/^ {2}(\w+): \{ over: \[([^\]]*)\], on: 'pick'/gm)].map(([, name, over]) => [name, [...over.matchAll(/'(\w+)'/g)].map(m => m[1])])
+  assert.ok(picked.length > 0, 'mod/hooks/shade/index.ts: its lines of the layers a person picks')
+  const { backdrop, backdropLayer } = JSON.parse(read('.claude-plugin/plugin.json')).userConfig
+  assert.deepEqual(backdropLayer.options, ['its own', ...picked.map(([name]) => name), 'off'], 'the values of the backdropLayer option')
+  for (const [name, over] of picked) {
+    const called = new RegExp(`^ {2}${name}: \\{ name: '([^']+)'`, 'm').exec(read('mod/hooks/legend.ts'))?.[1]
+    assert.ok(called, `mod/hooks/legend.ts: what the menu calls ${name}`)
+    const lines = read('docs/guide.md').split('\n').filter(line => line.trim().startsWith(`- \`${called}\`, over `))
+    assert.equal(lines.length, 1, `docs/guide.md: its lines of ${called}`)
+    assert.deepEqual(codeParts(lines[0]).filter(word => backdrop.options.includes(word)), over, called)
+  }
+})
+
+test('the guide\'s line of figures come names the waits the list holds, in their order, and no other word', () => {
+  const waits = [...(/^export const WAITS = \{([^}]*)\}/m.exec(read('mod/hooks/shade/index.ts'))?.[1] ?? '').matchAll(/(\w+):/g)].map(m => m[1])
+  assert.ok(waits.length > 0, 'mod/hooks/shade/index.ts: its line of the waits')
+  const lines = read('docs/guide.md').split('\n').filter(line => line.trim().startsWith('- **figures come**'))
+  assert.equal(lines.length, 1, 'docs/guide.md: its lines "figures come"')
+  assert.deepEqual(codeParts(lines[0]), waits)
+})
+
+// The guide names that width beside less motion, wherever it says that a picture shows labels of its own.
+test('the width under which the guide says a picture shows labels of its own is the drawing\'s', () => {
+  const from = /^const FIGURES_FROM = (\d+)$/m.exec(read('mod/hooks/look/place.ts'))?.[1]
+  assert.ok(from, 'mod/hooks/look/place.ts: its line of the width')
+  const widths = [...read('docs/guide.md').matchAll(/window under ([\d,]+) pixels wide, or where the system asks for less motion/g)].map(m => m[1])
+  assert.ok(widths.length > 0, 'docs/guide.md: its words "window under … pixels wide, or where the system asks for less motion"')
+  assert.deepEqual(widths, widths.map(() => from))
+})
+
+// An idea's own layer has a dial, and so has a layer picked by its name whose entry in the list says where it starts.
+test('the guide says from where to where movement goes and what its auto is, as the list of the layers has them', () => {
+  const list = read('mod/hooks/shade/index.ts')
+  const lives = [...(/^export const LIVES = \[([^\]]*)\]/m.exec(list)?.[1] ?? '').matchAll(/(?<![\w'])\d+(?:\.\d+)?/g)].map(m => Number(m[0]))
+  assert.ok(lives.length > 1, 'mod/hooks/shade/index.ts: its line of the dial')
+  const own = [...new Set([...list.matchAll(/^ {2}\w+: \{ over: \[[^\]]*\], start: ([\d.]+)/gm)].map(m => m[1]))]
+  assert.equal(own.length, 1, `mod/hooks/shade/index.ts: where the ideas' own layers start: ${own.join(', ')}`)
+  const others = [...list.matchAll(/^ {2}(\w+): \{ over: \[[^\]]*\], on: 'pick',.* start: ([\d.]+)/gm)].map(([, name, start]) => `, and ${start} for \`${new RegExp(`^ {2}${name}: \\{ name: '([^']+)'`, 'm').exec(read('mod/hooks/legend.ts'))?.[1]}\``)
+  const lines = read('docs/guide.md').split('\n').filter(line => line.startsWith('- **movement**'))
+  assert.equal(lines.length, 1, 'docs/guide.md: its lines "movement"')
+  assert.ok(lines[0].includes(` from \`${Math.min(...lives)}\` to \`${Math.max(...lives)}\`. \`auto\` is ${own[0]}${others.join('')}. `), `docs/guide.md: what movement goes from and to, and its auto: ${lines[0]}`)
+})
+
+test('the guide says how many at work move the backdrop the most, as busyOf counts them', () => {
+  const most = Number(/^function busyOf\([\s\S]*?\/ (\d+)\)\n\}$/m.exec(read('mod/hooks/view.ts'))?.[1])
+  assert.ok(most > 0, 'mod/hooks/view.ts: what busyOf divides by')
+  assert.deepEqual([...read('docs/guide.md').matchAll(/\bwith each at work, up to ([\w-]+) in all\b/g)].map(m => m[1]), [WORDS[most]])
+})
+
+test('the width from which blek shows lines is the drawing\'s, in the guide and in the eye check', () => {
+  const under = /@media \(max-width: ([\d.]+)px\)\{\.sk-blek-mid\{display:none\}\}/.exec(read('mod/hooks/look/blek.ts'))?.[1]
+  assert.ok(under, 'mod/hooks/look/blek.ts: its rule for the lines of a mid window')
+  const from = thousands(Math.floor(Number(under)) + 1)
+  assert.deepEqual([...read('docs/guide.md').matchAll(/\bwindow under ([\d,]+) pixels wide blek\b/g)].map(m => m[1]), [from])
+  assert.deepEqual([...read('mod/hooks/scenarios.ts').matchAll(/\bblek, in a window at least ([\d,]+) pixels wide\b/g)].map(m => m[1]), [from])
+})
+
+test('each of the guide\'s two tables of the ideas has a row for every idea once, in the option\'s order', () => {
+  const ideas = JSON.parse(read('.claude-plugin/plugin.json')).userConfig.backdrop.options.filter(value => value !== 'off')
+  const lines = read('docs/guide.md').split('\n')
+  const tables = lines.flatMap((line, at) => (/^\| Idea \|/.test(line) ? [lines.slice(at + 2, lines.findIndex((l, i) => i > at && !l.startsWith('|')))] : []))
+  assert.equal(tables.length, 2, 'docs/guide.md: its tables whose first head cell is "Idea"')
+  for (const rows of tables) assert.deepEqual(rows.map(row => /^\| `(\w+)` \|/.exec(row)?.[1]), ideas)
+})
+
 // --- the take-down ---
 
 // The take-down names every place the command writes: its cache, its data folder, the folder of its
@@ -1786,6 +1869,15 @@ function installMisses(docs, plugin = JSON.parse(read('.claude-plugin/plugin.jso
   if (!alone.includes(`\`\`\`text\n${line}\n\`\`\``)) out.push(`README.md: no text block under ### The mod alone that holds ${line}`)
   if (!alone.includes(`\`claude plugin install ${plugin.name} --marketplace ${repo}\``)) out.push(`README.md: no shell form of ${line} under ### The mod alone`)
   for (const cmd of ['update', 'uninstall']) if (!alone.includes(`\`claude plugin ${cmd} ${id}\``)) out.push(`README.md: no claude plugin ${cmd} ${id}`)
+  // the Update and Remove bullets are for an install by name, and give a clone's way: git pull with section 7, and
+  // section 9's step 8
+  const bullet = label => alone.split('\n').find(l => l.startsWith(`- **${label}:** `)) ?? ''
+  const update = bullet('Update')
+  const remove = bullet('Remove')
+  for (const [label, text] of [['Update', update], ['Remove', remove]]) if (!text.startsWith(`- **${label}:** installed by name, `)) out.push(`README.md: the ${label} bullet does not start installed by name`)
+  if (!update.includes('`git pull`')) out.push('README.md: the Update bullet does not give git pull')
+  if (!update.includes('(docs/runbook.md#7-updating)')) out.push('README.md: the Update bullet does not link the runbook\'s section 7')
+  if (!/\bstep 8, is in \[[^\]]+\]\(docs\/runbook\.md#9-taking-it-down\)/.test(remove)) out.push('README.md: the Remove bullet does not tie step 8 to the runbook\'s section 9')
   for (const f of [RUNBOOK, 'CLAUDE.md']) if (!docs[f].includes(`\`${line}\``)) out.push(`${f}: does not give ${line}`)
   const fresh = `\`claude plugin marketplace update ${market.name}\``
   for (const [f, text] of [['README.md', alone], [RUNBOOK, docs[RUNBOOK]]]) {
@@ -1795,7 +1887,7 @@ function installMisses(docs, plugin = JSON.parse(read('.claude-plugin/plugin.jso
   return out
 }
 
-test('the README, the runbook and CLAUDE.md give the line that installs skyggn by name, with the manifest\'s repository and the marketplace\'s id, and the README and the runbook update the marketplace before the plugin', () => {
+test('the README, the runbook and CLAUDE.md give the line that installs skyggn by name, with the manifest\'s repository and the marketplace\'s id, and the README and the runbook update the marketplace before the plugin; the README\'s Update and Remove are for an install by name and give a clone\'s way', () => {
   const docs = { ...userDocs(), 'CLAUDE.md': read('CLAUDE.md') }
   assert.deepEqual(installMisses(docs), [])
   const line = '/plugin install skyggn --marketplace ymur-studio/skyggn'
@@ -1807,7 +1899,8 @@ test('the README, the runbook and CLAUDE.md give the line that installs skyggn b
   assert.deepEqual(installMisses(owner), ['README.md: no text block under ### The mod alone that holds ' + line, 'README.md: no shell form of ' + line + ' under ### The mod alone', `${RUNBOOK}: does not give ${line}`, `CLAUDE.md: does not give ${line}`])
   assert.deepEqual(installMisses({ ...docs, [RUNBOOK]: docs[RUNBOOK].replaceAll(line, '/plugin install skyggn') }), [`${RUNBOOK}: does not give ${line}`])
   const plugin = JSON.parse(read('.claude-plugin/plugin.json'))
-  assert.equal(installMisses(docs, { ...plugin, repository: 'https://github.com/someone-else/skyggn' }).length, 5)
+  const other = '/plugin install skyggn --marketplace someone-else/skyggn'
+  assert.deepEqual(installMisses(docs, { ...plugin, repository: 'https://github.com/someone-else/skyggn' }), ['marketplace.json\'s owner is not someone-else', 'README.md: no text block under ### The mod alone that holds ' + other, 'README.md: no shell form of ' + other + ' under ### The mod alone', `${RUNBOOK}: does not give ${other}`, `CLAUDE.md: does not give ${other}`])
   const market = JSON.parse(read('.claude-plugin/marketplace.json'))
   assert.deepEqual(installMisses(docs, plugin, { ...market, name: 'tools' }), ['README.md: no claude plugin update skyggn@tools', 'README.md: no claude plugin uninstall skyggn@tools'])
 })
@@ -1908,6 +2001,15 @@ test('every test a shipped page names, as test or tests and a name in a code spa
   assert.deepEqual(testsNamedWrong({ 'docs/agents/x.md': 'Held by tests `pane`, `made-up-check` or `band`.\n' }), ['docs/agents/x.md: test made-up-check is not in tests/'])
   // valid: a spec's name after another word, and a code span after the name that is no test
   assert.deepEqual(testsNamedWrong({ 'docs/x.md': 'The spec `made-up-check` runs; test `still` over `madeUpLayers`.\n' }), [])
+})
+
+// The names in the first cell of each row of docs/agents/testing.md's table of tests, less what a cell says in brackets.
+test('every test the table in docs/agents/testing.md names is in tests/', () => {
+  const [, table = ''] = /^\| Test \|.*\n\|[-|]+\n((?:\|.*\n)+)/m.exec(read('docs/agents/testing.md')) ?? []
+  const names = table.split('\n').flatMap(row => [...(row.split('|')[1] ?? '').replace(/\(.*?\)/g, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  // presence: one name of a row, a name beside words in brackets, the last of a row of many
+  for (const name of ['backdrop-live', 'words-picture', 'skyggn']) assert.ok(names.includes(name), `${name} is not read from the table`)
+  assert.deepEqual(names.filter(name => !existsSync(join(ROOT, 'tests', `${name}.test.tsx`))), [])
 })
 
 // --- what it can reach, the ports, and what doctor prints of a remote ---
@@ -2097,7 +2199,7 @@ function endpointExamplesWrong(guide, judge = endpointOf) {
   return [judge(m[1]) ? null : `${m[1]} does not count`, judge(m[2]) ? `${m[2]} counts` : null].filter(Boolean)
 }
 
-test('the guide\'s otlpEndpoint row gives an http address that counts and one that does not, each as endpointOf judges it', () => {
+test('the guide\'s otlpEndpoint row gives an address that counts and one that does not, each as endpointOf judges it', () => {
   const guide = read('docs/guide.md')
   assert.deepEqual(endpointExamplesWrong(guide), [])
   // valid: a block made from the code, holding the option's row of its own, before the words written by hand
@@ -2107,6 +2209,8 @@ test('the guide\'s otlpEndpoint row gives an http address that counts and one th
   const swapped = guide.replace(/`(http[^`]+)` counts, and `(http[^`]+)` does not/, '`$2` counts, and `$1` does not')
   assert.equal(endpointExamplesWrong(swapped).length, 2)
   assert.deepEqual(endpointExamplesWrong(guide.replace(/`(http[^`]+)` does not/, '`http://2130706433:4318` does not')), ['http://2130706433:4318 counts'])
+  // planted: a reading that takes an https address with any host
+  assert.deepEqual(endpointExamplesWrong(guide, a => (a.startsWith('https://') ? a : endpointOf(a))), ['https://otel.example.com:4318 counts'])
   assert.deepEqual(endpointExamplesWrong(guide.replace(' counts, and ', ' counts; ')), ['the otlpEndpoint row gives no address that counts and one that does not'])
   // valid: another pair the mod judges the same way
   assert.deepEqual(endpointExamplesWrong(guide.replace(/`(http[^`]+)` counts, and `(http[^`]+)` does not/, '`http://[::1]:4318` counts, and `http://192.0.2.7:4318` does not')), [])
@@ -2136,16 +2240,16 @@ test('the addresses docs/grafana.md shows /skyggn-grafana hiding a name and pass
   // planted: the host a URL parser reads shown in place of ***, a reader that counts every address, a slash form said
   // to show, the encoded example written plain, and the examples gone
   const parsed = a => { const u = new URL(a); return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}` }
-  assert.ok(shownExamplesWrong(grafana, parsed).includes('https://user:secret@otel.example.com/v1/logs shows as https://otel.example.com/v1/logs, not https://***@otel.example.com/v1/logs'))
-  assert.deepEqual(shownExamplesWrong(grafana, shownAddress, () => true), ['https://user:pa\\ss@otel.example.com counts', 'https://user:pa/ss@otel.example.com counts'])
+  assert.ok(shownExamplesWrong(grafana, parsed).includes('http://user:secret@127.0.0.1:4318/v1/logs shows as http://127.0.0.1:4318/v1/logs, not http://***@127.0.0.1:4318/v1/logs'))
+  assert.deepEqual(shownExamplesWrong(grafana, shownAddress, () => true), ['http://user:pa\\ss@127.0.0.1:4318 counts', 'http://user:pa/ss@127.0.0.1:4318 counts'])
   const plain = grafana.replace(/`(https?:\/\/[^`\s]*%(?:2F|5C|40)[^`\s]*)` shows/i, (m, a) => m.replace(a, decodeURIComponent(a)))
   assert.notEqual(plain, grafana)
   assert.ok(shownExamplesWrong(plain).includes('no address with a name and password, and one with a /, \\ or @ in them percent-encoded, shown as the reply shows it'))
-  assert.deepEqual(shownExamplesWrong(grafana.replace('`https://user:pa/ss@otel.example.com` count for neither', '`https://user:pa%2Fss@otel.example.com` count for neither')), ['https://user:pa%2Fss@otel.example.com counts'])
-  assert.notDeepEqual(shownExamplesWrong(grafana.replaceAll(' as `https://', ' to `https://').replaceAll(' and `https://', ' or `https://')), [])
-  // valid: another pair shown the same way, on this computer with an @ encoded, and another pair that counts for neither
-  assert.deepEqual(shownExamplesWrong(grafana.replace('`https://user:pa%2Fss@otel.example.com/v1/logs` shows as `https://***@otel.example.com/v1/logs`', '`http://me:p%40ss@127.0.0.1:4318` shows as `http://***@127.0.0.1:4318`')), [])
-  assert.deepEqual(shownExamplesWrong(grafana.replace('`https://user:pa\\ss@otel.example.com` and', '`https://otel.example.com/a@b` and')), [])
+  assert.deepEqual(shownExamplesWrong(grafana.replace('`http://user:pa/ss@127.0.0.1:4318` count for neither', '`http://user:pa%2Fss@127.0.0.1:4318` count for neither')), ['http://user:pa%2Fss@127.0.0.1:4318 counts'])
+  assert.notDeepEqual(shownExamplesWrong(grafana.replaceAll(' as `http://', ' to `http://').replaceAll(' and `http://', ' or `http://')), [])
+  // valid: another pair shown the same way, on localhost with an @ encoded, and another pair that counts for neither
+  assert.deepEqual(shownExamplesWrong(grafana.replace('`http://user:pa%2Fss@127.0.0.1:4318/v1/logs` shows as `http://***@127.0.0.1:4318/v1/logs`', '`http://me:p%40ss@localhost:4318` shows as `http://***@localhost:4318`')), [])
+  assert.deepEqual(shownExamplesWrong(grafana.replace('`http://user:pa\\ss@127.0.0.1:4318` and', '`http://127.0.0.1:4318/a@b` and')), [])
 })
 
 // The forms the guide's otlpEndpoint and grafanaUrl rows say give nothing, each beside a made-up address of that form,
@@ -2153,10 +2257,10 @@ test('the addresses docs/grafana.md shows /skyggn-grafana hiding a name and pass
 // says each too or, in GUIDE_SAME's words, after saying it takes any host, that it gives no link for each other form
 // the otlpEndpoint row refuses and writes a name or password as there. Each option's reading (endpointOf, grafanaOf)
 // refuses each form and takes the written one; and where the grafanaUrl row says GUIDE_SAME, the two readings refuse
-// the same forms of an https address.
+// the same forms of an address on this machine.
 const { GUIDE_REFUSED, GUIDE_ENCODED, GUIDE_SAME } = guidePins
-// Addresses of each form, https so the host's own rule is not read: the refused ones, the written one, and others.
-const SAME_FORMS = [...GUIDE_REFUSED.map(r => r[1]), GUIDE_ENCODED[1], 'https://otel.example.com', 'https://otel.example.com/a b', 'https://otel.example.com/?x=1', 'https://otel.example.com/#x', 'https://ötel.example.com', 'https://:4318', 'https://user@', 'https://otel.example.com/v1/logs/']
+// Addresses of each form, on localhost so the host's own rule is not read: the refused ones, the written one, and others.
+const SAME_FORMS = [...GUIDE_REFUSED.map(r => r[1]), GUIDE_ENCODED[1], 'https://localhost', 'https://localhost/a b', 'https://localhost/?x=1', 'https://localhost/#x', 'https://localhöst', 'https://:4318', 'https://user@', 'https://localhost/v1/logs/']
 function refusedWrong(guide, readers = { otlpEndpoint: endpointOf, grafanaUrl: grafanaOf }) {
   const out = []
   for (const [option, reader] of Object.entries(readers)) {
@@ -2176,7 +2280,7 @@ function refusedWrong(guide, readers = { otlpEndpoint: endpointOf, grafanaUrl: g
 test('the guide\'s otlpEndpoint and grafanaUrl rows each name the forms the mod refuses, and how a name or password writes them, as endpointOf and grafanaOf read them', () => {
   const guide = read('docs/guide.md')
   assert.deepEqual(refusedWrong(guide), [])
-  // presence: the readings refuse the same forms of an https address, which GUIDE_SAME says
+  // presence: the readings refuse the same forms of an address on this machine, which GUIDE_SAME says
   for (const a of SAME_FORMS) assert.equal(!grafanaOf(a), !endpointOf(a), a)
   // planted: each form gone from one row, the encoding gone, a reader that takes a backslash, and one that parses nothing
   const grafanaRow = guidePins.optionWords(handOf(guide), 'grafanaUrl')
@@ -2193,15 +2297,15 @@ test('the guide\'s otlpEndpoint and grafanaUrl rows each name the forms the mod 
   assert.deepEqual(inEndpoint('as `%2F`, `%5C` or `%40`', 'as `%2F` or `%40`'), ['the otlpEndpoint row does not say how a name or password writes / \\ @'])
   // (where the grafanaUrl row says GUIDE_SAME, these readers also part from otlpEndpoint's on other forms, said apart)
   const formsOnly = list => list.filter(m => !m.endsWith(', which otlpEndpoint does not'))
-  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (a.includes('\\') ? a : grafanaOf(a)) })), ['grafanaUrl takes https://user:pa\\ss@otel.example.com'])
-  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (/^https?:\/\/[^/?#\\\s]+$/.test(a) ? a : '') })), ['grafanaUrl takes https://otel.example.com:99999'])
+  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (a.includes('\\') ? a : grafanaOf(a)) })), ['grafanaUrl takes https://user:pa\\ss@localhost'])
+  assert.deepEqual(formsOnly(refusedWrong(guide, { grafanaUrl: a => (/^https?:\/\/[^/?#\\\s]+$/.test(a) ? a : '') })), ['grafanaUrl takes https://localhost:99999'])
   // the grafanaUrl row in GUIDE_SAME's words, its forms left to the otlpEndpoint row: it holds while both readings
   // refuse the same forms, and fails where grafanaUrl takes or refuses a form otlpEndpoint does not; the words on the
   // otlpEndpoint row, which every form must stand on, hold nothing
   const short = guide.replace(grafanaRow, `- **\`grafanaUrl\`**, for the link \`/skyggn-grafana\` gives: an \`http://\` or \`https://\` address may name any host; empty gives no link, and so does ${GUIDE_SAME}.`)
   assert.deepEqual(refusedWrong(short), [])
-  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.includes(' ') ? a : grafanaOf(a)) }), ['grafanaUrl takes https://otel.example.com/a b, which otlpEndpoint does not'])
-  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.endsWith('/v1/logs/') ? '' : grafanaOf(a)) }), ['grafanaUrl refuses https://otel.example.com/v1/logs/, which otlpEndpoint does not'])
+  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.includes(' ') ? a : grafanaOf(a)) }), ['grafanaUrl takes https://localhost/a b, which otlpEndpoint does not'])
+  assert.deepEqual(refusedWrong(short, { otlpEndpoint: endpointOf, grafanaUrl: a => (a.endsWith('/v1/logs/') ? '' : grafanaOf(a)) }), ['grafanaUrl refuses https://localhost/v1/logs/, which otlpEndpoint does not'])
   assert.deepEqual(refusedWrong(short.replace(endpointRow, swap(endpointRow, ', or an `@` after its first `/` past `//`', ''))), ['the otlpEndpoint row does not say or an `@` after its first `/` past `//`'])
   assert.deepEqual(refusedWrong(guide.replace(endpointRow, swap(endpointRow, '`#`, `\\` or any', `${GUIDE_SAME}, \`#\`, or any`))).filter(m => m.startsWith('the otlpEndpoint row')), ['the otlpEndpoint row does not say `#`, `\\` or any character'])
   // valid: the rows in another order, and a reader that refuses more than these
@@ -2237,14 +2341,14 @@ const CALLS = [
   { file: 'scripts/backdrop-check.mjs', has: "spawnSync(CLAUDE, ['--version']", to: [HERE] },
   // its model a fake one on 127.0.0.1, nonessential traffic off
   { file: 'scripts/backdrop-check.mjs', has: "spawn(CLAUDE, ['-p'", to: [HERE] },
-  { file: 'scripts/backdrop-check.mjs', has: "spawnSync('pgrep'", to: [HERE] },
+  { file: 'scripts/backdrop-check.mjs', has: "spawnSync('pgrep'", n: 2, to: [HERE] },
   // go, with GOPROXY off
   { file: 'scripts/go-check.mjs', has: 'spawnSync(command, args', to: [HERE] },
   // the install check: git and pgrep asked whether they run, its own namespace with loopback alone (the chain's test
   // and the run in it), git on the tree and its scratch repos, claude plugin install from the local repo that answers
   // for GitHub's address, and pgrep
   { file: 'scripts/install-check.mjs', has: "spawnSync('git', ['--version']", to: [HERE] },
-  { file: 'scripts/install-check.mjs', has: "spawnSync('pgrep', ['-V']", to: [HERE] },
+  { file: 'scripts/install-check.mjs', has: "spawnSync('pgrep', ['-f', '^skyggn no such process$']", to: [HERE] },
   { file: 'scripts/install-check.mjs', has: "spawnSync('unshare', nsArgs(uid, gid, ['true'])", to: [HERE] },
   { file: 'scripts/install-check.mjs', has: "spawn('unshare', nsArgs(uid, gid, insideArgs(", to: [HERE] },
   { file: 'scripts/install-check.mjs', has: "spawnSync('git', args", to: [HERE] },
@@ -2303,7 +2407,7 @@ const CALLS = [
   { file: 'scripts/grafana.mjs', has: 'fetch(r.url', n: 2, to: [HERE] },
   { file: 'scripts/grafana.mjs', has: "spawnSync('nvidia-smi'", to: [HERE] },
   { file: 'scripts/grafana.mjs', has: 'spawn(process.execPath, [POLLER', to: [HERE] },
-  { file: 'scripts/grafana.mjs', has: 'fetch(v.url', to: [ROAD_DOWNLOAD] },
+  { file: 'scripts/lib/download.mjs', has: 'fetch(v.url', to: [ROAD_DOWNLOAD] },
   { file: 'scripts/grafana.mjs', has: "spawn('tar'", to: [HERE] },
   // the stack's services, natively
   { file: 'scripts/grafana.mjs', has: 'spawn(cmds[s].bin', to: [ROAD_GRAFANA, ROAD_STORES, ROAD_FORWARD] },
@@ -2313,7 +2417,7 @@ const CALLS = [
   { file: 'scripts/grafana.mjs', has: 'fetch(`${otlp}', n: 2, to: [HERE] },
   { file: 'scripts/grafana.mjs', has: 'fetch(askUrl(', to: [HERE] },
   { file: 'scripts/lib/grafana-cloud.mjs', has: "spawn('gcx'", to: [ROAD_GCX] },
-  // run, which doctor and setup call: each call is listed below
+  // run, which doctor, setup and the snapshot script call: each call is listed below
   { file: 'scripts/lib/child.mjs', has: 'spawn(cmd, args', to: [HERE, ROAD_DOCTOR_GCX] },
   { file: 'scripts/lib/doctor.mjs', has: 'io.run(path, args', to: [ROAD_DOCTOR_GCX] },
   { file: 'scripts/lib/doctor.mjs', has: "io.run('docker'", n: 3, to: [HERE] },
@@ -2329,7 +2433,7 @@ const CALLS = [
   { file: 'scripts/lib/setup.mjs', has: "run('docker'", n: 3, to: [HERE] },
   { file: 'scripts/look.mjs', has: 'spawnSync(', to: [HERE] },
   { file: 'scripts/type-check.mjs', has: 'spawnSync(TSC', to: [HERE] },
-  { file: 'scripts/update-snapshots.mjs', has: "spawnSync(process.env.SKYGGN_CLAUDE || 'claude', ['plugin', 'test'", to: [HERE] },
+  { file: 'scripts/update-snapshots.mjs', has: "run('bash', [join(ROOT, 'scripts/run-tests.sh')", to: [HERE] },
   { file: 'scripts/workflow-check.mjs', has: "spawnSync('pgrep'", n: 2, to: [HERE] },
   { file: 'scripts/workflow-check.mjs', has: "spawnSync('pkill'", to: [HERE] },
   { file: 'scripts/workflow-check.mjs', has: 'spawn(process.execPath, [SELF', to: [HERE] },
@@ -2736,7 +2840,9 @@ function quotedPagesWrong(docs, pins = PAGE_PINS, lines = printableLines()) {
 // the file, and a global pattern whose first group is the value as said), and each such mention is the value. With
 // `set: true`, the pattern's groups, in any order, are the items of a value that is a list (a, b and c). A constant a
 // module does not export is read from its source's line, as access.spec does.
-const WORDS = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
+const WORDS = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty',
+  'twenty-one', 'twenty-two', 'twenty-three', 'twenty-four', 'twenty-five', 'twenty-six', 'twenty-seven', 'twenty-eight', 'twenty-nine', 'thirty',
+  'thirty-one', 'thirty-two', 'thirty-three', 'thirty-four', 'thirty-five', 'thirty-six', 'thirty-seven', 'thirty-eight', 'thirty-nine', 'forty']
 const listed = xs => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0])
 const thousands = n => n.toLocaleString('en-US')
 // A constant of a source, `const NAME = <value>` on a line of its own: its value's text.
@@ -2872,9 +2978,9 @@ test('every value FACTS reads from the code is the one each page that says it sa
   assert.deepEqual(factsWrong(docs, facts), [])
   // presence: the values read, and each page's mentions found
   assert.equal(facts['tested builds'], listed(TESTED))
-  assert.deepEqual([facts['call types'], facts.hooks, facts.groups, facts.lists, facts['undo seconds'], facts['picks wait seconds'], facts['refresh range']], ['21', '16', 'ten', '1,024', '30', '3', 'from 1 to 60'])
+  assert.deepEqual([facts['call types'], facts.hooks, facts.groups, facts.lists, facts['undo seconds'], facts['picks wait seconds'], facts['refresh range']], ['22', '16', 'ten', '1,024', '30', '3', 'from 1 to 60'])
   assert.deepEqual([facts.pillars, facts['all named'], facts.chips, facts['post wait seconds'], facts['out lapse seconds'], facts['picks kept'], facts['throttle seconds']], ['24', 'eight', '20', '35', '9', '200', '45'])
-  assert.deepEqual([facts['doctor lines'], facts['backdrop pictures']], ['17', 'eighteen'])
+  assert.deepEqual([facts['doctor lines'], facts['backdrop pictures']], ['17', 'twenty-eight'])
   // planted: a keep of days said again in other words, wrong, on the runbook and on grafana.md, and the free tier's left alone
   assert.ok(factsWrong(with1(docs, RUNBOOK, t => `${t}\nThe stores keep records for 30 days.\n`), facts).some(m => m.startsWith(`${RUNBOOK}:`) && m.endsWith(`keep days is ${KEEP_DAYS}, not 30`)))
   assert.ok(factsWrong(with1(docs, 'docs/grafana.md', t => `${t}\nLoki keeps them for 30 days.\n`), facts).some(m => m.startsWith('docs/grafana.md:') && m.endsWith(`keep days is ${KEEP_DAYS}, not 30`)))

@@ -3,13 +3,15 @@
 import { expect, test } from 'claude-code/testing'
 
 import { IDEAS } from '../mod/hooks/look'
+import type { Idea } from '../mod/hooks/look'
 import { PALETTES } from '../mod/hooks/look/kit'
 import { HUE_NAMES } from '../mod/hooks/look/hue'
 import type { Hue } from '../mod/hooks/look/hue'
 import { backdropColorsOf, bandColorsOf, bandLookOf, colorsOf, customLook, dotOf, drawnKeys, HUE_KEYS, huesMoved, LOOK_KEYS, paneColorsOf, paneLookOf, tidyChosen } from '../mod/hooks/palette'
 import { inForce, PALETTE_NAMES, lookOf, paletteOf, shownKeys, tidyDefault } from '../mod/hooks/register'
 import type { Given, Look } from '../mod/hooks/register'
-import { bandOn, command, engine, paneOn, start } from './harness'
+import { hasLayer } from '../mod/hooks/shade'
+import { bandOn, command, engine, OWN_SHADES, paneOn, SMALL_SHADES, start } from './harness'
 import { paneLayers } from './picture-layers'
 
 const HEX = /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b/g
@@ -182,7 +184,7 @@ test('another palette changes the colors alone: the same drawing, color for colo
 // ---------- what wins, key by key ----------
 
 // The options as `limits` holds them with none set: each the built-in.
-const UNSET: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', openButton: true }
+const UNSET: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', layer: 'own', openButton: true }
 const GIVEN: Given = { ...UNSET, backdrop: 'rivers', palette: 'lit' }
 
 test('what wins, key by key: the thread\'s pick, then the default made in the fold, then the option, then the built-in', () => {
@@ -229,26 +231,42 @@ test('what wins, key by key: the thread\'s pick, then the default made in the fo
     ['the picture rows saved', undefined, { scale: false, fresh: true, motion: false }, GIVEN, { scale: false, fresh: true, motion: false }],
     ['a picture row picked over the saved, the others saved', { motion: true }, { scale: false, fresh: true, motion: false }, GIVEN, { scale: false, fresh: true, motion: true }],
     ['picture rows saved in another shape, each dropped alone', undefined, { scale: 'off', fresh: 'fresh', count: 'fresh', motion: 0, palette: 'mono' }, GIVEN, { scale: true, fresh: false, motion: true, palette: 'mono' }],
-    ['the picture rows follow no option: every option at another value, nothing picked or saved, draws their built-ins', undefined, undefined, { picture: true, panePicture: false, palette: 'paper', backdrop: 'eitr', labels: 'top', copies: 2, colors: 'palette', openButton: false }, { scale: true, fresh: false, motion: true }],
+    ['the picture rows follow no option: every option at another value, nothing picked or saved, draws their built-ins', undefined, undefined, { picture: true, panePicture: false, palette: 'paper', backdrop: 'eitr', labels: 'top', copies: 2, colors: 'palette', layer: 'off', openButton: false }, { scale: true, fresh: false, motion: true }],
+    ['the backdrop\'s layer, nothing said: its own, at its own start, still between turns', undefined, undefined, UNSET, { layer: 'own', life: 'auto', idle: false }],
+    ['the backdropLayer option off, which the movement and its going on do not follow', undefined, undefined, { ...GIVEN, layer: 'off' }, { layer: 'off', life: 'auto', idle: false }],
+    ['a saved layer over the option', undefined, { layer: 'own' }, { ...GIVEN, layer: 'off' }, { layer: 'own' }],
+    ['a small layer picked, over another saved and a third in the option', { layer: 'breath' }, { layer: 'ring' }, { ...GIVEN, layer: 'snowfall' }, { layer: 'breath' }],
+    ['a small layer saved, over the option', undefined, { layer: 'ring' }, { ...GIVEN, layer: 'snowfall' }, { layer: 'ring' }],
+    ['a small layer by the option alone', undefined, undefined, { ...GIVEN, layer: 'snowfall' }, { layer: 'snowfall', life: 'auto', idle: false }],
+    ['a layer picked over the saved, and the saved movement and its going on kept', { layer: 'own' }, { layer: 'off', life: 0, idle: true }, { ...GIVEN, layer: 'off' }, { layer: 'own', life: 0, idle: true }],
+    ['a movement picked over the saved, none and off too', { life: 0, idle: false }, { life: 1.5, idle: true }, GIVEN, { life: 0, idle: false }],
+    ['a layer and a movement saved at no value of theirs, each dropped alone', undefined, { layer: 'snow', life: 3, idle: true, palette: 'mono' }, GIVEN, { layer: 'own', life: 'auto', idle: true, palette: 'mono' }],
+    ['the labels at the pointer by the option, and the wait for them, which no option says, at normal', undefined, undefined, { ...GIVEN, labels: 'pointer' }, { labels: 'pointer', dwell: 'normal', layer: 'own' }],
+    ['the labels at the pointer saved, over the option', undefined, { labels: 'pointer', dwell: 'slow' }, { ...GIVEN, labels: 'top' }, { labels: 'pointer', dwell: 'slow' }],
+    ['a place picked over the labels saved at the pointer, and the saved wait kept', { labels: 'top' }, { labels: 'pointer', dwell: 'slow' }, GIVEN, { labels: 'top', dwell: 'slow' }],
+    ['a wait picked over the saved', { dwell: 'quick' }, { dwell: 'slow' }, GIVEN, { dwell: 'quick' }],
+    ['the labels and the wait saved at no value of theirs, each dropped alone', undefined, { labels: 'at the pointer', dwell: 3, palette: 'mono' }, { ...GIVEN, labels: 'foot' }, { labels: 'foot', dwell: 'normal', palette: 'mono' }],
   ]
   for (const [what, pick, saved, given, want] of ROWS) {
     const got = inForce(pick, saved, given)
     expect(Object.fromEntries(Object.keys(want).map(key => [key, got[key as keyof typeof got]])), what).toEqual(want)
   }
   // Every key always has a value.
-  expect(Object.keys(inForce(undefined, undefined, UNSET)).sort()).toEqual(['backdrop', 'band', 'bandAccent', 'bandColors', 'bandWorkflow', 'colors', 'context', 'copies', 'extras', 'fresh', 'labels', 'motion', 'openButton', 'palette', 'pane', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'week'])
+  expect(Object.keys(inForce(undefined, undefined, UNSET)).sort()).toEqual(['backdrop', 'band', 'bandAccent', 'bandColors', 'bandWorkflow', 'colors', 'context', 'copies', 'dwell', 'extras', 'fresh', 'idle', 'labels', 'layer', 'life', 'motion', 'openButton', 'palette', 'pane', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'week'])
   for (const junk of [[], 'aurora', 1, true, null, undefined]) expect(inForce(undefined, junk, GIVEN), String(junk)).toEqual(inForce(undefined, undefined, GIVEN))
 })
 
 test('a default as this version reads it: an object\'s rows and the open button, each bad key dropped alone; anything else is none', () => {
   for (const junk of [null, undefined, [], [['backdrop', 'aurora']], 'aurora', 1, true, {}]) expect(tidyDefault(junk), JSON.stringify(junk) ?? 'undefined').toEqual({})
-  const WHOLE = { backdrop: 'aurora', labels: 'top', extras: ['reset', 'tokens'], copies: 2, colors: 'custom', context: 'sky', week: 'rose', palette: 'custom', paneAccent: 'mint', paneUsage: 'gold', paneWorkflow: 'lime', bandColors: 'custom', bandAccent: 'violet', bandWorkflow: 'teal', band: true, pane: false, scale: false, fresh: true, motion: false, openButton: false }
+  const WHOLE = { backdrop: 'aurora', labels: 'top', extras: ['reset', 'tokens'], copies: 2, colors: 'custom', context: 'sky', week: 'rose', palette: 'custom', paneAccent: 'mint', paneUsage: 'gold', paneWorkflow: 'lime', bandColors: 'custom', bandAccent: 'violet', bandWorkflow: 'teal', band: true, pane: false, scale: false, fresh: true, motion: false, layer: 'off', life: 1.5, idle: true, dwell: 'slow', openButton: false }
   expect(tidyDefault(WHOLE)).toEqual(WHOLE)
+  for (const life of ['auto', 0, 0.5, 1, 1.5, 2]) expect(tidyDefault({ layer: 'own', life }), String(life)).toEqual({ layer: 'own', life })
   expect(tidyDefault({ colors: 'palette', palette: 'lit', bandColors: 'pane' })).toEqual({ colors: 'palette', palette: 'lit', bandColors: 'pane' })
   // A key this version does not know is not read as a row.
   expect(tidyDefault({ palette: 'lit', later: 1, strength: 'high' })).toEqual({ palette: 'lit' })
-  const BAD: Record<string, unknown> = { backdrop: 'frost', labels: 'left', copies: 4, colors: 'its own', palette: 'neon', band: 'yes', pane: 0, openButton: 'off', context: '#5ef2ff', week: 'coral', bandColors: 'as pane', bandAccent: 'Teal', bandWorkflow: 3, paneAccent: ['sky'], paneUsage: null, paneWorkflow: 'violet ', extras: 'tokens', scale: 'off', fresh: 'yes', motion: 1 }
+  const BAD: Record<string, unknown> = { backdrop: 'moss', labels: 'left', copies: 4, colors: 'its own', palette: 'neon', band: 'yes', pane: 0, openButton: 'off', context: '#5ef2ff', week: 'coral', bandColors: 'as pane', bandAccent: 'Teal', bandWorkflow: 3, paneAccent: ['sky'], paneUsage: null, paneWorkflow: 'violet ', extras: 'tokens', scale: 'off', fresh: 'yes', motion: 1, layer: 'its own', life: '1', idle: 'on', dwell: 'Slow' }
   for (const [key, value] of Object.entries(BAD)) expect(tidyDefault({ [key]: value, palette: 'mono' }), key).toEqual({ palette: 'mono' })
+  for (const life of [3, 0.25, -1, NaN, 'Auto', true, null, [1]]) expect(tidyDefault({ life, palette: 'mono' }), String(life)).toEqual({ palette: 'mono' })
 })
 
 test('extra labels kept as this version reads them: each word it knows once, in the fold\'s order, an unknown word dropped alone; no list is none kept', () => {
@@ -263,7 +281,7 @@ test('the rows make default compares and saves are the rows the fold shows, by s
   const drawn = inForce({ backdrop: 'aurora' }, undefined, UNSET)
   const off = inForce(undefined, undefined, UNSET)
   // Desktop with a theme: the backdrop's menu while it shows the idea drawn, its other rows while it shows one.
-  expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'aurora' }, drawn)).toEqual(['backdrop', 'colors', 'labels', 'extras', 'copies', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
+  expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'aurora' }, drawn)).toEqual(['backdrop', 'colors', 'layer', 'life', 'idle', 'labels', 'extras', 'copies', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
   expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'off' }, off)).toEqual(['backdrop', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
   // Another mod's theme stands: the menu shows off, not the idea drawn, so neither the menu nor the idea's rows count.
   expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'off' }, drawn)).toEqual(['band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
@@ -276,13 +294,42 @@ test('the rows make default compares and saves are the rows the fold shows, by s
   expect(shownKeys({ surface: 'terminal', hasTheme: true, menu: 'aurora' }, drawn)).toEqual(['bandColors', 'palette', 'scale', 'fresh'])
   // Each surface's hue rows count while its colors are custom, each under its own colors row.
   const custom = inForce({ backdrop: 'aurora', colors: 'custom', bandColors: 'custom', palette: 'custom' }, undefined, UNSET)
-  expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'aurora' }, custom)).toEqual(['backdrop', 'colors', 'context', 'week', 'labels', 'extras', 'copies', 'band', 'bandColors', 'bandAccent', 'bandWorkflow', 'pane', 'palette', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'fresh', 'motion'])
+  expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'aurora' }, custom)).toEqual(['backdrop', 'colors', 'context', 'week', 'layer', 'life', 'idle', 'labels', 'extras', 'copies', 'band', 'bandColors', 'bandAccent', 'bandWorkflow', 'pane', 'palette', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'fresh', 'motion'])
   expect(shownKeys({ surface: 'terminal', hasTheme: true, menu: 'aurora' }, custom)).toEqual(['bandColors', 'bandAccent', 'bandWorkflow', 'palette', 'paneAccent', 'paneUsage', 'paneWorkflow', 'scale', 'fresh'])
   // The floor's motion counts on Desktop only while the pane's picture is drawn, in the editor never.
   expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'off' }, inForce({ pane: false }, undefined, UNSET))).toEqual(['backdrop', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh'])
   expect(shownKeys({ surface: 'vscode', hasTheme: true, menu: 'aurora' }, drawn)).toEqual(['band', 'bandColors', 'pane', 'palette', 'scale', 'fresh'])
   // The backdrop's hues count only while an idea is shown.
   expect(shownKeys({ surface: 'desktop', hasTheme: true, menu: 'off' }, inForce({ colors: 'custom' }, undefined, UNSET))).toEqual(['backdrop', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
+  // The layer's three rows count only while an idea that has a layer is shown on Desktop, the movement and its going on
+  // only while a layer plays that has a use for them.
+  const layered = (pick: Record<string, unknown>, at: { surface?: string; hasTheme?: boolean; menu?: 'rivers' | 'off' } = {}) =>
+    shownKeys({ surface: 'desktop', hasTheme: true, menu: 'rivers', ...at }, inForce({ backdrop: 'rivers', ...pick }, undefined, UNSET))
+  expect(layered({})).toEqual(['backdrop', 'colors', 'layer', 'life', 'idle', 'labels', 'extras', 'copies', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
+  expect(layered({ colors: 'custom' }).slice(0, 8)).toEqual(['backdrop', 'colors', 'context', 'week', 'layer', 'life', 'idle', 'labels'])
+  expect(layered({ layer: 'off', life: 1, idle: true })).toEqual(['backdrop', 'colors', 'layer', 'labels', 'extras', 'copies', 'band', 'bandColors', 'pane', 'palette', 'scale', 'fresh', 'motion'])
+  const ofLayer = (keys: readonly string[]) => keys.filter(key => ['layer', 'life', 'idle'].includes(key))
+  const layerKeys = (idea: Idea) => ofLayer(shownKeys({ surface: 'desktop', hasTheme: true, menu: idea }, inForce({ backdrop: idea }, undefined, UNSET)))
+  for (const idea of IDEAS) expect(layerKeys(idea), idea).toEqual(hasLayer(idea) ? ['layer', 'life', 'idle'] : [])
+  // Reached: as many ideas have the three as the list of layers names, and it names some. An idea it does not name has none.
+  const named = Object.values(OWN_SHADES).flatMap(({ over }) => over)
+  expect([IDEAS.filter(idea => layerKeys(idea).length === 3).length, named.length > 0]).toEqual([named.length, true])
+  expect(layerKeys('moss' as Idea)).toEqual([])
+  // A small layer has no movement to pick, and snowfall alone goes on between turns; over an idea it does not play over,
+  // the rows are those of the idea's own, which plays there.
+  const smallKeys = (idea: Idea, layer: string) => ofLayer(shownKeys({ surface: 'desktop', hasTheme: true, menu: idea }, inForce({ backdrop: idea, layer, life: 1, idle: true }, undefined, UNSET)))
+  for (const [layer, keys] of [['snowfall', ['layer', 'idle']], ['ring', ['layer']], ['breath', ['layer']]] as const) for (const idea of IDEAS) {
+    expect(smallKeys(idea, layer), `${layer} over ${idea}`).toEqual(SMALL_SHADES[layer].over.includes(idea) ? [...keys] : ['layer', 'life', 'idle'])
+  }
+  // Snow that gathers has all three, and over fimbul the wait for the figures in place of the labels, the extra labels and
+  // the copies; over any other idea the keys are those of the idea's own layer. In no other place than Desktop has it a row.
+  const gatherKeys = (idea: Idea, labels: string, surface = 'desktop') => shownKeys({ surface, hasTheme: true, menu: idea }, inForce({ backdrop: idea, layer: 'gather', labels }, undefined, UNSET))
+  for (const labels of ['own', 'pointer']) {
+    expect(gatherKeys('fimbul', labels).slice(0, 7), labels).toEqual(['backdrop', 'colors', 'layer', 'life', 'idle', 'dwell', 'band'])
+    expect(gatherKeys('fimbul', labels, 'mobile'), labels).toEqual(['band', 'bandColors', 'pane', 'palette', 'scale', 'fresh'])
+  }
+  for (const idea of IDEAS.filter(each => each !== 'fimbul')) expect(gatherKeys(idea, 'own').slice(0, 8), idea).toEqual(['backdrop', 'colors', 'layer', 'life', 'idle', 'labels', 'extras', 'copies'])
+  for (const at of [{ surface: 'mobile' }, { surface: 'terminal' }, { surface: 'vscode' }, { hasTheme: false }, { menu: 'off' as const }]) expect(ofLayer(layered({}, at)), JSON.stringify(at)).toEqual([])
 })
 
 // ---------- the colors of each surface ----------

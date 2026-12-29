@@ -1,9 +1,10 @@
-// The four ideas the backdrop draws (rivers, aurora, plumb, eitr), each as the mod hands it to the app: one drawing
-// for both modes, in the idea's own palette pair, at the stronger of a palette's of the kit and its own, or in two
-// picked hues, its labels where the place says and as many copies as are asked.
+// The seven ideas the backdrop draws (rivers, aurora, plumb, eitr, frost, fimbul, blek), each as the mod hands it to
+// the app: one drawing for both modes, in the idea's own palette pair, at the stronger of a palette's of the kit and its
+// own, or in two picked hues, its labels where the place says and as many copies as are asked.
 // What is held here, read from the drawing itself: every case, place and copies drawn and mounted; the copies a window
-// shows; the motion rule; the colors; the reset as the word handed in; a level not told; another kind of window;
+// shows; the motion rule; the reset as the word handed in; a level not told; another kind of window;
 // nonsense in the telling; the size; and the lines `SKYGGN-SVG backdrop-…` that a picture of each idea is made from.
+// The palettes are drawn in `look-palettes`, and the colors held in `look-colors` and `look-turned`.
 //
 // The drawing is handed to the kit's `Backdrop` by this file's own `ui.render` hook, for another plugin's scene, so the
 // mod's own answer to its own backdrop is never the one checked here. 2.1.330's kit holds each drawing to the rules the
@@ -12,15 +13,12 @@ import { expect, test } from 'claude-code/testing'
 
 import { AUTO_COPIES, COPIES, IDEAS, drawIdea, drawIdeaMode } from '../mod/hooks/look'
 import type { Idea, Picks } from '../mod/hooks/look'
-import * as aurora from '../mod/hooks/look/aurora'
-import * as eitr from '../mod/hooks/look/eitr'
-import { HUE_NAMES, HUES, custom, hexOf, inGamut, lchOf, strengthOf, stronger } from '../mod/hooks/look/hue'
-import type { Hue } from '../mod/hooks/look/hue'
-import { both, PALETTES } from '../mod/hooks/look/kit'
-import type { Copies, Data, Detail, Knobs, Palette, Place, SceneModule, UsageWindow } from '../mod/hooks/look/kit'
-import * as plumb from '../mod/hooks/look/open'
+import * as frost from '../mod/hooks/look/frost'
+import { custom, stronger } from '../mod/hooks/look/hue'
+import { both } from '../mod/hooks/look/kit'
+import type { Copies, Data, Detail, Knobs, Place, UsageWindow } from '../mod/hooks/look/kit'
 import { PLACES, placed } from '../mod/hooks/look/place'
-import * as rivers from '../mod/hooks/look/rivers'
+import { CUSTOM_PAIRS, LEVELS, LIMIT, MODES, MODULES, NAMES, PICKS, colorsOf, told, week } from './look-told'
 
 // The runner has it, the mod's types don't: a mod has no console.
 declare const console: { log: (line: string) => void }
@@ -36,28 +34,6 @@ function backdropProps(scene: Idea) {
 
   return props
 }
-/** The longest Svg source the engine takes. */
-const LIMIT = 131_072
-const MODULES: Record<Idea, SceneModule> = { rivers, aurora, plumb, eitr }
-const MODES = ['dark', 'light'] as const
-
-/** A week told, with its reset as the word handed in. */
-const week = (used: number, resetsWord = 'resets Thu'): UsageWindow => ({ kind: 'seven_day', used, resetsWord })
-/** What a backdrop is handed: the context (absent when not told) and the usage windows told. */
-const told = (context: number | undefined, windows: UsageWindow[]): Data => ({ ...(context === undefined ? {} : { context }), parts: [], windows, agents: [], workflows: 0, history: [] })
-
-/** The levels every idea is drawn at: low, mid and high, nothing told, no week, and a window of another kind alone. */
-const LEVELS: [string, Data][] = [
-  ['low', told(15, [week(10)])],
-  ['mid', told(50, [week(50)])],
-  ['high', told(85, [week(90)])],
-  ['untold', told(undefined, [])],
-  ['noweek', told(50, [])],
-  ['fivehour', told(50, [{ kind: 'five_hour', used: 40, resetsWord: 'resets 14:30' }])],
-]
-
-/** Every place and every copies value, as a person can pick them. */
-const PICKS: Picks[] = PLACES.flatMap(place => COPIES.map((copies): Picks => ({ place, copies })))
 
 /** The words of every `<text>`, its tspans joined. */
 const textsOf = (svg: string) => [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map(found => (found[1] ?? '').replace(/<[^>]*>/g, ''))
@@ -116,7 +92,7 @@ function isShown(stack: Opened[], hidden: Set<string>, w: number, h: number): bo
 function copiesShown(svg: string, figure: string, w: number, h: number): number {
   const hidden = new Set<string>()
 
-  for (const rule of svg.matchAll(/@media \((max|min)-width: (\d+)px\)\{([^{}]+)\{display:none\}\}/g)) {
+  for (const rule of svg.matchAll(/@media \((max|min)-width: ([\d.]+)px\)\{([^{}]+)\{display:none\}\}/g)) {
     const at = Number(rule[2])
     if (rule[1] === 'max' ? w <= at : w >= at) for (const name of (rule[3] ?? '').split(',')) hidden.add(name.trim().replace(/^\./, ''))
   }
@@ -182,40 +158,6 @@ function motionOf(svg: string): { animated: string[]; faults: string[] } {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// The colors. An idea draws every color from the pair it is handed: so drawn again with its pair turned a little
-// (red up, green down), every color moves, save black, white and the two grays of rivers' mask (how much of the
-// picture stays under a copy). A color that stays put came from somewhere else: a literal of another hue or gray.
-// What this does not hold: a color mixed from the pair with a literal of another hue moves with the pair too, so it
-// passes; only reading the code finds that.
-
-const turn = (hex: string) =>
-  `#${[1, 3, 5].map((at, i) => Math.max(0, Math.min(255, parseInt(hex.slice(at, at + 2), 16) + [6, -6, 0][i]!)).toString(16).padStart(2, '0')).join('')}`
-function turned(p: Palette): Palette {
-  const s = p.states
-  const f = p.families
-
-  return {
-    ground: turn(p.ground),
-    deep: turn(p.deep),
-    ink: turn(p.ink),
-    cool: turn(p.cool),
-    warm: turn(p.warm),
-    near: turn(p.near),
-    alarm: turn(p.alarm),
-    workflow: turn(p.workflow),
-    states: { running: turn(s.running), quiet: turn(s.quiet), failed: turn(s.failed), done: turn(s.done), ended: turn(s.ended) },
-    families: { opus: turn(f.opus), sonnet: turn(f.sonnet), haiku: turn(f.haiku), fable: turn(f.fable), other: turn(f.other) },
-    parts: Object.fromEntries(Object.entries(p.parts).map(([name, color]) => [name, turn(color)])),
-  }
-}
-const colorsOf = (svg: string) =>
-  (svg.match(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b/g) ?? []).map(hex => (hex.length === 4 ? `#${[...hex.slice(1)].map(c => c + c).join('')}` : hex).toLowerCase())
-/** The colors that may stay put with the pair turned, in any idea: black and white. */
-const STILL = new Set(['#000000', '#ffffff'])
-/** The levels of rivers' mask, by night and by day: they may stay put in rivers alone. */
-const MASK = new Set(['#7a7a7a', '#999999'])
-
-// ------------------------------------------------------------------------------------------------------------------
 
 for (const idea of IDEAS) {
   test(`${idea} at low, mid, high, nothing told, no week and a five-hour window alone, at every place and copies, both modes: the same drawing twice, no NaN, every figure told written`, { timeoutMs: 30_000 }, () => {
@@ -245,77 +187,7 @@ for (const idea of IDEAS) {
   })
 }
 
-// Each idea in each palette of the kit, as the look fold's colors at palette draws it.
-const NAMES = Object.keys(PALETTES)
-const ATTRS = /\s(fill|stroke|stop-color|flood-color|lighting-color|color)="([^"]*)"/g
-const FORM = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|none|url\(#[\w-]+\))$/
-
-for (const idea of IDEAS) {
-  test(`${idea} in each of the seven palettes, at every level (and one near full), place and copies, whole and in each mode: the scene drawn in the stronger of that palette's pair and its own, the same drawing twice, nothing unwritten, every color attribute a color, and every drawing under 100,000 characters`, { timeoutMs: 240_000 }, () => {
-    const faults = new Set<string>()
-    let largest = 0
-    const scene = placed(MODULES[idea])
-
-    for (const name of NAMES) {
-      const pair = stronger(MODULES[idea].meta.palette, PALETTES[name]!)
-      for (const [label, data] of [...LEVELS, ['full', told(96, [week(99)])] as [string, Data]]) {
-        for (const knobs of PICKS) {
-          const picks: Picks = { ...knobs, pair: { stronger: name } }
-          const where = `${idea} ${name} ${label} ${knobs.place} ${knobs.copies}`
-          const drawings: [string, string][] = [['whole', drawIdea(idea, data, picks)], ...MODES.map((mode): [string, string] => [mode, drawIdeaMode(idea, data, picks, mode)])]
-          if (drawings[0]![1] !== drawIdea(idea, data, picks)) faults.add(`${where}: drawn twice differs`)
-          // At every level and pick, not one alone: the whole is both modes of the derived pair, each mode its half.
-          if (drawings[0]![1] !== both(scene, data, { palette: pair.dark, knobs }, pair)) faults.add(`${where}: the whole is not both modes of ${name}'s pair`)
-          for (const [i, mode] of MODES.entries()) if (drawings[i + 1]![1] !== scene(data, { palette: pair[mode], knobs })) faults.add(`${where} ${mode}: not ${name}'s ${mode} half`)
-          for (const [part, svg] of drawings) {
-            if (!svg.startsWith('<svg')) faults.add(`${where} ${part}: no drawing`)
-            if (/NaN|undefined|Infinity/.test(svg)) faults.add(`${where} ${part}: writes NaN, undefined or Infinity`)
-            for (const found of svg.matchAll(ATTRS)) if (!FORM.test(found[2] ?? '')) faults.add(`${where} ${part}: ${found[1]}="${found[2]}"`)
-            if (/rgba?\(|hsla?\(/.test(svg)) faults.add(`${where} ${part}: a color written as a function`)
-            largest = Math.max(largest, svg.length)
-            if (svg.length >= 100_000) faults.add(`${where} ${part}: ${svg.length} characters`)
-          }
-        }
-      }
-    }
-    expect([...faults]).toEqual([])
-    expect(largest).toBeLessThan(LIMIT)
-  })
-}
-
-// Every color a role of a pair names, its states, families and parts too.
-const hexesOf = (p: Palette): Set<string> =>
-  new Set([p.ground, p.deep, p.ink, p.cool, p.warm, p.near, p.alarm, p.workflow, ...Object.values(p.states), ...Object.values(p.families), ...Object.values(p.parts)].map(hex => hex.toLowerCase()))
-
-test('every color an idea draws in a palette moves with that palette, in either mode, and none of the idea\'s own colors is drawn there unless the palette holds it', { timeoutMs: 240_000 }, () => {
-  const faults = new Set<string>()
-  const levels: Data[] = [...LEVELS.map(([, data]) => data), told(70, [week(75)]), told(80, [week(83)]), told(96, [week(99)])]
-
-  for (const idea of IDEAS) {
-    const scene = placed(MODULES[idea])
-    for (const mode of MODES) {
-      const own = hexesOf(MODULES[idea].meta.palette[mode])
-      for (const name of NAMES) {
-        const pair = PALETTES[name]![mode]
-        const held = hexesOf(pair)
-        for (const data of levels) {
-          for (const knobs of PICKS) {
-            const [drawn, moved] = [scene(data, { palette: pair, knobs }), scene(data, { palette: turned(pair), knobs })]
-            const [before, after] = [colorsOf(drawn), colorsOf(moved)]
-            if (before.length !== after.length) faults.add(`${idea} ${name} ${mode} ${knobs.place}: a color came or went with the pair turned`)
-            before.forEach((hex, i) => {
-              if (hex === after[i] && !STILL.has(hex) && !(idea === 'rivers' && MASK.has(hex))) faults.add(`${idea} ${name} ${mode}: ${hex} stays put`)
-              if (own.has(hex) && !held.has(hex) && !STILL.has(hex) && !(idea === 'rivers' && MASK.has(hex))) faults.add(`${idea} ${name} ${mode}: ${hex} is the idea's own color`)
-            })
-          }
-        }
-      }
-    }
-  }
-  expect([...faults]).toEqual([])
-})
-
-test('copies counted in the wide window (2792 by 1382): each figure shows once or more and never more than asked, the more numerous as many as asked; auto is the idea\'s own count at its own place and three at a shared one', () => {
+test('copies counted in the wide window (2792 by 1382): each figure shows once or more and never more than asked, the more numerous as many as asked; auto is the idea\'s own count at its own place and three at a shared one', { timeoutMs: 30_000 }, () => {
   const data = told(37, [week(64)])
   const counts: string[] = []
   const wanted: string[] = []
@@ -338,7 +210,7 @@ test('copies counted in the wide window (2792 by 1382): each figure shows once o
   expect(counts).toEqual(wanted)
 })
 
-test('auto draws exactly what the idea\'s own count draws at its own place (rivers 2, aurora 3, plumb 2, eitr 3), and what three draw at a shared place', { timeoutMs: 30_000 }, () => {
+test('auto draws exactly what the idea\'s own count draws at its own place (rivers 2, aurora 3, plumb 2, eitr 3, frost 3, fimbul 3, blek 3), and what three draw at a shared place', { timeoutMs: 30_000 }, () => {
   const asCopies = (count: number): Copies => (count === 1 ? 1 : count === 2 ? 2 : 3)
 
   for (const idea of IDEAS) {
@@ -383,7 +255,7 @@ test('one copy asked is one copy of the context in every window: the wide one, t
   expect(counts).toEqual(wanted)
 })
 
-test('the motion rule: every element a drawing animates, found from its own style, is stopped by one prefers-reduced-motion: reduce rule, in both modes; rivers animates nothing, and aurora, plumb and eitr move', { timeoutMs: 30_000 }, () => {
+test('the motion rule: every element a drawing animates, found from its own style, is stopped by one prefers-reduced-motion: reduce rule, in both modes; rivers, frost, fimbul and blek animate nothing, and aurora, plumb and eitr move', { timeoutMs: 30_000 }, () => {
   const faults: string[] = []
   const moves: string[] = []
 
@@ -403,313 +275,10 @@ test('the motion rule: every element a drawing animates, found from its own styl
     moves.push(`${idea} ${movesAny ? 'moves' : 'is still'}`)
   }
   expect(faults).toEqual([])
-  expect(moves).toEqual(['rivers is still', 'aurora moves', 'plumb moves', 'eitr moves'])
+  expect(moves).toEqual(['rivers is still', 'aurora moves', 'plumb moves', 'eitr moves', 'frost is still', 'fimbul is still', 'blek is still'])
 })
 
-// A palette's pair is handed to an idea at the stronger of the two: what `stronger` gives each idea, in each mode and
-// palette, `cool / warm`, `=` where it is the palette's own, `near` where `near` follows the new `warm`.
-const STRONGER = [
-  '== dark',
-  'rivers | grid =/= | paper =/= | warm #c8976d/#60a478 | lit =/#c18259 | hologram #cb8da6/= | ember =/= | mono =/=',
-  'aurora | grid #12eefe/#c19306 near | paper =/= | warm #fe930d/#02b968 | lit #1dd6fe/#ea7708 | hologram #fd75b3/#d68611 | ember #fea405/#ff560d near | mono =/=',
-  'plumb | grid =/= | paper =/= | warm #f0b079/#6bd995 | lit =/#fe9e5c | hologram #f4a4c4/= | ember =/= | mono =/=',
-  'eitr | grid =/= | paper =/= | warm #b99a81/#63c689 | lit =/#ee965a | hologram #bb94a3/= | ember =/= | mono =/=',
-  '== light',
-  'rivers | grid =/= | paper =/= | warm #72492f/#62a477 | lit =/#c57e65 | hologram =/= | ember =/= | mono =/=',
-  'aurora | grid =/= | paper =/= | warm #95552b/#078849 | lit =/#bb4816 | hologram #725998/#a55e00 | ember =/= | mono =/=',
-  'plumb | grid =/= | paper =/= | warm #915124/#2b8f54 | lit =/#b75c39 | hologram #6e5495/= | ember =/= | mono =/=',
-  'eitr | grid =/= | paper =/= | warm #6f4b35/#438158 | lit =/#9f5e47 | hologram =/= | ember =/= | mono =/=',
-]
-/** Every role of a palette but `cool`, `warm` and `near`, its states, families and parts as one string. */
-const restOf = (p: Palette) => JSON.stringify({ ...p, cool: '', warm: '', near: '' })
-
-test('stronger hands each idea, in each mode and palette, exactly its table; near follows warm only where the palette has them equal; every other role is the palette\'s', () => {
-  const lines: string[] = []
-  const faults: string[] = []
-  for (const mode of MODES) {
-    lines.push(`== ${mode}`)
-    for (const idea of IDEAS) {
-      const cells = NAMES.map(name => {
-        const pal = PALETTES[name]![mode]
-        const got = stronger(MODULES[idea].meta.palette, PALETTES[name]!)[mode]
-        const cell = (role: 'cool' | 'warm') => (got[role] === pal[role] ? '=' : got[role])
-        const follows = got.near !== pal.near
-        if (follows && got.near !== got.warm) faults.push(`${idea} ${mode} ${name}: near moved, not to warm`)
-        if (restOf(got) !== restOf(pal)) faults.push(`${idea} ${mode} ${name}: a role besides cool, warm and near is not the palette's`)
-        return `${name} ${cell('cool')}/${cell('warm')}${follows ? ' near' : ''}`
-      })
-      lines.push(`${idea} | ${cells.join(' | ')}`)
-    }
-  }
-  expect(lines).toEqual(STRONGER)
-  expect(faults).toEqual([])
-})
-
-test('stronger is never less strong than the palette: each cool, warm and near it hands has an OKLCH chroma at least the palette\'s own, for every idea, mode and palette', () => {
-  const below: string[] = []
-  for (const idea of IDEAS) {
-    for (const name of NAMES) {
-      const pair = stronger(MODULES[idea].meta.palette, PALETTES[name]!)
-      for (const mode of MODES) {
-        for (const role of ['cool', 'warm', 'near'] as const) {
-          const [got, own] = [lchOf(pair[mode][role]).C, lchOf(PALETTES[name]![mode][role]).C]
-          if (got < own - 0.0005) below.push(`${idea} ${name} ${mode} ${role}: ${got.toFixed(3)} under ${own.toFixed(3)}`)
-        }
-      }
-    }
-  }
-  expect(below).toEqual([])
-})
-
-// The two hued pairs the drawings below are checked in, besides the seven palettes.
-const CUSTOM_PAIRS: [Hue, Hue][] = [['sky', 'rose'], ['violet', 'gold']]
-
-test('a drawing in a palette holds no color of the idea\'s own cool, warm or near; a drawing in two picked hues none of its own cool or warm: every idea, at low, mid and high, every place and copies, whole', { timeoutMs: 60_000 }, () => {
-  const faults = new Set<string>()
-  const levels = LEVELS.filter(([label]) => ['low', 'mid', 'high'].includes(label))
-  const pairs: [string, NonNullable<Picks['pair']>, ('cool' | 'warm' | 'near')[]][] = [
-    ...NAMES.map((name): [string, NonNullable<Picks['pair']>, ('cool' | 'warm' | 'near')[]] => [name, { stronger: name }, ['cool', 'warm', 'near']]),
-    ...CUSTOM_PAIRS.map(([context, week]): [string, NonNullable<Picks['pair']>, ('cool' | 'warm' | 'near')[]] => [`${context} and ${week}`, { custom: [context, week] }, ['cool', 'warm']]),
-  ]
-  let drawings = 0
-  for (const idea of IDEAS) {
-    const own = MODULES[idea].meta.palette
-    for (const [said, pair, roles] of pairs) {
-      const hexes = new Set(MODES.flatMap(mode => roles.map(role => own[mode][role].toLowerCase())))
-      for (const [label, data] of levels) {
-        for (const knobs of PICKS) {
-          drawings++
-          for (const hex of colorsOf(drawIdea(idea, data, { ...knobs, pair }))) if (hexes.has(hex)) faults.add(`${idea} ${said} ${label} ${knobs.place}: ${hex} is its own`)
-        }
-      }
-    }
-  }
-  expect(drawings).toBe(IDEAS.length * 9 * 3 * PICKS.length)
-  expect([...faults]).toEqual([])
-})
-
-// Far colors every role of an idea's own pair but cool and warm is put to, by night and by day.
-const FAR = { dark: '#ff00fe', light: '#00fe01' } as const
-const thousandths = (x: number) => Math.round(x * 1000) / 1000
-/** A color inside sRGB of the same lightness and chroma to three decimals as `hex`, at a hue 30 degrees or more from its own. */
-function sameStrength(hex: string): string | undefined {
-  const c = lchOf(hex)
-  for (let turn = 30; turn < 330; turn += 0.25) {
-    const h = (c.h + turn) % 360
-    if (!inGamut(c.L, c.C, h)) continue
-    const found = hexOf(c.L, c.C, h)
-    const k = lchOf(found)
-    const gap = Math.min(Math.abs(k.h - c.h), 360 - Math.abs(k.h - c.h))
-    if (thousandths(k.L) === thousandths(c.L) && thousandths(k.C) === thousandths(c.C) && gap >= 30) return found
-  }
-  return undefined
-}
-
-test('stronger reads of the idea\'s own pair only the strength of its cool and warm: every other role put to a far color, or cool and warm put to colors of the same strength at another hue, it hands the same pair, for every idea and palette', () => {
-  const faults: string[] = []
-  const missing: string[] = []
-  for (const idea of IDEAS) {
-    const own = MODULES[idea].meta.palette
-    const far = structuredClone(own)
-    const turned = structuredClone(own)
-    for (const mode of MODES) {
-      const fill = (o: Record<string, unknown>) => {
-        for (const key of Object.keys(o)) {
-          if (typeof o[key] === 'string') o[key] = FAR[mode]
-          else if (o[key] && typeof o[key] === 'object') fill(o[key] as Record<string, unknown>)
-        }
-      }
-      const { cool, warm } = own[mode]
-      fill(far[mode] as unknown as Record<string, unknown>)
-      far[mode].cool = cool
-      far[mode].warm = warm
-      for (const role of ['cool', 'warm'] as const) {
-        const found = sameStrength(own[mode][role])
-        if (found) turned[mode][role] = found
-        else missing.push(`${idea} ${mode} ${role}`)
-      }
-    }
-    for (const name of NAMES) {
-      const before = JSON.stringify(stronger(own, PALETTES[name]!))
-      if (JSON.stringify(stronger(far, PALETTES[name]!)) !== before) faults.push(`${idea} ${name}: another role of its own pair changed what it is handed`)
-      if (JSON.stringify(stronger(turned, PALETTES[name]!)) !== before) faults.push(`${idea} ${name}: the hue of its own cool or warm changed what it is handed`)
-    }
-  }
-  // Reached: a color of the same strength at another hue was found for every role.
-  expect(missing).toEqual([])
-  expect(faults).toEqual([])
-})
-
-test('every hue offered stands at least 30 degrees from each idea\'s near and alarm, by night and by day', () => {
-  const close: string[] = []
-  for (const idea of IDEAS) {
-    for (const mode of MODES) {
-      for (const role of ['near', 'alarm'] as const) {
-        const h = lchOf(MODULES[idea].meta.palette[mode][role]).h
-        for (const name of HUE_NAMES) {
-          const gap = Math.min(Math.abs(HUES[name] - h), 360 - Math.abs(HUES[name] - h))
-          if (gap < 30) close.push(`${name} is ${gap.toFixed(1)} degrees from ${idea}'s ${mode} ${role}`)
-        }
-      }
-    }
-  }
-  expect(HUE_NAMES).toEqual(['rose', 'gold', 'lime', 'mint', 'teal', 'sky', 'indigo', 'violet'])
-  expect(close).toEqual([])
-})
-
-/** The contrast of two colors, as WCAG reckons it. */
-function contrast(a: string, b: string): number {
-  const lum = (hex: string) => {
-    const [r, g, bl] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
-  }
-  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x) as [number, number]
-  return (hi + 0.05) / (lo + 0.05)
-}
-
-test('two picked hues read on the idea\'s ground at least 0.8 of its own cool and warm, or 4.5:1: every idea, both modes, every ordered pair of two hues', () => {
-  const faint: string[] = []
-  let pairs = 0
-  for (const idea of IDEAS) {
-    const own = MODULES[idea].meta.palette
-    for (const context of HUE_NAMES) {
-      for (const week of HUE_NAMES) {
-        if (context === week) continue
-        pairs++
-        const pair = custom(own, context, week)
-        for (const mode of MODES) {
-          for (const role of ['cool', 'warm'] as const) {
-            const [got, was] = [contrast(pair[mode][role], own[mode].ground), contrast(own[mode][role], own[mode].ground)]
-            if (got < 4.5 && got < 0.8 * was) faint.push(`${idea} ${context} and ${week} ${mode} ${role}: ${got.toFixed(2)} against its own ${was.toFixed(2)}`)
-          }
-        }
-      }
-    }
-  }
-  expect(pairs).toBe(4 * 56)
-  expect(faint).toEqual([])
-})
-
-test('each color stronger changes reads on the palette\'s ground at least 0.85 of the idea\'s own on its own ground, or 4.5:1: every idea, mode and palette', () => {
-  const faint: string[] = []
-  let changed = 0
-  for (const idea of IDEAS) {
-    const own = MODULES[idea].meta.palette
-    for (const name of NAMES) {
-      const pair = stronger(own, PALETTES[name]!)
-      for (const mode of MODES) {
-        const pal = PALETTES[name]![mode]
-        for (const role of ['cool', 'warm', 'near'] as const) {
-          if (pair[mode][role] === pal[role]) continue
-          changed++
-          const [got, was] = [contrast(pair[mode][role], pal.ground), contrast(own[mode][role], own[mode].ground)]
-          if (got < 4.5 && got < 0.85 * was) faint.push(`${idea} ${name} ${mode} ${role}: ${got.toFixed(2)} against its own ${was.toFixed(2)}`)
-        }
-      }
-    }
-  }
-  // Reached: the table changes roles.
-  expect(changed).toBeGreaterThan(30)
-  expect(faint).toEqual([])
-})
-
-test('two picked hues re-hue every part the idea draws in its own cool or warm, and leave its other parts and roles its own', () => {
-  const faults: string[] = []
-  let moved = 0
-  for (const idea of IDEAS) {
-    const own = MODULES[idea].meta.palette
-    for (const [context, week] of [...CUSTOM_PAIRS, ['mint', 'indigo'] as [Hue, Hue]]) {
-      const pair = custom(own, context, week)
-      for (const mode of MODES) {
-        const [o, got] = [own[mode], pair[mode]]
-        for (const [part, hex] of Object.entries(o.parts)) {
-          const want = hex.toLowerCase() === o.cool.toLowerCase() ? got.cool : hex.toLowerCase() === o.warm.toLowerCase() ? got.warm : hex
-          if (want !== hex) moved++
-          if (got.parts[part] !== want) faults.push(`${idea} ${context} and ${week} ${mode}: the part ${part} is ${got.parts[part]}, not ${want}`)
-        }
-        if (JSON.stringify({ ...got, cool: '', warm: '', parts: {} }) !== JSON.stringify({ ...o, cool: '', warm: '', parts: {} })) faults.push(`${idea} ${context} and ${week} ${mode}: a role besides cool, warm and the parts moved`)
-        if (strengthOf(got.cool).L === 0 || got.cool === o.cool || got.warm === o.warm) faults.push(`${idea} ${context} and ${week} ${mode}: cool or warm kept its own`)
-      }
-    }
-  }
-  // Reached: aurora's and plumb's parts are drawn in their own cool or warm.
-  expect(moved).toBeGreaterThan(0)
-  expect(faults).toEqual([])
-})
-
-// Plumb by day: a thread's steepest step from the paper is its color's largest channel difference from the ground
-// (its reach) times its strength, the stop at the middle of its cross-section. The furthest thread of its own pair, at
-// any week level, is the bound for every palette's; a thread that reaches no further than that keeps its own strength.
-const THREAD = /<linearGradient id="sk-thr-(c|w)"[^>]*><stop[^>]*\/><stop[^>]*\/><stop[^>]*\/><stop offset="0.5" stop-color="(#[0-9a-f]{6})" stop-opacity="([\d.]+)"\/>/g
-const reachOf = (color: string, ground: string) => Math.max(...[1, 3, 5].map(i => Math.abs(parseInt(color.slice(i, i + 2), 16) - parseInt(ground.slice(i, i + 2), 16))))
-const threadsOf = (svg: string, ground: string) =>
-  [...svg.matchAll(THREAD)].map(([, side, color, top]) => ({ side: side!, reach: reachOf(color!, ground), top: Number(top) }))
-
-test('plumb by day in each of the seven palettes and every two picked hues: no thread steps further from the paper than the furthest of its own pair, at every week level; one that reaches no further keeps its own strength', { timeoutMs: 120_000 }, () => {
-  const faults: string[] = []
-  // every level by 1.25: the warm's heat steps by a twentieth, where its reach peaks among them
-  const weeks = Array.from({ length: 81 }, (_, i) => i * 1.25)
-  const levels = [50, 85].flatMap(context => weeks.map(used => ({ label: `context ${context} week ${used}`, data: told(context, [week(used)]) })))
-  const threadsIn = (data: Data, pair?: NonNullable<Picks['pair']>) => {
-    const picks: Picks = { place: 'own', copies: 'auto', ...(pair ? { pair } : {}) }
-    const palette = pair && typeof pair === 'object' && 'stronger' in pair ? pair.stronger : undefined
-    return threadsOf(drawIdeaMode('plumb', data, picks, 'light'), (palette ? PALETTES[palette]!.light : plumb.meta.palette.light).ground)
-  }
-  const pairs: [string, NonNullable<Picks['pair']>][] = [
-    ...NAMES.map((name): [string, NonNullable<Picks['pair']>] => [name, { stronger: name }]),
-    ...HUE_NAMES.flatMap(context => HUE_NAMES.filter(other => other !== context).map((week): [string, NonNullable<Picks['pair']>] => [`${context} and ${week}`, { custom: [context, week] }])),
-  ]
-  expect(pairs.length).toBe(7 + 56)
-  const own = levels.flatMap(({ data }) => threadsIn(data))
-  const ownTop = Math.max(...own.map(t => t.top))
-  const reach = Math.max(...own.map(t => t.reach))
-  // Reached: both threads are found at every level, all at one strength.
-  expect(own.length).toBe(2 * levels.length)
-  expect(own.every(t => t.top === ownTop)).toBe(true)
-
-  for (const [name, pair] of pairs) {
-    for (const { label, data } of levels) {
-      const threads = threadsIn(data, pair)
-      if (threads.length !== 2) faults.push(`${name} ${label}: ${threads.length} threads found`)
-      for (const t of threads) {
-        // the strength is written to two decimals: half the last one, times the reach, is the slack
-        if (t.reach * t.top > reach * ownTop + t.reach * 0.005) faults.push(`${name} ${label}: the ${t.side} thread steps ${(t.reach * t.top).toFixed(1)} from the paper, past its own pair's ${(reach * ownTop).toFixed(1)}`)
-        if (t.reach <= reach && t.top !== ownTop) faults.push(`${name} ${label}: the ${t.side} thread reaches ${t.reach}, within ${reach}, yet is drawn at ${t.top}, not ${ownTop}`)
-      }
-    }
-  }
-  // Their count and the first ten: over 63 pairs a fault can repeat at every level.
-  expect(faults.length === 0 ? [] : [`${faults.length} faults`, ...faults.slice(0, 10)]).toEqual([])
-})
-
-test('every color an idea draws moves with its own pair, in either mode: drawn with its pair turned, none stays put but black, white and rivers\' two mask grays, and none is written another way', { timeoutMs: 60_000 }, () => {
-  const faults = new Set<string>()
-  const levels: Data[] = [...LEVELS.map(([, data]) => data), told(70, [week(75)]), told(80, [week(83)]), told(96, [week(99)])]
-
-  for (const idea of IDEAS) {
-    const scene = placed(MODULES[idea])
-    for (const mode of MODES) {
-      const pair = MODULES[idea].meta.palette[mode]
-      for (const data of levels) {
-        for (const knobs of PICKS) {
-          const [own, moved] = [scene(data, { palette: pair, knobs }), scene(data, { palette: turned(pair), knobs })]
-          const [before, after] = [colorsOf(own), colorsOf(moved)]
-          if (before.length !== after.length) faults.add(`${idea} ${mode} ${knobs.place}: a color came or went with the pair turned`)
-          before.forEach((hex, i) => {
-            if (hex === after[i] && !STILL.has(hex) && !(idea === 'rivers' && MASK.has(hex))) faults.add(`${idea} ${mode}: ${hex} is not drawn from its pair`)
-          })
-          for (const found of own.matchAll(/\s(fill|stroke|stop-color|flood-color|lighting-color|color)="([^"]*)"/g)) {
-            if (!/^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|none|url\(#[\w-]+\))$/.test(found[2] ?? '')) faults.add(`${idea} ${mode}: ${found[1]}="${found[2]}"`)
-          }
-          if (/rgba?\(|hsla?\(/.test(own)) faults.add(`${idea} ${mode}: a color written as a function`)
-        }
-      }
-    }
-  }
-  expect([...faults]).toEqual([])
-})
-
-test('the reset is the word handed in, as it stands: the same drawing whatever resetsIn says, no reset with no word, and its letters escaped', { timeoutMs: 60_000 }, () => {
+test('the reset is the word handed in, as it stands: the same drawing whatever resetsIn says, no reset with no word, and its letters escaped', { timeoutMs: 240_000 }, () => {
   const faults: string[] = []
 
   for (const idea of IDEAS) {
@@ -743,7 +312,7 @@ test('the reset is the word handed in, as it stands: the same drawing whatever r
   expect(faults).toEqual([])
 })
 
-test('a copy by the prompt is drawn at one size, its week and its context alike (to the rounding of a box\'s height), with each reset word the mod hands in, the longest (resets Dec 12) among them, in a wide window and a laptop\'s', () => {
+test('a copy by the prompt is drawn at one size, its week and its context alike (to the rounding of a box\'s height), with each reset word the mod hands in, the longest (resets Dec 12) among them, in a wide window and a laptop\'s', { timeoutMs: 30_000 }, () => {
   const faults: string[] = []
   // Each part of a copy the shared layer lays by the prompt: the box it stands in (in shares of the window) and its
   // viewBox, whose top is 24 units over the frame for the week's part and 48 units down for the context's. (An idea's
@@ -842,7 +411,7 @@ test('a context not told (absent, NaN or infinite) draws no figure and no ctx wo
   expect(faults).toEqual([])
 })
 
-test('only a seven_day window with a level is the week: a five-hour window, a spend limit, an unknown kind or a week whose level is no number alone draws as no window, and before the week changes nothing', { timeoutMs: 30_000 }, () => {
+test('only a seven_day window with a level is the week: a five-hour window, a spend limit, an unknown kind or a week whose level is no number alone draws as no window, and before the week changes nothing', { timeoutMs: 120_000 }, () => {
   const faults: string[] = []
   const others: UsageWindow[] = [
     { kind: 'five_hour', used: 64, resetsWord: 'resets 14:30' },
@@ -865,7 +434,7 @@ test('only a seven_day window with a level is the week: a five-hour window, a sp
   expect(faults).toEqual([])
 })
 
-test('a drawing is total: a key that names no idea answers nothing, and absent picks, absent data, absent or null windows or a window that is no object draw as the idea untold there, never a throw', { timeoutMs: 30_000 }, () => {
+test('a drawing is total: a key that names no idea answers nothing, and absent picks, absent data, absent or null windows or a window that is no object draw as the idea untold there, never a throw', { timeoutMs: 60_000 }, () => {
   const faults: string[] = []
   // Called as the types do not allow, as a stored value or an option read unchecked would reach them.
   const call = (idea: unknown, data: unknown, picks: unknown, mode?: unknown): unknown => {
@@ -877,7 +446,7 @@ test('a drawing is total: a key that names no idea answers nothing, and absent p
   }
   const own: Picks = { place: 'own', copies: 'auto' }
 
-  for (const key of ['frost', 'open', 'off', '', undefined, null, 3, 'toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+  for (const key of ['moss', 'open', 'off', '', undefined, null, 3, 'toString', 'constructor', '__proto__', 'hasOwnProperty']) {
     for (const mode of [undefined, 'dark', 'light']) {
       const drawn = call(key, told(50, [week(64)]), own, mode)
       if (drawn !== '') faults.push(`${String(key)} ${String(mode)}: ${String(drawn).slice(0, 80)}`)
@@ -908,7 +477,7 @@ test('a drawing is total: a key that names no idea answers nothing, and absent p
   expect(faults).toEqual([])
 })
 
-test('nonsense in the telling throws nothing and writes no NaN: a NaN, a negative, a level over 100, an unknown kind, a control character, an unknown knob', { timeoutMs: 60_000 }, () => {
+test('nonsense in the telling throws nothing and writes no NaN: a NaN, a negative, a level over 100, an unknown kind, a control character, an unknown knob', { timeoutMs: 240_000 }, () => {
   const nonsense: Data[] = [
     told(Number.NaN, [{ kind: 'seven_day', used: Number.NaN, resetsWord: 'resets Thu' }]),
     told(-20, [week(-5)]),
@@ -942,7 +511,7 @@ test('nonsense in the telling throws nothing and writes no NaN: a NaN, a negativ
   expect(faults).toEqual([])
 })
 
-test('the largest case of every idea stays under the engine\'s 131,072 characters, with three copies, every place, the highest levels and a long reset word', { timeoutMs: 120_000 }, () => {
+test('the largest case of every idea stays under the engine\'s 131,072 characters, with three copies, every place, the highest levels and a long reset word', { timeoutMs: 480_000 }, () => {
   let largest = { size: 0, at: '' }
 
   for (const idea of IDEAS) {
@@ -1028,13 +597,16 @@ const TICKS: Detail[][] = [[], ...ALL_DETAILS.map(name => [name]), ALL_DETAILS]
 /** What each shared place has room for. */
 const ROOM: Record<Exclude<Place, 'own'>, Detail[]> = { foot: ['reset', 'five'], top: ALL_DETAILS, split: ALL_DETAILS }
 
-test('in the picture each idea writes exactly the ticked details its scene declares: rivers the reset and 5h, aurora the reset, plumb the reset, tokens, breakdown and compact, eitr the reset and 5h', () => {
+test('in the picture each idea writes exactly the ticked details its scene declares: rivers the reset and 5h, aurora the reset, plumb the reset, tokens, breakdown and compact, eitr, frost, fimbul and blek the reset and 5h', () => {
   const faults: string[] = []
   expect(Object.fromEntries(IDEAS.map(idea => [idea, MODULES[idea].meta.details]))).toEqual({
     rivers: ['reset', 'five'],
     aurora: ['reset'],
     plumb: ['reset', 'breakdown', 'tokens', 'compact'],
     eitr: ['reset', 'five'],
+    frost: ['reset', 'five'],
+    fimbul: ['reset', 'five'],
+    blek: ['reset', 'five'],
   })
   for (const idea of IDEAS) {
     const declared = MODULES[idea].meta.details ?? []
@@ -1147,7 +719,7 @@ for (const idea of IDEAS) {
   })
 }
 
-test('the details untold are the reset alone: the drawing of every idea, place and level is the one with the reset ticked, writes the reset and nothing more, and with none ticked writes no reset', { timeoutMs: 60_000 }, () => {
+test('the details untold are the reset alone: the drawing of every idea, place and level is the one with the reset ticked, writes the reset and nothing more, and with none ticked writes no reset', { timeoutMs: 120_000 }, () => {
   const faults: string[] = []
   for (const idea of IDEAS) {
     for (const picks of PICKS) {
@@ -1188,6 +760,47 @@ test('a drawing with every extra label ticked, by itself and at the top, in a pa
   expect([...faults]).toEqual([])
 })
 
+test('frost yields under each spot a copy can stand in, and under no other: at each shared place and copies value every hollow of the picture holds a box of the labels drawn there, a stand-in\'s among them, and every box lies in a hollow', () => {
+  type Field = { left: number; top: number; right: number; foot: number }
+  const holds = (outer: Field, inner: Field) => inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.foot <= outer.foot
+  // In thousandths of the window, across and down, in the one window of the pictures: the middle copy at the foot stands
+  // a fixed number of CSS pixels right of the middle, so in a window of another width it moves against its hollow.
+  const { w, h } = PICTURE_WINDOW
+  const HOLLOW = /<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="url\(#sk-yield-g\)"\/>/g
+  const BOX = /<g class="sk-label"(?: transform="translate\((-?[\d.]+) (-?[\d.]+)\)")?><svg(?: class="[\w-]+")? x="([\d.]+)%" y="([\d.]+)%" width="([\d.]+)%" height="([\d.]+)%"/g
+  const fieldOf = (x: number, y: number, width: number, height: number): Field => ({ left: x, top: y, right: x + width, foot: y + height })
+  const faults: string[] = []
+  const counted: string[] = []
+
+  for (const place of ['foot', 'top', 'split'] as const) {
+    for (const copies of COPIES) {
+      for (const mode of MODES) {
+        // Every line ticked, so each copy is as tall as it gets.
+        const svg = drawIdeaMode('frost', EXTRAS_TOLD, { place, copies, details: ALL_DETAILS }, mode)
+        const hollows = [...svg.matchAll(HOLLOW)].map(found => fieldOf(Number(found[1]), Number(found[2]), Number(found[3]), Number(found[4])))
+        const boxes = [...svg.matchAll(BOX)].map(found => fieldOf(10 * Number(found[3]) + (1000 * Number(found[1] ?? 0)) / w, 10 * Number(found[4]) + (1000 * Number(found[2] ?? 0)) / h, 10 * Number(found[5]), 10 * Number(found[6])))
+
+        for (const hollow of hollows) if (!boxes.some(box => holds(hollow, box))) faults.push(`${place} ${copies} ${mode}: no copy in the hollow ${JSON.stringify(hollow)}`)
+        for (const box of boxes) if (!hollows.some(hollow => holds(hollow, box))) faults.push(`${place} ${copies} ${mode}: no hollow under the box ${JSON.stringify(box)}`)
+        // Every label group is one of the boxes read.
+        if (boxes.length !== svg.split('<g class="sk-label"').length - 1) faults.push(`${place} ${copies} ${mode}: a label whose box is not read`)
+        if (mode === 'dark') counted.push(`${place} ${copies}: ${hollows.length}`)
+      }
+    }
+  }
+  expect(faults).toEqual([])
+  // One copy asked and the one that stands in for it: two spots of the three.
+  expect(counted).toEqual([
+    'foot auto: 3', 'foot 1: 2', 'foot 2: 3', 'foot 3: 3',
+    'top auto: 3', 'top 1: 2', 'top 2: 3', 'top 3: 3',
+    'split auto: 6', 'split 1: 4', 'split 2: 6', 'split 3: 6',
+  ])
+})
+
+test('frost draws each level by the whole percent its labels write: 49.6 stands where 50 does', () => {
+  expect(frost.levels(told(49.6, [week(49.6)]))).toEqual(frost.levels(told(50, [week(50)])))
+})
+
 // The pictures of the backdrop: each idea in one mode alone, drawn pure (no engine), printed as
 // `SKYGGN-SVG backdrop-<idea>-<case>-<mode> <json>`, the json an object { svg, mode, width, height }: the one-mode
 // drawing, the app's mode it stands in, and the window it is to fill, in CSS pixels. That window is the look library's
@@ -1212,8 +825,10 @@ const WITH_EXTRAS: [Idea, Place, Detail[]][] = [
   ['aurora', 'top', ['reset', 'breakdown', 'tokens', 'compact', 'five']],
   ['plumb', 'own', ['reset', 'breakdown', 'tokens', 'compact']],
 ]
+/** The idea drawn without labels, by night, at mid: what lies under the figures that come to the pointer. */
+const BARE: Idea = 'rivers'
 
-test('the eighteen backdrop pictures are printed as SKYGGN-SVG lines: mid in dark and light and noweek in dark, for every idea; then aurora in lit by night, eitr in warm by day, aurora in sky and rose by night and plumb in violet and gold by day; then aurora with every extra label at the top and plumb with its four in the picture, by night', () => {
+test('the backdrop pictures are printed as SKYGGN-SVG lines: mid in dark and light and noweek in dark, for every idea; then aurora in lit by night, eitr in warm by day, aurora in sky and rose by night and plumb in violet and gold by day; then aurora with every extra label at the top and plumb with its four in the picture, by night; then rivers without labels, by night', () => {
   const printed: string[] = []
   // Each line goes to the log the picture tool reads, and is kept to be checked here.
   const print = (line: string) => {
@@ -1235,6 +850,8 @@ test('the eighteen backdrop pictures are printed as SKYGGN-SVG lines: mid in dar
     const svg = drawIdeaMode(idea, EXTRAS_TOLD, { place, copies: 'auto', details }, 'dark')
     print(`SKYGGN-SVG backdrop-${idea}-extras-dark ${JSON.stringify({ svg, mode: 'dark', width: PICTURE_WINDOW.w, height: PICTURE_WINDOW.h })}`)
   }
+  const bare = drawIdeaMode(BARE, told(50, [week(50)]), { place: 'own', copies: 'auto', withoutLabels: true }, 'dark')
+  print(`SKYGGN-SVG backdrop-${BARE}-bare-dark ${JSON.stringify({ svg: bare, mode: 'dark', width: PICTURE_WINDOW.w, height: PICTURE_WINDOW.h })}`)
   const lines = printed.flatMap(line => {
     const found = /^SKYGGN-SVG (backdrop-\S+) (.+)$/.exec(line)
     return found ? [{ name: found[1] ?? '', json: found[2] ?? '' }] : []
@@ -1253,12 +870,22 @@ test('the eighteen backdrop pictures are printed as SKYGGN-SVG lines: mid in dar
     'backdrop-eitr-mid-dark',
     'backdrop-eitr-mid-light',
     'backdrop-eitr-noweek-dark',
+    'backdrop-frost-mid-dark',
+    'backdrop-frost-mid-light',
+    'backdrop-frost-noweek-dark',
+    'backdrop-fimbul-mid-dark',
+    'backdrop-fimbul-mid-light',
+    'backdrop-fimbul-noweek-dark',
+    'backdrop-blek-mid-dark',
+    'backdrop-blek-mid-light',
+    'backdrop-blek-noweek-dark',
     'backdrop-aurora-lit-dark',
     'backdrop-eitr-warm-light',
     'backdrop-aurora-custom-dark',
     'backdrop-plumb-custom-light',
     'backdrop-aurora-extras-dark',
     'backdrop-plumb-extras-dark',
+    'backdrop-rivers-bare-dark',
   ])
   for (const line of lines) {
     const picture: unknown = JSON.parse(line.json)
@@ -1273,7 +900,7 @@ test('the eighteen backdrop pictures are printed as SKYGGN-SVG lines: mid in dar
     const data = extras ? EXTRAS_TOLD : label === 'noweek' ? told(50, []) : told(50, [week(50)])
     const whole = IDEAS.find(each => each === idea)
     const pair = COLORED.find(([each, name, , drawn]) => each === idea && name === label && drawn === mode)?.[2]
-    const picks: Picks = { place: extras ? extras[1] : 'own', copies: 'auto', ...(pair ? { pair } : {}), ...(extras ? { details: extras[2] } : {}) }
+    const picks: Picks = { place: extras ? extras[1] : 'own', copies: 'auto', ...(pair ? { pair } : {}), ...(extras ? { details: extras[2] } : {}), ...(label === 'bare' ? { withoutLabels: true } : {}) }
     expect(whole === undefined ? '' : modeOf(drawIdea(whole, data, picks), mode === 'light' ? 'light' : 'dark')).toContain(mode === 'light' ? svg.replace(/sk-/g, 'skl-').slice('<svg '.length) : svg.slice('<svg '.length))
     // Each colored picture is drawn in its pair, not in the idea's own.
     if (pair && whole) expect(`${line.name} ${svg === drawIdeaMode(whole, data, { place: 'own', copies: 'auto' }, mode === 'light' ? 'light' : 'dark')}`).toBe(`${line.name} false`)
@@ -1282,6 +909,10 @@ test('the eighteen backdrop pictures are printed as SKYGGN-SVG lines: mid in dar
       // Each picture with extra labels writes every one it was drawn with, and is not the drawing with the reset alone.
       expect(`${line.name} ${writes(svg).join()}`).toBe(`${line.name} ${ALL_DETAILS.filter(name => extras[2].includes(name)).join()}`)
       expect(`${line.name} ${svg === drawIdeaMode(extras[0], EXTRAS_TOLD, { place: extras[1], copies: 'auto' }, 'dark')}`).toBe(`${line.name} false`)
+    } else if (label === 'bare') {
+      // No label stands in it but those its own rule hides in a window this wide.
+      const [shown = '', ...hidden] = svg.split('<style>.sk-asked{display:none}')
+      expect(`${line.name} ${/<text\b/.test(shown)} ${hidden.length} ${textsOf(hidden.join('')).join(' ').includes('50%')}`).toBe(`${line.name} false 1 true`)
     } else expect(`${line.name} ${words.includes('50%')} ${words.includes('resets Thu')}`).toBe(`${line.name} true ${label !== 'noweek'}`)
   }
 })

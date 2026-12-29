@@ -3,7 +3,7 @@
 # the stack natively through the shipped command and downloads what is missing, then the Grafana check
 # and the Alloy check on SKYGGN_CLAUDE, all three on one cache: the one SKYGGN_GRAFANA_CACHE names, else a
 # folder of this run's own under TMPDIR, removed at the end and on a stop. No other part runs the native
-# check: nothing else downloads. Each check starts its stack at its own offset (14000, 12000 and 13000),
+# check: nothing else downloads the stack's programs. Each check starts its stack at its own offset (14000, 12000 and 13000),
 # one after another, unless SKYGGN_GRAFANA_OFFSET says otherwise, and each runs under the grafana lock.
 # SKYGGN_SKIP_TERMINAL=1 leaves out the two that start a real claude, which then show as skipped.
 if [ -z "${SKYGGN_GRAFANA_CACHE:-}" ]; then

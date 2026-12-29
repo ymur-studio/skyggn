@@ -18,6 +18,7 @@ import { askTurnId, carriedTurns, followed, heldDefault, isCarried, keepAtMove, 
 import type { TurnId, Typed } from './picks'
 import { markHidden, pickIdea, putBack, restoreAgain, setAgain, turnOff } from './backdrop'
 import { isIdea } from './look'
+import { LIVES } from './shade'
 
 const cards = atom({ plugin: 'skyggn', key: 'cards' } as const, {}, { shape: 'cards-3' })
 const tasks = atom({ plugin: 'skyggn', key: 'tasks' } as const, {})
@@ -385,6 +386,21 @@ async function perform($: EngineInterface, act: Act, options: StepOptions = {}):
     }
     case 'copies': {
       const { id } = await pressed($, c => tidyChosen({ ...tidyChosen(c), copies: act.value === 'auto' ? 'auto' : Number(act.value) }))
+      await keepPicks($, id)
+      return
+    }
+    case 'layer': {
+      const { id } = await pressed($, c => tidyChosen({ ...tidyChosen(c), layer: act.value }))
+      await keepPicks($, id)
+      return
+    }
+    case 'life': {
+      const { id } = await pressed($, c => tidyChosen({ ...tidyChosen(c), life: LIVES.find(life => String(life) === act.value) }))
+      await keepPicks($, id)
+      return
+    }
+    case 'dwell': {
+      const { id } = await pressed($, c => tidyChosen({ ...tidyChosen(c), dwell: act.value }))
       await keepPicks($, id)
       return
     }

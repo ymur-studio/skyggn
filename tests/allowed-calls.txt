@@ -2,6 +2,7 @@ $.agent.list
 $.clock.every
 $.clock.now
 $.command.register
+$.env.get
 $.http.fetch
 $.session.id
 $.session.root

@@ -5,7 +5,7 @@
 // remembered, so nothing goes twice. The pane's foot says how sending goes, and a toast each flip.
 import { expect, mock, test } from 'claude-code/testing'
 
-import { BATCH, POINT_MS, PROGRESS_MS, SESSION_SIG, WAITING_KEPT, agentName, agentRecord, addressOf, backlog, backoff, batchOf, bodyOf, delivered, digest, endpointOf, givenAs, grafanaOf, grafanaSays, hasSession, isDue, isGiven, isPointDue, keptOf, metricsOf, pointBody, shownAddress, pickOf, projectOf, queued, readApart, reportsOn, runRecord, sessionKey, sessionRecord, sessionStart, taskRecord, tidyTold, toldAfter, trimmed } from '../mod/hooks/export'
+import { BATCH, POINT_MS, PROGRESS_MS, SESSION_SIG, WAITING_KEPT, agentName, agentRecord, addressOf, backlog, backoff, batchOf, bodyOf, delivered, digest, endpointOf, givenAs, grafanaOf, grafanaSays, hasSession, isDue, isGiven, isPointDue, isProxied, keptOf, metricsOf, pointBody, shownAddress, pickOf, projectOf, queued, readApart, reportsOn, runRecord, sessionKey, sessionRecord, sessionStart, taskRecord, tidyTold, toldAfter, trimmed } from '../mod/hooks/export'
 import type { Rules } from '../mod/hooks/export'
 import { VERSION } from '../mod/hooks/scenarios'
 import type { Card, Told } from '../mod/types'
@@ -49,15 +49,18 @@ function valuesOf(attributes: { key: string; value: Record<string, unknown> }[])
   return out
 }
 
+type Env = Record<string, string | undefined>
+
 // Stands in for the engine: its agent list, a background shell or monitor's answer with a task
 // id of its own, a workflow's launch, and the far end of every POST.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 // `root`: the session's own folder as the engine gives it; with none the call fails.
 // `pointAnswer`: how the far end answers a session's point (`/v1/metrics`), apart from the records.
 // `hangs`: the engine's asks that never answer.
-function engine(on: any, given: { listed?: () => unknown[]; answer?: () => Answer; pointAnswer?: () => Answer; idRefusals?: number; sessionId?: () => unknown; ids?: Record<string, string>; root?: () => unknown; hangs?: ('list' | 'root')[] } = {}) {
+// `env`: the variables the engine answers `$.env.get` from, read at each ask; none set when not given.
+function engine(on: any, given: { listed?: () => unknown[]; answer?: () => Answer; pointAnswer?: () => Answer; idRefusals?: number; sessionId?: () => unknown; ids?: Record<string, string>; root?: () => unknown; hangs?: ('list' | 'root')[]; env?: () => Env | Promise<Env> } = {}) {
   const clock = mock.clock(on, { now: NOW })
-  const world = { posts: [] as Post[], points: [] as Point[], asked: 0, roots: 0, writes: [] as string[], told: [] as Told[], exported: [] as { ok: boolean; at: number }[], invalidations: 0, listed: 0, tasks: 0, toasts: [] as string[], opens: 0, held: [] as (() => void)[] }
+  const world = { envs: [] as string[], kept: [] as string[], posts: [] as Post[], points: [] as Point[], asked: 0, roots: 0, writes: [] as string[], told: [] as Told[], exported: [] as { ok: boolean; at: number }[], invalidations: 0, listed: 0, tasks: 0, toasts: [] as string[], opens: 0, held: [] as (() => void)[] }
   on('command.register', () => ({ value: { command: 'skyggn' } }))
   on('ui.open', () => {
     world.opens++
@@ -103,6 +106,10 @@ function engine(on: any, given: { listed?: () => unknown[]; answer?: () => Answe
     const id = given.sessionId ? given.sessionId() : SESSION
     return id instanceof Promise ? id : { value: id }
   })
+  on('env.get', async (_: any, e: any) => {
+    world.envs.push(e.name)
+    return { value: (given.env ? await given.env() : {})[e.name] }
+  })
   on('session.root', () => {
     world.roots++
     if (given.hangs?.includes('root')) return new Promise(() => {})
@@ -118,6 +125,7 @@ function engine(on: any, given: { listed?: () => unknown[]; answer?: () => Answe
       if (answer === 'hang') return new Promise(() => {})
       if (answer === 'reject') throw new Error('connect ECONNREFUSED')
       if (answer === 'moved') return { value: MOVED }
+      if (answer === 'hold') return new Promise(resolve => world.held.push(() => resolve({ value: { status: 200, ok: true, headers: {}, text: '' } })))
       if (answer === 'holdmoved') return new Promise(resolve => world.held.push(() => resolve({ value: MOVED })))
       return { value: answer === 'fail' ? { status: 503, ok: false, headers: {}, text: 'down' } : { status: 200, ok: true, headers: {}, text: '' } }
     }
@@ -136,6 +144,7 @@ function engine(on: any, given: { listed?: () => unknown[]; answer?: () => Answe
   // Every key the mod writes, and what it delivered and how sending went, as each write lands.
   on('state.set', (_: any, e: any, next: any) => {
     world.writes.push(e.key)
+    world.kept.push(JSON.stringify(e.value) ?? '')
     if (e.key === 'told') world.told.push(e.value)
     if (e.key === 'exported') world.exported.push(e.value)
     return next(e)
@@ -211,8 +220,9 @@ async function busySession($: any, clock: any) {
 
 // ---------- off by default ----------
 
-for (const [name, options] of [['no option', {}], ['an empty option', { options: { otlpEndpoint: '' } }], ['an address that is not http', { options: { otlpEndpoint: 'ftp://127.0.0.1:4318' } }]] as const) {
-  test(`with ${name} nothing is fetched, no session id is asked, and nothing new is written`, { ...options, timeoutMs: 30_000 }, async ($, on) => {
+for (const [name, options, mark] of [['no option', {}, ''], ['an empty option', { options: { otlpEndpoint: '' } }, ''], ['an address that is not http', { options: { otlpEndpoint: 'ftp://127.0.0.1:4318' } }, 'not sending'],
+  ['an https address on another machine', { options: { otlpEndpoint: 'https://otel.example.com:4318', otlpReports: true } }, 'not sending']] as const) {
+  test(`with ${name} nothing is fetched, no session id is asked, and ${mark ? 'it is said once, and only that is written anew' : 'nothing new is written, nor said'}`, { ...options, timeoutMs: 30_000 }, async ($, on) => {
     const { clock, world } = engine(on)
     await busySession($, clock)
     const pane = await $.ui.mount(paneAt(80))
@@ -225,10 +235,12 @@ for (const [name, options] of [['no option', {}], ['an empty option', { options:
     expect(world.asked).toBe(0)
     expect(world.roots).toBe(0)
     expect(world.writes.length).toBeGreaterThan(0)
-    expect(world.writes.filter(key => !OLD_KEYS.has(key))).toEqual([])
-    // The foot is the version and nothing more.
-    expect(laid(keyed(await pane.drawn(), 'foot'))).toBe(`[ what do these mean? ]  skyggn ${VERSION}  [ tour ]  demo: off ▾`)
-    expect(await pane.find({ key: 'foot-export' })).toBeUndefined()
+    expect(world.writes.filter(key => !OLD_KEYS.has(key))).toEqual(mark ? ['exported'] : [])
+    // Beside the undo's own toast.
+    expect(world.toasts.filter(text => text.startsWith('skyggn: '))).toEqual(mark ? [STOPPED] : [])
+    // The foot is the version and nothing more, but for an address that does not count: there it says nothing is sent.
+    expect(laid(keyed(await pane.drawn(), 'foot'))).toBe(`[ what do these mean? ]  skyggn ${VERSION}${mark && `  ${mark}`}  [ tour ]  demo: off ▾`)
+    expect((await pane.find({ key: 'foot-export' })) !== undefined).toBe(mark !== '')
     await pane.unmount()
     await band.unmount()
   })
@@ -257,13 +269,14 @@ test('with the option off the pane never reads how sending goes', { timeoutMs: 3
 
 // ---------- the address ----------
 
-// Records cross a network in clear text only over http to another computer, so http counts on this computer's
-// own names alone, as the stack's --to takes them, and https on any host.
-test('an http address counts only on 127.0.0.1, localhost or [::1], with a user, a port or a path, in any case; an https address counts on any host', () => {
-  for (const on of ['http://127.0.0.1:4318', 'http://localhost:4318', 'http://LOCALHOST:4318', 'http://[::1]:4318', 'http://u:p@127.0.0.1:4318/base', 'http://localhost', 'https://otel.example.com', 'https://192.0.2.7:4318', 'https://localhost:4318']) {
+// The mod sends to this computer alone, whatever the scheme: what goes further goes through forwarding.
+const BOTH = (hosts: string[]) => hosts.flatMap(host => [`http://${host}`, `https://${host}`])
+test('an address counts only on 127.0.0.1, localhost or [::1], over http and https alike, with a user, a port or a path, in any case', () => {
+  for (const on of BOTH(['127.0.0.1:4318', 'localhost:4318', 'LOCALHOST:4318', '[::1]:4318', 'u:p@127.0.0.1:4318/base', 'localhost'])) {
     expect(endpointOf(on), on).not.toBe('')
   }
-  for (const off of ['http://otel.example.com:4318', 'http://192.0.2.7:4318', 'http://127.0.0.2:4318', 'http://localhost.example.com:4318', 'http://[::2]:4318', 'http://127.0.0.1.example.com', 'http://u@otel.example.com', 'http://127.0.0.1@otel.example.com:4318', 'http://0.0.0.0:4318']) {
+  for (const off of BOTH(['otel.example.com', 'otel.example.com:4318', '192.0.2.7:4318', '127.0.0.2:4318', 'localhost.example.com:4318', '[::2]:4318', '127.0.0.1.example.com', 'u@otel.example.com', '127.0.0.1@otel.example.com:4318', '0.0.0.0:4318',
+    '10.0.0.5:4318', '192.168.1.5:4318', '[fe80::1]:4318', 'host.docker.internal:4318', 'made-up.localhost:4318'])) {
     expect(endpointOf(off), off).toBe('')
   }
   // The link /skyggn-grafana gives sends nothing, and keeps taking http on any host.
@@ -273,26 +286,26 @@ test('an http address counts only on 127.0.0.1, localhost or [::1], with a user,
 // The host is judged as a URL parser reads it, the one the engine's fetch reads: a number or an IPv6 form is read
 // to the address it stands for. A backslash, or an '@' after the first '/', is read apart by a reader and the
 // parser, so an address that holds one does not count.
-test('an http address counts by the host a URL parser reads in it: a user and the forms of 127.0.0.1 and [::1] are read as fetch reads them, and a backslash or an @ in the path does not count', () => {
-  for (const on of ['http://evil.example@127.0.0.1:4318', 'http://u:p@localhost:4318', 'http://2130706433:4318', 'http://0x7f000001:4318', 'http://0x7f.1:4318', 'http://127.1:4318', 'http://0177.0.0.1:4318', 'http://[0:0:0:0:0:0:0:1]:4318', 'http://u:p%2Fq%5Cr%40s@127.0.0.1:4318']) {
+test('an address counts by the host a URL parser reads in it, over http and https alike: a user and the forms of 127.0.0.1 and [::1] are read as fetch reads them, and a backslash or an @ in the path does not count', () => {
+  for (const on of BOTH(['evil.example@127.0.0.1:4318', 'u:p@localhost:4318', '2130706433:4318', '0x7f000001:4318', '0x7f.1:4318', '127.1:4318', '0177.0.0.1:4318', '127.0.0.1.:4318', '[0:0:0:0:0:0:0:1]:4318', 'u:p%2Fq%5Cr%40s@127.0.0.1:4318'])) {
     expect(new URL(endpointOf(on)).hostname, on).toMatch(/^(127\.0\.0\.1|localhost|\[::1\])$/)
   }
-  for (const off of ['http://evil.example\\@127.0.0.1:4318', 'http://evil.example\\@localhost', 'http://u:p@evil.example\\@[::1]:4318', 'http://localhost.:4318', 'http://[::ffff:127.0.0.1]:4318', 'http://127.0.0.1@evil.example:4318', 'http://2130706434:4318',
-    'http://127.0.0.1\\@evil.example', 'http://127.0.0.1:4318/x\\y', 'http://u:p/q@127.0.0.1:4318', 'http://127.0.0.1:4318/a@b', 'https://u:12/secret@otel.example.com', 'https://otel.example.com/x\\y']) {
+  for (const off of BOTH(['evil.example\\@127.0.0.1:4318', 'evil.example\\@localhost', 'u:p@evil.example\\@[::1]:4318', 'localhost.:4318', '[::ffff:127.0.0.1]:4318', '127.0.0.1@evil.example:4318', '2130706434:4318',
+    '127.0.0.1\\@evil.example', '127.0.0.1:4318/x\\y', 'u:p/q@127.0.0.1:4318', '127.0.0.1:4318/a@b', 'u:12/secret@localhost', 'localhost/x\\y'])) {
     expect(endpointOf(off), off).toBe('')
   }
-  // An https address the parser cannot read is off too: its port is past the last.
-  expect(endpointOf('https://otel.example.com:99999')).toBe('')
+  // An address the parser cannot read is off too: its port is past the last.
+  expect(endpointOf('https://localhost:99999')).toBe('')
   // Shown, a name and password go as ***, and the host the parser reads stays.
   expect(shownAddress('https://u:p@otel.example.com/v1/logs')).toBe('https://***@otel.example.com/v1/logs')
-  expect(new URL(endpointOf('https://u:p@otel.example.com')).hostname).toBe('otel.example.com')
+  expect(new URL(endpointOf('https://u:p@localhost')).hostname).toBe('localhost')
 })
 
 test('the address counts only as http or https, without its trailing slashes, the logs path added unless there', () => {
   expect(endpointOf('http://127.0.0.1:4318')).toBe('http://127.0.0.1:4318/v1/logs')
   expect(endpointOf('http://127.0.0.1:4318/')).toBe('http://127.0.0.1:4318/v1/logs')
   expect(endpointOf('http://127.0.0.1:4318///')).toBe('http://127.0.0.1:4318/v1/logs')
-  expect(endpointOf('https://otel.example.com/collect')).toBe('https://otel.example.com/collect/v1/logs')
+  expect(endpointOf('https://localhost/collect')).toBe('https://localhost/collect/v1/logs')
   expect(endpointOf('http://127.0.0.1:4318/v1/logs')).toBe('http://127.0.0.1:4318/v1/logs')
   expect(endpointOf('http://127.0.0.1:4318/v1/logs/')).toBe('http://127.0.0.1:4318/v1/logs')
   // A pasted address keeps no space at either end.
@@ -302,7 +315,7 @@ test('the address counts only as http or https, without its trailing slashes, th
   expect(endpointOf('http://[::1]:4318')).toBe('http://[::1]:4318/v1/logs')
   // The path is appended, so nothing may stand after it: no query, no fragment, no space inside.
   for (const off of ['', '   ', 'ftp://127.0.0.1:4318', '127.0.0.1:4318', 'http://', 'http:///x', 'HTTP://127.0.0.1:4318', 'javascript:alert(1)', undefined, 4318, null, true,
-    'http://127.0.0.1:4318?x=1', 'http://127.0.0.1:4318/?token=a', 'https://h/v1/logs?x', 'http://127.0.0.1:4318#top', 'http://#', 'http://?', 'http://127.0.0.1 :4318', 'http://a\tb']) {
+    'http://127.0.0.1:4318?x=1', 'http://127.0.0.1:4318/?token=a', 'https://localhost/v1/logs?x', 'http://127.0.0.1:4318#top', 'http://#', 'http://?', 'http://127.0.0.1 :4318', 'http://a\tb']) {
     expect(endpointOf(off), String(off)).toBe('')
   }
 })
@@ -316,15 +329,15 @@ for (const off of ['http://:4318', 'http://@', 'http://u@:1', 'http://u:p@', 'ht
 }
 
 test('a host with a user, a port or both still counts', () => {
-  expect(endpointOf('https://u@h:1')).toBe('https://u@h:1/v1/logs')
-  expect(endpointOf('https://u:p@h')).toBe('https://u:p@h/v1/logs')
-  expect(endpointOf('https://h:4318')).toBe('https://h:4318/v1/logs')
+  expect(endpointOf('https://u@localhost:1')).toBe('https://u@localhost:1/v1/logs')
+  expect(endpointOf('https://u:p@localhost')).toBe('https://u:p@localhost/v1/logs')
+  expect(endpointOf('https://localhost:4318')).toBe('https://localhost:4318/v1/logs')
   expect(endpointOf('http://u@localhost:1')).toBe('http://u@localhost:1/v1/logs')
   expect(endpointOf('http://u@[::1]:4318')).toBe('http://u@[::1]:4318/v1/logs')
-  expect(endpointOf('https://otel.example.com/a~b_c-d.e!$&\'()*+,;=')).toBe("https://otel.example.com/a~b_c-d.e!$&'()*+,;=/v1/logs")
+  expect(endpointOf('https://localhost/a~b_c-d.e!$&\'()*+,;=')).toBe("https://localhost/a~b_c-d.e!$&'()*+,;=/v1/logs")
 })
 
-for (const [given, url] of [['http://127.0.0.1:4318/', LOGS], ['http://127.0.0.1:4318/v1/logs', LOGS], ['https://otel.example.com:9443/base//', 'https://otel.example.com:9443/base/v1/logs']] as const) {
+for (const [given, url] of [['http://127.0.0.1:4318/', LOGS], ['http://127.0.0.1:4318/v1/logs', LOGS], ['https://localhost:9443/base//', 'https://localhost:9443/base/v1/logs']] as const) {
   test(`set to ${given}, the records go to ${url}`, { options: { otlpEndpoint: given } }, async ($, on) => {
     const { clock, world } = engine(on)
     await start($)
@@ -1558,10 +1571,35 @@ test('in the terminal\'s narrow box the mark gives way before the version, and D
   await desk.unmount()
 })
 
+for (const [name, endpoint] of [['an https address on another machine', 'https://otel.example.com'], ['an http one', 'http://otel.example.com:4318'], ['an address read apart', 'https://user:pa/ss@localhost']] as const) {
+  test(`with ${name} in otlpEndpoint the foot says not sending, in red, on both surfaces, and nothing goes`, { options: { otlpEndpoint: endpoint }, timeoutMs: 30_000 }, async ($, on) => {
+    const { clock, world } = engine(on)
+    await start($)
+    await spawn($, 'a1')
+    const pane = await $.ui.mount(paneAt(80))
+    const desk = await $.ui.mount(paneAt(80, 'desktop'))
+    await tick(clock, 10)
+    expect(laid(keyed(await pane.drawn(), 'foot'))).toBe(`[ what do these mean? ]  skyggn ${VERSION}  not sending  [ tour ]  demo: off ▾`)
+    for (const ui of [pane, desk]) {
+      const mark = keyed(await ui.drawn(), 'foot-export') as { children?: { props?: Record<string, unknown> }[] } | undefined
+      expect(mark?.children?.[0]?.props).toEqual({ color: RED })
+    }
+    // One toast says it too, and in the terminal's narrow box the mark gives way, as the mark of an answer does; Desktop keeps it.
+    expect([world.posts, world.points, world.toasts]).toEqual([[], [], [STOPPED]])
+    await pane.redraw(paneAt(DOCK).props)
+    expect(await pane.find({ key: 'foot-export' })).toBeUndefined()
+    await desk.redraw(paneAt(DOCK, 'desktop').props)
+    expect(await desk.find({ key: 'foot-export' })).toBeDefined()
+    await pane.unmount()
+    await desk.unmount()
+  })
+}
+
 // ---------- a toast when sending stops working, and when it works again ----------
 
 const FAILS = 'skyggn: sending fails'
 const AGAIN = 'skyggn: sending again'
+const STOPPED = 'skyggn: not sending'
 
 test('one toast when sending starts to fail, none while it stays failing, one when it works again', { ...ON, timeoutMs: 30_000 }, async ($, on) => {
   let answer: Answer = 'ok'
@@ -1636,6 +1674,342 @@ test('under a demo a flip of the real sending is still said', { ...ON, timeoutMs
   answer = 'ok'
   await tick(clock, 10)
   expect(world.toasts).toEqual([FAILS, AGAIN])
+})
+
+// ---------- one toast where the address does not count ----------
+
+const ELSEWHERE = 'https://otel.example.com:4318'
+type Sent = { ok: boolean; at: number }
+// How sending went, as an earlier load of the thread left it, until this load writes its own.
+const leftAs = (on: any, world: { exported: Sent[] }, sent: Sent) =>
+  on('state.get', { plugin: 'skyggn', key: 'exported' }, (_: any, e: any, next: any) => (world.exported.length ? next(e) : { value: { value: sent, version: 0 } }))
+const GOOD: Sent = { ok: true, at: NOW - MINUTE }
+
+// What the first test leaves in the thread, for the load with the address mended below.
+let afterStopped: Sent = GOOD
+for (const [name, left] of [['a thread that was sending', GOOD], ['a new thread', undefined]] as const) {
+  test(`${name}, at an address that does not count: said once, however long it works, and the last answer is no longer a good one`, { options: { otlpEndpoint: ELSEWHERE }, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on)
+    if (left) leftAs(on, world, left)
+    await start($)
+    await spawn($, 'a1')
+    await tick(clock, 300)
+    if (left) afterStopped = world.exported.at(-1) ?? left
+    expect(world.toasts).toEqual([STOPPED])
+    expect(world.exported.map(x => x.ok)).toEqual([false])
+    expect([world.posts, world.points, world.asked]).toEqual([[], [], 0])
+  })
+}
+
+test('a thread told that its address does not count is not told again at the next load', { options: { otlpEndpoint: ELSEWHERE }, timeoutMs: 60_000 }, async ($, on) => {
+  const { clock, world } = engine(on)
+  leftAs(on, world, { ok: false, at: NOW - MINUTE })
+  await start($)
+  await tick(clock, 60)
+  expect([world.toasts, world.exported]).toEqual([[], []])
+})
+
+test('an address that does not count is said only once that is kept: a write refused twice is tried again, and it is said once', { options: { otlpEndpoint: ELSEWHERE }, timeoutMs: 60_000 }, async ($, on) => {
+  const { clock, world } = engine(on)
+  let refusals = 2
+  on('state.set', { plugin: 'skyggn', key: 'exported' }, (_: any, e: any, next: any) => (refusals-- > 0 ? { deny: 'refused by the test' } : next(e)))
+  await start($)
+  await tick(clock, 2)
+  expect([refusals, world.toasts]).toEqual([0, []])
+  await tick(clock, 20)
+  // The two writes refused and the one kept: none after it.
+  expect([world.toasts, world.exported.map(x => x.ok)]).toEqual([[STOPPED], [false, false, false]])
+})
+
+for (const [name, options] of [['no option', {}], ['an empty option', { otlpEndpoint: '' }], ['an option of blanks', { otlpEndpoint: '   ' }], ['an address that counts', { otlpEndpoint: ADDR }]] as const) {
+  test(`with ${name} no toast says that nothing is sent, and a last answer that was good stays so`, { options, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on)
+    leftAs(on, world, GOOD)
+    await start($)
+    await spawn($, 'a1')
+    await tick(clock, 60)
+    expect([world.toasts, world.exported]).toEqual([[], []])
+  })
+}
+
+// The thread's off is read from the store, at a start by `picks` seconds: until it is known nothing is said.
+for (const picks of [0, 2]) {
+  test(`a thread kept off, its picks read after ${picks} s, says nothing of an address that does not count, then or once it is on again`, { options: { otlpEndpoint: ELSEWHERE }, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on)
+    let answer = () => {}
+    const answered = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    if (picks === 0) answer()
+    on('store.get', async (_: any, e: any) => {
+      await answered
+      return { value: e.key === 'look-picks-1' ? [[SESSION, { off: true }]] : undefined }
+    })
+    on('store.set', () => ({ value: undefined }))
+    const started = start($)
+    await tick(clock, 2)
+    answer()
+    await started
+    await tick(clock, 30)
+    expect(world.toasts).toEqual([])
+    expect(world.exported.map(x => x.ok)).toEqual([false])
+    expect(String((await command($, 'skyggn', 'on')).text)).toBe('on again in this thread.')
+    await tick(clock, 30)
+    expect(world.toasts).toEqual([])
+  })
+}
+
+test('a demo on show says nothing of an address that does not count; the real state says it once, when the demo is gone', { options: { otlpEndpoint: ELSEWHERE }, timeoutMs: 60_000 }, async ($, on) => {
+  const { clock, world } = engine(on)
+  await start($)
+  await command($, 'skyggn-demo', 'failed')
+  await tick(clock, 60)
+  expect([world.toasts, world.exported]).toEqual([[], []])
+  await command($, 'skyggn-demo', 'off')
+  await tick(clock, 60)
+  expect(world.toasts).toEqual([STOPPED])
+})
+
+// The same thread loaded again with an address that counts: what stood was the answer of another address.
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`the address mended and nothing listening there: neither the foot nor /skyggn-grafana says that records arrive; the first good answer does, once [${surface}]`, { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+    let answer: Answer = 'reject'
+    const { clock, world } = engine(on, { answer: () => answer })
+    leftAs(on, world, afterStopped)
+    const pane = await $.ui.mount(paneAt(100, surface))
+    await start($)
+    const foot = async () => laid(keyed(await pane.drawn(), 'foot'))
+    const says = async () => String((await command($, 'skyggn-grafana')).text).split('\n')[0]
+    await pane.redraw(paneAt(100, surface).props)
+    expect([(await foot()).includes('✓'), (await says())?.includes('✓')]).toEqual([false, false])
+    await spawn($, 'a1')
+    await tick(clock, 30)
+    expect(world.posts.length).toBeGreaterThan(1)
+    expect([(await foot()).includes('✓'), (await says())?.includes('✓'), world.toasts]).toEqual([false, false, []])
+    answer = 'ok'
+    await tick(clock, 61)
+    expect(await foot()).toContain('sending ✓')
+    expect(await says()).toBe(`sending to ${LOGS} ✓`)
+    expect(world.toasts).toEqual([AGAIN])
+    await pane.unmount()
+  })
+}
+
+// With all the thread had delivered before, no record is due: only the session's point goes, until an agent starts.
+for (const [name, isDelivered, isSpawning] of [['a point, where every record was delivered before', true, false], ['an agent\'s record, where every other was', true, true], ['the session\'s own record, with no work at all', false, false]] as const) {
+  test(`the address mended: the mark of a failure stands until the first good answer, to ${name}, and that is said once`, { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on)
+    leftAs(on, world, afterStopped)
+    if (isDelivered) earlierLoad(on, world, deliveredIn('harbor'))
+    const pane = await $.ui.mount(paneAt(100))
+    await start($)
+    const seen = async () => {
+      await pane.redraw(paneAt(100).props)
+      return [/sending ./.exec(laid(keyed(await pane.drawn(), 'foot')))?.[0], (await say($)).split('\n')[0], world.toasts]
+    }
+    if (isDelivered) await tick(clock, 300)
+    expect(await seen()).toEqual(['sending ✕', `sending to ${LOGS} ✕  the last send failed`, []])
+    if (isSpawning) await spawn($, 'a2')
+    else if (isDelivered) for (let n = 0; n < 4; n++) await mainMinute($, clock, n)
+    await tick(clock, 5)
+    expect(await seen()).toEqual(['sending ✓', `sending to ${LOGS} ✓`, [AGAIN]])
+    expect([world.posts.length > 0, world.points.length > 0]).toEqual([isSpawning || !isDelivered, true])
+    await pane.unmount()
+  })
+}
+
+// The records have the say where there are any: the point went alone, and an agent starts before its answer comes.
+for (const [name, answer, id] of [['a record waits for the session\'s id', 'ok', ''], ['a POST of records is out', 'hang', SESSION], ['a POST of records has failed', 'reject', SESSION]] as const) {
+  test(`a point's good answer while ${name} says nothing of how sending goes`, { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+    let asked: string = SESSION
+    const { clock, world } = engine(on, { answer: () => answer, pointAnswer: () => 'hold', sessionId: () => asked })
+    leftAs(on, world, afterStopped)
+    earlierLoad(on, world, deliveredIn('harbor'))
+    await start($)
+    for (let n = 0; n < 2; n++) await mainMinute($, clock, n)
+    asked = id
+    await spawn($, 'a2')
+    await tick(clock)
+    expect([world.points.length, world.posts.length]).toEqual([1, id ? 1 : 0])
+    world.held[0]?.()
+    await clock.settle()
+    expect([world.toasts, world.exported]).toEqual([[], []])
+  })
+}
+
+// ---------- a web proxy that could carry the records ----------
+
+const HERE = 'localhost,127.0.0.1,::1'
+const PROXY = 'http://made-up-name:made-up-word@proxy.example.com:3128'
+const SETS_PROXY = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']
+const PROXIED = "not sending: a web proxy is set for Claude Code and could carry skyggn's records; add localhost,127.0.0.1,::1 to NO_PROXY, and to no_proxy where it is set, then start Claude Code again"
+
+test('a proxy variable that holds anything stops the records, alone or with others and whatever the scheme; none set, or each empty, does not', () => {
+  for (const at of [LOGS, 'https://localhost:4318/v1/logs', 'http://[::1]:4318/v1/logs']) {
+    for (let i = 0; i < SETS_PROXY.length; i++) {
+      const only = (value: string, rest?: string) => SETS_PROXY.map((_, j) => (j === i ? value : rest))
+      expect([only(PROXY), only('proxy.example.com'), only(' '), only(PROXY, ''), only('', PROXY)].map(set => isProxied(at, set, []))).toEqual([true, true, true, true, true])
+      expect(isProxied(at, only(''), [])).toBe(false)
+    }
+    expect([isProxied(at, [], []), isProxied(at, SETS_PROXY.map(() => ''), [])]).toEqual([false, false])
+  }
+})
+
+test('NO_PROXY spares an address by its own host however it is spelled, or by * alone, as an entry in each of the two names that is set, and by nothing else', () => {
+  const by = (host: string, ...spared: (string | undefined)[]) => isProxied(`http://${host}:4318/v1/logs`, [PROXY], spared)
+  for (const [host, entry] of [['127.0.0.1', '127.0.0.1'], ['localhost', 'localhost'], ['LOCALHOST', 'localhost'], ['[::1]', '::1']] as const) {
+    for (const list of [HERE, 'localhost, 127.0.0.1, ::1', entry, `corp.example.com,${entry}`, `${entry},,10.0.0.0/8`, `${entry},`, `  ${entry}  `, `corp.example.com , ${entry} ,10.0.0.0/8`,
+      // spaces alone between entries, or both
+      'localhost 127.0.0.1 ::1', `corp.example.com ${entry}`, `${entry} corp.example.com`, `corp.example.com  ${entry}`, `10.0.0.0/8, corp.example.com ${entry}`,
+      '*', 'corp.example.com, *', '* corp.example.com', ...(entry === 'localhost' ? ['LOCALHOST', 'corp.example.com, LocalHost'] : []), ...(entry === '::1' ? ['[::1]', 'corp.example.com, [::1]'] : [])]) {
+      expect([by(host, list, undefined), by(host, undefined, list), by(host, list, list), by(host, list, HERE)], `${host} ${list}`).toEqual([false, false, false, false])
+      // the other name set to something else, or to nothing
+      expect([by(host, list, 'corp.example.com'), by(host, 'corp.example.com', list), by(host, list, ''), by(host, '', list)], `${host} ${list}`).toEqual([true, true, true, true])
+    }
+    const others = HERE.split(',').filter(x => x !== entry)
+    for (const list of ['', ',', ' ', others.join(','), `${entry}:4318`, `[${entry}]:4318`, `.${entry}`, `*.${entry}`, `*${entry}`, '**', `${entry}.`, `http://${entry}`, `x${entry}`, '127.0.0.0/8', '::/0', '0:0:0:0:0:0:0:1',
+      // one bracket alone, or brackets round what a URL parser gives none
+      `[${entry}`, `${entry}]`, `[[${entry}]]`, ...(entry === '::1' ? [] : [`[${entry}]`]),
+      // a blank that is no space, or a semicolon
+      `\t${entry}`, `${entry}\n`, `\u00a0${entry}`, ...['\t', '\n', '\u00a0', ';'].map(between => `corp.example.com${between}${entry}`)]) {
+      expect(by(host, list, list), `${host} ${JSON.stringify(list)}`).toBe(true)
+    }
+  }
+  expect(by('127.0.0.1')).toBe(true)
+})
+
+for (const name of SETS_PROXY) {
+  test(`with ${name} set and no NO_PROXY nothing goes, however long: one toast, a red foot and the reply say so, and no value of it is kept or said`, { options: { otlpEndpoint: ADDR, otlpReports: true }, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on, { env: () => ({ [name]: PROXY, NO_PROXY: 'made-up-list.example.com' }) })
+    on('store.set', (_: any, e: any) => {
+      world.kept.push(JSON.stringify(e.value) ?? '')
+      return { value: undefined }
+    })
+    await busySession($, clock)
+    await tick(clock, 180)
+    expect([world.posts, world.points, world.asked]).toEqual([[], [], 0])
+    expect(world.toasts).toEqual([STOPPED])
+    expect(world.exported.map(x => x.ok)).toEqual([false])
+    // All eight are asked, and again a minute on, not at every tick.
+    expect([...new Set(world.envs)].sort()).toEqual([...SETS_PROXY, 'NO_PROXY', 'no_proxy'].sort())
+    expect(world.envs.length / 8).toBeLessThanOrEqual(4)
+    const reply = await say($)
+    expect(reply.split('\n')[0]).toBe(PROXIED)
+    const pane = await $.ui.mount(paneAt(100))
+    const mark = keyed(await pane.drawn(), 'foot-export') as { children?: { props?: Record<string, unknown> }[] } | undefined
+    expect([laid(mark), mark?.children?.[0]?.props]).toEqual(['not sending', { color: RED }])
+    const off = String((await command($, 'skyggn', 'off')).text)
+    expect(off).not.toContain('still sent')
+    const all = [...world.kept, ...world.toasts, reply, off, JSON.stringify(await pane.drawn())].join('\n')
+    expect(world.kept.length).toBeGreaterThan(0)
+    expect(all).not.toMatch(/made-up-(?:name|word|list)|proxy\.example/)
+    await pane.unmount()
+  })
+}
+
+test('nothing is sent before the engine has said whether a proxy is set, and an ask that fails sends nothing and is made again', { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+  let answer: (env: Env) => void = () => {}
+  let env: () => Env | Promise<Env> = () => new Promise<Env>(resolve => { answer = resolve })
+  const { clock, world } = engine(on, { env: () => env() })
+  await start($)
+  await tick(clock, 2)
+  expect([world.envs.length > 0, world.posts, world.points]).toEqual([true, [], []])
+  // Never answered: given up at its bound, said as a failed send is, and asked again.
+  await tick(clock, 20)
+  expect([world.envs.length > 1, world.posts, world.points, world.toasts]).toEqual([true, [], [], [FAILS]])
+  env = () => {
+    throw new Error('no environment')
+  }
+  answer({})
+  const asked = world.envs.length
+  await tick(clock, 600)
+  // Refused for ten minutes: said no more, asked at the pace of a failed send, and both places call it one.
+  expect([world.posts, world.points, world.toasts]).toEqual([[], [], [FAILS]])
+  expect(world.envs.length - asked).toBeLessThanOrEqual(15)
+  expect((await say($)).split('\n')[0]).toContain('✕  the last send failed')
+  env = () => ({})
+  await tick(clock, 61)
+  expect([world.posts.length, world.points.length, world.toasts]).toEqual([1, 1, [FAILS, AGAIN]])
+})
+
+test('a proxy set while a session runs stops its records at the next send, and once its variable is gone or NO_PROXY names this machine all that waited goes, within a minute', { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+  let env: Env = {}
+  const { clock, world } = engine(on, { env: () => env })
+  const pane = await $.ui.mount(paneAt(100))
+  const foot = async () => {
+    await pane.redraw(paneAt(100).props)
+    return laid(keyed(await pane.drawn(), 'foot-export'))
+  }
+  await start($)
+  await tick(clock, 2)
+  expect([world.posts.length, world.points.length]).toEqual([1, 1])
+  env = { HTTPS_PROXY: PROXY }
+  await spawn($, 'a1')
+  await tick(clock, 30)
+  await end($, 'a1', 'answer')
+  await tick(clock, 300)
+  expect([world.posts.length, world.points.length, world.toasts, await foot()]).toEqual([1, 1, [STOPPED], 'not sending'])
+  // Its variable gone: the engine follows that in a running session, and so does the sending, with no new start.
+  env = {}
+  await tick(clock, 62)
+  expect(ofKind(world, 'agent', 'agent_id', 'a1').map(r => r.attrs.state)).toEqual(['running', 'done'])
+  expect([world.toasts, (await say($)).split('\n')[0], await foot()]).toEqual([[STOPPED, AGAIN], `sending to ${LOGS} ✓`, 'sending ✓'])
+  // Set again: stopped again, as the foot and the reply say, and a toast says each change.
+  env = { HTTPS_PROXY: PROXY }
+  const gone = [world.posts.length, world.points.length]
+  await spawn($, 'a2')
+  await tick(clock, 30)
+  await end($, 'a2', 'answer')
+  await tick(clock, 130)
+  expect([[world.posts.length, world.points.length], world.toasts, (await say($)).split('\n')[0], await foot()]).toEqual([gone, [STOPPED, AGAIN, STOPPED], PROXIED, 'not sending'])
+  env = { HTTPS_PROXY: PROXY, NO_PROXY: HERE }
+  await tick(clock, 62)
+  expect(ofKind(world, 'agent', 'agent_id', 'a2').map(r => r.attrs.state)).toEqual(['running', 'done'])
+  expect([world.toasts, (await say($)).split('\n')[0], await foot()]).toEqual([[STOPPED, AGAIN, STOPPED, AGAIN], `sending to ${LOGS} ✓`, 'sending ✓'])
+  await pane.unmount()
+})
+
+test('where sending had failed first, a proxy that is then set has the pane drawn again', { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+  let env: Env = {}
+  const { clock, world } = engine(on, { env: () => env, answer: () => 'fail' })
+  await start($)
+  await tick(clock, 30)
+  const before = [world.invalidations, world.exported.length]
+  env = { HTTP_PROXY: PROXY }
+  await tick(clock, 61)
+  expect([world.invalidations, world.exported.length, world.toasts]).toEqual([before[0]! + 1, before[1], [FAILS]])
+})
+
+test('a session at work with nothing to send asks before its point too, and sends none under a proxy or while the ask fails, which is not said', { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+  let env: () => Env = () => ({})
+  const { clock, world } = engine(on, { env: () => env() })
+  const works = async (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+      await tick(clock, 61)
+    }
+  }
+  await start($)
+  await tick(clock, 2)
+  env = () => {
+    throw new Error('no environment')
+  }
+  await works(2)
+  expect([world.posts.length, world.points.length, world.toasts]).toEqual([1, 1, []])
+  env = () => ({ ALL_PROXY: PROXY })
+  await works(5)
+  expect([world.posts.length, world.points.length, world.toasts]).toEqual([1, 1, [STOPPED]])
+  // Mended: the point's own good answer says so, with no record due.
+  env = () => ({ ALL_PROXY: PROXY, NO_PROXY: HERE })
+  await works(2)
+  expect([world.posts.length, world.toasts, (await say($)).split('\n')[0]]).toEqual([1, [STOPPED, AGAIN], `sending to ${LOGS} ✓`])
+})
+
+test('with no address that counts no proxy variable is asked for', { options: { otlpEndpoint: 'http://otel.example.com' }, timeoutMs: 30_000 }, async ($, on) => {
+  const { clock, world } = engine(on, { env: () => ({ HTTP_PROXY: PROXY }) })
+  await start($)
+  await tick(clock, 10)
+  expect(world.envs).toEqual([])
 })
 
 // ---------- what an agent found, only when asked for ----------
@@ -2277,6 +2651,8 @@ const NO_LINK = 'set grafanaUrl for a link to this session'
 // Why an address a reader and a URL parser read apart does not count, and how to write it so it does.
 const APART = 'holds a \\ or an @ after a / past its //; write a / \\ or @ in a name or password as %2F %5C %40'
 const NOT_SENDING_APART = `not sending: otlpEndpoint ${APART}`
+// An address that is not on this machine, or not http or https.
+const NOT_HERE = 'not sending: otlpEndpoint takes an http or https address on this machine alone (127.0.0.1, localhost or [::1]); to send further, forward from the stack'
 const GRAFANA_APART = `grafanaUrl does not count: it ${APART}`
 const say = async ($: any) => String((await command($, 'skyggn-grafana'))?.text)
 
@@ -2315,7 +2691,7 @@ test('what the command says, a line each, for every state', () => {
   expect(grafanaSays({ ...base, waiting: 3 })).toBe(`sending to ${LOGS}, no answer yet, 3 waiting\n${NO_LINK}`)
   expect(grafanaSays({ ...base, endpoint: '', waiting: 3 })).toBe('not sending: otlpEndpoint is empty')
   // An option that holds something that does not count is told apart from an empty one.
-  expect(grafanaSays({ ...base, endpoint: '', given: true })).toBe('not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]')
+  expect(grafanaSays({ ...base, endpoint: '', given: true })).toBe(NOT_HERE)
   expect(grafanaSays({ ...base, endpoint: '', given: false })).toBe('not sending: otlpEndpoint is empty')
   // One a reader and a URL parser read apart says why, and how to write it.
   expect(grafanaSays({ ...base, endpoint: '', given: 'apart' })).toBe(NOT_SENDING_APART)
@@ -2343,13 +2719,13 @@ test('the command never shows a user and password held in an address', () => {
   expect(shownAddress('https://me@grafana.example.com/sub')).toBe('https://***@grafana.example.com/sub')
   expect(shownAddress('http://u:p@q@h/v1/logs')).toBe('http://***@h/v1/logs')
   expect(shownAddress(GRAFANA)).toBe(GRAFANA)
-  const said = grafanaSays({ endpoint: endpointOf('https://u:secret@h:4318'), reports: false, grafana: grafanaOf('http://admin:hunter2@h:3000/'), sent: { ok: true, at: 5 }, sessionId: SESSION })
-  expect(said).toBe(`sending to https://***@h:4318/v1/logs ✓\nthis session: http://***@h:3000/d/skyggn-session?var-session=${SESSION}`)
+  const said = grafanaSays({ endpoint: endpointOf('https://u:secret@localhost:4318'), reports: false, grafana: grafanaOf('http://admin:hunter2@h:3000/'), sent: { ok: true, at: 5 }, sessionId: SESSION })
+  expect(said).toBe(`sending to https://***@localhost:4318/v1/logs ✓\nthis session: http://***@h:3000/d/skyggn-session?var-session=${SESSION}`)
   expect(said).not.toContain('secret')
   expect(said).not.toContain('hunter2')
   // A name or password written percent-encoded counts, and is shown as *** too.
   expect(shownAddress(grafanaOf('https://admin:ab%2Fc%5Cd%40e@grafana.example.com'))).toBe('https://***@grafana.example.com')
-  expect(shownAddress(endpointOf('https://user:ab%2Fc%5Cd%40e@otel.example.com'))).toBe('https://***@otel.example.com/v1/logs')
+  expect(shownAddress(endpointOf('https://user:ab%2Fc%5Cd%40e@localhost'))).toBe('https://***@localhost/v1/logs')
 })
 
 // A password that holds a '/', a '\\', or a '\\' beside an '@': a reader and a URL parser read such an address apart, so
@@ -2358,7 +2734,7 @@ const UNREAD = [['a slash', 'admin:Zm9v/YmFy'], ['a backslash', 'admin:se\\cret'
 for (const [name, user] of UNREAD) {
   test(`an address whose password holds ${name} does not count, for either option, and is never shown`, () => {
     const grafana = `https://${user}@grafana.example.com`
-    const endpoint = `https://${user}@otel.example.com`
+    const endpoint = `https://${user}@localhost`
     expect(grafanaOf(grafana)).toBe('')
     expect(addressOf(endpoint)).toBe('')
     expect(endpointOf(endpoint)).toBe('')
@@ -2383,7 +2759,7 @@ test('/skyggn-grafana with a user and password in both addresses shows neither',
 })
 
 for (const [name, user] of UNREAD) {
-  test(`/skyggn-grafana with ${name} in the password of otlpEndpoint sends nothing and shows no password`, { options: { otlpEndpoint: `https://${user}@otel.example.com`, grafanaUrl: GRAFANA }, timeoutMs: 30_000 }, async ($, on) => {
+  test(`/skyggn-grafana with ${name} in the password of otlpEndpoint sends nothing and shows no password`, { options: { otlpEndpoint: `https://${user}@localhost`, grafanaUrl: GRAFANA }, timeoutMs: 30_000 }, async ($, on) => {
     const { clock, world } = engine(on)
     await busySession($, clock)
     await tick(clock, 10)
@@ -2403,8 +2779,7 @@ for (const [name, user] of UNREAD) {
 
 // What /skyggn-grafana answers with no address: the pure line, then where to set one.
 const EMPTY = 'not sending: otlpEndpoint is empty. Set it in /config, or run node scripts/grafana.mjs start from a clone of skyggn, then /reload-plugins here.'
-const NOT_HTTP = 'not sending: otlpEndpoint takes an https address, or an http one on 127.0.0.1, localhost or [::1]'
-for (const [name, options, says] of [['no option', {}, EMPTY], ['an empty option', { otlpEndpoint: '' }, EMPTY], ['an option of blanks', { otlpEndpoint: '   ' }, EMPTY], ['an address that is not http', { otlpEndpoint: 'ftp://127.0.0.1:4318' }, NOT_HTTP], ['an address with no scheme', { otlpEndpoint: '127.0.0.1:4318' }, NOT_HTTP], ['Grafana\'s address but no OTLP address', { grafanaUrl: GRAFANA, otlpReports: true }, EMPTY]] as const) {
+for (const [name, options, says] of [['no option', {}, EMPTY], ['an empty option', { otlpEndpoint: '' }, EMPTY], ['an option of blanks', { otlpEndpoint: '   ' }, EMPTY], ['an address that is not http', { otlpEndpoint: 'ftp://127.0.0.1:4318' }, NOT_HERE], ['an address with no scheme', { otlpEndpoint: '127.0.0.1:4318' }, NOT_HERE], ['an https address on another machine', { otlpEndpoint: 'https://otel.example.com' }, NOT_HERE], ['an http address on another machine', { otlpEndpoint: 'http://otel.example.com:4318' }, NOT_HERE], ['Grafana\'s address but no OTLP address', { grafanaUrl: GRAFANA, otlpReports: true }, EMPTY]] as const) {
   test(`/skyggn-grafana with ${name} says it is not sending, and asks no session id`, { options, timeoutMs: 30_000 }, async ($, on) => {
     const { clock, world } = engine(on)
     await busySession($, clock)
@@ -2413,7 +2788,9 @@ for (const [name, options, says] of [['no option', {}, EMPTY], ['an empty option
     expect(await say($)).toBe(says)
     expect(world.asked).toBe(0)
     expect(world.posts).toEqual([])
-    expect(world.writes.filter(key => !OLD_KEYS.has(key))).toEqual([])
+    // An address that does not count is said once, and kept as a last answer that was not good; none at all is neither.
+    expect(world.writes.filter(key => !OLD_KEYS.has(key))).toEqual(says === NOT_HERE ? ['exported'] : [])
+    expect(world.toasts).toEqual(says === NOT_HERE ? [STOPPED] : [])
   })
 }
 
@@ -2566,7 +2943,7 @@ test('a session\'s point is one gauge of value 1, named as its records name the 
 
 test('the point goes beside the records, to the same base\'s metrics path, once a minute at most', () => {
   expect(metricsOf(LOGS)).toBe(METRICS)
-  expect(metricsOf(endpointOf('https://otel.example.com:9443/base//'))).toBe('https://otel.example.com:9443/base/v1/metrics')
+  expect(metricsOf(endpointOf('https://localhost:9443/base//'))).toBe('https://localhost:9443/base/v1/metrics')
   expect(metricsOf(endpointOf('http://127.0.0.1:4318/v1/logs'))).toBe(METRICS)
   expect(metricsOf('')).toBe('')
   expect(POINT_MS).toBe(MINUTE)
@@ -2834,11 +3211,24 @@ test('noting that the session is at work costs a hook nothing: no write, no id a
   expect(world.writes.slice(writes)).toEqual([])
   expect(world.asked).toBe(asked)
   expect(world.posts.length + world.points.length).toBe(sent)
-  // The poller, once the minute is up, sends the one point.
+  // The poller, once the minute is up, sends the one point, and keeps the twenty turns in one write of its own.
   await tick(clock, 60)
   expect(world.asked).toBe(asked + 1)
-  expect(world.writes.slice(writes)).toEqual([])
+  expect(world.writes.slice(writes)).toEqual(['gathered'])
   expect(world.points).toHaveLength(2)
+})
+
+test('an open thread with nothing going on writes nothing but how long it has been open, once a quarter of an hour', { ...ON, timeoutMs: 60_000 }, async ($, on) => {
+  const { clock, world } = engine(on)
+  await start($)
+  await tick(clock)
+  const writes = world.writes.length
+  await tick(clock, 60)
+  expect(world.writes.slice(writes)).toEqual([])
+  await tick(clock, 14 * 60 - 1)
+  expect(world.writes.slice(writes)).toEqual([])
+  await tick(clock)
+  expect(world.writes.slice(writes)).toEqual(['gathered'])
 })
 
 test('a point whose id cannot be had asks no more than once a minute, and sends nothing', { ...ON, timeoutMs: 60_000 }, async ($, on) => {

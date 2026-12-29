@@ -28,16 +28,16 @@ It shows state, not only tokens. An agent gone silent is flagged quiet; one in a
 
 ![The pane's hologram in the demo](docs/images/mixed.png)
 
-*What `/skyggn-demo` shows outside the terminal: one pillar for each agent, the quiet one in amber, two failed with ✕, a workflow's bracket on the floor.*
+*What `/skyggn-demo` shows outside the terminal: one pillar for each agent, the quiet one dashed, its name in amber, two failed with ✕, a workflow's bracket on the floor.*
 
-History is optional. From a clone, `node scripts/grafana.mjs setup` starts a local Grafana stack with four dashboards, which keeps the history on your machine. A remote such as Grafana Cloud gets a copy only if you forward one: [What leaves](docs/what-leaves.md) lists every key.
+History is optional. From a clone, `node scripts/grafana.mjs setup` starts a local Grafana stack with four dashboards, which keeps the history on your machine. A remote such as Grafana Cloud gets a copy of it only if you forward one: [What leaves](docs/what-leaves.md) lists every key.
 
 ## What it does
 
 - **Each row:** its state, model, tokens and time.
 - **Clear and undo:** **clear** forgets what has finished, and reads **undo** for 30 seconds after; `/skyggn-clear` can't be undone.
 - **Your limits:** session context and your usage windows, at the pane's foot and in the band, never sent or logged; asking for them sends no request.
-- **The look fold**, at the pane's foot: colors, pictures and, in the Desktop app, a backdrop behind the conversation that pictures your context and the week's usage, off until you pick one.
+- **The look fold**, at the pane's foot: colors, pictures and, in the Desktop app, a backdrop behind the conversation that pictures your context and the week's usage, off until you pick one. The backdrop moves while Claude works and answers the pointer.
 - **[Off in one thread](docs/guide.md#off-in-one-thread):** `/skyggn off` hides skyggn in a thread (a Claude Code conversation, carried on across a `/clear` or a `/branch`); `/skyggn on` brings it back.
 
 ## Install
@@ -55,14 +55,14 @@ In Claude Code, type:
 Claude Code may ask to add the marketplace and where to install it: Enter takes `Install for you (user scope)`, and Escape skips an options screen if one follows. From a shell, `claude plugin install skyggn --marketplace ymur-studio/skyggn` installs without asking, and a session already open loads it at `/reload-plugins`. The band shows in a terminal at once, and in the Desktop app from your next message.
 
 - **The Desktop app** [reads the settings a terminal on the same machine writes](https://code.claude.com/docs/en/plugins/install#choose-an-install-scope), so install from that terminal. On Windows the app reads Windows' own settings, not WSL's ([the runbook, section 1](docs/runbook.md#1-before-you-start)).
-- **Update:** `claude plugin marketplace update skyggn`, then `claude plugin update skyggn@skyggn`; the new version loads in the next session, or at `/reload-plugins`.
-- **Remove:** `claude plugin uninstall skyggn@skyggn` deletes its options and keeps the saved picks file and the marketplace entry. Then `claude plugin marketplace remove skyggn` takes out the marketplace and its cache. The rest is in [the runbook, section 9](docs/runbook.md#9-taking-it-down).
-- **What it copies:** this repository's `mod` folder alone, under 1 MB, [into Claude Code's plugin cache](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins). Claude Code also keeps [a clone of this whole repository](https://code.claude.com/docs/en/plugins/loading#find-plugins-on-disk) as the marketplace.
+- **Update:** installed by name, `claude plugin marketplace update skyggn`, then `claude plugin update skyggn@skyggn`; the new version loads in the next session, or at `/reload-plugins`. From a clone, `git pull` in its folder ([the runbook, section 7](docs/runbook.md#7-updating)).
+- **Remove:** installed by name, `claude plugin uninstall skyggn@skyggn` deletes its options and keeps the saved picks file and the marketplace entry. Then `claude plugin marketplace remove skyggn` takes out the marketplace and its cache. The rest, and a clone's way at step 8, is in [the runbook, section 9](docs/runbook.md#9-taking-it-down).
+- **What it copies:** this repository's `mod` folder alone, under 2 MB, [into Claude Code's plugin cache](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins). Claude Code also keeps [a clone of this whole repository](https://code.claude.com/docs/en/plugins/loading#find-plugins-on-disk) as the marketplace.
 - **Options:** every one has a default, so the mod runs with none set. They are under `pluginConfigs."skyggn@skyggn".options` in `~/.claude/settings.json`, and [the guide's Settings](docs/guide.md#settings) has each.
 
 ### The mod and the stack
 
-Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon), and under Docker elsewhere. Natively the first start downloads about 768 MB, and 181 MB more with Alloy, Grafana's collector; on Linux arm64 it downloads about 704 MB, and 163 MB more with Alloy; on a Mac it downloads about 741 MB, and 98 MB more with Alloy. Under Docker the images take about 3.0 GB on disk, and Alloy's about 1.0 GB more.
+Node 22.18 or later runs setup, doctor and the stack; the mod itself needs no Node. The stack runs natively on Linux (x86_64 or arm64) and macOS (Apple silicon), and under Docker elsewhere; on Windows it runs in WSL. Natively the first start downloads about 768 MB, and 181 MB more with Alloy, Grafana's collector; on Linux arm64 it downloads about 704 MB, and 163 MB more with Alloy; on a Mac it downloads about 741 MB, and 98 MB more with Alloy. Under Docker the images take about 3.0 GB on disk, and Alloy's about 1.0 GB more.
 
 1. Clone this repository (on Windows, in WSL):
 
@@ -130,11 +130,11 @@ A mod runs with your permissions ([what a mod can reach](https://code.claude.com
 - It writes one file: Claude Code's plugin store, with each thread's look fold presses and off, and the default for new threads.
 - An install by name and each update copy this repository's `mod` folder alone, and fetch nothing from npm: [Claude Code runs a package manager (npm or Bun) only for a plugin folder that holds a `package.json` and a lockfile](https://code.claude.com/docs/en/plugins/loading#when-the-dependency-install-runs), and `mod` holds neither.
 - It sends to one address, `otlpEndpoint`, empty until you set it, or until `on`, or `start` with your yes, writes it:
-  - its records of each agent, workflow run, task and session, and a metrics point at most once a minute while a session is at work;
-  - `https://` to any host, or `http://` to this machine alone (`127.0.0.1`, `localhost` or `[::1]`, as a URL parser reads the host);
+  - its records of each agent, workflow run, task and session, with the names of the first three and of the session's folder, and a metrics point at most once a minute while a session is at work;
+  - only where that address is on this machine, over `http://` or `https://` (`127.0.0.1`, `localhost` or `[::1]`, as a URL parser reads the host): to send further, [forward](docs/grafana.md#forwarding-to-a-remote) from the stack, in the groups you pick. Nothing goes while the mod finds a web proxy set for Claude Code and `NO_PROXY` does not name this machine; to tell, it asks Claude Code for the proxy variables before it sends its records ([Known limits](docs/guide.md#known-limits) say what it cannot see);
   - never after a redirect, which stops skyggn's sending until the mod is loaded again, except on Claude Code 2.1.318, which follows one, so the records and the point go where the redirect points ([Known limits](docs/guide.md#known-limits)).
 
-`node scripts/grafana.mjs start` asks before it writes the settings keys that send the stack Claude Code's telemetry and skyggn's records, and `stop` takes them out. A remote gets a copy only if you forward one. It gets only the groups you pick (named parts of the data; there are ten), never the identity keys Claude Code sends (within [the stack's Known limits](docs/grafana.md#known-limits)): your Claude account and email, organization and install id. Prompt text, project names, commands and tool details are in no group either.
+`node scripts/grafana.mjs start` asks before it writes the settings keys that send the stack Claude Code's telemetry and skyggn's records, and `stop` takes them out. The stack sends a copy to a remote only if you forward one, and that remote gets only the groups you pick (named parts of the data; there are ten), never the identity keys Claude Code sends (within [the stack's Known limits](docs/grafana.md#known-limits)): your Claude account and email, organization and install id. Prompt text, project names, commands and tool details are in no group either.
 
 The groups come from one file, `grafana/contract/records.v1.json`, and [docs/what-leaves.md](docs/what-leaves.md) lists each key. A remote still learns your Grafana Cloud account and the network address you send from. Ports, and how to report a security problem: [SECURITY.md](SECURITY.md).
 
@@ -142,11 +142,11 @@ The groups come from one file, `grafana/contract/records.v1.json`, and [docs/wha
 
 Three checks, for a reader who trusts nothing:
 
-- In a clone, `claude plugin validate .` lists the events it listens to and the calls it makes, which should be the 16 events of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 21 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read). Some builds also print `Hosts not declared`, a note and no warning: the manifest has no host to list, since the one address the mod reaches is the one you give it.
-- `find mod -type f | wc -l` counts what an install by name loads: 39 files, all of them text. `grep -rnF '$.http.fetch' mod` then shows the only two places the mod reaches the network, both in `mod/hooks/records.ts`.
+- In a clone, `claude plugin validate .` lists the hooks it registers and the calls it makes, which should be the 16 hooks of [`tests/allowed-hooks.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-hooks.txt) and the 22 call types of [`tests/allowed-calls.txt`](https://github.com/ymur-studio/skyggn/blob/main/tests/allowed-calls.txt). The line at the top rests on four of them: `$.http.fetch` for the one address, `$.store.set` for the one file, `$.session.send` for the message you type, and `$.tool.call` for `TaskStop`. It passes with two warnings, both expected: `CLAUDE.md` is not loaded as context (it is for those who change the code), and the manifest names no icon (which Claude Code does not read). Some builds also print `Hosts not declared`, a note and no warning: the manifest has no host to list, since the one address the mod reaches is the one you give it, on this machine.
+- `find mod -type f | wc -l` counts what an install by name loads: 58 files, all of them text. `grep -rnF '$.http.fetch' mod` then shows the only two places the mod reaches the network, both in `mod/hooks/records.ts`.
 - `node scripts/what-leaves.mjs` writes [docs/what-leaves.md](docs/what-leaves.md) again from the contract and the dashboards' needs; `git diff` then shows no change. The groups a remote gets are rendered at each start from the same contract.
 
-An update that adds a call type or an event changes `tests/allowed-calls.txt` or `tests/allowed-hooks.txt`, since a spec holds both to validate's own lists: compare them between two versions before you update.
+An update that adds a call type or a hook changes `tests/allowed-calls.txt` or `tests/allowed-hooks.txt`, since a spec holds both to validate's own lists: compare them between two versions before you update.
 
 ## The stack
 
@@ -164,7 +164,7 @@ It runs Grafana, Prometheus, Loki and Tempo on 127.0.0.1 behind the OpenTelemetr
 
 ## Tested builds
 
-0.21.0 is tested with Claude Code 2.1.318, 2.1.341, 2.1.345, 2.1.346, 2.1.347 and 2.1.351. The backdrop draws on 2.1.330 and later. A newer build may behave differently. The mod runs on each system named at the top of this page, and on Windows the stack runs in WSL. Every check runs on Linux x86_64, and none on Windows itself. On Linux arm64 and on macOS with Apple silicon the stack runs natively, checked by the native check and the two Grafana checks on Claude Code 2.1.351 against a fake model; the two run the mod there too, in a real session. What is still to try is in [Still to do](docs/still-to-do.md).
+0.24.0 is tested with Claude Code 2.1.318, 2.1.341, 2.1.345, 2.1.346, 2.1.347, 2.1.351 and 2.1.358. The backdrop draws on 2.1.330 and later. A newer build may behave differently. The mod runs on each system named at the top of this page, and on Windows the stack runs in WSL. Every check runs on Linux x86_64, and none on Windows itself. On Linux arm64 and on macOS with Apple silicon the stack runs natively, checked by the native check and the two Grafana checks on Claude Code 2.1.358 against a fake model; the two run the mod there too, in a real session. What is still to try is in [Still to do](docs/still-to-do.md).
 
 ## Sending a change
 

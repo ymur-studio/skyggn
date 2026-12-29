@@ -35,7 +35,7 @@ export const facts = [
   { fact: 'Node', file: 'docs/development.md', re: /\bNode (\d+\.\d+) or later\b/g },
   { fact: 'backdrop floor', file: 'docs/development.md', re: /\brun on Claude Code (\d+\.\d+\.\d+) and later\b/g },
   { fact: 'backdrop floor', file: 'docs/development.md', re: /\bOn Claude Code (\d+\.\d+\.\d+) and later\b/g },
-  { fact: 'backdrop pictures', file: 'docs/development.md', re: /\bthe (\w+) backdrop pictures\b/g },
+  { fact: 'backdrop pictures', file: 'docs/development.md', re: /\bthe ([\w-]+) backdrop pictures\b/g },
   { fact: 'Go', file: 'docs/development.md', re: /\bGo (\d+\.\d+)(?![.\d])/g },
   { fact: 'grafana check offset', file: 'docs/development.md', re: /\bthe Grafana check starts a stack of its own at offset (\d+)/g },
   { fact: 'alloy check offset', file: 'docs/development.md', re: /\bthe Alloy check one at offset (\d+)/g },

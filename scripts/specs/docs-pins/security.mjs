@@ -23,7 +23,7 @@ export const SERVICE_WORDS = { grafana: 'Grafana', otelcol: 'collector', prometh
 // SECURITY.md's outbound list, held to the code: every road it names, gcx's telemetry and update check off wherever
 // a command runs gcx, and the usage report off in Loki's and Tempo's configs and in Alloy's arguments, native and Docker.
 export const OUTBOUND_SECTION = /^## Outbound connections$/
-export const OUTBOUND = ['**The mod**', '**The stack\'s command** downloads', 'Docker pulls the images', '**Forwarding**, only with `start --to`', '**gcx**, only with `cloud learn <context>` or `cloud push [<context>]`', 'doctor runs gcx', '**Grafana**', '**Loki, Tempo and Alloy**']
+export const OUTBOUND = ['**The mod**', '**Claude Code\'s own export**', '**The stack\'s command** downloads', 'Docker pulls the images', '**Forwarding**, only with `start --to`', '**gcx**, only with `cloud learn <context>` or `cloud push [<context>]`', 'doctor runs gcx', '**Grafana**', '**Loki, Tempo and Alloy**']
 // The outbound list's item on Grafana, by how it starts.
 export const GRAFANA_ITEM = '- **Grafana**'
 // What grafana/conf/grafana.ini sets off, by section and line: each that ends a road out of this machine beside the

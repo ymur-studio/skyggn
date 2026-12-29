@@ -156,7 +156,7 @@ test('a reload keeps off: the session starts again in the same process and nothi
 
 // ---------- never a default ----------
 
-const GIVEN: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', openButton: true }
+const GIVEN: Given = { picture: false, panePicture: true, palette: 'grid', backdrop: 'off', labels: 'own', copies: 'auto', colors: 'own', layer: 'own', openButton: true }
 
 test('off as the picks read it: kept only when exactly true; a default never holds it, and a default read with it draws as one without', () => {
   expect(tidyChosen({ off: true, palette: 'lit' })).toEqual({ off: true, palette: 'lit' })
@@ -439,6 +439,31 @@ for (const isOff of [true, false]) {
     isUp = true
     for (let i = 0; i < 60; i++) await clock.advance(1000)
     expect(world.toasts).toEqual(['skyggn: sending again'])
+  })
+}
+
+// While an address that does not count, or a web proxy, stops the sending, a /clear goes on in the same thread: its reset
+// takes what was kept of the toast, so the load at work keeps it again, for the next load to read, and says nothing more.
+for (const [what, otlpEndpoint, env] of [['an address that does not count', 'https://otel.example.com:23318', {}], ['a web proxy', ENDPOINT.otlpEndpoint, { HTTP_PROXY: 'http://proxy.example.com:3128' }]] as const) for (const isOff of [false, true]) {
+  test(`a /clear under ${what}, skyggn ${isOff ? 'off: nothing is said before it, after it or once on again' : 'on: it was said once before it, and is not said again'}`, { options: { otlpEndpoint }, timeoutMs: 60_000 }, async ($, on) => {
+    const { clock, world } = engine(on, undefined, env)
+    const state = resettable(on)
+    store(on)
+    let id = 'T1'
+    on('session.id', () => ({ value: id }))
+    const said = isOff ? [] : ['skyggn: not sending']
+    await start($, 'terminal')
+    if (isOff) await command($, 'skyggn', 'off')
+    for (let i = 0; i < 3; i++) await clock.advance(1000)
+    expect(world.toasts).toEqual(said)
+    id = 'T2'
+    state.reset()
+    for (let i = 0; i < 30; i++) await clock.advance(1000)
+    expect(world.toasts).toEqual(said)
+    expect(state.valueOf('exported')).toMatchObject({ ok: false })
+    await command($, 'skyggn', 'on')
+    for (let i = 0; i < 30; i++) await clock.advance(1000)
+    expect(world.toasts).toEqual(said)
   })
 }
 

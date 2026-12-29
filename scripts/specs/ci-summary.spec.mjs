@@ -8,12 +8,14 @@ import { getPriority, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Script } from 'node:vm'
 
 import { STEPS, surfacesOf } from '../../mod/hooks/scenarios.ts'
 import { verdict } from '../lib/background.mjs'
+import { codeOf } from '../lib/code.mjs'
 import { proofClock, timed } from '../lib/grafana-check.mjs'
 import { RUN_STAGES, agentsStage, classifySteps, parseTestLog, specSkips, summarize } from '../lib/summary.mjs'
-import { COMMIT_LINES, ENGINE_LINES, LONG, MADE_UP_TESTS, NO_ALT, PART_FILES, RUN_ONCE, SLOW_LINE, ciRun, overlaps, read, slowLeft } from './ci-stubs.mjs'
+import { COMMIT_LINES, ENGINE_LINES, LONG, MADE_UP_TESTS, NO_ALT, PART_FILES, ROOT, RUN_ONCE, SLOW_LINE, ciRun, overlaps, read, slowLeft } from './ci-stubs.mjs'
 import { callerEnv } from './fakes.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '../ci-summary.mjs')
@@ -28,7 +30,7 @@ const drawn = (...more) => ({ status: 'ran', why: '', images: [approved, ...more
 // each of its surfaces, every real-agents step with a fake model, and one approved image.
 const RUN_LINES = [
   'engine\tpassed\tClaude Code 0.0.0', 'validate\tpassed\t', 'outside access\tpassed\t2 call types, none new', 'inbound hooks\tpassed\t1 hooks, none new',
-  'validate warnings\tpassed\t1 warnings, each on the known list', 'type-check\tpassed\tthe types of Claude Code 0.0.0',
+  'validate warnings\tpassed\t1 warnings, each on the known list', 'shaders\tpassed\t1 listed', 'type-check\tpassed\tthe types of Claude Code 0.0.0',
   'tests on a second engine\tskipped\tno second Claude Code build found: set SKYGGN_ALT_CLAUDE', 'go\tpassed\tgo1.26.0, 9 tests', 'script specs\tpassed\t',
   'slow specs\tpassed\t',
 ]
@@ -229,8 +231,9 @@ test('a line every run writes that is missing reads as failed, did not run, and 
     assert.deepEqual(checks[name], { status: 'FAILED', why: 'did not run' }, name)
     assert.match(text, /^RESULT: FAIL$/m, name)
   }
-  // a lane that ended early: its own failed line, and the lines it never wrote
-  const ended = summaryOf({ ...GREEN, 'stages.tsv': `${[...RUN_LINES.slice(0, 7), 'the tests lane\tfailed\tit ended with exit 137 before its last step: see .ci/lane.tests.log'].join('\n')}\n` })
+  // a lane that ended early: its own failed line, and the lines it never wrote, go and those after it
+  const early = RUN_LINES.slice(0, RUN_LINES.findIndex(l => l.startsWith('go\t')))
+  const ended = summaryOf({ ...GREEN, 'stages.tsv': `${[...early, 'the tests lane\tfailed\tit ended with exit 137 before its last step: see .ci/lane.tests.log'].join('\n')}\n` })
   assert.equal(ended.code, 1, ended.text)
   for (const name of ['go', 'script specs', 'slow specs']) assert.deepEqual(ended.checks[name], { status: 'FAILED', why: 'did not run' }, name)
   // planted: the summary reads the lines written alone, and a run that lost its go and specs lines passes
@@ -243,7 +246,7 @@ test('a line every run writes that is missing reads as failed, did not run, and 
     writeFileSync(planted, text.replace(fill, 'const stages = written')
       .replace("'../mod/hooks/scenarios.ts'", JSON.stringify(pathToFileURL(join(HERE, '../../mod/hooks/scenarios.ts')).href))
       .replace("'./lib/summary.mjs'", JSON.stringify(pathToFileURL(join(HERE, '../lib/summary.mjs')).href)))
-    const lost = summaryOf({ ...GREEN, 'stages.tsv': `${RUN_LINES.slice(0, 7).join('\n')}\n` }, [], planted)
+    const lost = summaryOf({ ...GREEN, 'stages.tsv': `${early.join('\n')}\n` }, [], planted)
     assert.equal(lost.code, 0, lost.text)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -353,7 +356,8 @@ test('an agent check that was left out is skipped with its reason, and one that 
 // `node --test`, the look spec among them, and the slow part, scripts/ci/slow.sh, every spec under
 // scripts/specs/slow/ in another, one file at a time: each through spec_run (scripts/ci/lib.sh), the shell
 // expanding the folder's glob: one stage each, one log each, failed when node fails; the run loads the
-// network guard, scripts/specs/no-network.mjs, through NODE_OPTIONS, before the caller's own;
+// network guard, scripts/specs/no-network.mjs, then scripts/specs/blocking-output.mjs, through NODE_OPTIONS,
+// before the caller's own;
 // SKYGGN_CI_SPEC_FILES, a whole number of 1 or more, is node's --test-concurrency for the commit part. The
 // part file's spec_run line is run here, with scripts/ci/lib.sh sourced, against a stub `node` that writes
 // what it was handed, its NODE_OPTIONS and its SKYGGN_SPEC_HELD_OFFSETS, in a folder of made-up spec files
@@ -404,6 +408,11 @@ function specsStage(exit, nodeOptions, extra = {}, part = 'commit') {
   }
 }
 
+// how spec_run starts node's test runner: with a time limit for each file, and an end though a file's child still runs
+const NODE_TEST = '--test --test-timeout=600000 --test-force-exit'
+// what it loads into each node program, in this order; node reads a path with a space in NODE_OPTIONS only within its quotes
+const PRELOADS = ['no-network', 'blocking-output'].map(name => `scripts/specs/${name}.mjs`)
+const preloadsOf = dir => PRELOADS.map(file => `--import="${join(dir, file)}"`).join(' ')
 const COMMIT_FILES = 'scripts/specs/access.spec.mjs scripts/specs/grafana.spec.mjs scripts/specs/look.spec.mjs scripts/specs/terminal.spec.mjs'
 const SLOW_FILES = 'scripts/specs/slow/ci-builds.spec.mjs scripts/specs/slow/doctor-children.spec.mjs'
 
@@ -412,19 +421,18 @@ test('ci.sh runs every spec file, the look spec among them, in one node --test w
   assert.equal(code, 0)
   // the files directly under scripts/specs alone, as the shell expands the glob: neither the helper nor a
   // file in slow/
-  assert.deepEqual(calls, [`--test ${COMMIT_FILES}`])
+  assert.deepEqual(calls, [`${NODE_TEST} ${COMMIT_FILES}`])
   assert.equal(log, `ran: ${calls[0]}\n`)
   assert.equal(stages, 'script specs\tpassed\t\n')
 })
 
 test('the slow part runs every spec under scripts/specs/slow/ alone, one file at a time, in one node --test with the network guard first, whatever SKYGGN_CI_SPEC_FILES says', () => {
-  const guard = dir => `--import="${join(dir, 'scripts/specs/no-network.mjs')}"`
   for (const value of [undefined, '', '4', 'four']) {
     const r = specsStage(0, '--max-old-space-size=1200', { SKYGGN_CI_SPEC_FILES: value }, 'slow')
     const said = JSON.stringify(value)
     assert.equal(r.code, 0, said)
-    assert.deepEqual(r.calls, [`--test-concurrency=1 --test ${SLOW_FILES}`], said)
-    assert.deepEqual(r.options, [`${guard(r.dir)} --max-old-space-size=1200`], said)
+    assert.deepEqual(r.calls, [`--test-concurrency=1 ${NODE_TEST} ${SLOW_FILES}`], said)
+    assert.deepEqual(r.options, [`${preloadsOf(r.dir)} --max-old-space-size=1200`], said)
     assert.deepEqual(r.held, ['12000,13000'], said)
     assert.equal(r.log, `ran: ${r.calls[0]}\n`, said)
     assert.equal(r.stages, 'slow specs\tpassed\t\n', said)
@@ -435,13 +443,52 @@ test('the slow part runs every spec under scripts/specs/slow/ alone, one file at
   assert.equal(code, 1)
 })
 
-test('ci.sh runs the script specs with the network guard loaded first, and the caller\'s NODE_OPTIONS after it', () => {
-  // node reads a path with a space in NODE_OPTIONS only within its quotes
-  const guard = dir => `--import="${join(dir, 'scripts/specs/no-network.mjs')}"`
+test('ci.sh runs the script specs with the network guard loaded first, then what has their reports written whole, and the caller\'s NODE_OPTIONS after both', () => {
   const plain = specsStage(0)
-  assert.deepEqual(plain.options, [guard(plain.dir)])
+  assert.deepEqual(plain.options, [preloadsOf(plain.dir)])
   const more = specsStage(0, '--max-old-space-size=1200')
-  assert.deepEqual(more.options, [`${guard(more.dir)} --max-old-space-size=1200`])
+  assert.deepEqual(more.options, [`${preloadsOf(more.dir)} --max-old-space-size=1200`])
+})
+
+test('each report of a spec file reaches the run\'s log, however many it has, a failing last test\'s name and message among them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-ci-reports-'))
+  try {
+    for (const d of ['scripts/specs', 'scripts/ci', 'scripts/lib', '.ci']) mkdirSync(join(dir, d), { recursive: true })
+    for (const file of [...PRELOADS, 'scripts/ci/lib.sh', 'scripts/lib/builds.sh']) writeFileSync(join(dir, file), read(file))
+    // far more than a pipe holds, from each of two files at once; the last test of b fails
+    const [names, tests] = [['a', 'b'], 500]
+    const text = name => `import { test } from 'node:test'
+for (let n = 1; n <= ${tests}; n++) test(\`${name} \${n} \${'made up '.repeat(40)}\`, () => { if ('${name}' === 'b' && n === ${tests}) throw new Error('the last of b') })
+`
+    for (const name of names) writeFileSync(join(dir, `scripts/specs/${name}.spec.mjs`), text(name))
+    const run = spawnSync('bash', ['-c', "set -u\n. scripts/ci/lib.sh\nspec_run 'script specs' 'scripts/specs/*.spec.mjs' .ci/specs.log 2"], { cwd: dir, encoding: 'utf8', env: callerEnv({ NODE_OPTIONS: undefined, NODE_TEST_CONTEXT: undefined }), timeout: 60_000, killSignal: 'SIGKILL' })
+    assert.equal(run.status, 0, run.stderr)
+    const said = readFileSync(join(dir, '.ci/specs.log'), 'utf8')
+    for (const name of names) assert.equal(said.match(new RegExp(`^(?:not )?ok \\d+ - ${name} \\d+ `, 'gm'))?.length, tests, name)
+    assert.match(said, new RegExp(`^not ok \\d+ - b ${tests} `, 'm'))
+    assert.match(said, /the last of b/)
+    assert.equal(readFileSync(join(dir, '.ci/stages.tsv'), 'utf8'), 'script specs\tfailed\tsee .ci/specs.log\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('only a spec file\'s own process waits for its output to be read: a program it starts, which inherits NODE_OPTIONS, keeps node\'s own way', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skyggn-ci-blocking-'))
+  try {
+    // loaded before it: what is asked of each stream's handle, in place of the asking
+    writeFileSync(join(dir, 'heard.mjs'), "globalThis.heard = []\nfor (const name of ['stdout', 'stderr']) process[name]._handle.setBlocking = on => heard.push([name, on])\n")
+    const heardBy = name => {
+      writeFileSync(join(dir, name), 'console.log(JSON.stringify(heard))\n')
+      const run = spawnSync(process.execPath, [`--import=${pathToFileURL(join(dir, 'heard.mjs')).href}`, `--import=${pathToFileURL(join(ROOT, PRELOADS[1])).href}`, name], { cwd: dir, encoding: 'utf8', env: callerEnv({ NODE_OPTIONS: undefined }), timeout: 30_000 })
+      assert.equal(run.status, 0, run.stderr)
+      return JSON.parse(run.stdout)
+    }
+    assert.deepEqual(heardBy('made-up.spec.mjs'), [['stdout', true], ['stderr', true]])
+    assert.deepEqual(heardBy('made-up.mjs'), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('the script specs stage fails when node fails, and the summary reads it as one failed stage', () => {
@@ -459,7 +506,7 @@ test('the script specs stage fails when node fails, and the summary reads it as 
 test('SKYGGN_CI_SPEC_FILES, unset or empty, leaves node its own default; a whole number of 1 or more is how many spec files run side by side', () => {
   for (const value of [undefined, '']) {
     const r = specsStage(0, undefined, { SKYGGN_CI_SPEC_FILES: value })
-    assert.deepEqual(r.calls, [`--test ${COMMIT_FILES}`], `${JSON.stringify(value)}`)
+    assert.deepEqual(r.calls, [`${NODE_TEST} ${COMMIT_FILES}`], `${JSON.stringify(value)}`)
     assert.equal(r.stages, 'script specs\tpassed\t\n')
     // the stack checks' offsets of a run in lanes, held off by the specs' own stacks
     assert.deepEqual(r.held, ['12000,13000'])
@@ -468,14 +515,29 @@ test('SKYGGN_CI_SPEC_FILES, unset or empty, leaves node its own default; a whole
   assert.deepEqual(specsStage(0, undefined, { SKYGGN_CI_GRAFANA_OFFSET: '14000', SKYGGN_CI_ALLOY_OFFSET: '15000' }).held, ['14000,15000'])
   for (const value of ['1', '4', '12']) {
     const r = specsStage(0, undefined, { SKYGGN_CI_SPEC_FILES: value })
-    assert.deepEqual(r.calls, [`--test-concurrency=${value} --test ${COMMIT_FILES}`], value)
+    assert.deepEqual(r.calls, [`--test-concurrency=${value} ${NODE_TEST} ${COMMIT_FILES}`], value)
     assert.equal(r.stages, 'script specs\tpassed\t\n', value)
     assert.equal(r.log, `ran: ${r.calls[0]}\n`, value)
   }
   // a whole number written with leading zeros is that number
-  for (const [value, n] of [['04', '4'], ['010', '10']]) assert.deepEqual(specsStage(0, undefined, { SKYGGN_CI_SPEC_FILES: value }).calls, [`--test-concurrency=${n} --test ${COMMIT_FILES}`], value)
+  for (const [value, n] of [['04', '4'], ['010', '10']]) assert.deepEqual(specsStage(0, undefined, { SKYGGN_CI_SPEC_FILES: value }).calls, [`--test-concurrency=${n} ${NODE_TEST} ${COMMIT_FILES}`], value)
   // set, the specs still fail the stage when node fails
   assert.equal(specsStage(1, undefined, { SKYGGN_CI_SPEC_FILES: '4' }).stages, 'script specs\tfailed\tsee .ci/specs.log\n')
+})
+
+// What a spec's text has from its first test on, read by node inside a class's static block, where an await outside a
+// function is a syntax error. The message of the first such error, or undefined.
+function lateAwait(text) {
+  const first = [...codeOf(text, true).matchAll(/^[^\s)}\]](?:.|\n(?![^\s)}\]]))*/gm)].find(m => /(?<![.\w])test\(/.test(m[0]))
+  const rest = text.slice(first?.index ?? text.length).replace(/^export /gm, '').replaceAll('import.meta', 'Object')
+  try { new Script(`class S { static {\n${rest}\n} }`) } catch (e) { return e.message }
+}
+test('no spec awaits at its top level after its first test: --test-force-exit would end the file there, and the tests after it would be lost unseen', () => {
+  const files = ['scripts/specs', 'scripts/specs/slow'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.spec.mjs')).map(f => `${d}/${f}`))
+  assert.deepEqual(files.map(f => [f, lateAwait(read(f))]).filter(([, said]) => said), [])
+  const one = "test('a', async () => { await 1 })\n"
+  assert.equal(lateAwait(`await 1\n${one}${one}`), undefined)
+  assert.ok(lateAwait(`${one}const b = await 1\n${one}`))
 })
 
 test('any other SKYGGN_CI_SPEC_FILES fails the script specs stage in one line that names the setting, and starts no spec', () => {
@@ -765,6 +827,7 @@ echo "node $*" >> "$STUB_LOG"
 case "$1" in
   scripts/inbound-hooks.mjs) echo 'tool.call' ;;
   scripts/validate-warnings.mjs) echo 'known: the icon' ;;
+  scripts/validate-shaders.mjs) if [ -z "\${STUB_NO_SHADERS-}" ]; then printf 'passed\\t1 listed\\nrivers\\tpassed\\t6.00 ms a frame\\n'; fi ;;
   scripts/type-check.mjs) printf 'passed\\tthe types of Claude Code %s\\n' "$2" ;;
   scripts/go-check.mjs) printf 'passed\\tgo1.26.0, 9 tests\\n' ;;
   scripts/native-check.mjs | scripts/grafana-check.mjs | scripts/grafana-alloy-check.mjs)
@@ -784,12 +847,13 @@ esac
 exit 0
 `
 const BUILD_LINES = [...ENGINE_LINES, NO_ALT]
-// The build part's node runs, in order: the marketplace file's warnings, the lists, the terminal check and the type-check, the other
+// The build part's node runs, in order: the marketplace file's warnings, the lists, the shaders, the terminal check and the type-check, the other
 // real-engine checks, and the images.
-const BUILD_NODE = ['validate-warnings.mjs --marketplace .ci/marketplace.json', 'inbound-hooks.mjs .ci/validate.log', 'validate-warnings.mjs .ci/validate.json', 'terminal-check.mjs', 'type-check.mjs 2.1.318', 'background-check.mjs', 'agent-check.mjs', 'workflow-check.mjs', 'backdrop-check.mjs', 'install-check.mjs', 'grafana-check.mjs', 'grafana-alloy-check.mjs', 'visual.mjs .ci/test.log'].map(c => `node scripts/${c}`)
+const BUILD_NODE = ['validate-warnings.mjs --marketplace .ci/marketplace.json', 'inbound-hooks.mjs .ci/validate.log', 'validate-warnings.mjs .ci/validate.json', 'validate-shaders.mjs .ci/validate.json', 'terminal-check.mjs', 'type-check.mjs 2.1.318', 'background-check.mjs', 'agent-check.mjs', 'workflow-check.mjs', 'backdrop-check.mjs', 'install-check.mjs', 'grafana-check.mjs', 'grafana-alloy-check.mjs', 'visual.mjs .ci/test.log'].map(c => `node scripts/${c}`)
 const BUILD_PART_TAIL = [`go\tskipped\t${RUN_ONCE}`, `script specs\tskipped\t${RUN_ONCE}`, slowLeft('build')]
-// the slow part's node run, one file at a time
-const SLOW_RUN = 'node --test-concurrency=1 --test scripts/specs/slow/c.spec.mjs'
+// the commit part's node run of the specs, and the slow part's, one file at a time
+const SPECS_RUN = `node ${NODE_TEST} scripts/specs/a.spec.mjs`
+const SLOW_RUN = `node --test-concurrency=1 ${NODE_TEST} scripts/specs/slow/c.spec.mjs`
 
 // `texts` puts other text in a file of the run's own: ci.sh or a part file; `extra` adds to its environment.
 function partRun(part, texts = {}, extra = {}) {
@@ -836,7 +900,7 @@ test('ci.sh with no part named, and with SKYGGN_CI_PART=all, writes the build pa
     assert.equal(r.code, 0, r.out)
     assert.deepEqual(r.stages, [...BUILD_LINES, ...COMMIT_LINES, SLOW_LINE], `part ${part}`)
     assert.deepEqual(r.claudeCalls, ['claude --version', 'claude plugin validate mod/.claude-plugin/plugin.json', 'claude plugin validate .claude-plugin/plugin.json', 'claude plugin validate --json .claude-plugin/marketplace.json', 'claude plugin validate --json mod/.claude-plugin/plugin.json', 'claude --version', 'claude plugin test .'], `part ${part}`)
-    assert.deepEqual(r.nodeCalls, [...BUILD_NODE, 'node scripts/go-check.mjs', 'node --test scripts/specs/a.spec.mjs', SLOW_RUN, 'node scripts/ci-summary.mjs'], `part ${part}`)
+    assert.deepEqual(r.nodeCalls, [...BUILD_NODE, 'node scripts/go-check.mjs', SPECS_RUN, SLOW_RUN, 'node scripts/ci-summary.mjs'], `part ${part}`)
     assert.deepEqual(r.tmpLeft, [])
   }
 })
@@ -852,7 +916,7 @@ test('a made-up run takes none of the SKYGGN_CI_ settings of the run that runs t
     const r = partRun(undefined)
     assert.equal(r.code, 0, r.out)
     assert.deepEqual(r.stages, [...BUILD_LINES, ...COMMIT_LINES, SLOW_LINE])
-    assert.deepEqual(r.nodeCalls, [...BUILD_NODE, 'node scripts/go-check.mjs', 'node --test scripts/specs/a.spec.mjs', SLOW_RUN, 'node scripts/ci-summary.mjs'])
+    assert.deepEqual(r.nodeCalls, [...BUILD_NODE, 'node scripts/go-check.mjs', SPECS_RUN, SLOW_RUN, 'node scripts/ci-summary.mjs'])
     const specs = specsStage(0)
     assert.equal(specs.code, 0)
   } finally {
@@ -865,7 +929,7 @@ test('the commit part calls no claude, writes the go and script specs stages, th
   const r = partRun('commit')
   assert.equal(r.code, 0, r.out)
   assert.deepEqual(r.claudeCalls, [])
-  assert.deepEqual(r.nodeCalls, ['node scripts/go-check.mjs', 'node --test scripts/specs/a.spec.mjs', 'node scripts/ci-summary.mjs --part commit'])
+  assert.deepEqual(r.nodeCalls, ['node scripts/go-check.mjs', SPECS_RUN, 'node scripts/ci-summary.mjs --part commit'])
   assert.deepEqual(r.stages, [...COMMIT_LINES, slowLeft('commit')])
   // planted: the commit and slow parts' own way through gone, so the commit part runs claude
   const gate = 'if [ "$PART" = commit ] || [ "$PART" = slow ]; then\n'
@@ -897,6 +961,16 @@ test('the build part writes go, the script specs and the slow specs as skipped, 
   assert.ok(CI_SH.includes('if [ "$PART" = build ]; then'))
   const planted = partRun('build', { 'scripts/ci.sh': CI_SH.replace('if [ "$PART" = build ]; then', 'if false; then') })
   assert.deepEqual(planted.stages.slice(-3, -1), COMMIT_LINES)
+})
+
+// The parts' stub ends its summary with 0 whatever the stages say, so the real summary reads the lines the run left.
+test('a check of the shaders that printed nothing leaves its stage failed with why and no line for a shader, and the summary fails the run', () => {
+  const { stages } = partRun('build', {}, { STUB_NO_SHADERS: '1' })
+  const said = stages.filter(l => l.startsWith('shader')).map(l => l.split('\t'))
+  assert.deepEqual(said.map(([name, status]) => [name, status]), [['shaders', 'failed']])
+  assert.ok(said[0][2])
+  const { code, text } = summaryOf({ ...GREEN, 'stages.tsv': `${stages.join('\n')}\n` })
+  assert.equal(code, 1, text)
 })
 
 test('with SKYGGN_SKIP_TERMINAL=1 the build part leaves each real-engine check\'s record, skipped with why, and runs none of them', () => {

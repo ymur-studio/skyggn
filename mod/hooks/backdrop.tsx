@@ -12,18 +12,24 @@
 import { atom, read } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { UsageExtra, UsageShown } from '../types'
-import { NO_EXTRA, NO_SHOWN } from './defaults'
+import { NO_EXTRA, NO_PULSE, NO_SHOWN, NOTHING_GATHERED } from './defaults'
+import { counted, larger, packedOf } from './gathered'
 import { limits } from './options'
 import { inTime } from './picks'
 import { demoOn, drawnLook, isOff, viewClock } from './state'
 import { resetsWord } from './usage'
 import { detailsAt, drawIdea, isIdea } from './look'
-import type { Idea, Pair } from './look'
+import type { Idea, Pair, Picks } from './look'
 import type { Data } from './look/kit'
+import { figuresCome, placeAt } from './palette'
 import type { InForce } from './palette'
+import { bringsFigures, layerFor, pictureUnder, pointerLayer, SHADES, valuesOf, WAITS } from './shade'
+import type { Shade, ShadeName } from './shade'
 
 const usageShown = atom({ plugin: 'skyggn', key: 'usageShown' } as const, NO_SHOWN, { shape: 'usage-shown-1' })
 const usageExtra = atom({ plugin: 'skyggn', key: 'usageExtra' } as const, NO_EXTRA, { shape: 'usage-extra-1' })
+const pulse = atom({ plugin: 'skyggn', key: 'pulse' } as const, NO_PULSE)
+const gathered = atom({ plugin: 'skyggn', key: 'gathered' } as const, NOTHING_GATHERED)
 
 // The plugin a Backdrop names when it is skyggn's own.
 const OURS = 'skyggn'
@@ -97,6 +103,7 @@ async function pickIdea($: Themed, idea: Idea, again = false): Promise<boolean> 
 async function turnOff($: Themed): Promise<boolean> {
   if (!isOursDrawn) return false
   isOursDrawn = false
+  isLayered = false
   if (isHidden) isOwed = true
   try {
     await inTime($, $.theme!.clear())
@@ -214,9 +221,9 @@ export function dataOfShown(shown: UsageShown, at: number, extra?: UsageExtra): 
 // compacts. The backdrop reads those figures only while one of them is ticked and the idea writes it
 // where its labels stand, so a change of them draws it again only then.
 const CONTEXT_EXTRAS = ['tokens', 'breakdown', 'compact']
-function needsExtra(idea: Idea, drawn: InForce): boolean {
-  const carried = detailsAt(idea, drawn.labels)
-  return CONTEXT_EXTRAS.some(word => drawn.extras.some(each => each === word) && carried.some(name => name === word))
+function needsExtra(idea: Idea, { place, details = [] }: Picks): boolean {
+  const carried = detailsAt(idea, place)
+  return CONTEXT_EXTRAS.some(word => details.some(each => each === word) && carried.some(name => name === word))
 }
 
 // The scene a Backdrop is drawn for: `scene` on 2.1.330, `id` on 2.1.318.
@@ -225,7 +232,62 @@ function sceneOf(props: object): string {
   return typeof said === 'string' ? said : ''
 }
 
+// ---------- whether a layer is drawn ----------
+
+// Whether the last Backdrop the engine asked for was an idea of skyggn's with a layer over it, in this load. A cleared
+// theme (`turnOff`) and another plugin's Backdrop end it with no drawing of ours to say so.
+let isLayered = false
+
+// Whether a layer is drawn now: the poller writes how much is at work only while one is. It follows the drawings and not
+// the theme's answers (`isOursDrawn`): an idea drawn after a refused set is told its work too, so its layer comes to rest.
+function isLayerDrawn(): boolean {
+  return isLayered
+}
+
 // ---------- the Backdrop hook ----------
+
+// The engine's element that plays a shader over its child, as this file draws it. The types of Claude Code 2.1.318 do
+// not name it, and there it is missing.
+type Shaded = (props: { module: string; values: Record<string, number>; children: JSX.Element }) => JSX.Element
+
+// A drawing at rest under its layer. One written-out element a layer: the engine finds a shader by reading its path in
+// the source, so no path is put together while this runs.
+function underLayer(Shader: Shaded, layer: ShadeName, values: Record<string, number>, still: JSX.Element): JSX.Element {
+  switch (layer) {
+    case 'rivers':
+      return <Shader module="./shade/rivers.ts" values={values}>{still}</Shader>
+    case 'aurora':
+      return <Shader module="./shade/aurora.ts" values={values}>{still}</Shader>
+    case 'plumb':
+      return <Shader module="./shade/plumb.ts" values={values}>{still}</Shader>
+    case 'eitr':
+      return <Shader module="./shade/eitr.ts" values={values}>{still}</Shader>
+    case 'frost':
+      return <Shader module="./shade/frost.ts" values={values}>{still}</Shader>
+    case 'fimbul':
+      return <Shader module="./shade/fimbul.ts" values={values}>{still}</Shader>
+    case 'blek':
+      return <Shader module="./shade/blek.ts" values={values}>{still}</Shader>
+    case 'figures':
+      return <Shader module="./shade/figures.ts" values={values}>{still}</Shader>
+    case 'thaw':
+      return <Shader module="./shade/thaw.ts" values={values}>{still}</Shader>
+    case 'snowfall':
+      return <Shader module="./shade/snowfall.ts" values={values}>{still}</Shader>
+    case 'ring':
+      return <Shader module="./shade/ring.ts" values={values}>{still}</Shader>
+    case 'breath':
+      return <Shader module="./shade/breath.ts" values={values}>{still}</Shader>
+    case 'gather':
+      return <Shader module="./shade/gather.ts" values={values}>{still}</Shader>
+  }
+}
+
+// Whether a layer is told what has gathered in the thread.
+const isToldGathered = (layer: ShadeName): boolean => {
+  const shade: Shade = SHADES[layer]
+  return shade.told?.some(each => each === 'gathered') ?? false
+}
 
 // skyggn's own Backdrop on Desktop, drawn only for the idea the thread draws now, in its labels' place
 // and copies, and in the pair its colors name (`pairFor`); any other is passed on. It draws
@@ -233,11 +295,26 @@ function sceneOf(props: object): string {
 // asked for another plugin means that plugin's theme stands now, and skyggn's idea no longer does nor is owed.
 // A demo on show, or usage off, draws the quiet ground. The extra labels' figures are read only
 // while a label drawn needs one (`needsExtra`).
+// An idea that has a layer is drawn at rest under one (`underLayer`): its own, or the one the thread picks by name where
+// that may play over the idea (`layerFor`). With the thread's layer off, or an engine that has no Shader, the drawing
+// stands alone, with its own motion. While the labels are picked at the pointer, over an idea
+// the figures may play over (`figuresCome`), a layer that brings them plays instead (`pointerLayer`): the idea's own second
+// layer there where it has one and the thread's layer is not off, else the figures alone, also with it off. A layer
+// picked by its name may bring them too, whatever the labels' pick (`gather`). The drawing under each of these
+// (`bringsFigures`) is asked for at the idea's own place, with no labels and no extra label, and with the copies picked,
+// which a window too narrow for the figures shows. Which picture lies under a layer goes by the layer that plays
+// (`pictureUnder`), never by the pick, so with no Shader, and over an idea the figures may not play over, the labels stand
+// at the idea's own place. The drawing and the layer's numbers come from one data and one set of picks. What is at work
+// and a question open (`pulse`) reach the layer's numbers alone, so a change of them keeps the drawing as it is; over the
+// quiet ground the layer is told neither, nor to keep moving. So with what has gathered in the thread, which is read only
+// for a layer that is told it: the larger, part by part, of what is kept and what this load has counted, since a /clear
+// empties the one and a reload the other.
 function backdropHooks(on: Parameters<Register>[0]): void {
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if (e.props.plugin !== OURS) {
       isOursDrawn = false
       isOwed = false
+      isLayered = false
     }
     if (e.surface !== 'desktop' || e.props.plugin !== OURS) return next(e)
     // Off in this thread: skyggn's scene is passed on, as another plugin's is.
@@ -247,11 +324,31 @@ function backdropHooks(on: Parameters<Register>[0]): void {
     if (!isIdea(scene) || picks.backdrop !== scene) return next(e)
     const isDemo = await demoOn($)
     const { shownAt } = await viewClock($)
+    const els = $.ui.resolve(e)
+    const { Svg } = els
+    const { Shader } = els as { Shader?: Shaded }
+    const isAtPointer = Shader !== undefined && figuresCome(scene, picks.labels)
+    const layer = !Shader ? undefined : isAtPointer ? pointerLayer(scene, picks.layer) : layerFor(scene, picks.layer)
+    const isBare = layer !== undefined && bringsFigures(layer)
+    const asked: Picks = {
+      place: isBare ? 'own' : placeAt(picks.labels),
+      copies: picks.copies,
+      details: isBare ? [] : picks.extras,
+      pair: pairFor(picks),
+    }
     const shown = limits.usage && !isDemo ? await read($, usageShown) : NO_SHOWN
-    const extra = limits.usage && !isDemo && needsExtra(scene, picks) ? await read($, usageExtra) : NO_EXTRA
-    const { Svg } = $.ui.resolve(e)
-    return <Svg source={drawIdea(scene, dataOfShown(shown, shownAt, extra), { place: picks.labels, copies: picks.copies, details: picks.extras, pair: pairFor(picks) })} alt="How full this session's context is, and how much of the week is used" />
+    const extra = limits.usage && !isDemo && needsExtra(scene, asked) ? await read($, usageExtra) : NO_EXTRA
+    const data = dataOfShown(shown, shownAt, extra)
+    const alt = 'How full this session\'s context is, and how much of the week is used'
+    isLayered = layer !== undefined
+    if (!Shader || layer === undefined) return <Svg source={drawIdea(scene, data, asked)} alt={alt} />
+    const { busy, isAsking } = await read($, pulse)
+    const isQuiet = isDemo || !limits.usage
+    const count = !isQuiet && isToldGathered(layer) ? packedOf(larger(await read($, gathered), counted())) : 0
+    const live = isQuiet ? { busy: 0, isAsking: false, isMoving: false } : { busy, isAsking, isMoving: picks.idle }
+    const values = valuesOf(layer, data, asked, { ...live, life: picks.life, wait: WAITS[picks.dwell], gathered: count }, scene)
+    return underLayer(Shader, layer, values, <Svg source={pictureUnder(layer, scene, data, asked)} alt={alt} />)
   })
 }
 
-export { backdropHooks, canBackdrop, ideaShown, markHidden, pickIdea, putBack, restore, restoreAgain, setAgain, turnOff }
+export { backdropHooks, canBackdrop, ideaShown, isLayerDrawn, markHidden, pickIdea, putBack, restore, restoreAgain, setAgain, turnOff }

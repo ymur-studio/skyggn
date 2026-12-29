@@ -11,9 +11,9 @@ Each dashboard's file is a `dashboard.grafana.app/v2` resource, the form Grafana
 - `metadata.name` is the dashboard's uid (`skyggn-overview`), and the annotation `grafana.app/folder: skyggn` files it in the folder `skyggn`.
 - `spec.elements` holds the panels, each under the key `panel-<id>`.
 - `spec.layout` is a grid of 24 columns that places each element once: its `x`, `y`, `width` and `height`.
-- Each query names its data source by a picker's variable (`${metrics}`, `${logs}`, `${traces}`), never by a store's uid, and carries the label `grafana.app/export-label` (`Metrics`, `Logs` or `Traces`): an import asks one data source for each label.
+- Each query to a store names its data source by a picker's variable (`${metrics}`, `${logs}`, `${traces}`), never by a store's uid, and carries the label `grafana.app/export-label` (`Metrics`, `Logs` or `Traces`): an import asks one data source for each label.
 
-`grafana/folders/skyggn.json` is that folder, a `folder.grafana.app/v1` Folder; `cloud push` and `cloud files` copy it with the dashboards.
+`grafana/folders/skyggn.json` is that folder, a `folder.grafana.app/v1` Folder; `cloud push` and `cloud files` copy it with the dashboards. The local Grafana never reads it: it takes the folder's title and uid from `grafana/conf/provisioning/dashboards/dashboards.yaml`, and `go test` fails while the two differ.
 
 | Path | What it holds |
 |---|---|
@@ -36,7 +36,7 @@ From a Go function to a dashboard in Grafana:
 5. `go generate ./...` writes `grafana/dashboards/<name>.json` and `grafana/folders/skyggn.json`.
 6. A running stack's Grafana reads `grafana/dashboards` every 10 s (`grafana/conf/provisioning/dashboards/dashboards.yaml`): a changed file shows with no restart.
 
-Never leave a stray `.json` in either folder: Grafana provisions every `.json` under `grafana/dashboards`, and `cloud push` and `cloud files` copy every `.json` at the top of either folder into what you push. `go test` fails on any file the code does not write.
+Never leave a stray `.json` in either folder: Grafana provisions every `.json` under `grafana/dashboards`, and `cloud push` and `cloud files` copy every `.json` at the top of either folder into what you push. `go test` fails on any `.json` in either folder that the code does not write.
 
 Grafana may log `[SHOULD NOT HAPPEN] failed to update managedFields` as it stores a v2 dashboard. The line is harmless: the dashboard is stored whole.
 

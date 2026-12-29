@@ -24,7 +24,7 @@ export const notIts = {}
 // version and no tested build (TESTED in scripts/lib/doctor.mjs holds them), and the Go figures are docs/agents/'s.
 export const facts = [
   { fact: 'call types', file: 'CLAUDE.md', re: /\blists the (\d+) call types\b/g },
-  { fact: 'hooks', file: 'CLAUDE.md', re: /\bthe (\d+) events it listens to\b/g },
+  { fact: 'hooks', file: 'CLAUDE.md', re: /\bthe (\d+) hooks it registers\b/g },
   { fact: 'grafana check offset', file: 'CLAUDE.md', re: /\bIt uses offset (\d+) unless `SKYGGN_GRAFANA_OFFSET` is set\b/g },
   { fact: 'grafana lane offset', file: 'CLAUDE.md', re: /`SKYGGN_CI_GRAFANA_OFFSET` \((\d+)\)/g },
   { fact: 'alloy lane offset', file: 'CLAUDE.md', re: /`SKYGGN_CI_ALLOY_OFFSET` \((\d+)\)/g },

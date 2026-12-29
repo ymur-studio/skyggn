@@ -74,6 +74,22 @@ const BASE = 0.06
 const MEET = 0.5
 const reach = (share: number) => BASE + (MEET - BASE) * clamp(share, 0, 1)
 
+/**
+ * The shares, 0 to 1, this picture draws its two levels at, each on the one scale of `reach`: how high the pool stands,
+ * against the line where the conversation compacts, and how far the drips hang down, against the whole week. A level not
+ * told is left out. `draw` sets the pool, the drips and the figures on them by these and works out none of its own.
+ */
+export function levels(data: Data): { context?: number; week?: number } {
+  const week = (data.windows ?? []).find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
+  const limit = compactAt(data)
+
+  return {
+    // The outer clamp is for a limit of nothing or less, where the pool stands at its stub.
+    ...(typeof data.context === 'number' && Number.isFinite(data.context) ? { context: clamp(clamp(data.context, 0, limit) / limit, 0, 1) } : {}),
+    ...(week ? { week: clamp(week.used) / 100 } : {}),
+  }
+}
+
 // Where the drips hang (center, as a share of the window's width), how long each is against the reading (the longest
 // of each group is the reading itself), how thick, and whether it carries a bead. They gather in two uneven clusters
 // at the edges; the middle band, where text most often lies, holds only a few beadless threads. The beads stand
@@ -130,12 +146,13 @@ const BESIDE_BLOCK = { dx: 400, dy: -130 }
 // letters of the copy at 94%, the two tags crowding each other at a low context); the context at 6% from 2000 up
 // (there the copy beside the block and 94% are clear in every arrangement). If the app does not honor them, each of
 // those copies shows in every window, the week's at 17.6% on the first words in a narrower window with the pane open,
-// and the context's beside the block crowding 94% in a laptop (clear of the words, only close).
+// and the context's beside the block crowding 94% in a laptop (clear of the words, only close). A window can be a part of
+// a pixel wide, so a rule that hides a copy under a width reaches to just under it.
 type RuleClass = 'sk-eitr-gap' | 'sk-place-mid' | 'sk-eitr-left'
 const CLASS_OF: Record<'week' | 'context', readonly (RuleClass | '')[]> = { week: ['', 'sk-eitr-gap', ''], context: ['sk-place-mid', '', 'sk-eitr-left'] }
 const RULES: Record<RuleClass, string> = {
-  'sk-eitr-gap': '<style>@media (max-width: 2199px){.sk-eitr-gap{display:none}}</style>',
-  'sk-place-mid': '<style>@media (max-width: 1399px){.sk-place-mid{display:none}}</style>',
+  'sk-eitr-gap': '<style>@media (max-width: 2199.98px){.sk-eitr-gap{display:none}}</style>',
+  'sk-place-mid': '<style>@media (max-width: 1399.98px){.sk-place-mid{display:none}}</style>',
   'sk-eitr-left': '<style>@media (min-width: 2000px){.sk-eitr-left{display:none}}</style>',
 }
 
@@ -200,6 +217,7 @@ export function draw(data: Data, options: Options): string {
   // the context only a level that is a number. Untold, the ground and the notches stay, and no figure or word for it.
   const week = data.windows.find(w => w.kind === 'seven_day' && Number.isFinite(w.used))
   const ctx = typeof data.context === 'number' && Number.isFinite(data.context) ? data.context : undefined
+  const shares = levels(data)
   const gl = lumOf(rgbOf(p.ground))
   // size: the drips' weight swings wide, from fine threads to honey-thick drips with big beads
   const T = S ** 1.7
@@ -220,8 +238,7 @@ export function draw(data: Data, options: Options): string {
   let poolTint: string | undefined
   if (ctx !== undefined) {
     limit = compactAt(data)
-    const share = clamp(ctx, 0, limit) / limit
-    const y0 = 1000 * (1 - reach(share))
+    const y0 = 1000 * (1 - reach(shares.context ?? 0))
     // the rim whitens in the stretch before compaction, plainly from about 80: a full context is routine, so only the
     // rim changes, never the body
     const whiten = clamp((ctx - 75) / (limit - 75), 0, 1)
@@ -272,7 +289,7 @@ export function draw(data: Data, options: Options): string {
   }
   if (week) {
     const used = clamp(week.used)
-    const s = used / 100
+    const s = shares.week ?? 0
     const hot = heat(used, 100)
     const own = weekHue(used)
     const bead = tone(p.ground, own, at(light ? 1 : 0.87))
@@ -458,7 +475,7 @@ export function draw(data: Data, options: Options): string {
         const said = [words ? '5h' : '', left].filter(Boolean).join(' · ')
         if (said) weekLines.push({ size: SMALL, text: said, ink: dimInk(hue) })
       }
-      const s = wk ? wk.used / 100 : 0
+      const s = shares.week ?? 0
       for (const { x, index, isFull } of keptOf(WEEK_AT, rep, weekSpot, WEEK_ANCHORS)) {
         const drip = DRIPS.find(one => one[0] === x)
         if (!drip) continue
@@ -473,7 +490,7 @@ export function draw(data: Data, options: Options): string {
     if (limit !== undefined && ctx !== undefined) {
       const ctxLines: Line[] = [{ mark: CONTEXT_MARK, size: FIG, text: percentWord(ctx), ink: labelInk(p.cool), isBold: true }]
       if (words) ctxLines.push({ size: WORD, text: 'ctx', ink: dimInk(p.cool) })
-      const y0 = 1000 * (1 - reach(clamp(ctx, 0, limit) / limit))
+      const y0 = 1000 * (1 - reach(shares.context ?? 0))
       for (const { x, index, isFull } of keptOf(CONTEXT_AT, rep, poolSpot, CONTEXT_ANCHORS)) {
         const lines = isFull ? ctxLines : ctxLines.slice(0, 1)
         const tag = measureOf(lines)
@@ -513,7 +530,7 @@ export function draw(data: Data, options: Options): string {
     defs += `<radialGradient id="sk-yield-g"><stop offset="0" stop-color="#000" stop-opacity="0.55"/><stop offset="0.6" stop-color="#000" stop-opacity="0.45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>`
     // the left gap's copy is left out under 2200 CSS pixels (by the shared layer's rule), and so is its yield, by a
     // rule of this picture's own: the drips there are not dimmed for nothing
-    yieldRule = '<style>@media (max-width: 2199px){.sk-eitr-gap{display:none}}</style>'
+    yieldRule = '<style>@media (max-width: 2199.98px){.sk-eitr-gap{display:none}}</style>'
     const spots: [cx: number, rx: number, name: string][] = [[5.1, 5.6, ''], [18, 4, ' class="sk-eitr-gap"'], [94, 6, '']]
     return spots.map(([cx, rx, name]) => `<ellipse${name} cx="${cx}%" cy="${n((top + bottom) / 2)}%" rx="${rx}%" ry="${n((bottom - top) / 2 + 3)}%" fill="url(#sk-yield-g)"/>`).join('')
   }

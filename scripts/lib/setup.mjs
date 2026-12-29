@@ -4,7 +4,7 @@
 //
 // Four steps, each asked first, each skipped when what it does is done already:
 //   1. the mod: CLAUDE_CODE_PLUGIN_DIRS in Claude Code's settings names this folder (with doctor's
-//      claude line first where no claude is on the PATH, and its Windows-side line);
+//      claude line first where no claude is on the PATH, and its line for a clone on a Windows drive);
 //   2. the stack: `start --native` or `start --docker`, which asks its own question about the keys;
 //      where the native stack runs also alloy alone (`alone`): `token`, three answers, then `start --stores off
 //      --to … --native`, which asks what to send; on a machine that runs alloy alone, that again;
@@ -38,8 +38,8 @@ import { fileURLToPath } from 'node:url'
 
 import { endChildren, holdGroup, run, signalGroup, stopOnSignals } from './child.mjs'
 import {
-  HERE, INSIDE_INSTALLED, INSTALLED_ID, INTEL_NODE, NATIVE_ON, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, macNative, translatedSays, volumesUnseen, alloyOf, downloadOf, runsNatively, systemOf, cloneOffLine, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
-  nativeDataIn, nodeLine, nodeOld, normalUrl, onWindowsSide, parseSettings, readSaved, settingsOn, shellArg, startWay, storesRefusal, toRefusal, tokenFileOf, userRefusal, wayNeedsVolumes,
+  HERE, INSIDE_INSTALLED, INSTALLED_ID, INTEL_NODE, IN_WSL, NATIVE_ON, TRANSLATED, intelNeeds, intelNoDocker, asksTranslated, intelRefusal, macNative, translatedSays, volumesUnseen, alloyOf, downloadOf, runsNatively, systemOf, cloneOffLine, LABEL_RULE, TOKEN_COMMAND, WINDOWS_SIDE, claudeAbsent, copiesOf, insideInstalled, composeProjectOf, config, configDirRefusal, desktopFolders, dockerFix, dockerLink, dockerVerdict, gb, holdsVolumes, labelRefusal, mb,
+  nativeDataIn, nodeLine, nodeOld, normalUrl, onWindowsSide, parseSettings, readSaved, readsItsOwn, settingsOn, shellArg, startWay, storesRefusal, toRefusal, tokenFileOf, userRefusal, wayNeedsVolumes,
 } from './grafana.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -106,11 +106,11 @@ const ASKS_NEXT = `start asks next what to send: where another machine sends to 
 // there, for the person to run, never run by setup.
 export const CLOUD_ONCE = `they go to each Cloud stack once, from any one machine, and again after an update of skyggn: ${COMMAND} cloud push in your own terminal; a stack that has them needs nothing from this one`
 
-// This machine as a person names it.
+// This machine as a person names it; in WSL the Linux and its CPU in brackets.
 export function systemName({ platform, arch, wsl }) {
   const cpu = arch === 'x64' ? 'x86_64' : arch
   if (platform === 'darwin') return `macOS ${cpu}`
-  if (platform === 'linux') return wsl ? `Windows, in the Linux side (WSL): Linux ${cpu}` : `Linux ${cpu}`
+  if (platform === 'linux') return wsl ? `${IN_WSL} (Linux ${cpu})` : `Linux ${cpu}`
   return `${platform} ${cpu}`
 }
 const tilde = (path, home) => (home && (path === home || path.startsWith(home + sep)) ? `~${path.slice(home.length)}` : path)
@@ -140,7 +140,7 @@ export function gate(facts, flags) {
 // CLAUDE_CODE_PLUGIN_DIRS judged by `real` (a real path, or undefined) and `manifest` (a folder's
 // `.claude-plugin/plugin.json`, or null). Never JSON.parse's own words, which quote the file.
 export function settingsFacts({ file, shown, env, home, root, read, real, manifest, writeRefusal, wsl = false }) {
-  // `windowsSide`: this folder on a Windows drive, seen from the Linux side, said, and written only
+  // `windowsSide`: this folder on a Windows drive, seen from WSL, said, and written only
   // when asked; `inside`: this folder is a copy installed by name, which Claude Code replaces at an update
   const here = real(root) ?? root
   const facts = { file, shown, home, windowsSide: Boolean(wsl) && onWindowsSide(here), inside: insideInstalled(here, env, home, real) }
@@ -188,7 +188,7 @@ export const INSTEAD_LINE = `this folder takes the place of skyggn installed by 
 // this clone's own mod/ named, which loads); a skip or an ask has `off`
 // too where the settings turn a clone off, the line that says this folder does not load. Every
 // refusal of this step stops setup: a mod that does not load, or a file setup must not write, is the
-// first thing to fix. A folder on the Windows side is written only when asked: --yes refuses it.
+// first thing to fix. A folder on a Windows drive is written only when asked: --yes refuses it.
 export function settingsStep(s, flags, root) {
   if (s.inside) return { refuse: INSIDE_INSTALLED, fatal: true }
   if (s.configDir) return { refuse: s.configDir, fatal: true }
@@ -196,7 +196,7 @@ export function settingsStep(s, flags, root) {
   const cloneOff = s.cloneOff ? cloneOffLine(s.shown, s.installed) : undefined
   const off = cloneOff ? { off: cloneOff } : {}
   if (s.entries.some(e => e.here)) return { skip: cloneOff ? cloneOffLine(s.shown, s.installed, true) : `${s.shown} already names this folder`, ...off }
-  if (s.windowsSide && flags.yes) return { refuse: 'setup --yes does not write a folder on the Windows side: setup in a terminal asks first', fatal: true }
+  if (s.windowsSide && flags.yes) return { refuse: 'setup --yes does not write a folder on a Windows drive: setup in a terminal asks first', fatal: true }
   // said before the question, and under --yes before the write
   const instead = cloneOff ? [cloneOff] : s.installed ? [INSTEAD_LINE] : []
   const others = s.entries.filter(e => e.skyggn)
@@ -235,11 +235,12 @@ export function settingsStep(s, flags, root) {
 // `mod`: `loads` (written, or there already), `not written`, `installed` (not written, and skyggn
 // installed by name is on, which loads instead), `other` (another skyggn kept, named), or `off`
 // (written, or there already, but the settings turn a clone off: `off` the line that says so).
-export function doneLine({ mod, other, off, claudeHere, version }) {
+// `port`: the collector's, for the address the installed copy's own option takes.
+export function doneLine({ mod, other, off, claudeHere, version, port }) {
   const doctor = `${COMMAND} doctor says what is here.`
   if (mod === 'off') return `done, but ${off}. ${doctor}`
   if (mod === 'other') return `done, but the settings name ${other} in this folder's place: ${COMMAND} setup again replaces it at step 1. ${doctor}`
-  if (mod === 'installed') return `done: skyggn installed by name (${INSTALLED_ID}) loads in new threads and reads its own options, so skyggn's own records reach Grafana only from a clone that loads: ${COMMAND} setup again asks at step 1. ${doctor}`
+  if (mod === 'installed') return `done: skyggn installed by name (${INSTALLED_ID}) loads in new threads and ${readsItsOwn(port)}; to load this folder in its place, ${COMMAND} setup again asks at step 1. ${doctor}`
   if (mod !== 'loads') return `done, but skyggn is not loaded here: ${COMMAND} setup again asks at step 1, or add it by hand (docs/runbook.md, 2). ${doctor}`
   if (!claudeHere) return `done, but no Claude Code runs here yet, as the claude line above says: once one does, its new threads load skyggn, and /skyggn opens the pane. ${doctor}`
   return `done: open a new Claude Code thread; /skyggn opens the pane, and its foot says ${version}. ${doctor}`
@@ -294,7 +295,8 @@ export function stackStep(f, flags) {
   const docker = f.docker ?? {}
   const system = systemName(f)
   const yes = flags.yes ? ['--yes'] : []
-  const noDocker = `on ${system} the stack runs under Docker: ${docker.why}; ${dockerFix(docker.kind, f)}, then run setup again`
+  // the WSL name holds a comma, so a comma closes it
+  const noDocker = `on ${system}${f.platform === 'linux' && f.wsl ? ',' : ''} the stack runs under Docker: ${docker.why}; ${dockerFix(docker.kind, f)}, then run setup again`
   if (flags.native) {
     if (intel) return { refuse: intelNeeds('--native'), fatal: Boolean(flags.yes) }
     if (!native) return { refuse: `the native stack runs on ${NATIVE_ON} only: leave out --native to use Docker`, fatal: Boolean(flags.yes) }
@@ -537,7 +539,7 @@ export async function runSetup(io) {
       : 'setup: up to four steps, each asked first; Ctrl-C stops it, and what is done stays')
 
     // 1. the mod
-    print(heading(1, `load skyggn in every Claude Code session${io.wsl ? ' run in the Linux side (WSL)' : ''}`))
+    print(heading(1, `load skyggn in every Claude Code session${io.wsl ? ' run in WSL' : ''}`))
     // what runs Claude Code here, as doctor's claude line says it where none is on the PATH
     const cc = io.claude()
     const absent = cc.path ? null : claudeAbsent({ platform: io.platform, wsl: io.wsl, desktop: cc.desktop })
@@ -683,7 +685,7 @@ export async function runSetup(io) {
       print(`setup stopped: no stack: ${failed}`)
       return 1
     }
-    print(doneLine(left))
+    print(doneLine({ ...left, port: io.port() }))
     return 0
   }
 
@@ -1007,6 +1009,7 @@ export function setupIo(over = {}) {
         return {}
       }
     }),
+    port: () => cfg().ports.otlpHttp,
     tokenFile: over.tokenFile ?? (() => tokenFileOf(cfg())),
     exists: over.exists ?? (file => existsSync(file)),
   }

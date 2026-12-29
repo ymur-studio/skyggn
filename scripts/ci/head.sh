@@ -40,6 +40,15 @@ else
   stage 'validate warnings' failed 'a new warning, or a report it could not read: see .ci/warnings.txt'
 fi
 
+# What validate says of each shader the app may play over the backdrop: its own estimate of the cost, held to
+# the limits in scripts/lib/shaders.mjs. Nothing here plays one. A line for each shader follows the stage's.
+node scripts/validate-shaders.mjs .ci/validate.json > .ci/shaders.tsv
+IFS=$'\t' read -r SHADERS_STATUS SHADERS_WHY < .ci/shaders.tsv
+stage 'shaders' "${SHADERS_STATUS:-failed}" "${SHADERS_WHY:-the check of the shaders did not run}"
+while IFS=$'\t' read -r SHADER SHADER_STATUS SHADER_WHY; do
+  stage "shader $SHADER" "${SHADER_STATUS:-failed}" "$SHADER_WHY"
+done < <(sed 1d .ci/shaders.tsv)
+
 # The real terminal check goes first: loading the mod is also what lays the engine's types.
 if [ "${SKYGGN_SKIP_TERMINAL:-}" = 1 ]; then
   printf '{"status":"skipped","why":"left out with SKYGGN_SKIP_TERMINAL=1"}' > .ci/terminal.json

@@ -1,6 +1,6 @@
 {
   "name": "skyggn",
-  "version": "0.21.0",
+  "version": "0.24.0",
   "description": "A layered, holographic view of running agents and workflows: a glance above the prompt, detail on demand",
   "author": {
     "name": "ymur-dev",
@@ -71,14 +71,14 @@
     "otlpEndpoint": {
       "type": "string",
       "title": "Send to Grafana (OTLP address)",
-      "description": "Where skyggn sends its own records, as OTLP over HTTP: for example http://127.0.0.1:4318. An https address may name any host; an http one only a host that a URL parser reads as 127.0.0.1, localhost or [::1]. Empty sends nothing. An address holding a \\, or an @ in its path, sends nothing: write / \\ @ in a name or password as %2F %5C %40.",
+      "description": "Where skyggn sends its own records, as OTLP over HTTP: for example http://127.0.0.1:4318. Only an address on this machine counts, http or https: a host that a URL parser reads as 127.0.0.1, localhost or [::1]. Empty sends nothing. An address holding a \\, or an @ in its path, sends nothing: write / \\ @ in a name or password as %2F %5C %40.",
       "required": false,
       "default": ""
     },
     "otlpReports": {
       "type": "boolean",
       "title": "Send reports to Grafana",
-      "description": "With an OTLP address set, also send what each agent found: its final report, up to 2,000 characters. Off, skyggn sends none of an agent's words.",
+      "description": "With an OTLP address set, also send what each agent found: its final report, up to 2,000 characters. Off, no report goes. Names, such as an agent's description, go either way.",
       "required": false,
       "default": false
     },
@@ -123,7 +123,10 @@
         "rivers",
         "aurora",
         "plumb",
-        "eitr"
+        "eitr",
+        "frost",
+        "fimbul",
+        "blek"
       ]
     },
     "backdropLabels": {
@@ -136,7 +139,8 @@
         "in the picture",
         "by the prompt",
         "at the top",
-        "top and prompt"
+        "top and prompt",
+        "at the pointer"
       ]
     },
     "backdropCopies": {
@@ -161,6 +165,21 @@
       "options": [
         "own",
         "palette"
+      ]
+    },
+    "backdropLayer": {
+      "type": "string",
+      "title": "Backdrop layer",
+      "description": "What moves over the backdrop. its own: the idea's own layer, which moves while Claude works and near the pointer. In its place: snowfall, snow while Claude works; ring, a ring at a press; breath, the picture's colors swell while Claude works; gather, with fimbul, snow in which the hours and turns of the thread leave stones and tracks. An idea that one does not go with plays its own. off: the picture alone, but for figures that come to the pointer. A default made in skyggn's look fold wins over this.",
+      "required": false,
+      "default": "its own",
+      "options": [
+        "its own",
+        "snowfall",
+        "ring",
+        "breath",
+        "gather",
+        "off"
       ]
     }
   }

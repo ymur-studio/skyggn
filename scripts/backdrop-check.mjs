@@ -6,7 +6,7 @@
 // count it), is loaded beside the mod from a throwaway copy, and `/backdrop-probe clear` asks.
 //
 // On a build with a theme (2.1.330 and later), each in a throwaway config with a local recorder as the
-// API address, which counts every request and answers none:
+// API address, which counts every request and answers each with an error:
 // - backdrop at aurora: a clear after the start answers that a theme was cleared (the put-back);
 //   with no option the same clear answers that none stood, and no store file stands (read only once
 //   the put-back was shown);
@@ -18,7 +18,8 @@
 // check of a native install: ENGINE_LINES in scripts/lib/backdrop-check.mjs), and the pane's foot says
 // the mod's version. On a build with no theme it starts a session and a print run with both options:
 // the session starts, the foot says the version, no error line, no store file, the probe finds no
-// theme; the result is then skipped, never passed, since no put-back is proved there.
+// theme; the result is then skipped, never passed, since no put-back is proved there. Skipped too without
+// tmux, pgrep or the build.
 //
 //   node scripts/backdrop-check.mjs     SKYGGN_CLAUDE=<build> for another build; writes .ci/backdrop.json
 import { spawn, spawnSync } from 'node:child_process'
@@ -29,6 +30,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { debugErrors, hasTheme, judge, probeAnswers, screenErrors, storeEntries } from './lib/backdrop-check.mjs'
+import { leftOf } from './lib/install-check.mjs'
 import { CLAUDE, startSession, toolsMissing, wait } from './lib/session.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -66,6 +68,7 @@ function finish(result) {
 }
 
 const missing = toolsMissing()
+  || (spawnSync('pgrep', ['-f', '^skyggn no such process$']).error ? 'pgrep is not installed' : '')
 if (missing) finish({ status: 'skipped', why: missing })
 
 process.on('uncaughtException', err => finish({ status: 'failed', why: `the check itself broke: ${String(err?.message ?? err)}` }))
@@ -210,7 +213,7 @@ server.close()
 
 // What is still running of what the check started: a claude with the probe's copy on its line.
 await wait(1000)
-const left = (spawnSync('pgrep', ['-f', PROBE], { encoding: 'utf8' }).stdout ?? '').trim().split('\n').filter(Boolean).map(pid => `process ${pid}`)
+const left = leftOf(spawnSync('pgrep', ['-f', PROBE], { encoding: 'utf8' }), process.pid)
 const modelRequests = requests.filter(r => /\/v1\/messages/.test(r) && !/count_tokens/.test(r)).length
 writeFileSync(join(OUT, 'backdrop.requests.txt'), requests.join('\n'))
 const result = judge({ engine: ENGINE, version: VERSION, runs, requests: requests.length, modelRequests, left })
