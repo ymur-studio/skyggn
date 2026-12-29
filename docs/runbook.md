@@ -102,7 +102,7 @@ skyggn installed by name: `claude plugin marketplace update skyggn`, then `claud
 
 1. `git pull` in its folder. With a dashboard of your own changed, settle its Go, then run `go generate ./...` ([the dashboards' runbook](dashboards.md)): the JSON is made from the Go, so take either side of a conflict there.
 2. Run `/reload-plugins` in each open thread: an open thread runs the version it loaded until then. The pane's foot shows which.
-3. With the stack, run `node scripts/grafana.mjs start` again. It downloads what is new, restarts what changed, and the data stays.
+3. With the stack, run `node scripts/grafana.mjs start` again. It downloads what is new, restarts what changed, and the data stays. Give it the flags you set the stack up with, of these five: `--no-traces`, `--claude-only`, `--skyggn-only`, `--details` and `--reports`. `start` does not remember them (nor `--settings`, nor a `SKYGGN_GRAFANA_` variable), and without them it offers its usual settings.
 4. With the dashboards in a Cloud stack: from one machine already on the new version, `node scripts/grafana.mjs cloud push` again, so the stack has the new version's dashboards (section 6, step 7). Step by step with gcx, `cloud files <context>` and the gcx line it prints; imported by hand, import the four files again.
 
 ## 8. Troubleshooting

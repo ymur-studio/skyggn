@@ -176,6 +176,8 @@ if (args[0] === 'compose' && args[1] === 'version') {
   if (mode === 'nocompose') { console.error("docker: 'compose' is not a docker command."); process.exit(1) }
   console.log('Docker Compose version v5.7.0'); process.exit(0)
 }
+// STUB_REFUSE=1: Docker refuses this shell from now on, whatever ran before
+if (e.STUB_REFUSE && args[1] !== 'version') { console.error('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'); process.exit(1) }
 if (args[0] === 'info') {
   if (mode === 'refuse') { console.error('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock'); process.exit(1) }
   if (mode === 'nodaemon') { console.error('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?'); process.exit(1) }
@@ -239,6 +241,15 @@ if (args.includes('down')) {
   fs.rmSync(madeFrom, { force: true })
   process.exit(0)
 }
+// STUB_UP_WAIT=<file>: compose is still pulling, nothing touched yet. It writes the file and waits, until a signal
+// ends it as it ends compose; with STUB_UP_DEAF it ignores all but a kill, and a child of its own holds the pipe on
+if (args.includes('up') && e.STUB_UP_WAIT) {
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { fs.appendFileSync(e.STUB_UP_WAIT, sig + '\\n'); if (!e.STUB_UP_DEAF) process.exit(130) })
+  if (e.STUB_UP_DEAF) spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+  fs.writeFileSync(e.STUB_UP_WAIT, 'pulling\\n')
+  setTimeout(() => process.exit(9), 60000)
+  return
+}
 if (args.includes('up') && e.STUB_UP_FAIL) { console.error('Error response from daemon: Bind for 127.0.0.1:1 failed: port is already allocated'); process.exit(1) }
 if (args.includes('up')) {
   const ports = [e.SKYGGN_GRAFANA_PORT, e.SKYGGN_GRAFANA_OTLP_HTTP_PORT, e.SKYGGN_GRAFANA_PROMETHEUS_PORT, e.SKYGGN_GRAFANA_LOKI_PORT, e.SKYGGN_GRAFANA_TEMPO_PORT, ...(e.SKYGGN_GRAFANA_ALLOY_PORT ? [e.SKYGGN_GRAFANA_ALLOY_PORT] : [])]
@@ -259,6 +270,13 @@ if (args.includes('up')) {
   // compose labels each container with the folder of the first file it was handed
   const first = args[args.indexOf('-f') + 1]
   fs.writeFileSync(madeFrom, (at >= 0 ? args[at + 1] : 'skyggn-grafana') + '\\t' + require('path').dirname(first) + '\\n')
+  // STUB_UP_LATE=<file>: all is made, and compose waits yet: a signal then still ends it with 130, as it ends compose
+  if (e.STUB_UP_LATE) {
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { fs.appendFileSync(e.STUB_UP_LATE, sig + '\\n'); process.exit(130) })
+    fs.writeFileSync(e.STUB_UP_LATE, 'made\\n')
+    setTimeout(() => process.exit(9), 60000)
+    return
+  }
 }
 process.exit(0)
 `, { mode: 0o755 })
@@ -393,14 +411,15 @@ cp.spawn = (bin, args, opts) => {
 }
 syncBuiltinESMExports()
 `)
-  const run = (args, env, cli = CLI) => new Promise(done => {
+  // `cut`, a pattern: the run is sent a SIGINT once its output has it
+  const run = (args, env, cli = CLI, { cut } = {}) => new Promise(done => {
     const child = spawn(process.execPath, ['--import', pathToFileURL(loader).href, cli, ...args], { env: callerEnv({ ...env }) })
     child.stdin.end()
     let out = ''
     let err = ''
-    child.stdout.on('data', d => { out += d })
+    child.stdout.on('data', d => { const before = cut?.test(out); out += d; if (cut?.test(out) && !before) child.kill('SIGINT') })
     child.stderr.on('data', d => { err += d })
-    child.on('close', code => done({ code, out, err }))
+    child.on('close', (code, sig) => done({ code: code ?? sig, out, err }))
   })
   return { run, starts: () => readFileSync(starts, 'utf8').trim().split('\n').filter(Boolean) }
 }

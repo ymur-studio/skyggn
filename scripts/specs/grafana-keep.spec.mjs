@@ -2,11 +2,12 @@
 // visitor with no login, configs changed since the stack started, and a plain stack that nothing
 // changes. The fakes are in grafana-fakes.mjs; nothing here reaches the network.
 import assert from 'node:assert/strict'
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer as webServer } from 'node:http'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import {
@@ -16,7 +17,7 @@ import {
 import { contextRefusal } from '../lib/grafana-cloud.mjs'
 import { AT_FORMS } from '../lib/grafana-usage.mjs'
 import { CLI, fakeCache, freeOffset, keepAnswers, endAll as killAll, pause, quietOffset } from './fakes.mjs'
-import { scratch, NO_CONFIG, LAYOUTS, cli, startAs, binOf, cliAsync, strangerStack, COMPOSE, startCase, lines, servedStack, exeOf, pidOf } from './grafana-fakes.mjs'
+import { alloyCase, scratch, NO_CONFIG, LAYOUTS, cli, startAs, binOf, cliAsync, strangerStack, COMPOSE, startCase, lines, servedStack, exeOf, pidOf } from './grafana-fakes.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The command in these specs never runs on the default ports, which are a person's own stack's.
@@ -825,7 +826,7 @@ function rootCopy(dir) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     copyFileSync(join(ROOT, rel), join(root, rel))
   }
-  for (const rel of ['grafana/conf', 'grafana/dashboards']) cpSync(join(ROOT, rel), join(root, rel), { recursive: true })
+  for (const rel of ['grafana/conf', 'grafana/dashboards', 'grafana/alloy', 'grafana/contract']) cpSync(join(ROOT, rel), join(root, rel), { recursive: true })
   return { root, cli: join(root, 'scripts', 'grafana.mjs'), compose: join(root, 'grafana', 'docker-compose.yml') }
 }
 
@@ -919,6 +920,246 @@ test('the native stack: up and start restart once each service that runs another
     for (const svc of SERVICES) {
       try { killAll([Number(readFileSync(join(data, 'run', `${svc}.pid`), 'utf8'))]) } catch {}
     }
+    c.done()
+  }
+})
+
+// The copy's pins moved to another version, as an update of skyggn does: its folder in the cache and its address.
+function pinned(root, service, version, collector) {
+  const lib = join(root, 'scripts', 'lib', 'grafana.mjs')
+  const { id } = build(service, collector)
+  const text = readFileSync(lib, 'utf8')
+  assert.ok(text.includes(id), id)
+  const to = `${id.slice(0, id.indexOf('-'))}-${version}`
+  writeFileSync(lib, text.replaceAll(id, to).replaceAll(id.slice(id.indexOf('-') + 1), version))
+  return { was: id, now: to }
+}
+
+test('the native stack: a service that is down has its new program fetched before the ones that run stop', { timeout: 90_000 }, async () => {
+  const c = await startCase('absent')
+  const s = servedStack(c.dir)
+  const { root, cli: copy } = rootCopy(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const cache = c.env.SKYGGN_GRAFANA_CACHE
+  const run = args => s.run(args, c.env, copy)
+  try {
+    assert.equal((await run(['start', '--native', '--yes', '--settings', c.file])).code, 0)
+    killAll([pidOf(data, 'grafana')])
+    await pause(300)
+    // the update has a new Loki, which is there, and a new Grafana, which cannot be had
+    const loki = pinned(root, 'loki', '99.0.1')
+    cpSync(join(cache, loki.was), join(cache, loki.now), { recursive: true })
+    pinned(root, 'grafana', '99.0.3')
+    const up = ['prometheus', 'loki', 'tempo', 'otelcol']
+    const pids = up.map(svc => pidOf(data, svc))
+    const saved = readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')
+    for (const args of [['start', '--settings', c.file], ['up'], ['up', '--keep', '14'], ['start', '--keep', '14', '--settings', c.file], ['start', '--machine', 'off', '--settings', c.file], ['start', '--keep', '14', '--identity', 'keep', '--settings', c.file]]) {
+      const r = await run(args)
+      assert.equal(r.code, 1, r.out)
+      assert.match(r.out, /^fetching grafana-99\.0\.3 /m, args.join(' '))
+      assert.ok(!/restarting/.test(r.out), r.out)
+      assert.deepEqual(up.map(svc => pidOf(data, svc)), pids, args.join(' '))
+      for (const pid of pids) assert.ok(exeOf(pid), args.join(' '))
+      // nor is anything saved that does not run
+      assert.equal(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8'), saved, args.join(' '))
+    }
+  } finally {
+    await cliAsync(['down'], c.env, copy)
+    for (const svc of SERVICES) try { killAll([pidOf(data, svc)]) } catch {}
+    c.done()
+  }
+})
+
+test('the native stack: share and label are saved only once what they restart is there, so a program that cannot be had leaves the file saying what still goes', { timeout: 90_000 }, async () => {
+  const c = await alloyCase('absent')
+  const s = servedStack(c.dir)
+  const { root, cli: copy } = rootCopy(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const cache = c.env.SKYGGN_GRAFANA_CACHE
+  const run = args => s.run(args, c.env, copy)
+  try {
+    const first = await run(['start', '--native', '--to', 'http://127.0.0.1:39988/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--label', 'desk', '--yes', '--settings', c.file])
+    assert.equal(first.code, 0, first.err + first.out)
+    const text = readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8')
+    const pid = pidOf(data, 'otelcol')
+    const alloy = pinned(root, 'otelcol', '99.0.1', 'alloy')
+    // each asked twice: the second is no `already`, since nothing changed
+    for (const args of [['share', 'none'], ['share', 'usage,sessions'], ['label', 'other'], ['label', '--none']]) {
+      for (const time of [1, 2]) {
+        const r = await run(args)
+        assert.equal(r.code, 1, `${args.join(' ')}, time ${time}: ${r.out}`)
+        assert.match(r.out, /^fetching alloy-99\.0\.1 /, args.join(' '))
+        assert.equal(readFileSync(c.env.SKYGGN_GRAFANA_CONFIG, 'utf8'), text, args.join(' '))
+        assert.equal(pidOf(data, 'otelcol'), pid)
+        assert.ok(exeOf(pid), args.join(' '))
+      }
+    }
+    // there, it is done, and said to be
+    cpSync(join(cache, alloy.was), join(cache, alloy.now), { recursive: true })
+    const none = await run(['share', 'none'])
+    assert.equal(none.code, 0, none.err + none.out)
+    assert.deepEqual(c.saved().forward.share, [])
+    assert.ok(!exeOf(pid))
+    assert.equal((await run(['share', 'none'])).out.trim(), 'share already none: nothing changed')
+  } finally {
+    await cliAsync(['down'], c.env, copy)
+    for (const svc of SERVICES) try { killAll([pidOf(data, svc)]) } catch {}
+    c.done()
+  }
+})
+
+test('the native stack: share, label and start leave the collector as it runs where the choice cannot be saved, and a file changed meanwhile as it is; cut while the old one stops, the choice is saved', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('absent')
+  const s = servedStack(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const run = (args, env = {}) => s.run(args, { ...c.env, ...env })
+  try {
+    assert.equal((await run(['start', '--native', '--to', 'http://127.0.0.1:39988/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', c.file])).code, 0)
+    const pid = pidOf(data, 'otelcol')
+    const text = readFileSync(config, 'utf8')
+    chmodSync(config, 0o444)
+    for (const args of [['share', 'none'], ['label', 'desk']]) {
+      const r = await run(args)
+      assert.equal(r.code, 1, args.join(' '))
+      assert.equal(r.err.trim(), `${config} is read-only: nothing written`)
+      assert.ok(exeOf(pid), args.join(' '))
+    }
+    chmodSync(config, 0o600)
+    // another run's change between this one's first read of the file and its save: a loader makes it, right after
+    const other = `${JSON.stringify({ ...JSON.parse(text), keepDays: 30 }, null, 2)}\n`
+    const loader = join(c.dir, 'meanwhile.mjs')
+    writeFileSync(loader, `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const read = fs.readFileSync
+let first = true
+fs.readFileSync = (file, ...rest) => {
+  const text = read(file, ...rest)
+  if (first && String(file) === ${JSON.stringify(config)}) { first = false; fs.writeFileSync(file, ${JSON.stringify(other)}) }
+  return text
+}
+syncBuiltinESMExports()
+`)
+    for (const args of [['share', 'none'], ['label', 'desk'], ['start', '--share', 'none', '--settings', c.file]]) {
+      writeFileSync(config, text)
+      const r = await run(args, { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(loader).href}`.trim() })
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}`)
+      assert.equal(r.err.trim(), `${config} was changed meanwhile: nothing changed here, run this again`, args.join(' '))
+      assert.equal(readFileSync(config, 'utf8'), other, args.join(' '))
+      assert.ok(exeOf(pid), args.join(' '))
+    }
+    // a record cut short: what runs cannot be told, so it is never said to be so
+    const record = join(data, 'run', 'otelcol.process')
+    const whole = readFileSync(record, 'utf8')
+    writeFileSync(record, whole.slice(0, 20))
+    for (const time of [1, 2]) assert.equal((await run(['share', 'none'])).out.trim(), 'remembered: the next start sends nothing; until then the running collector sends what it did', `time ${time}`)
+    writeFileSync(record, whole)
+    // nor where the record of what it sends says nothing, as a full disk leaves it: its sum tells whether it is so
+    const kind = join(data, 'run', 'otelcol.kind')
+    const sent = readFileSync(kind, 'utf8')
+    writeFileSync(kind, '')
+    for (const time of [1, 2]) assert.equal((await run(['share', 'none'])).out.trim(), 'remembered: the next start sends nothing; until then the running collector sends what it did', `kind, time ${time}`)
+    assert.ok((await run(['status', '--settings', c.file])).out.split('\n').includes('  running    may still send what it did: start sends the saved list'))
+    writeFileSync(config, text)
+    assert.equal((await run(['share', 'usage,sessions,tools'])).out.trim(), 'share already usage,sessions,tools: nothing changed')
+    writeFileSync(kind, sent)
+    // another remote saved, or a label, than the one that runs
+    const forward = JSON.parse(text).forward
+    for (const change of [{ url: 'http://127.0.0.1:39989/otlp' }, { label: 'desk' }]) {
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(text), forward: { ...forward, ...change } }))
+      assert.ok((await run(['status', '--settings', c.file])).out.split('\n').includes('  running    usage, sessions, tools to http://127.0.0.1:39988/otlp as 42, no label: start sends as saved'), JSON.stringify(change))
+    }
+    // no remote in the file, and one that runs
+    rmSync(config)
+    const stray = 'no remote is saved, and the running alloy still sends usage, sessions, tools to http://127.0.0.1:39988/otlp as 42: start stops it'
+    assert.equal((await run(['share', 'none'])).err.trim(), stray)
+    assert.ok((await run(['status', '--settings', c.file])).out.split('\n').includes(`forward      ${stray}`))
+    writeFileSync(config, text)
+    // cut while the old one stops: it is saved, so no later start sends what was turned off
+    const cut = await s.run(['share', 'none'], c.env, CLI, { cut: /restarting alloy/ })
+    assert.equal(cut.code, 'SIGINT', cut.out)
+    assert.deepEqual(c.saved().forward.share, [])
+    // and until then the answer is what runs: the old one, where the cut came before it was stopped
+    const still = exeOf(pid) !== ''
+    assert.equal((await run(['share', 'none'])).out.trim(), still ? 'remembered: the next start sends nothing; until then the running collector sends what it did' : 'share already none; the collector is down: start starts it')
+    assert.equal((await run(['start', '--yes', '--settings', c.file])).code, 0)
+    assert.equal((await run(['share', 'none'])).out.trim(), 'share already none: nothing changed')
+    process.kill(-pidOf(data, 'otelcol'), 'SIGKILL')
+    await pause(300)
+    assert.equal((await run(['share', 'none'])).out.trim(), 'share already none; the collector is down: start starts it')
+    assert.equal((await run(['label', '--none'])).out.trim(), 'no label set; the collector is down: start starts it')
+  } finally {
+    try { chmodSync(config, 0o600) } catch {}
+    await cliAsync(['down'], c.env)
+    for (const svc of SERVICES) try { killAll([pidOf(data, svc)]) } catch {}
+    c.done()
+  }
+})
+
+test('the native stack: a port that is taken, or a way that cannot be, is found before the collector is stopped or anything is saved', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('ok')
+  const s = servedStack(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const run = (args, env = {}) => s.run(args, { ...c.env, ...env })
+  const to = ['--to', 'http://127.0.0.1:39988/otlp', '--user', '42', '--share', 'usage,sessions']
+  // each refused, the collector and the file as they were
+  const refused = async (all, line, env) => {
+    const pid = pidOf(data, 'otelcol')
+    const text = readFileSync(config, 'utf8')
+    for (const args of all) {
+      const r = await run(args, env)
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}`)
+      assert.match(r.err, line, args.join(' '))
+      assert.equal(pidOf(data, 'otelcol'), pid, args.join(' '))
+      assert.ok(exeOf(pid), args.join(' '))
+      assert.equal(readFileSync(config, 'utf8'), text, args.join(' '))
+    }
+  }
+  const taken = async (port, answer, body) => {
+    const held = webServer((q, a) => { a.statusCode = answer; a.end('{}') })
+    await new Promise(done => held.listen(port, '127.0.0.1', done))
+    try { await body(held.address().port) } finally { held.closeAllConnections(); await new Promise(done => held.close(done)) }
+  }
+  try {
+    // the plain collector runs, and alloy's own port is taken
+    assert.equal((await run(['start', '--native', '--yes', '--settings', c.file])).code, 0)
+    await taken(c.alloyPort, 200, () => refused([['up', '--alloy'], ['start', ...to, '--yes', '--settings', c.file]], new RegExp(`^port ${c.alloyPort} for alloy is in use`)))
+    // nor is the whole stack stopped for alloy alone
+    await taken(c.alloyPort, 200, () => refused([['start', '--stores', 'off', ...to, '--yes', '--settings', c.file]], new RegExp(`^port ${c.alloyPort} for alloy is in use`)))
+    assert.equal((await run(['start', ...to, '--yes', '--settings', c.file])).code, 0)
+    // alloy runs, and a shell that names another port for it, which is taken
+    await taken(0, 200, async moved => {
+      const line = new RegExp(`^port ${moved} for alloy is in use`)
+      const env = { SKYGGN_GRAFANA_ALLOY_PORT: String(moved) }
+      await refused([['share', 'none'], ['label', 'desk'], ['start', '--share', 'none', '--settings', c.file], ['up', '--local']], line, env)
+    })
+    // the collector gone and its port taken: the stores do not stop for alloy alone
+    const held = pidOf(data, 'otelcol')
+    process.kill(-held, 'SIGKILL')
+    await pause(300)
+    const loki = pidOf(data, 'loki')
+    await taken(c.ports.otlpHttp, 500, async () => {
+      assert.equal((await run(['start', '--stores', 'off', '--yes', '--settings', c.file])).code, 1)
+      assert.ok(exeOf(loki))
+      assert.equal(c.saved().stores, undefined)
+    })
+    assert.equal((await run(['start', '--yes', '--settings', c.file])).code, 0)
+    killAll([pidOf(data, 'grafana')])
+    await pause(300)
+    // Grafana down, and its port taken: by one that answers as it does, and by one that does not
+    const off = [['start', '--local', '--settings', c.file], ['start', '--machine', 'off', '--settings', c.file], ['up', '--local']]
+    await taken(c.ports.grafana, 200, () => refused(off, /^grafana already answers on its port, not started by this command/))
+    await taken(c.ports.grafana, 500, () => refused(off, new RegExp(`^port ${c.ports.grafana} for grafana is in use`)))
+    // compose would only fail beside those that run
+    await refused([['start', '--docker', '--local', '--settings', c.file]], /^prometheus, loki, tempo and alloy of the native stack run here: stop first, then start --docker; nothing changed$/m)
+    assert.equal(c.docker.log().includes(' up -d'), false)
+    // with nothing in the way it is done
+    assert.equal((await run(['start', '--local', '--yes', '--settings', c.file])).code, 0)
+    assert.equal(c.saved().forward, undefined)
+  } finally {
+    await cliAsync(['down'], c.env)
+    for (const svc of SERVICES) try { killAll([pidOf(data, svc)]) } catch {}
     c.done()
   }
 })

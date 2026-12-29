@@ -119,6 +119,7 @@ The copy and the mark are all that stands between the command and a person's set
   - Natively `up` writes beside each pid `<service>.conf`, a sum of the rendered configs that service reads (`grafana.ini` and `provisioning/` for Grafana, its own file for each other) and of its argument list (`nativeSumsOf`).
   - A running service whose sum differs is stopped and started again (the collector first whenever a store goes), the data kept, with one line naming every service restarted (`its configs or its arguments changed since it started: restarting loki and otelcol`).
   - So is one whose program is another version's, by its folder in the cache (`otherBuild`): Loki's and Tempo's arguments name no version, so their sums do not say. The line is then `its program, its configs or its arguments changed since it started: restarting loki, tempo and otelcol`.
+  - Everything this run will start is fetched before the first service stops (`fetchBefore`): what restarts, and what is down as well. So a download that fails leaves each service that runs as it was.
   - The cache keeps each archive under a name that holds its version (`archiveName`), so an older one there is never checked against the new sum.
   - A service started before the sum was written is judged by the rendered configs in the data folder and the arguments it would be started with now.
   - Grafana's sum covers `grafana.ini`, which holds the dashboards' path, so running the command from a second checkout restarts Grafana once. Dashboards are read from disk live and are in no sum.

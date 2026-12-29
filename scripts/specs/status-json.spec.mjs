@@ -43,7 +43,7 @@ const is = (where, ok) => (ok ? [] : [where])
 // folder's count with whether the stores' data is kept there, and no keeps and no last records.
 export function shapeWrong(f) {
   const alone = OBJ(f) && 'stores' in f
-  const out = keysAre('top', f, ['shape', 'skyggn', ...(alone ? ['stores'] : []), 'services', 'data', 'keeps', 'identity', 'machine', 'gpu', 'forward', 'settings', 'last', 'unlisted'])
+  const out = keysAre('top', f, ['shape', 'skyggn', ...(alone ? ['stores'] : []), 'services', 'data', 'keeps', 'identity', 'machine', 'gpu', 'forward', 'stray', 'settings', 'last', 'unlisted'])
   if (out.length) return out
   out.push(...is('shape', f.shape === 1), ...is('skyggn', f.skyggn === MANIFEST.version))
   if (alone) out.push(...is('stores', f.stores === 'off'), ...is('stores: a remote', f.forward !== null && f.forward?.share?.length > 0))
@@ -64,9 +64,11 @@ export function shapeWrong(f) {
   else out.push(...keysAre('keeps', f.keeps, ['text']), ...is('keeps.text', STR(f.keeps?.text)))
   out.push(...is('identity', ['keep', 'drop'].includes(f.identity)), ...is('machine', ['on', 'off'].includes(f.machine)))
   out.push(...keysAre('gpu', f.gpu, ['on', 'poller']), ...is('gpu.on', typeof f.gpu?.on === 'boolean'), ...is('gpu.poller', f.gpu?.poller === null || (f.gpu?.on && Number.isInteger(f.gpu.poller))))
+  out.push(...is('stray', f.stray === null || (STR(f.stray) && f.forward === null)))
   if (f.forward !== null) {
     const w = f.forward
-    out.push(...keysAre('forward', w, ['url', 'user', 'share', 'running', 'label', 'tokenFile', 'token', 'tokenRead', 'replaced', 'answers', 'state', 'where', 'port']))
+    out.push(...is('forward.differs', w.differs === null || STR(w.differs)))
+    out.push(...keysAre('forward', w, ['url', 'user', 'share', 'running', 'differs', 'label', 'tokenFile', 'token', 'tokenRead', 'replaced', 'answers', 'state', 'where', 'port']))
     out.push(...is('forward.url', /^https?:\/\//.test(w.url) && !/[?#]/.test(w.url)), ...is('forward.user', STR(w.user)), ...is('forward.share', Array.isArray(w.share) && w.share.every(STR)))
     out.push(...is('forward.running', w.running === null || (Array.isArray(w.running) && w.running.every(STR))), ...is('forward.label', w.label === null || STR(w.label)))
     out.push(...is('forward.tokenFile', STR(w.tokenFile)), ...is('forward.token', w.token === null || STR(w.token)), ...is('forward.tokenRead', w.tokenRead === false))
@@ -125,7 +127,9 @@ export function render(f, { cache } = {}) {
     out.push(...(w.share.length
       ? forwardLines(fwd, w.state, { where: w.where, port: w.port, answers: w.answers, trouble: w.token, replaced: w.replaced, running })
       : forwardLines(fwd, null, { running })))
+    if (w.differs) out.push(`${pad('  running')}${w.differs}`)
   }
+  if (f.stray) out.push(`${pad('forward')}${f.stray}`)
   out.push(`${pad('settings')}${f.settings.file}`, `${pad('  claude')}${f.settings.claude}`, `${pad('  skyggn')}${f.settings.skyggn}`, `${pad('  reports')}${f.settings.reports}`)
   if (alone) return out
   for (const k of ['claude', 'skyggn']) {
@@ -528,7 +532,7 @@ test('the shape check and the rendering each catch a fact taken out or changed',
     shape: 1, skyggn: MANIFEST.version,
     services: SERVICES.map(s => ({ service: s, shown: s, up: true, address: 'http://127.0.0.1:1', whose: 'other', from: null })),
     data: { docker: false, folder: '/f', bytes: null }, keeps: { text: '7 days' }, identity: 'drop', machine: 'on', gpu: { on: false, poller: null },
-    forward: null, settings: { file: '/s', claude: 'off', skyggn: 'off', reports: 'off' }, last: { claude: { none: true }, skyggn: { at: '2026-01-01T00:00:00.000Z' } }, unlisted: [],
+    forward: null, stray: null, settings: { file: '/s', claude: 'off', skyggn: 'off', reports: 'off' }, last: { claude: { none: true }, skyggn: { at: '2026-01-01T00:00:00.000Z' } }, unlisted: [],
   }
   assert.deepEqual(shapeWrong(f), [])
   const { identity, ...dropped } = f
@@ -544,9 +548,11 @@ test('the shape check and the rendering each catch a fact taken out or changed',
   const a = {
     ...f, stores: 'off', services: [{ service: 'otelcol', shown: 'alloy alone', up: false, address: 'http://127.0.0.1:1', whose: null, from: null }],
     data: { docker: false, folder: '/f', bytes: 2000, storesKept: false }, keeps: null, last: null,
-    forward: { url: 'https://x.example/otlp', user: '1', share: ['usage'], running: null, label: null, tokenFile: '/t', token: null, tokenRead: false, replaced: false, answers: false, state: null, where: '/q', port: 1 },
+    forward: { url: 'https://x.example/otlp', user: '1', share: ['usage'], running: null, differs: null, label: null, tokenFile: '/t', token: null, tokenRead: false, replaced: false, answers: false, state: null, where: '/q', port: 1 },
   }
   assert.deepEqual(shapeWrong(a), [])
+  assert.notDeepEqual(shapeWrong({ ...a, stray: 'one remote saved, and another sent to' }), [])
+  assert.notDeepEqual(shapeWrong({ ...a, forward: { ...a.forward, differs: true } }), [])
   assert.notDeepEqual(shapeWrong({ ...a, stores: 'on' }), [])
   assert.notDeepEqual(shapeWrong({ ...a, last: f.last }), [])
   assert.notDeepEqual(shapeWrong({ ...a, keeps: f.keeps }), [])

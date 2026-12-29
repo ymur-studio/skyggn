@@ -653,6 +653,230 @@ test('a saved share that is not a list of groups stops start, up, share and stat
   }
 })
 
+test('with a service down, share and label are kept for the next start, and asked again they say so still: the collector that runs sends what it did', { timeout: 120_000 }, async () => {
+  const waits = list => `remembered: the next start sends ${list}; until then the running collector sends what it did`
+  // natively, Grafana gone
+  const c = await alloyCase('absent')
+  const s = servedStack(c.dir)
+  const data = c.env.SKYGGN_GRAFANA_DATA
+  try {
+    assert.equal((await s.run(['start', '--native', '--to', 'http://127.0.0.1:39988/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', c.file], c.env)).code, 0)
+    const pid = pidOf(data, 'otelcol')
+    process.kill(-pidOf(data, 'grafana'), 'SIGKILL')
+    await new Promise(done => setTimeout(done, 300))
+    for (const [args, line] of [[['share', 'usage,sessions'], waits('usage, sessions')], [['label', 'desk'], 'label desk remembered, as service.instance.id: the next start sends it'], [['share', 'none'], waits('nothing')]]) {
+      for (const time of [1, 2]) assert.equal((await s.run(args, c.env)).out.trim(), line, `${args.join(' ')}, time ${time}`)
+    }
+    assert.equal(pidOf(data, 'otelcol'), pid)
+    // that start sends it, and then it is so
+    assert.equal((await s.run(['start', '--yes', '--settings', c.file], c.env)).code, 0)
+    assert.notEqual(pidOf(data, 'otelcol'), pid)
+    assert.equal((await s.run(['share', 'none'], c.env)).out.trim(), 'share already none: nothing changed')
+  } finally {
+    await stopServed(c)
+  }
+  // under Docker, as the collector's own label says it
+  const d = await alloyCase('ok')
+  try {
+    assert.equal((await cliAsync(['start', '--to', 'https://otlp.example.test/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', d.file], d.env)).code, 0)
+    const text = list => JSON.stringify({ ...d.saved(), forward: { ...d.saved().forward, share: list } })
+    for (const [list, words] of [[['usage', 'sessions'], 'usage, sessions'], [[], 'nothing']]) {
+      writeFileSync(d.env.SKYGGN_GRAFANA_CONFIG, text(list))
+      assert.equal((await cliAsync(['share', list.join(',') || 'none'], d.env)).out.trim(), waits(words))
+    }
+    // as it runs: already
+    writeFileSync(d.env.SKYGGN_GRAFANA_CONFIG, text(['usage', 'sessions', 'tools']))
+    assert.equal((await cliAsync(['share', 'usage,sessions,tools'], d.env)).out.trim(), 'share already usage,sessions,tools: nothing changed')
+    assert.equal((await cliAsync(['share', 'none'], d.env)).code, 0)
+    assert.equal((await cliAsync(['share', 'none'], d.env)).out.trim(), 'share already none: nothing changed')
+  } finally {
+    d.done()
+  }
+})
+
+// `args` run until the stand-in compose has written `file` (STUB_UP_WAIT or STUB_UP_LATE), `during` then awaited, and
+// `sig` sent to the command alone, once more each time compose has heard the last, `times` in all.
+const cutUp = (c, file, args, sig, { times = 1, during, extra = {} } = {}) => new Promise((done, fail) => {
+  rmSync(file, { force: true })
+  const child = spawn(process.execPath, [CLI, ...args], { env: callerEnv({ ...c.env, STUB_UP_WAIT: file, ...extra }) })
+  child.stdin.end()
+  let err = ''
+  child.stderr.on('data', d => { err += d })
+  let sent = 0
+  let last = 0
+  let busy = false
+  const at = setInterval(async () => {
+    if (busy || !existsSync(file)) return
+    const heard = readFileSync(file, 'utf8').split('\n').length - 2
+    if (heard < sent || sent >= times) return
+    if (during) { busy = true; const now = during; during = undefined; try { await now() } catch (e) { fail(e) } busy = false }
+    sent++
+    last = Date.now()
+    child.kill(sig)
+  }, 50)
+  // `exit`, not `close`: what the stand-in left holds the pipe
+  child.on('exit', code => { clearInterval(at); const ms = Date.now() - last; setTimeout(() => done({ code, ms, err: err.trim() }), 50) })
+})
+
+test('under Docker, a Ctrl-C, a TERM or a HUP while compose pulls is handed on to it, and leaves the config file and the rendered one saying what still runs', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('ok')
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const conf = join(c.env.SKYGGN_GRAFANA_DATA, 'conf-alloy')
+  const wait = join(c.dir, 'pulling')
+  const files = () => readdirSync(conf).map(f => [f, readFileSync(join(conf, f), 'utf8')])
+  try {
+    assert.equal((await cliAsync(['start', '--to', 'https://otlp.example.test/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', c.file], c.env)).code, 0)
+    const text = readFileSync(config, 'utf8')
+    const rendered = files()
+    const back = `; ${config} and ${conf} put back as they were; status says what runs`
+    for (const [args, sig, code] of [
+      [['share', 'none'], 'SIGINT', 130], [['share', 'usage,sessions'], 'SIGTERM', 143], [['label', 'desk'], 'SIGHUP', 129], [['start', '--keep', '14', '--settings', c.file], 'SIGINT', 130],
+    ]) {
+      const r = await cutUp(c, wait, args, sig)
+      assert.equal(r.err, `stopped by ${sig} while Docker brought the stack up${back}`, args.join(' '))
+      assert.equal(r.code, code, args.join(' '))
+      assert.equal(readFileSync(wait, 'utf8'), `pulling\n${sig}\n`)
+      assert.equal(readFileSync(config, 'utf8'), text, args.join(' '))
+      assert.deepEqual(files().filter(([f]) => rendered.some(([g]) => g === f)), rendered, args.join(' '))
+    }
+    // each of three is handed on, as the docker command ends compose by force at the third; a compose that holds
+    // on past that ends this run at the fourth
+    const deaf = await cutUp(c, wait, ['share', 'none'], 'SIGINT', { times: 4, extra: { STUB_UP_DEAF: '1' } })
+    assert.equal(deaf.code, 130, deaf.err)
+    // not once what holds the pipe (15 s) has let go of it
+    assert.ok(deaf.ms < 10000, `${deaf.ms} ms`)
+    assert.equal(readFileSync(wait, 'utf8'), 'pulling\nSIGINT\nSIGINT\nSIGINT\n')
+    assert.equal(readFileSync(config, 'utf8'), text)
+    // let through, it is done, and only then is it already so
+    const none = await cliAsync(['share', 'none'], c.env)
+    assert.equal(none.code, 0, none.err)
+    assert.match(none.out, /^usage, sessions, tools stop: restarting alloy/m)
+    assert.equal((await cliAsync(['share', 'none'], c.env)).out.trim(), 'share already none: nothing changed')
+  } finally {
+    c.done()
+  }
+})
+
+test('under Docker, a run cut once the new collector is there leaves the files saying what it sends, and one cut after another run saved its own choice leaves that', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('ok')
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const conf = join(c.env.SKYGGN_GRAFANA_DATA, 'conf-alloy')
+  const file = join(c.dir, 'compose')
+  try {
+    assert.equal((await cliAsync(['start', '--to', 'https://otlp.example.test/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', c.file], c.env)).code, 0)
+    assert.equal((await cliAsync(['share', 'none'], c.env)).code, 0)
+    // all made, and compose ended with 130 all the same
+    const late = await cutUp(c, file, ['share', 'usage,sessions', '--yes'], 'SIGINT', { extra: { STUB_UP_WAIT: '', STUB_UP_LATE: file } })
+    assert.equal(late.code, 130)
+    assert.equal(late.err, 'stopped by SIGINT while Docker brought the stack up; the collector runs as asked already: start brings up the rest; status says what runs')
+    assert.deepEqual(c.saved().forward.share, ['usage', 'sessions'])
+    assert.deepEqual(readdirSync(conf), ['forward.alloy'])
+    const st = await cliAsync(['status', '--settings', c.file], c.env)
+    assert.match(st.out, /^forward .* sends usage, sessions; /m)
+    // while label pulls, share none is asked in another terminal and goes through: it stays
+    const beside = await cutUp(c, file, ['label', 'desk'], 'SIGINT', { during: async () => { assert.equal((await cliAsync(['share', 'none'], c.env)).code, 0) } })
+    assert.equal(beside.code, 130)
+    assert.equal(beside.err, `stopped by SIGINT while Docker brought the stack up; ${config} was changed meanwhile, and stays as it is; status says what runs`)
+    assert.deepEqual(c.saved().forward.share, [])
+  } finally {
+    c.done()
+  }
+})
+
+test('under Docker, alloy\'s own port is looked at before compose is asked, and a file the running collector reads stays until compose has gone through', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('ok')
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const conf = join(c.env.SKYGGN_GRAFANA_DATA, 'conf-alloy')
+  const to = ['--to', 'https://otlp.example.test/otlp', '--user', '42', '--share', 'usage,sessions', '--yes', '--settings', c.file]
+  const ups = () => c.docker.log().split('\n').filter(l => l.includes(' up -d ')).length
+  const other = createServer()
+  try {
+    assert.equal((await cliAsync(['start', '--docker', '--yes', '--settings', c.file], c.env)).code, 0)
+    const text = readFileSync(config, 'utf8')
+    const n = ups()
+    await new Promise(done => other.listen(c.alloyPort, '127.0.0.1', done))
+    const taken = await cliAsync(['start', ...to], c.env)
+    assert.equal(taken.code, 1)
+    assert.match(taken.err, new RegExp(`^port ${c.alloyPort} for alloy is in use`))
+    assert.doesNotMatch(taken.out, /restarting/)
+    assert.equal(ups(), n)
+    assert.equal(readFileSync(config, 'utf8'), text)
+    await new Promise(done => other.close(done))
+    assert.equal((await cliAsync(['start', ...to], c.env)).code, 0)
+    assert.deepEqual(readdirSync(conf), ['forward.alloy'])
+    // the stack down but for what Docker still names: compose fails, and the file it was started with is there
+    c.docker.stop()
+    assert.equal((await cliAsync(['start', '--local', '--settings', c.file], { ...c.env, STUB_UP_FAIL: '1' })).code, 1)
+    assert.ok(readdirSync(conf).includes('forward.alloy'))
+    assert.equal((await cliAsync(['start', '--local', '--settings', c.file], c.env)).code, 0)
+    assert.deepEqual(readdirSync(conf), ['local.alloy'])
+  } finally {
+    other.close()
+    c.done()
+  }
+})
+
+test('under Docker, share and status say that something may still go where the container that runs is not as saved: Docker refusing this shell, another project\'s name, Docker away', { timeout: 120_000 }, async () => {
+  const c = await alloyCase('ok')
+  const config = c.env.SKYGGN_GRAFANA_CONFIG
+  const metrics = join(c.dir, 'metrics.txt')
+  const env = { ...c.env, SKYGGN_SPEC_METRICS: metrics }
+  const run = (args, extra = {}) => cliAsync(args, { ...env, ...extra })
+  const running = async extra => lines((await run(['status', '--settings', c.file], extra)).out).filter(l => l.startsWith('  running'))
+  const waits = 'remembered: the next start sends nothing; until then the running collector sends what it did'
+  try {
+    assert.equal((await run(['start', '--to', 'https://otlp.example.test/otlp', '--user', '42', '--share', 'usage,sessions,tools', '--yes', '--settings', c.file])).code, 0)
+    // what alloy's own port says while it forwards
+    writeFileSync(metrics, REFUSED_METRICS)
+    assert.deepEqual(await running(), [])
+    const text = readFileSync(config, 'utf8')
+    for (const extra of [{ STUB_REFUSE: '1' }, { COMPOSE_PROJECT_NAME: 'another' }]) {
+      const what = Object.keys(extra)[0]
+      for (const time of [1, 2]) assert.equal((await run(['share', 'none'], extra)).out.trim(), waits, `${what}, time ${time}`)
+      assert.match((await run(['share'], extra)).out, /\nthe running collector may still send what it did: start sends the saved list\n$/, what)
+      assert.deepEqual(await running(extra), ['  running    may still send what it did: start sends the saved list'], what)
+      // as Docker itself says it, by the container's label, whether or not alloy's port says it too
+      for (const said of [REFUSED_METRICS, '']) {
+        writeFileSync(metrics, said)
+        assert.equal((await run(['share', 'none'])).out.trim(), waits, what)
+        assert.deepEqual(await running(), ['  running    may still send what it did: start sends the saved list'], what)
+      }
+      writeFileSync(metrics, REFUSED_METRICS)
+      writeFileSync(config, text)
+    }
+    // as it is saved and runs, in a shell Docker does not name the container to: what goes cannot be told, and no start is owed
+    assert.match((await run(['share'], { STUB_REFUSE: '1' })).out, /\nthe running collector may send another list: Docker does not name its container to this shell\n$/)
+    assert.deepEqual(await running({ STUB_REFUSE: '1' }), ['  running    may send another list: Docker does not name its container to this shell'])
+    // start --local from such a shell leaves the container as it is
+    assert.equal((await run(['start', '--local', '--settings', c.file], { STUB_REFUSE: '1' })).code, 0)
+    assert.equal(c.saved().forward, undefined)
+    const unseen = 'no remote is saved, and the alloy that runs still sends to one: start stops it, from a shell that Docker answers'
+    assert.ok(lines((await run(['status', '--settings', c.file], { STUB_REFUSE: '1' })).out).includes(`forward      ${unseen}`))
+    assert.ok(lines((await run(['share'], { STUB_REFUSE: '1' })).out).includes(unseen))
+    assert.equal((await run(['share', 'none'], { STUB_REFUSE: '1' })).err.trim(), unseen)
+    // the remote gone from the file altogether
+    rmSync(config)
+    const stray = 'no remote is saved, and alloy\'s container still sends to one: start stops it'
+    assert.ok(lines((await run(['status', '--settings', c.file])).out).includes(`forward      ${stray}`))
+    assert.equal((await run(['share', 'none'])).err.trim(), stray)
+    writeFileSync(config, text)
+    // that start: then it is so, and said to be
+    assert.equal((await run(['start', '--share', 'none', '--settings', c.file])).code, 0)
+    rmSync(metrics)
+    assert.equal((await run(['share', 'none'])).out.trim(), 'share already none: nothing changed')
+    assert.deepEqual(await running(), [])
+    // nothing goes, and alloy's own port says so where Docker does not
+    writeFileSync(metrics, '')
+    assert.equal((await run(['share', 'none'], { STUB_REFUSE: '1' })).out.trim(), 'share already none: nothing changed')
+    // Docker away, with its containers: they come back with it
+    writeFileSync(config, text)
+    c.docker.stop()
+    for (const time of [1, 2]) assert.equal((await run(['share', 'none'], { STUB_REFUSE: '1' })).out.trim(), 'remembered: the next start sends nothing; a container that Docker brings back before that may send what it did', `away, time ${time}`)
+  } finally {
+    c.done()
+  }
+})
+
 test('--share and share take a list of groups: a name that is no group is refused with the ten names, a need left out or a name twice with its line; one line otherwise, never a token or a key repeated', async () => {
   const c = await alloyCase('absent')
   const GROUPS = 'the groups are usage, sessions, requests, agents, tools, prompts, productivity, detail, machine, names'

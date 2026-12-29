@@ -8,7 +8,7 @@ Report it privately, through GitHub's private vulnerability reporting: the **Rep
 
 ## Listeners
 
-The mod listens on nothing. Where you pick a backdrop, its moving layer (`mod/hooks/shade/`) is run by Claude Code on the graphics card. The stack listens on `127.0.0.1` alone, natively and under Docker. `SKYGGN_GRAFANA_OFFSET` moves every port, and each has its own variable ([the stack's page](docs/grafana.md)). Nothing here has a login, so any program on this machine can reach every port while the stack is up.
+The mod listens on nothing. Where you pick a backdrop, its moving layer (`mod/hooks/shade/`) is run by Claude Code on the graphics card. The stack listens on `127.0.0.1` alone, natively and under Docker; under a Docker Engine older than 28.0.0, a machine on the same local network [can reach its ports all the same](https://docs.docker.com/engine/network/port-publishing/). `SKYGGN_GRAFANA_OFFSET` moves every port, and each has its own variable ([the stack's page](docs/grafana.md)). Nothing here has a login, so any program on this machine can reach every port while the stack is up.
 
 | Port | What | What guards it |
 |---|---|---|

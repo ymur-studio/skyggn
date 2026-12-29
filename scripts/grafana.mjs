@@ -225,17 +225,19 @@ function refuseUnknown(cfg, native = () => true) {
 }
 
 // What the collector of this command's stack runs as: `{ collector, forward }`, with `stores: 'off'`
-// beside them when Alloy runs alone, or null when it is not running.
+// beside them when Alloy runs alone, and `untold` where its kind file does not say what it sends (a full disk
+// can leave it empty), or null when it is not running.
 function runningCollector(cfg) {
   const p = look(cfg, 'otelcol')
   if (p.answer !== 'ours') return null
   if (!isAlloy(p.exe)) return { collector: undefined }
   let kind = {}
   try { kind = JSON.parse(readFileSync(kindFile(cfg), 'utf8')) ?? {} } catch {}
+  const untold = kind.collector !== 'alloy' || (Boolean(kind.forward) && !Array.isArray(kind.forward.share))
   let forward = kind.forward ?? undefined
   // a list that is not one sends nothing that this command can name
   if (forward && !Array.isArray(forward.share)) forward = { ...forward, share: [] }
-  return { collector: 'alloy', forward, ...(kind.stores === 'off' ? { stores: 'off' } : {}) }
+  return { collector: 'alloy', forward, ...(kind.stores === 'off' ? { stores: 'off' } : {}), ...(untold ? { untold } : {}) }
 }
 
 // The collector's name as printed: what runs (the plain one too), else alloy where Alloy is to run.
@@ -680,8 +682,7 @@ async function applyConfigs(cfg) {
   const flush = changed.some(s => STORES.includes(s)) && running.includes('otelcol') && !changed.includes('otelcol')
   // the line names every service that restarts, the collector too when a store takes it along
   const restarts = flush ? ['otelcol', ...changed] : changed
-  // fetched before anything stops, so a failed download leaves the stack as it was
-  await ensureBinaries(cfg, restarts)
+  await fetchBefore(cfg, restarts)
   const names = listed(SERVICES.filter(s => restarts.includes(s)).map(s => nameOf(cfg, s)))
   if (other.length) console.log(`its program, its configs or its arguments changed since it started: restarting ${names}`)
   else console.log(`its configs or its arguments changed since it started: restarting ${names}`)
@@ -770,6 +771,7 @@ async function applyStores(cfg) {
   const running = off ? four.filter(s => alive(cfg, s)) : []
   if (off ? !running.length : had?.stores !== 'off') return false
   if (!off) await storesPortsFree(cfg)
+  await portsAhead(cfg)
   await ensureBinaries(cfg, off ? ['otelcol'] : SERVICES)
   console.log(off ? storesOffLine(running, cfg.data) : storesOnLine)
   const dropped = queued(had?.forward) && !sameQueue(cfg.forward, had.forward) ? had.forward : null
@@ -875,6 +877,39 @@ function intelBeside(cfg, { starts = true, docker = false, saved = cfg.savedWay 
   if (line) stop(line)
 }
 
+// Stops, before anything is fetched or started, where a port these services (`missing`) need is taken: by
+// another's service that answers there, or by anything else.
+async function portsFree(cfg, missing) {
+  const alone = storesOff(cfg)
+  const busy = await busyAll(cfg, missing)
+  if (!busy.length) return
+  const others = await strangers(cfg, missing)
+  // alone, sample and the stores' commands do not work beside it: only what stops it is said
+  if (alone && others.includes('otelcol')) stop(strangerAlone(cfg))
+  if (others.length) {
+    // a service that answers explains every port of its own that is taken
+    const rest = busy.filter(b => !others.includes(b.service)).map(b => b.line)
+    stop([
+      `${listed(others)} already ${others.length > 1 ? 'answer on their ports' : 'answers on its port'}, not started by this command: ` +
+      `use ${others.length > 1 ? 'them' : 'it'} as ${others.length > 1 ? 'they are' : 'it is'} (status, sample, on and off work beside ${others.length > 1 ? 'them' : 'it'}), ` +
+      `or stop ${others.length > 1 ? 'them' : 'it'} first${composeSaid() ? ` (if Docker runs ${others.length > 1 ? 'them' : 'it'}: ${dockerDown})` : ''}`,
+      ...rest,
+    ].join('; '))
+  }
+  stop(busy.map(b => b.line).join('; '))
+}
+// The same looked at beside services of this command's own that run, before one of them is stopped for
+// another: what is down, and Alloy's own where it is new: Alloy takes over from the plain collector, or its
+// port was moved since it started.
+async function portsAhead(cfg) {
+  await portsFree(cfg, servicesOf(cfg).filter(s => !alive(cfg, s)))
+  const runs = runningCollector(cfg)
+  if (cfg.collector !== 'alloy' || !runs) return
+  if (runs.collector === 'alloy' && (savedPort(cfg) ?? cfg.ports.alloyHttp) === cfg.ports.alloyHttp) return
+  const busy = await busyOf([{ service: 'alloy', port: cfg.ports.alloyHttp, env: 'SKYGGN_GRAFANA_ALLOY_PORT' }])
+  if (busy.length) stop(busy[0].line)
+}
+
 // `brief` leaves the per-service lines and the next step to `start`, which says its own.
 async function up(cfg, { brief = false } = {}) {
   if (!nativeHere()) stop(notNativeLine('up'))
@@ -886,6 +921,9 @@ async function up(cfg, { brief = false } = {}) {
   refuseUnknown(cfg)
   samePorts(cfg)
   if (sends(cfg)) tokenFileOk(cfg.forward.tokenFile, await forwardsNow(cfg, cfg.had?.forward))
+  // the ports of what is down, and Alloy's own where the plain collector runs, before anything stops;
+  // a switch of the stores looks at its own
+  if (!turning(cfg) && SERVICES.some(s => alive(cfg, s))) await portsAhead(cfg)
   // the stores switched off or back on first: with them off, applyKeep finds none to restart
   await applyStores(cfg)
   await applyKeep(cfg)
@@ -898,26 +936,10 @@ async function up(cfg, { brief = false } = {}) {
     console.log(alone ? `already up: alloy alone at http://127.0.0.1:${cfg.ports.otlpHttp}; nothing is kept here` : `already up: Grafana at http://127.0.0.1:${cfg.ports.grafana}`)
     return
   }
-  let busy = await busyAll(cfg, missing)
-  if (busy.length) {
-    const others = await strangers(cfg, missing)
-    // alone, sample and the stores' commands do not work beside it: only what stops it is said
-    if (alone && others.includes('otelcol')) stop(strangerAlone(cfg))
-    if (others.length) {
-      // a service that answers explains every port of its own that is taken
-      const rest = busy.filter(b => !others.includes(b.service)).map(b => b.line)
-      stop([
-        `${listed(others)} already ${others.length > 1 ? 'answer on their ports' : 'answers on its port'}, not started by this command: ` +
-        `use ${others.length > 1 ? 'them' : 'it'} as ${others.length > 1 ? 'they are' : 'it is'} (status, sample, on and off work beside ${others.length > 1 ? 'them' : 'it'}), ` +
-        `or stop ${others.length > 1 ? 'them' : 'it'} first${composeSaid() ? ` (if Docker runs ${others.length > 1 ? 'them' : 'it'}: ${dockerDown})` : ''}`,
-        ...rest,
-      ].join('; '))
-    }
-    stop(busy.map(b => b.line).join('; '))
-  }
+  await portsFree(cfg, missing)
   await ensureBinaries(cfg, missing)
   // the download can take minutes: look again just before starting
-  busy = await busyAll(cfg, missing)
+  const busy = await busyAll(cfg, missing)
   const heldBefore = readText(identityFile(cfg))
   const hadData = STORES.some(st => { try { return readdirSync(join(cfg.data, st)).length > 0 } catch { return false } })
   if (busy.length) stop(busy.map(b => b.line).join('; '))
@@ -1102,6 +1124,15 @@ function writeAlloyConf(cfg, { later = false } = {}, contract = readContract(ROO
   return { file, tidy, undo }
 }
 
+// The config file as it is now, '' for none.
+const configText = cfg => { try { return readFileSync(cfg.configFile, 'utf8') } catch { return '' } }
+
+// A fetch can take minutes: a config file another run has changed since this one read it (`text`) is not
+// written over with what this one knew. Said while nothing is saved or stopped.
+function sameStill(cfg, text) {
+  if (configText(cfg) !== text) stop(`${cfg.configFile} was changed meanwhile: nothing changed here, run this again`)
+}
+
 // The config file put back as this run read it (`text`, '' for none), when a change could not be
 // applied: what it says is then what runs.
 function putBack(cfg, text) {
@@ -1284,11 +1315,14 @@ async function status(cfg, settingsPath, { json = false } = {}) {
   // only while a remote is saved: where, its list from the config file and the one the running
   // collector was started with, and, while something is sent, what Alloy says of it on its own port
   facts.forward = null
+  // and with none saved, a line where the collector that runs still sends to one
+  facts.stray = cfg.forward ? null : await strayRemote(cfg) || null
+  if (facts.stray) say(`${pad('forward')}${facts.stray}`)
   if (cfg.forward) {
     const fwd = cfg.forward
     const running = runningList(cfg)
     facts.forward = {
-      url: hideSecrets(fwd.url), user: fwd.user, share: fwd.share ?? [], running: running ?? null, label: fwd.label ?? null, tokenFile: fwd.tokenFile,
+      url: hideSecrets(fwd.url), user: fwd.user, share: fwd.share ?? [], running: running ?? null, differs: null, label: fwd.label ?? null, tokenFile: fwd.tokenFile,
       token: null, tokenRead: false, replaced: false, answers: null, state: null, where: null, port: null,
     }
     if (!sends(cfg)) {
@@ -1314,6 +1348,16 @@ async function status(cfg, settingsPath, { json = false } = {}) {
       Object.assign(facts.forward, { token, tokenRead: !json, replaced, answers: answered, state, where, port })
       for (const line of forwardLines(fwd, state, { where, port, answers: answered, trouble: token, replaced, running })) say(line)
     }
+    // natively the line above names the list that runs, and here is the rest: another remote or label, or a
+    // record that does not say; a container's cannot be read
+    const now = runningCollector(cfg)
+    if (now?.forward?.share.length && (!oneRemote(now.forward, fwd) || now.forward.label !== fwd.label)) {
+      facts.forward.differs = `${listWords(now.forward.share)} to ${hideSecrets(now.forward.url)} as ${now.forward.user}, ${now.forward.label ? `label ${now.forward.label}` : 'no label'}: start sends as saved`
+    } else if (now?.untold || (!now && !alone && others.includes('otelcol'))) {
+      const waits = await waitsForStart(cfg, cfg)
+      if (waits) facts.forward.differs = mayLine(waits)
+    }
+    if (facts.forward.differs) say(`${pad('  running')}${facts.forward.differs}`)
   }
   let state
   try {
@@ -1921,12 +1965,12 @@ function dockerSums(cfg) {
 }
 
 // Each running service of this compose project with its label skyggn.conf, as `docker ps` reads
-// it; empty when Docker will not say.
+// it; empty when Docker will not say, `unsaid` then set.
 function dockerLabels(label = 'skyggn.conf') {
   const r = spawnSync('docker', ['ps', '--filter', `label=com.docker.compose.project=${composeProject()}`, '--format', `{{.Label "com.docker.compose.service"}}\t{{.Label "${label}"}}`], {
     encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
   })
-  if (r.status !== 0) return new Map()
+  if (r.status !== 0) return Object.assign(new Map(), { unsaid: true })
   return new Map(r.stdout.split('\n').map(row => row.split('\t')).filter(([s]) => SERVICES.includes(s)).map(([s, sum = '']) => [s, sum.trim()]))
 }
 
@@ -1944,22 +1988,46 @@ function dockerChanged(cfg) {
   return changed
 }
 
-// `done` runs once compose has gone through, `failed` when it has not, before the line that stops.
+// `done` runs once compose has gone through, `failed` when it has not, before the line that stops. A
+// Ctrl-C, a TERM or a HUP while it runs (a pull can take minutes) is handed on to compose, and the run
+// stops once compose has ended, as when compose fails: otherwise the config file would say what no
+// container runs. The docker command ends compose by force at the third one; this run ends the docker
+// command, and its own wait, at the fourth.
 async function dockerUp(cfg, { done = () => {}, failed } = {}) {
   const t0 = Date.now()
-  const r = await new Promise(done => {
-    const child = spawn('docker', ['compose', ...composeArgs(), 'up', '-d'], { env: { ...process.env, ...portEnv(cfg) }, stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = ''
-    child.stdout.on('data', d => { out += d })
-    child.stderr.on('data', d => { out += d })
-    child.on('error', err => done({ code: -1, out: err.message }))
-    child.on('close', code => done({ code, out }))
-  })
-  if (r.code !== 0) {
-    const last = r.out.trim().split('\n').filter(Boolean).pop() ?? `exited ${r.code}`
-    stop(`docker compose up failed: ${last.trim()}${failed ? `; ${failed()}` : ''}`)
+  let caught
+  let heard = () => {}
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  const note = sig => { caught ??= sig; heard(sig) }
+  // heard until the files are settled too: a second Ctrl-C between the two would leave them as they are
+  for (const sig of signals) process.on(sig, note)
+  try {
+    const r = await new Promise(done => {
+      const child = spawn('docker', ['compose', ...composeArgs(), 'up', '-d'], { env: { ...process.env, ...portEnv(cfg) }, stdio: ['ignore', 'pipe', 'pipe'] })
+      let out = ''
+      let times = 0
+      child.stdout.on('data', d => { out += d })
+      child.stderr.on('data', d => { out += d })
+      heard = sig => {
+        times++
+        child.kill(times < 4 ? sig : 'SIGKILL')
+        // compose, the docker command's own child, can hold the pipe open past it
+        if (times > 3) done({ code: null, out })
+      }
+      child.on('error', err => done({ code: -1, out: err.message }))
+      child.on('close', code => done({ code, out }))
+    })
+    const exit = caught && 128 + osConstants.signals[caught]
+    if (caught && r.code !== 0) stop(`stopped by ${caught} while Docker brought the stack up${failed ? `; ${failed()}` : ''}; status says what runs`, exit)
+    if (r.code !== 0) {
+      const last = r.out.trim().split('\n').filter(Boolean).pop() ?? `exited ${r.code}`
+      stop(`docker compose up failed: ${last.trim()}${failed ? `; ${failed()}` : ''}`)
+    }
+    done()
+    if (caught) stop(`stopped by ${caught}: Docker has brought the stack up, not waited for: status says what runs`, exit)
+  } finally {
+    for (const sig of signals) process.off(sig, note)
   }
-  done()
   const deadline = Date.now() + 180000
   while (Date.now() < deadline) {
     const asked = await Promise.all(SERVICES.map(s => answers(cfg, s)))
@@ -1974,6 +2042,14 @@ async function dockerUp(cfg, { done = () => {}, failed } = {}) {
 // runs, and false when it was left keeping other than it should. `before` is the config file as
 // this run read it, put back when compose cannot apply a change to the Docker stack that runs.
 async function startStack(cfg, flags, before) {
+  // put back only while it is as this run saved it: another run's change since then stays
+  const asked = configText(cfg)
+  const undo = () => {
+    if (before === undefined) return true
+    if (configText(cfg) !== asked) return false
+    putBack(cfg, before)
+    return true
+  }
   // with the stores off the stack is Alloy alone, natively: no Docker way, nor one of someone else's
   const alone = storesOff(cfg)
   const services = servicesOf(cfg)
@@ -1989,7 +2065,7 @@ async function startStack(cfg, flags, before) {
   }
   // start looked before it saved anything; should one have come since, the config file is put back
   if (alone && others.length) {
-    if (before !== undefined) putBack(cfg, before)
+    undo()
     stop(strangerAlone(cfg))
   }
   if (services.every(s => ours.includes(s) || others.includes(s))) {
@@ -2001,7 +2077,7 @@ async function startStack(cfg, flags, before) {
         try {
           return await apply(cfg)
         } catch (err) {
-          if (before !== undefined) putBack(cfg, before)
+          undo()
           throw err
         }
       }
@@ -2026,6 +2102,15 @@ async function startStack(cfg, flags, before) {
     if (!differs(kept, cfg.retentionDays) && !changed.length) return { way: mine ? 'docker' : 'other' }
     const was = keptText(kept)
     if (mine) {
+      // compose takes the old collector away before it finds Alloy's own port taken; one this project
+      // publishes is the old collector's own
+      if (cfg.collector === 'alloy' && changed.includes('otelcol') && projectOn([cfg.ports.alloyHttp]) !== composeProject()) {
+        const busy = await busyOf([{ service: 'alloy', port: cfg.ports.alloyHttp, env: 'SKYGGN_GRAFANA_ALLOY_PORT' }])
+        if (busy.length) {
+          undo()
+          stop(busy[0].line)
+        }
+      }
       // one compose run applies both: it recreates each service whose settings or label changed
       if (differs(kept, cfg.retentionDays)) console.log(`keeping ${daysText(cfg.retentionDays)} (was ${was}): restarting the stores`)
       // a switch of the collector, said as one; what start remembered last is what runs
@@ -2043,8 +2128,16 @@ async function startStack(cfg, flags, before) {
       const ms = await dockerUp(cfg, {
         done: () => conf?.tidy(),
         failed: () => {
+          // compose can have come as far as the collector: the files then stay, since they say what it runs.
+          // A Ctrl-C in a terminal reaches the docker asked here too, so it is asked again
+          let now = dockerLabels()
+          for (let i = 0; now.unsaid && i < 2; i++) now = dockerLabels()
+          if (changed.includes('otelcol') && now.get('otelcol') === dockerSums(cfg).otelcol) {
+            conf?.tidy()
+            return 'the collector runs as asked already: start brings up the rest'
+          }
+          if (!undo()) return `${cfg.configFile} was changed meanwhile, and stays as it is`
           conf?.undo()
-          if (before !== undefined) putBack(cfg, before)
           return `${cfg.configFile}${conf ? ` and ${dirname(conf.file)}` : ''} put back as they were`
         },
       })
@@ -2083,8 +2176,10 @@ async function startStack(cfg, flags, before) {
   const why = j.by === 'no docker' ? d.why : j.by === 'data' || nativeData ? `its data is in ${cfg.data}` : ''
   if (way === 'docker') {
     console.log(`starting the stack with Docker${imagesHere() ? '' : ` (the first time pulls its images, about ${gb(downloadOf().images + (cfg.collector === 'alloy' ? downloadOf().alloyImage : 0))} GB on disk)`}`)
-    if (cfg.collector === 'alloy') writeAlloyConf(cfg)
-    const ms = await dockerUp(cfg)
+    // a collector that runs beside a service that is down reads the file it was started with, also at its next
+    // restart: that one goes only once compose has gone through
+    const conf = cfg.collector === 'alloy' ? writeAlloyConf(cfg, { later: true }) : null
+    const ms = await dockerUp(cfg, { done: () => conf?.tidy() })
     console.log(`stack ready in ${Math.round(ms / 1000)} s`)
     return { way: 'docker' }
   }
@@ -2393,14 +2488,25 @@ async function start(cfg, flags, settingsPath, keep) {
   await aloneClash(cfg, flags)
   if (nothingChosen) console.log(NOTHING_CHOSEN)
   if (pickedNothing) console.log(nothingGoes(pickedNothing))
-  // what a switch of this command's native stack runs is fetched while nothing is saved, so a fetch
-  // that fails or is stopped leaves the config file saying what still runs; the stores' ports are
-  // looked at first, as the switch looks at them
+  // what this command's native stack is to run is fetched while nothing is saved, so a fetch that fails
+  // or is stopped leaves the config file saying what still runs; the ports are looked at first
   const had = runningCollector(cfg)
+  const ours = servicesOf(cfg).filter(s => alive(cfg, s))
   if (turning(cfg)) {
     if (!storesOff(cfg)) await storesPortsFree(cfg)
+    await portsAhead(cfg)
     await ensureBinaries(cfg, storesOff(cfg) ? ['otelcol'] : SERVICES)
-  } else if (had && switchLine(had, cfg)) await fetchBefore(cfg, ['otelcol'])
+  } else if (ours.length) {
+    // compose would find the ports of those that run taken, once the change is saved
+    if (flags.docker && ours.length < servicesOf(cfg).length) stop(`${listed(ours.map(s => nameOf(cfg, s)))} of the native stack run${ours.length > 1 ? '' : 's'} here: stop first, then start --docker; nothing changed`)
+    // what the collector does changes: its way, what it sends, or what it collects and holds back (its sum)
+    const sum = had ? startedSum(cfg, 'otelcol') : ''
+    const turns = had && (switchLine(had, cfg) !== null || (sum !== '' && sum !== nativeSums(cfg).otelcol))
+    // then another's service beside this stack is no reason to leave it as it is, and say it is done
+    if (turns) await portsAhead(cfg)
+    if (turns || !(await strangers(cfg, servicesOf(cfg))).length) await fetchBefore(cfg, turns ? ['otelcol'] : [])
+  }
+  sameStill(cfg, keep.text)
   let text = keep.text
   if (keep.from === 'flag') text = saveConfig(cfg, text, { keepDays: keep.days })
   text = saveConfig(cfg, text, collectorPatch(want))
@@ -2764,11 +2870,19 @@ async function shareCmd(words, flags) {
     const shown = shareList(contract, had?.share ?? [], had?.label)
     if (!had) shown[0] = 'no remote: start --to <address> --user <id> first'
     for (const line of shown) console.log(line)
+    if (!had) { const stray = await strayRemote(cfg); if (stray) console.log(stray) }
+    else {
+      const waits = await waitsForStart(cfg, saved)
+      if (waits) console.log(`the running collector ${mayLine(waits)}`)
+    }
     return
   }
-  if (!had) stop('share sets what goes to a remote: start --to <address> --user <id> first')
+  if (!had) stop(await strayRemote(cfg) || 'share sets what goes to a remote: start --to <address> --user <id> first')
   if (!want.length && storesOff(saved)) stop('share none leaves alloy alone nothing to send: stop stops it')
-  if (listText(had.share) === listText(want) && JSON.parse(text).forward?.share !== undefined) return console.log(`share already ${listText(want)}: nothing changed`)
+  if (listText(had.share) === listText(want) && JSON.parse(text).forward?.share !== undefined) {
+    const until = await untilStart(cfg, saved)
+    return console.log(until ? `remembered: the next start sends ${listWords(want)}${until}` : `share already ${listText(want)}${collectorDown(cfg) || ': nothing changed'}`)
+  }
   const { starts } = listChange(contract, had.share, want)
   if (starts.length && !flags.yes) {
     if (!process.stdin.isTTY) stop(`nothing changed: no terminal to ask on. share ${listText(want)} --yes changes it`)
@@ -2794,22 +2908,84 @@ async function shareCmd(words, flags) {
   const docker = compose && !away
   // what a restart needs is checked before anything is saved: a refusal leaves the list and the stack as they were
   if ((native || docker) && sends(cfg)) tokenFileOk(had.tokenFile, await forwardsNow(cfg, had))
+  // natively the ports are looked at and what the restart runs is fetched first, so a refusal or a cut leaves the file saying
+  // what still goes, and one cut later leaves it saying what was asked; under Docker a failure puts it back
+  if (native) {
+    await portsAhead(cfg)
+    await fetchBefore(cfg, ['otelcol'])
+    sameStill(cfg, before)
+  }
+  const now = { ...saved, forward }
   saveConfig(cfg, text, { forward, ...(storesOff(saved) ? { stores: 'off' } : {}) }, { always: took })
   if (native) {
     await applyCollector(cfg)
     await up(cfg, { brief: true })
   } else if (docker) await startStack(cfg, {}, before)
-  else {
-    // nothing changes at the remote until that start
-    const running = others.length || SERVICES.some(s => held(cfg, s))
-    return console.log(`remembered: the next start sends ${listWords(want)}${running ? '; until then the running collector sends what it did' : ''}${awayLine(away)}`)
-  }
+  // nothing changes at the remote until that start
+  else return console.log(`remembered: the next start sends ${listWords(want)}${await untilStart(cfg, now) || awayLine(away)}`)
   console.log(forwardingLine(forward, storesOff(cfg)))
 }
 
 // Beside another folder's stack under this compose project, a start from here is refused until it is
 // taken down: said after what share and label remember.
 const awayLine = folder => (folder ? `; a start from here first needs the stack of ${folder} taken down, as start says` : '')
+
+// Whether what goes to the saved remote differs from what the config file says: a change `share` or `label` kept for
+// the next start, or one cut short. Natively the collector's record tells; one that cannot be told may send on.
+// Under Docker its container's label does (dockerSums): with nothing sent it has no `-`, whatever else changed
+// since. Where Docker names no such container (it refuses this shell, or another project runs it), Alloy's own
+// port says whether anything goes, never what: for a list that is not empty the answer is then 'unnamed'.
+async function waitsForStart(cfg, saved) {
+  const next = { collector: saved.collector, forward: saved.forward, ...(storesOff(saved) ? { stores: 'off' } : {}) }
+  const as = () => {
+    const c = { ...cfg, ports: { ...cfg.ports }, identity: saved.identity, machine: saved.machine, gpu: saved.gpu }
+    try { useCollector(c, next) } catch (err) { stop(err.message) }
+    return c
+  }
+  const { answer } = look(cfg, 'otelcol')
+  if (answer === 'ours') {
+    const runs = runningCollector(cfg)
+    // its sum says whether it was started with this list where its kind file does not
+    if (runs?.untold) return startedSum(cfg, 'otelcol') !== nativeSums(as()).otelcol
+    return sends(next) ? switchLine(runs, next) !== null : sends(runs)
+  }
+  if (answer !== 'gone') return true
+  if (storesOff(saved) || SERVICES.some(s => alive(cfg, s))) return false
+  const label = dockerLabels().get('otelcol')
+  if (!sends(next)) return Boolean(label?.includes('-')) || forwardsNow(cfg, next.forward)
+  if (label === undefined) return await answers(cfg, 'otelcol') && 'unnamed'
+  // the token file's own part (`-<sum>`) says nothing of what goes: another file in its place is status's line
+  const base = sum => sum.replace(/-[^-]*$/, '')
+  return !label.includes('-') || base(label) !== base(dockerSums(as()).otelcol)
+}
+
+// The end of an `already` line beside a native stack whose collector is down, as a run cut while it restarted
+// leaves it.
+const collectorDown = cfg => (!held(cfg, 'otelcol') && SERVICES.some(s => alive(cfg, s)) ? '; the collector is down: start starts it' : '')
+
+// What waitsForStart's answer says of the collector that runs, for `status` and `share` alone.
+const mayLine = waits => (waits === 'unnamed' ? 'may send another list: Docker does not name its container to this shell' : 'may still send what it did: start sends the saved list')
+
+// The end of a `remembered` line: what goes until that start, '' where nothing does or it is so already.
+// Containers start again with Docker, so one that Docker cannot name now may yet.
+async function untilStart(cfg, saved) {
+  if (await waitsForStart(cfg, saved)) return `; until then the running collector sends what it did${awayLine(SERVICES.some(s => held(cfg, s)) ? '' : otherFolder())}`
+  const back = saved.way === 'docker' && !storesOff(saved) && !SERVICES.some(s => held(cfg, s)) && dockerLabels().unsaid && !(await answers(cfg, 'otelcol'))
+  return back ? '; a container that Docker brings back before that may send what it did' : ''
+}
+
+// With no remote saved, one line where a collector of this command's still sends to one: a start that takes
+// the remote away was cut short, or the config file is gone. '' where none does.
+async function strayRemote(cfg) {
+  const runs = runningCollector(cfg)?.forward
+  if (runs?.share.length) return `no remote is saved, and the running alloy still sends ${listWords(runs.share)} to ${hideSecrets(runs.url)} as ${runs.user}: start stops it`
+  if (SERVICES.some(s => held(cfg, s))) return ''
+  const label = dockerLabels().get('otelcol')
+  if (label?.includes('-')) return 'no remote is saved, and alloy\'s container still sends to one: start stops it'
+  // a container Docker does not name to this shell: alloy's own port says that something goes
+  if (label !== undefined || !(await forwardsNow(cfg, {}))) return ''
+  return 'no remote is saved, and the alloy that runs still sends to one: start stops it, from a shell that Docker answers'
+}
 
 // Whether two forwardings go to one remote: the same address, user and token file.
 const oneRemote = (a, b) => Boolean(a && b) && a.url === b.url && a.user === b.user && a.tokenFile === b.tokenFile
@@ -2987,7 +3163,11 @@ async function labelCmd(words, flags) {
     if (name === undefined) return console.log('no label set: nothing changed')
     stop('a label rides on forwarding: start --to <address> --user <id> --label <name> first')
   }
-  if (had.label === name) return console.log(name ? `label already ${name}: nothing changed` : 'no label set: nothing changed')
+  if (had.label === name) {
+    // with nothing sent no label goes, so none waits
+    if (sends(saved) && await waitsForStart(cfg, saved)) return console.log(name ? `label ${name} remembered, as service.instance.id: the next start sends it` : 'no label set: the next start sends none')
+    return console.log(`${name ? `label already ${name}` : 'no label set'}${collectorDown(cfg) || ': nothing changed'}`)
+  }
   const { label: _, ...rest } = had
   const forward = { ...rest, ...(name ? { label: name } : {}) }
   const patch = { forward }
@@ -3010,6 +3190,12 @@ async function labelCmd(words, flags) {
   if (native || docker) {
     // what a restart needs is checked before anything stops: a refusal leaves the label and the stack as they were
     tokenFileOk(had.tokenFile, await forwardsNow(cfg, had))
+    // as share: natively the ports and the programs first, then saved, then restarted
+    if (native) {
+      await portsAhead(cfg)
+      await fetchBefore(cfg, ['otelcol'])
+      sameStill(cfg, text)
+    }
     saveConfig(cfg, text, patch)
     if (native) {
       await applyCollector(cfg)
